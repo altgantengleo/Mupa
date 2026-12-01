@@ -107,7 +107,10 @@ fun UltraDynamicBackground(
         label = "udInt",
     )
 
-    val shouldDrift = isUdEnabled && !isOled && !isPerformance && isAppVisible && animatorScale > 0.01f
+    // Hemat baterai & GPU (v1.6): drift kontinu hanya untuk layar penuh (Now Playing / Cinema).
+    // Untuk headerOnly (Beranda/Cari/Pustaka/Akun), latar tetap crossfade 600ms halus namun 0 redraw saat idle
+    // sehingga Haze tidak me-render ulang 120fps ketika pengguna diam.
+    val shouldDrift = !headerOnly && isUdEnabled && !isOled && !isPerformance && isAppVisible && animatorScale > 0.01f
     val driftProgressState = if (shouldDrift) {
         val infinite = rememberInfiniteTransition(label = "udDrift")
         infinite.animateFloat(

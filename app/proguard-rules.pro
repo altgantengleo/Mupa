@@ -21,7 +21,11 @@
 -keep class com.xeno.mupa.playback.MupaPlaybackService { *; }
 -keep class com.xeno.mupa.playback.MupaMediaSessionBridge { *; }
 -keep class com.xeno.mupa.playback.MupaCrossfadeEngine { *; }
+-keep class com.xeno.mupa.playback.MupaMixDspProcessor { *; }
 -keep class com.xeno.mupa.playback.eq.FiveBandEqualizerProcessor { *; }
+
+# Keep Home Screen AppWidgets & Action Receiver
+-keep class com.xeno.mupa.widget.** { *; }
 
 # Keep NewPipeExtractor & Rhino JS engine reflection inside :streaming:innertube
 -keep class org.schabi.newpipe.extractor.** { *; }

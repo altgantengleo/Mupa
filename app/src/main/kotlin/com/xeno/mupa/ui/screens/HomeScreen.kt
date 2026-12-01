@@ -1,8 +1,18 @@
 package com.xeno.mupa.ui.screens
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import kotlinx.coroutines.coroutineScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -24,19 +35,35 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,35 +71,47 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import coil3.ImageLoader
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.request.crossfade
 import coil3.toBitmap
+import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaCoverCard
 import com.xeno.mupa.core.designsystem.component.MupaCoverCardSkeleton
 import com.xeno.mupa.core.designsystem.component.MupaEmptyState
 import com.xeno.mupa.core.designsystem.component.MupaErrorState
+import com.xeno.mupa.core.designsystem.component.MupaFilterChip
 import com.xeno.mupa.core.designsystem.component.MupaLogoGlyph
 import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
+import com.xeno.mupa.core.designsystem.component.MupaSecondaryButton
 import com.xeno.mupa.core.designsystem.component.MupaSectionHeader
 import com.xeno.mupa.core.designsystem.component.MupaSkeletonBox
 import com.xeno.mupa.core.designsystem.component.MupaSourceSwitch
+import com.xeno.mupa.core.designsystem.component.MupaTrackRow
 import com.xeno.mupa.core.designsystem.component.UltraDynamicBackground
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
+import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaSpacing
@@ -87,8 +126,13 @@ import com.xeno.mupa.core.model.Playlist
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
 import com.xeno.mupa.data.local.LocalLibraryRepository
+import com.xeno.mupa.data.offline.OfflineDownloadRepository
+import com.xeno.mupa.data.stats.ListeningStatsRepository
+import com.xeno.mupa.data.streaming.StreamingMusicSource
+import com.xeno.mupa.performance.NetworkConnectivityMonitor
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -102,6 +146,15 @@ import java.io.File
 import java.util.Calendar
 import javax.inject.Inject
 
+enum class HomeMood(val id: String, val label: String) {
+    FOR_YOU("for_you", "Untukmu"),
+    CHILL("chill", "Santai"),
+    ENERGETIC("energetic", "Energi"),
+    VIRAL("viral", "Viral"),
+    FOCUS("focus", "Fokus"),
+    INDIE("indie", "Indie"),
+}
+
 enum class HomeHeroKind {
     MIX_MUPA,
     ARTIST_SPOTLIGHT,
@@ -111,6 +164,7 @@ enum class HomeHeroKind {
 @Immutable
 data class HomeHeroPage(
     val id: String,
+    val trackId: String? = null,
     val kind: HomeHeroKind,
     val kicker: String,
     val title: String,
@@ -123,15 +177,30 @@ data class HomeHeroPage(
 )
 
 @Immutable
+data class OfflineArtistGroup(
+    val artist: Artist,
+    val tracks: List<Track>,
+)
+
+@Immutable
 data class HomeUiState(
     val greeting: String = "Selamat datang",
     val activeSource: AudioSourceType = AudioSourceType.STREAMING,
+    val selectedMood: HomeMood = HomeMood.FOR_YOU,
     val mixHero: Playlist? = null,
     val artistSpotlight: HomeHeroPage? = null,
+    val recentlyPlayedTracks: List<Track> = emptyList(),
+    val onRepeatTracks: List<Track> = emptyList(),
     val shelves: List<Playlist> = emptyList(),
+    val relatedArtists: List<Artist> = emptyList(),
+    val offlineArtists: List<OfflineArtistGroup> = emptyList(),
+    val allOfflinePlayableTracks: List<Track> = emptyList(),
     val isLoading: Boolean = true,
+    val isRefreshing: Boolean = false,
+    val isOffline: Boolean = false,
     val errorMessage: String? = null,
     val mixSeed: Int = 0,
+    val refreshNonce: Int = 0,
 )
 
 @HiltViewModel
@@ -140,29 +209,301 @@ class HomeViewModel @Inject constructor(
     private val artistRepository: ArtistRepository,
     private val preferencesRepository: PreferencesRepository,
     private val localLibraryRepository: LocalLibraryRepository,
+    private val offlineDownloadRepository: OfflineDownloadRepository,
+    private val listeningStatsRepository: ListeningStatsRepository,
+    private val networkMonitor: NetworkConnectivityMonitor,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(HomeUiState(greeting = computeGreeting()))
+    private val initialSlot = Calendar.getInstance().get(Calendar.HOUR_OF_DAY) / 3
+
+    private val _uiState = MutableStateFlow(
+        HomeUiState(
+            greeting = computeGreeting(),
+            isOffline = !networkMonitor.checkCurrentlyOnline(),
+            refreshNonce = initialSlot,
+        ),
+    )
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     private var latestSeeds: Set<String> = emptySet()
     private var latestSource: AudioSourceType = AudioSourceType.STREAMING
+    private var loadJob: Job? = null
 
     init {
+        viewModelScope.launch {
+            networkMonitor.isOnline.collect { online ->
+                val wasOffline = _uiState.value.isOffline
+                _uiState.update { it.copy(isOffline = !online) }
+                if (online && wasOffline && _uiState.value.activeSource == AudioSourceType.STREAMING &&
+                    (_uiState.value.shelves.isEmpty() || _uiState.value.errorMessage != null)
+                ) {
+                    val state = _uiState.value
+                    loadShelves(
+                        seedIds = latestSeeds,
+                        source = AudioSourceType.STREAMING,
+                        seed = state.mixSeed,
+                        mood = state.selectedMood,
+                        refreshNonce = state.refreshNonce,
+                        forceRefresh = false,
+                        keepExistingContent = false,
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            combine(
+                listeningStatsRepository.stats,
+                preferencesRepository.userPreferences.map { it.activeSource }.distinctUntilChanged(),
+                localLibraryRepository.localTracksFlow,
+                offlineDownloadRepository.offlineTracks,
+            ) { stats, source, localTracks, offlineTracks ->
+                val offlineIds = offlineTracks.mapTo(HashSet()) { it.id }
+                val recentForSource = if (source == AudioSourceType.LOCAL) {
+                    stats.recentlyPlayed
+                        .filter { it.sourceType == AudioSourceType.LOCAL || it.id in offlineIds }
+                        .take(12)
+                } else {
+                    stats.recentlyPlayed
+                        .filter { it.sourceType == source }
+                        .take(12)
+                }
+                val repeatFromStats = stats.topTracks
+                    .map { it.track }
+                    .filter {
+                        if (source == AudioSourceType.LOCAL) {
+                            it.sourceType == AudioSourceType.LOCAL || it.id in offlineIds
+                        } else {
+                            it.sourceType == source
+                        }
+                    }
+                val repeatForSource = if (source == AudioSourceType.LOCAL) {
+                    val localTop = localTracks
+                        .filter { it.playCount > 0 }
+                        .sortedByDescending { it.playCount }
+                        .take(12)
+                    (repeatFromStats + localTop).distinctBy { it.id }.take(12)
+                } else {
+                    repeatFromStats.take(12)
+                }
+                recentForSource to repeatForSource
+            }.collect { (recent, repeat) ->
+                _uiState.update {
+                    it.copy(
+                        recentlyPlayedTracks = recent,
+                        onRepeatTracks = repeat,
+                    )
+                }
+            }
+        }
         viewModelScope.launch {
             combine(
                 preferencesRepository.userPreferences
                     .map { it.favoriteArtistIds to it.activeSource }
                     .distinctUntilChanged(),
-                localLibraryRepository.localTracksFlow.map { it.size }.distinctUntilChanged(),
-            ) { (seeds, source), _ ->
-                seeds to source
-            }.collect { (seeds, source) ->
+                localLibraryRepository.localTracksFlow,
+                offlineDownloadRepository.offlineTracks,
+            ) { (seeds, source), localTracks, offlineTracks ->
+                Triple(seeds to source, localTracks, offlineTracks)
+            }.collect { (pair, localTracks, offlineTracks) ->
+                val (seeds, source) = pair
                 latestSeeds = seeds
                 latestSource = source
-                loadShelves(seeds, source, _uiState.value.mixSeed)
+                val state = _uiState.value
+                if (source == AudioSourceType.LOCAL) {
+                    buildSmartOfflineHome(localTracks, offlineTracks, state.mixSeed)
+                } else {
+                    loadShelves(
+                        seedIds = seeds,
+                        source = source,
+                        seed = state.mixSeed,
+                        mood = state.selectedMood,
+                        refreshNonce = state.refreshNonce,
+                        forceRefresh = false,
+                        keepExistingContent = false,
+                    )
+                }
             }
         }
+    }
+
+    /**
+     * Meracik Beranda Mode Offline / Lokal secara cerdas dari gabungan Lagu Diimpor + Unduhan Offline:
+     * - Mix Offline Mupa (gabungan selang-seling lagu impor & unduhan).
+     * - Rak khusus "Unduhan Offline" dan "Lagu Diimpor".
+     * - Strip "Semua Artis Offline" cerdas (memecah kolaborasi feat./ft./&/,, menyaring "Unknown", urut berdasarkan frekuensi putar & jumlah lagu).
+     */
+    private fun buildSmartOfflineHome(
+        localTracks: List<Track>,
+        offlineTracks: List<Track>,
+        seed: Int,
+    ) {
+        loadJob?.cancel()
+        val combined = (offlineTracks + localTracks).distinctBy { it.id }
+        val heroPool = buildList {
+            val maxLen = maxOf(offlineTracks.size, localTracks.size)
+            for (i in 0 until maxLen) {
+                if (i < offlineTracks.size) add(offlineTracks[i])
+                if (i < localTracks.size) add(localTracks[i])
+            }
+        }.distinctBy { it.id }.let { list ->
+            if (seed > 0 && list.size > 1) {
+                val shift = seed % list.size
+                list.drop(shift) + list.take(shift)
+            } else {
+                list
+            }
+        }
+
+        val mixHero = if (heroPool.isNotEmpty()) {
+            Playlist(
+                id = "shelf_mix_mupa",
+                title = "Mix Offline Mupa",
+                subtitle = "${heroPool.size} lagu siap putar tanpa internet",
+                tracks = heroPool.take(24),
+                isSystemGenerated = true,
+            )
+        } else {
+            null
+        }
+
+        // Pengelompokan artis cerdas dari SEMUA lagu impor & unduhan offline
+        val artistBuckets = LinkedHashMap<String, Pair<String, MutableList<Track>>>()
+        val splitRegex = Regex("""(?i)\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|×|;)\s*""")
+        val ignoredArtists = setOf("", "unknown", "<unknown>", "artis tidak diketahui", "unknown artist", "various artists")
+        for (track in combined) {
+            val rawArtists = track.artistName
+                .split(splitRegex)
+                .map { it.trim() }
+                .filter { it.lowercase() !in ignoredArtists }
+            val namesToUse = rawArtists.ifEmpty {
+                val clean = track.artistName.trim()
+                if (clean.lowercase() !in ignoredArtists) listOf(clean) else emptyList()
+            }
+            for (name in namesToUse) {
+                val key = name.lowercase()
+                val existing = artistBuckets[key]
+                if (existing == null) {
+                    artistBuckets[key] = name to mutableListOf(track)
+                } else {
+                    if (existing.second.none { it.id == track.id }) {
+                        existing.second.add(track)
+                    }
+                }
+            }
+        }
+        val smartOfflineArtists = artistBuckets.values
+            .sortedWith(
+                compareByDescending<Pair<String, MutableList<Track>>> { (_, trks) ->
+                    trks.sumOf { it.playCount } * 3 + trks.size * 2
+                }.thenBy { it.first.lowercase() },
+            )
+            .take(24)
+            .map { (displayName, trks) ->
+                OfflineArtistGroup(
+                    artist = Artist(
+                        id = "off_art_${displayName.lowercase().hashCode()}",
+                        name = displayName,
+                        artworkUrl = trks.firstNotNullOfOrNull { it.artworkUrl },
+                        sourceType = AudioSourceType.LOCAL,
+                    ),
+                    tracks = trks.toList(),
+                )
+            }
+
+        val shelves = buildList {
+            if (offlineTracks.isNotEmpty()) {
+                add(
+                    Playlist(
+                        id = "shelf_offline_downloads",
+                        title = "Unduhan Offline",
+                        subtitle = "${offlineTracks.size} lagu tersimpan · 0 kuota",
+                        tracks = offlineTracks.take(20),
+                        isSystemGenerated = true,
+                    ),
+                )
+            }
+            if (localTracks.isNotEmpty()) {
+                val newestImported = localTracks.sortedByDescending { it.dateAddedEpochMs }
+                add(
+                    Playlist(
+                        id = "shelf_local_imported",
+                        title = "Lagu Diimpor",
+                        subtitle = "${localTracks.size} file audio lokal dari perangkatmu",
+                        tracks = newestImported.take(20),
+                        isSystemGenerated = true,
+                    ),
+                )
+            }
+            val topLocalArtist = smartOfflineArtists.firstOrNull { it.tracks.size >= 2 }
+            if (topLocalArtist != null) {
+                add(
+                    Playlist(
+                        id = "shelf_offline_top_artist",
+                        title = "Pilihan ${topLocalArtist.artist.name}",
+                        subtitle = "${topLocalArtist.tracks.size} lagu offline dari artis teratasmu",
+                        tracks = topLocalArtist.tracks.take(15),
+                        isSystemGenerated = true,
+                    ),
+                )
+            }
+            val favOffline = combined.filter { it.isFavorite }
+            if (favOffline.isNotEmpty()) {
+                add(
+                    Playlist(
+                        id = "shelf_offline_favorites",
+                        title = "Favorit Offline",
+                        subtitle = "${favOffline.size} lagu kesukaanmu yang siap diputar",
+                        tracks = favOffline.take(20),
+                        isSystemGenerated = true,
+                    ),
+                )
+            }
+        }
+
+        _uiState.update {
+            it.copy(
+                greeting = computeGreeting(),
+                activeSource = AudioSourceType.LOCAL,
+                mixHero = mixHero,
+                shelves = shelves,
+                relatedArtists = emptyList(),
+                offlineArtists = smartOfflineArtists,
+                allOfflinePlayableTracks = combined,
+                isLoading = false,
+                isRefreshing = false,
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun selectMood(mood: HomeMood) {
+        val current = _uiState.value
+        if (current.selectedMood == mood && current.shelves.isNotEmpty()) return
+        _uiState.update { it.copy(selectedMood = mood) }
+        loadShelves(
+            seedIds = latestSeeds,
+            source = latestSource,
+            seed = current.mixSeed,
+            mood = mood,
+            refreshNonce = current.refreshNonce,
+            forceRefresh = false,
+            keepExistingContent = true,
+        )
+    }
+
+    fun refreshRecommendations() {
+        val current = _uiState.value
+        val nextNonce = current.refreshNonce + 1
+        _uiState.update { it.copy(refreshNonce = nextNonce) }
+        loadShelves(
+            seedIds = latestSeeds,
+            source = latestSource,
+            seed = current.mixSeed + 1,
+            mood = current.selectedMood,
+            refreshNonce = nextNonce,
+            forceRefresh = true,
+            keepExistingContent = true,
+        )
     }
 
     fun reshuffleMix() {
@@ -180,15 +521,70 @@ class HomeViewModel @Inject constructor(
     }
 
     fun retry() {
-        loadShelves(latestSeeds, latestSource, _uiState.value.mixSeed)
+        val state = _uiState.value
+        loadShelves(
+            seedIds = latestSeeds,
+            source = latestSource,
+            seed = state.mixSeed,
+            mood = state.selectedMood,
+            refreshNonce = state.refreshNonce,
+            forceRefresh = true,
+            keepExistingContent = false,
+        )
     }
 
-    private fun loadShelves(seedIds: Set<String>, source: AudioSourceType, seed: Int) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, activeSource = source, errorMessage = null) }
+    private fun loadShelves(
+        seedIds: Set<String>,
+        source: AudioSourceType,
+        seed: Int,
+        mood: HomeMood,
+        refreshNonce: Int,
+        forceRefresh: Boolean,
+        keepExistingContent: Boolean,
+    ) {
+        if (source == AudioSourceType.STREAMING && !networkMonitor.checkCurrentlyOnline()) {
+            loadJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    greeting = computeGreeting(),
+                    activeSource = source,
+                    selectedMood = mood,
+                    isLoading = false,
+                    isRefreshing = false,
+                    isOffline = true,
+                    errorMessage = null,
+                )
+            }
+            return
+        }
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isLoading = !keepExistingContent || it.shelves.isEmpty(),
+                    isRefreshing = keepExistingContent && it.shelves.isNotEmpty(),
+                    activeSource = source,
+                    selectedMood = mood,
+                    errorMessage = null,
+                )
+            }
             val favoriteArtists = artistRepository.getArtistsByIds(seedIds).getOrDefault(emptyList())
-            musicSource.getHomeRecommendations(seedIds, source)
-                .onSuccess { raw ->
+            val dynamicResult = if (musicSource is StreamingMusicSource) {
+                musicSource.getDynamicHomeRecommendations(
+                    seedArtistIds = seedIds,
+                    source = source,
+                    moodId = mood.id,
+                    refreshNonce = refreshNonce,
+                    forceRefresh = forceRefresh,
+                )
+            } else {
+                musicSource.getHomeRecommendations(seedIds, source)
+                    .map { StreamingMusicSource.DynamicHomeBundle(playlists = it) }
+            }
+
+            dynamicResult
+                .onSuccess { bundle ->
+                    val raw = bundle.playlists
                     val rawHero = raw.firstOrNull { it.id == "shelf_mix_mupa" }
                     val adjustedHero = if (rawHero != null && seed > 0 && rawHero.tracks.size > 1) {
                         val shift = seed % rawHero.tracks.size
@@ -196,11 +592,11 @@ class HomeViewModel @Inject constructor(
                     } else {
                         rawHero
                     }
-                    // Maksimal 3 shelf di bawah Hero, tanpa duplikasi Mix Mupa
+                    // Hingga 6 shelf dinamis di bawah Hero (mendukung Beranda Lokal yang kaya & bisa di-scroll)
                     val nonHeroShelves = raw
                         .filterNot { it.id == "shelf_mix_mupa" }
                         .filter { it.tracks.isNotEmpty() }
-                        .take(3)
+                        .take(6)
 
                     val allPool = buildList {
                         adjustedHero?.tracks?.let { addAll(it) }
@@ -213,10 +609,13 @@ class HomeViewModel @Inject constructor(
                         it.copy(
                             greeting = computeGreeting(),
                             activeSource = source,
+                            selectedMood = mood,
                             mixHero = adjustedHero,
                             artistSpotlight = spotlight,
                             shelves = nonHeroShelves,
+                            relatedArtists = if (source == AudioSourceType.STREAMING) bundle.relatedArtists else emptyList(),
                             isLoading = false,
+                            isRefreshing = false,
                             errorMessage = null,
                         )
                     }
@@ -226,6 +625,7 @@ class HomeViewModel @Inject constructor(
                         it.copy(
                             activeSource = source,
                             isLoading = false,
+                            isRefreshing = false,
                             errorMessage = err.message ?: "Gagal memuat beranda.",
                         )
                     }
@@ -275,6 +675,7 @@ class HomeViewModel @Inject constructor(
  * - Warna Ultra Dynamic berpindah mulus mengikuti halaman aktif; parallax 0,5x di graphicsLayer.
  * - Maksimal 3 shelf di bawah Hero dengan lagu unik per layar.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     uiState: HomeUiState,
@@ -283,24 +684,145 @@ fun HomeScreen(
     onPlayTrack: (List<Track>, Int) -> Unit,
     onReshuffleMix: () -> Unit,
     onRetry: () -> Unit,
+    onSelectMood: (HomeMood) -> Unit = {},
+    onRefreshRecommendations: () -> Unit = {},
+    onOpenArtist: (Artist) -> Unit = {},
     onImportLocalFiles: () -> Unit = {},
     onImportLocalFolder: () -> Unit = {},
     onToggleSource: ((AudioSourceType) -> Unit)? = null,
     continueTrack: Track? = null,
     continueQueue: List<Track> = emptyList(),
     continueIndex: Int = 0,
+    onSkipNext: () -> Unit = {},
+    onSkipPrevious: () -> Unit = {},
+    isDeviceOffline: Boolean = false,
     pagePalettes: Map<String, UltraDynamicPalette> = emptyMap(),
+    scrollToTopSignal: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val topInset = contentPadding.calculateTopPadding()
     val bottomInset = contentPadding.calculateBottomPadding()
     val listState = rememberLazyListState()
+    var openOfflineArtist by remember { mutableStateOf<OfflineArtistGroup?>(null) }
 
-    val heroPages = remember(uiState.mixHero, uiState.shelves, continueTrack, continueQueue, continueIndex, stripArtistName) {
+    // Sheet detail "Artis di Perangkatmu" — hanya menampilkan lagu milik artis tsb yang tersimpan di perangkat (bukan katalog resmi online)
+    openOfflineArtist?.let { group ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { openOfflineArtist = null },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    MupaArtworkBox(
+                        artworkUrl = group.artist.artworkUrl,
+                        contentDescription = group.artist.name,
+                        size = 64.dp,
+                        shape = CircleShape,
+                        iconSize = 24.dp,
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = "DI PERANGKATMU · ${group.tracks.size} LAGU",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = group.artist.name,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "Hanya lagu offline & impor yang tersimpan di HP ini",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    MupaPrimaryButton(
+                        text = "Putar Semua",
+                        icon = Icons.Rounded.PlayArrow,
+                        onClick = {
+                            onPlayTrack(group.tracks, 0)
+                            openOfflineArtist = null
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    MupaSecondaryButton(
+                        text = "Acak",
+                        icon = Icons.Rounded.Shuffle,
+                        onClick = {
+                            onPlayTrack(group.tracks.shuffled(), 0)
+                            openOfflineArtist = null
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().height(320.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    itemsIndexed(
+                        items = group.tracks,
+                        key = { _, tr -> "off_art_trk_${tr.id}" },
+                    ) { idx, tr ->
+                        val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
+                        val tag = if (tr.sourceType == AudioSourceType.LOCAL) "Lokal" else "Offline"
+                        MupaTrackRow(
+                            title = disp.title,
+                            subtitle = "$tag · ${disp.subtitle}",
+                            durationText = disp.durationText,
+                            artworkUrl = tr.artworkUrl,
+                            onClick = {
+                                onPlayTrack(group.tracks, idx)
+                                openOfflineArtist = null
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(scrollToTopSignal) {
+        if (scrollToTopSignal > 0 && (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)) {
+            listState.animateScrollToItem(0)
+        }
+    }
+    val bgColor = MaterialTheme.colorScheme.background
+
+    val showScrolledStatusScrim by remember(listState) {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 280
+        }
+    }
+    val statusScrimAlpha by animateFloatAsState(
+        targetValue = if (showScrolledStatusScrim) 1f else 0f,
+        animationSpec = MupaMotion.standardTween(220),
+        label = "homeStatusScrimAlpha",
+    )
+
+    val heroPages = remember(uiState.mixHero, uiState.shelves, uiState.recentlyPlayedTracks, continueTrack, continueQueue, continueIndex, stripArtistName) {
         // Hero Beranda menampilkan HANYA lagu terakhir yang diputar (bukan Mix Mupa) sesuai arahan user.
         // Bila belum ada lagu yang diputar pada sesi ini, fallback ke lagu pertama yang tersedia agar Hero tetap rapi.
         val fallbackPool = uiState.mixHero?.tracks?.takeIf { it.isNotEmpty() }
             ?: uiState.shelves.firstOrNull { it.tracks.isNotEmpty() }?.tracks
+            ?: uiState.recentlyPlayedTracks.takeIf { it.isNotEmpty() }
             ?: emptyList()
         val targetTrack = continueTrack ?: fallbackPool.firstOrNull()
 
@@ -321,6 +843,7 @@ fun HomeScreen(
             listOf(
                 HomeHeroPage(
                     id = "hero_last_played_${targetTrack.id}",
+                    trackId = targetTrack.id,
                     kind = HomeHeroKind.CONTINUE_LISTENING,
                     kicker = if (continueTrack != null) "TERAKHIR DIPUTAR" else "SIAP DIPUTAR",
                     title = display.title,
@@ -341,123 +864,103 @@ fun HomeScreen(
     val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
     val heroHeight = (screenHeightDp * 0.54f).coerceIn(340.dp, 440.dp)
 
+    val isCloudOffline = (uiState.isOffline || isDeviceOffline) && uiState.activeSource == AudioSourceType.STREAMING
     val hasContent = heroPages.isNotEmpty() || uiState.shelves.isNotEmpty()
+    val appearance = LocalMupaAppearance.current
+    val homeBaseBg = if (appearance.isOledMode) Color.Black else bgColor
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 0.dp, bottom = bottomInset),
-        verticalArrangement = Arrangement.spacedBy(MupaSpacing.SectionGap),
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .then(if (heroPages.isNotEmpty()) Modifier.background(homeBaseBg) else Modifier),
     ) {
-        when {
-            uiState.isLoading && !hasContent -> {
-                item(key = "home_loading_hero") {
-                    Column {
-                        HomeFallbackTopBar(
-                            greeting = uiState.greeting,
-                            activeSource = uiState.activeSource,
-                            topInset = topInset,
-                            onSwitchSource = onToggleSource,
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        MupaSkeletonBox(
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 0.dp, bottom = bottomInset),
+            verticalArrangement = Arrangement.spacedBy(MupaSpacing.SectionGap),
+        ) {
+            when {
+                isCloudOffline -> {
+                    if (heroPages.isNotEmpty()) {
+                        item(key = "home_hero_carousel") {
+                            HomeEdgeToEdgeHeroCarousel(
+                                pages = heroPages,
+                                greeting = uiState.greeting,
+                                activeSource = uiState.activeSource,
+                                heroHeight = heroHeight,
+                                topInset = topInset,
+                                scrollOffsetProvider = {
+                                    if (listState.firstVisibleItemIndex == 0) {
+                                        listState.firstVisibleItemScrollOffset.toFloat()
+                                    } else {
+                                        0f
+                                    }
+                                },
+                                pagePalettes = pagePalettes,
+                                continueQueue = continueQueue,
+                                continueIndex = continueIndex,
+                                canSwipeTracks = continueTrack != null && continueQueue.size > 1,
+                                onSkipNext = onSkipNext,
+                                onSkipPrevious = onSkipPrevious,
+                                onSwitchSource = onToggleSource,
+                                onPlayPage = { page -> onPlayTrack(page.tracks, page.initialTrackIndex) },
+                                onReshuffleMix = onReshuffleMix,
+                            )
+                        }
+                    } else {
+                        item(key = "home_offline_topbar") {
+                            HomeFallbackTopBar(
+                                greeting = uiState.greeting,
+                                activeSource = uiState.activeSource,
+                                topInset = topInset,
+                                onSwitchSource = onToggleSource,
+                            )
+                        }
+                    }
+                    item(key = "home_no_internet_notice") {
+                        HomeNoInternetNotice(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = MupaSpacing.ScreenHorizontal)
-                                .height(260.dp),
-                            shape = MupaRadii.Card,
+                                .padding(horizontal = MupaSpacing.ScreenHorizontal, vertical = 48.dp),
                         )
                     }
                 }
-                item(key = "home_loading_shelf") {
-                    Column(
-                        modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        MupaSkeletonBox(modifier = Modifier.width(120.dp).height(20.dp), shape = CircleShape)
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            repeat(3) { MupaCoverCardSkeleton() }
-                        }
-                    }
-                }
-            }
 
-            uiState.errorMessage != null && !hasContent -> {
-                item(key = "home_error_top") {
-                    HomeFallbackTopBar(
-                        greeting = uiState.greeting,
-                        activeSource = uiState.activeSource,
-                        topInset = topInset,
-                        onSwitchSource = onToggleSource,
-                    )
-                }
-                item(key = "home_error") {
-                    MupaErrorState(
-                        message = uiState.errorMessage,
-                        onRetry = onRetry,
-                        modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
-                    )
-                }
-            }
-
-            !hasContent -> {
-                item(key = "home_empty_top") {
-                    HomeFallbackTopBar(
-                        greeting = uiState.greeting,
-                        activeSource = uiState.activeSource,
-                        topInset = topInset,
-                        onSwitchSource = onToggleSource,
-                    )
-                }
-                item(key = "home_empty") {
-                    Box(modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal)) {
-                        if (uiState.activeSource == AudioSourceType.LOCAL) {
-                            MupaEmptyState(
-                                icon = Icons.Rounded.LibraryMusic,
-                                title = "Pustaka lokal masih kosong",
-                                subtitle = "Import file audio atau folder musik dari perangkatmu untuk mulai meracik Mix Mupa offline.",
-                                actionLabel = "Import Lagu",
-                                onAction = onImportLocalFiles,
-                                secondaryActionLabel = "Import Folder",
-                                onSecondaryAction = onImportLocalFolder,
+                uiState.isLoading && !hasContent -> {
+                    item(key = "home_loading_hero") {
+                        Column {
+                            HomeFallbackTopBar(
+                                greeting = uiState.greeting,
+                                activeSource = uiState.activeSource,
+                                topInset = topInset,
+                                onSwitchSource = onToggleSource,
                             )
-                        } else {
-                            MupaEmptyState(
-                                icon = Icons.Rounded.Cloud,
-                                title = "Belum ada rekomendasi",
-                                subtitle = "Periksa koneksi internetmu atau muat ulang Beranda.",
-                                actionLabel = "Coba lagi",
-                                onAction = onRetry,
+                            Spacer(modifier = Modifier.height(16.dp))
+                            MupaSkeletonBox(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = MupaSpacing.ScreenHorizontal)
+                                    .height(260.dp),
+                                shape = MupaRadii.Card,
                             )
                         }
                     }
-                }
-            }
-
-            else -> {
-                if (heroPages.isNotEmpty()) {
-                    item(key = "home_hero_carousel") {
-                        HomeEdgeToEdgeHeroCarousel(
-                            pages = heroPages,
-                            greeting = uiState.greeting,
-                            activeSource = uiState.activeSource,
-                            heroHeight = heroHeight,
-                            topInset = topInset,
-                            scrollOffsetProvider = {
-                                if (listState.firstVisibleItemIndex == 0) {
-                                    listState.firstVisibleItemScrollOffset.toFloat()
-                                } else {
-                                    0f
-                                }
-                            },
-                            pagePalettes = pagePalettes,
-                            onSwitchSource = onToggleSource,
-                            onPlayPage = { page -> onPlayTrack(page.tracks, page.initialTrackIndex) },
-                            onReshuffleMix = onReshuffleMix,
-                        )
+                    item(key = "home_loading_shelf") {
+                        Column(
+                            modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            MupaSkeletonBox(modifier = Modifier.width(120.dp).height(20.dp), shape = CircleShape)
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                repeat(3) { MupaCoverCardSkeleton() }
+                            }
+                        }
                     }
-                } else {
-                    item(key = "home_header_fallback") {
+                }
+
+                uiState.errorMessage != null && !hasContent -> {
+                    item(key = "home_error_top") {
                         HomeFallbackTopBar(
                             greeting = uiState.greeting,
                             activeSource = uiState.activeSource,
@@ -465,32 +968,372 @@ fun HomeScreen(
                             onSwitchSource = onToggleSource,
                         )
                     }
+                    item(key = "home_error") {
+                        MupaErrorState(
+                            message = uiState.errorMessage,
+                            onRetry = onRetry,
+                            modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
+                        )
+                    }
                 }
 
-                // Maksimal 3 shelf tanpa duplikasi di bawah Hero
-                uiState.shelves.take(3).forEach { shelf ->
-                    item(key = shelf.id) {
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            MupaSectionHeader(
-                                title = shelf.title,
-                                subtitle = shelf.subtitle,
-                                modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
+                !hasContent -> {
+                    item(key = "home_empty_top") {
+                        HomeFallbackTopBar(
+                            greeting = uiState.greeting,
+                            activeSource = uiState.activeSource,
+                            topInset = topInset,
+                            onSwitchSource = onToggleSource,
+                        )
+                    }
+                    item(key = "home_empty") {
+                        Box(modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal)) {
+                            if (uiState.activeSource == AudioSourceType.LOCAL) {
+                                MupaEmptyState(
+                                    icon = Icons.Rounded.LibraryMusic,
+                                    title = "Pustaka lokal masih kosong",
+                                    subtitle = "Import file audio atau folder musik dari perangkatmu untuk mulai meracik Mix Mupa offline.",
+                                    actionLabel = "Import Lagu",
+                                    onAction = onImportLocalFiles,
+                                    secondaryActionLabel = "Import Folder",
+                                    onSecondaryAction = onImportLocalFolder,
+                                )
+                            } else {
+                                MupaEmptyState(
+                                    icon = Icons.Rounded.Cloud,
+                                    title = "Belum ada rekomendasi",
+                                    subtitle = "Periksa koneksi internetmu atau muat ulang Beranda.",
+                                    actionLabel = "Coba lagi",
+                                    onAction = onRetry,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    if (heroPages.isNotEmpty()) {
+                        item(key = "home_hero_carousel") {
+                            HomeEdgeToEdgeHeroCarousel(
+                                pages = heroPages,
+                                greeting = uiState.greeting,
+                                activeSource = uiState.activeSource,
+                                heroHeight = heroHeight,
+                                topInset = topInset,
+                                scrollOffsetProvider = {
+                                    if (listState.firstVisibleItemIndex == 0) {
+                                        listState.firstVisibleItemScrollOffset.toFloat()
+                                    } else {
+                                        0f
+                                    }
+                                },
+                                pagePalettes = pagePalettes,
+                                continueQueue = continueQueue,
+                                continueIndex = continueIndex,
+                                canSwipeTracks = continueTrack != null && continueQueue.size > 1,
+                                onSkipNext = onSkipNext,
+                                onSkipPrevious = onSkipPrevious,
+                                onSwitchSource = onToggleSource,
+                                onPlayPage = { page -> onPlayTrack(page.tracks, page.initialTrackIndex) },
+                                onReshuffleMix = onReshuffleMix,
                             )
+                        }
+                    } else {
+                        item(key = "home_header_fallback") {
+                            HomeFallbackTopBar(
+                                greeting = uiState.greeting,
+                                activeSource = uiState.activeSource,
+                                topInset = topInset,
+                                onSwitchSource = onToggleSource,
+                            )
+                        }
+                    }
+
+                    // Bar Aksi Cepat Mode Offline/Lokal (Acak Semua Offline · Import Lagu · Import Folder)
+                    if (uiState.activeSource == AudioSourceType.LOCAL) {
+                        item(key = "home_offline_quick_bar") {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                itemsIndexed(
-                                    items = shelf.tracks,
-                                    key = { _, track -> "${shelf.id}_${track.id}" },
-                                ) { index, track ->
-                                    val display = TrackDisplayRules.formatTrack(track, stripArtistName)
-                                    MupaCoverCard(
-                                        title = display.title,
-                                        subtitle = display.subtitle,
-                                        artworkUrl = track.artworkUrl,
-                                        onClick = { onPlayTrack(shelf.tracks, index) },
+                                if (uiState.allOfflinePlayableTracks.isNotEmpty()) {
+                                    item(key = "off_shuffle_all") {
+                                        MupaFilterChip(
+                                            label = "Acak Offline (${uiState.allOfflinePlayableTracks.size})",
+                                            selected = true,
+                                            leadingIcon = Icons.Rounded.Shuffle,
+                                            onClick = { onPlayTrack(uiState.allOfflinePlayableTracks.shuffled(), 0) },
+                                        )
+                                    }
+                                }
+                                item(key = "off_import_files") {
+                                    MupaFilterChip(
+                                        label = "Import Lagu",
+                                        selected = false,
+                                        leadingIcon = Icons.Rounded.FileUpload,
+                                        onClick = onImportLocalFiles,
                                     )
+                                }
+                                item(key = "off_import_folder") {
+                                    MupaFilterChip(
+                                        label = "Import Folder",
+                                        selected = false,
+                                        leadingIcon = Icons.Rounded.CreateNewFolder,
+                                        onClick = onImportLocalFolder,
+                                    )
+                                }
+                            }
+                        }
+
+                        // Strip Cerdas "Semua Artis Offline" (gabungan artis dari lagu impor & unduhan!)
+                        if (uiState.offlineArtists.isNotEmpty()) {
+                            item(key = "home_offline_artists") {
+                                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    MupaSectionHeader(
+                                        title = "Artis di Perangkatmu",
+                                        subtitle = "${uiState.offlineArtists.size} artis dari lagu impor & unduhan · Ketuk untuk lihat lagunya",
+                                        modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    ) {
+                                        items(
+                                            items = uiState.offlineArtists,
+                                            key = { "home_off_art_${it.artist.id}" },
+                                        ) { group ->
+                                            Column(
+                                                modifier = Modifier
+                                                    .width(88.dp)
+                                                    .clip(MupaRadii.ArtworkSmall)
+                                                    .clickable { openOfflineArtist = group }
+                                                    .padding(vertical = 4.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                MupaArtworkBox(
+                                                    artworkUrl = group.artist.artworkUrl,
+                                                    contentDescription = group.artist.name,
+                                                    size = 78.dp,
+                                                    shape = CircleShape,
+                                                    iconSize = 26.dp,
+                                                )
+                                                Text(
+                                                    text = group.artist.name,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    textAlign = TextAlign.Center,
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                )
+                                                Text(
+                                                    text = "${group.tracks.size} lagu",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Bar Mood/Vibe & Segarkan dinamis (khusus Mode Streaming)
+                    if (uiState.activeSource == AudioSourceType.STREAMING) {
+                        item(key = "home_mood_bar") {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    items(
+                                        items = HomeMood.entries,
+                                        key = { it.id },
+                                    ) { mood ->
+                                        MupaFilterChip(
+                                            label = mood.label,
+                                            selected = uiState.selectedMood == mood,
+                                            onClick = { onSelectMood(mood) },
+                                        )
+                                    }
+                                    item(key = "mood_refresh_action") {
+                                        MupaFilterChip(
+                                            label = if (uiState.isRefreshing) "Menyegarkan…" else "Segarkan",
+                                            selected = false,
+                                            leadingIcon = Icons.Rounded.Refresh,
+                                            onClick = onRefreshRecommendations,
+                                        )
+                                    }
+                                }
+                                if (uiState.isRefreshing) {
+                                    LinearProgressIndicator(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = MupaSpacing.ScreenHorizontal)
+                                            .height(2.dp)
+                                            .clip(CircleShape),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Rak Baru Diputar (tersedia di Mode Streaming & Mode Lokal!)
+                    if (uiState.recentlyPlayedTracks.isNotEmpty()) {
+                        item(key = "home_recently_played") {
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                MupaSectionHeader(
+                                    title = "Baru Diputar",
+                                    subtitle = if (uiState.activeSource == AudioSourceType.LOCAL) {
+                                        "Riwayat putar lokal terbarumu"
+                                    } else {
+                                        "Lagu yang baru saja kamu dengarkan"
+                                    },
+                                    modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    itemsIndexed(
+                                        items = uiState.recentlyPlayedTracks,
+                                        key = { _, track -> "home_recent_${track.id}" },
+                                    ) { index, track ->
+                                        val display = TrackDisplayRules.formatTrack(track, stripArtistName)
+                                        MupaCoverCard(
+                                            title = display.title,
+                                            subtitle = display.subtitle,
+                                            artworkUrl = track.artworkUrl,
+                                            onClick = { onPlayTrack(uiState.recentlyPlayedTracks, index) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Rak Putar Lagi / On Repeat (tersedia di Mode Streaming & Mode Lokal!)
+                    if (uiState.onRepeatTracks.isNotEmpty()) {
+                        item(key = "home_on_repeat") {
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                MupaSectionHeader(
+                                    title = "Sering Kamu Putar",
+                                    subtitle = "Lagu favorit yang paling sering kamu ulang saat ini",
+                                    modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    itemsIndexed(
+                                        items = uiState.onRepeatTracks,
+                                        key = { _, track -> "home_repeat_${track.id}" },
+                                    ) { index, track ->
+                                        val display = TrackDisplayRules.formatTrack(track, stripArtistName)
+                                        MupaCoverCard(
+                                            title = display.title,
+                                            subtitle = display.subtitle,
+                                            artworkUrl = track.artworkUrl,
+                                            onClick = { onPlayTrack(uiState.onRepeatTracks, index) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Rak rekomendasi dinamis (hingga 6 shelf, menghindari duplikasi dengan On Repeat Lokal)
+                    val visibleShelves = uiState.shelves
+                        .filterNot { it.id == "shelf_repeat" && uiState.onRepeatTracks.isNotEmpty() }
+                        .take(6)
+                    visibleShelves.forEachIndexed { shelfIdx, shelf ->
+                        item(key = shelf.id) {
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                MupaSectionHeader(
+                                    title = shelf.title,
+                                    subtitle = shelf.subtitle,
+                                    actionText = if (shelfIdx == 0 && uiState.activeSource == AudioSourceType.STREAMING) {
+                                        if (uiState.isRefreshing) "Memuat…" else "Segarkan"
+                                    } else {
+                                        null
+                                    },
+                                    onActionClick = if (shelfIdx == 0 && uiState.activeSource == AudioSourceType.STREAMING) {
+                                        onRefreshRecommendations
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    itemsIndexed(
+                                        items = shelf.tracks,
+                                        key = { _, track -> "${shelf.id}_${track.id}" },
+                                    ) { index, track ->
+                                        val display = TrackDisplayRules.formatTrack(track, stripArtistName)
+                                        MupaCoverCard(
+                                            title = display.title,
+                                            subtitle = display.subtitle,
+                                            artworkUrl = track.artworkUrl,
+                                            onClick = { onPlayTrack(shelf.tracks, index) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Sisipkan strip "Artis Serupa & Temuan Baru" tepat setelah rak pertama agar Beranda terasa hidup
+                        if (shelfIdx == 0 && uiState.activeSource == AudioSourceType.STREAMING && uiState.relatedArtists.isNotEmpty()) {
+                            item(key = "home_related_artists") {
+                                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    MupaSectionHeader(
+                                        title = "Artis Mirip Favoritmu",
+                                        subtitle = "Ketuk untuk melihat diskografi resmi mereka",
+                                        modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    ) {
+                                        items(
+                                            items = uiState.relatedArtists,
+                                            key = { "home_rel_${it.id}" },
+                                        ) { artist ->
+                                            Column(
+                                                modifier = Modifier
+                                                    .width(88.dp)
+                                                    .clip(MupaRadii.ArtworkSmall)
+                                                    .clickable { onOpenArtist(artist) }
+                                                    .padding(vertical = 4.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                MupaArtworkBox(
+                                                    artworkUrl = artist.artworkUrl,
+                                                    contentDescription = artist.name,
+                                                    size = 80.dp,
+                                                    shape = CircleShape,
+                                                    iconSize = 28.dp,
+                                                )
+                                                Text(
+                                                    text = artist.name,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    textAlign = TextAlign.Center,
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -498,6 +1341,55 @@ fun HomeScreen(
                 }
             }
         }
+
+        // Scrim status bar adaptif saat Beranda di-scroll melewati Hero agar judul rak tidak bertabrakan dengan jam/baterai
+        if (topInset > 0.dp && statusScrimAlpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(topInset + 24.dp)
+                    .graphicsLayer { alpha = statusScrimAlpha }
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to bgColor.copy(alpha = 0.96f),
+                            0.65f to bgColor.copy(alpha = 0.78f),
+                            1.0f to Color.Transparent,
+                        ),
+                    ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeNoInternetNotice(modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.WifiOff,
+                contentDescription = "Tidak ada internet",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(30.dp),
+            )
+        }
+        Text(
+            text = "Tidak ada internet",
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -549,19 +1441,66 @@ private fun HomeEdgeToEdgeHeroCarousel(
     topInset: Dp,
     scrollOffsetProvider: () -> Float,
     pagePalettes: Map<String, UltraDynamicPalette>,
+    continueQueue: List<Track> = emptyList(),
+    continueIndex: Int = 0,
+    canSwipeTracks: Boolean = false,
+    onSkipNext: () -> Unit = {},
+    onSkipPrevious: () -> Unit = {},
     onSwitchSource: ((AudioSourceType) -> Unit)?,
     onPlayPage: (HomeHeroPage) -> Unit,
     onReshuffleMix: () -> Unit,
 ) {
     val context = LocalContext.current
     val appearance = LocalMupaAppearance.current
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val bgColor = MaterialTheme.colorScheme.background
     val pagerState = rememberPagerState(pageCount = { pages.size })
     val extractedPalettes = remember { mutableStateMapOf<String, UltraDynamicPalette>() }
+    val heroScope = rememberCoroutineScope()
+    val heroWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }.coerceAtLeast(1f)
 
-    // Ekstraksi palet Ultra Dynamic asinkron per halaman Hero di background thread (di-cache via LRU 64)
+    // Tetangga antrean untuk live preview sampul saat Hero digeser kiri (Next) / kanan (Prev)
+    val nextHeroTrack = remember(continueQueue, continueIndex) {
+        continueQueue.getOrNull(continueIndex + 1)
+    }
+    val prevHeroTrack = remember(continueQueue, continueIndex) {
+        continueQueue.getOrNull(continueIndex - 1)
+    }
+
+    // Lacak arah perpindahan lagu Hero (+1 = berikutnya, -1 = sebelumnya) untuk animasi geser editorial
+    val firstPageId = pages.firstOrNull()?.id.orEmpty()
+    var heroTransitionDir by remember { mutableIntStateOf(1) }
+    var lastHeroPageId by remember { mutableStateOf(firstPageId) }
+    var lastHeroIndex by remember { mutableIntStateOf(continueIndex) }
+    if (firstPageId != lastHeroPageId) {
+        if (continueIndex != lastHeroIndex) {
+            heroTransitionDir = if (continueIndex > lastHeroIndex) 1 else -1
+        }
+        lastHeroPageId = firstPageId
+        lastHeroIndex = continueIndex
+    }
+
+    // State drag & handoff 0ms sinkron (dibaca HANYA di fase graphicsLayer -> 0ms lag & 0 recomposition!)
+    val heroDragAnim = remember { Animatable(0f) }
+    val heroDragLivePx = remember { mutableFloatStateOf(0f) }
+    val isHeroPointerActive = remember { mutableStateOf(false) }
+    var heroSwipeStartProgress by remember { mutableFloatStateOf(0f) }
+    val heroDeadZonePx = with(density) { 8.dp.toPx() }
+    val heroSkipThresholdPx = with(density) { 56.dp.toPx() }
+    val heroMaxDragPx = (heroWidthPx * 0.92f).coerceAtLeast(with(density) { 260.dp.toPx() })
+    val latestSkipNext by rememberUpdatedState(onSkipNext)
+    val latestSkipPrev by rememberUpdatedState(onSkipPrevious)
+    val latestNextHeroTrack by rememberUpdatedState(nextHeroTrack)
+    val latestPrevHeroTrack by rememberUpdatedState(prevHeroTrack)
+    var settledHeroPageState by remember { mutableStateOf(pages.first()) }
+    var incomingHeroPageState by remember { mutableStateOf<HomeHeroPage?>(null) }
+    var incomingHeroReadyState by remember { mutableStateOf(false) }
+    val heroCoverAnim = remember { Animatable(1f) }
+
+    // Ekstraksi palet Ultra Dynamic asinkron per halaman Hero di background thread (memakai SingletonImageLoader!)
     LaunchedEffect(pages) {
-        val loader = ImageLoader(context)
+        val loader = SingletonImageLoader.get(context)
         pages.forEach { page ->
             if (page.palette != null || pagePalettes.containsKey(page.id) || extractedPalettes.containsKey(page.id)) {
                 return@forEach
@@ -603,40 +1542,246 @@ private fun HomeEdgeToEdgeHeroCarousel(
             .clipToBounds()
             .testTag("mupa_home_hero"),
     ) {
-        // HorizontalPager manual (tanpa auto-advance)
+        // HorizontalPager manual (bila 1 halaman & antrean > 1 lagu, geser kiri/kanan 1:1 sinkron + handoff 0ms!)
+        val heroSwipeModifier = if (pages.size == 1 && canSwipeTracks) {
+            Modifier.pointerInput(canSwipeTracks, heroWidthPx) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startX = down.position.x
+                    val startY = down.position.y
+                    var lockedHorizontal = false
+                    var lockedVertical = false
+                    var currentDragDx = 0f
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                if (lockedHorizontal) {
+                                    val finalDx = currentDragDx
+                                    val releaseP = (abs(finalDx) / heroWidthPx).coerceIn(0.05f, 0.92f)
+                                    isHeroPointerActive.value = false
+                                    if (finalDx <= -heroSkipThresholdPx) {
+                                        heroTransitionDir = 1
+                                        heroSwipeStartProgress = releaseP
+                                        val nextT = latestNextHeroTrack
+                                        if (nextT != null) {
+                                            incomingHeroPageState = settledHeroPageState.copy(
+                                                id = "hero_last_played_${nextT.id}",
+                                                trackId = nextT.id,
+                                                artworkUrl = nextT.artworkUrl,
+                                                title = nextT.title,
+                                            )
+                                            incomingHeroReadyState = true
+                                        }
+                                        heroDragLivePx.floatValue = 0f
+                                        heroScope.launch { heroDragAnim.snapTo(0f) }
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        latestSkipNext()
+                                    } else if (finalDx >= heroSkipThresholdPx) {
+                                        heroTransitionDir = -1
+                                        heroSwipeStartProgress = releaseP
+                                        val prevT = latestPrevHeroTrack
+                                        if (prevT != null) {
+                                            incomingHeroPageState = settledHeroPageState.copy(
+                                                id = "hero_last_played_${prevT.id}",
+                                                trackId = prevT.id,
+                                                artworkUrl = prevT.artworkUrl,
+                                                title = prevT.title,
+                                            )
+                                            incomingHeroReadyState = true
+                                        }
+                                        heroDragLivePx.floatValue = 0f
+                                        heroScope.launch { heroDragAnim.snapTo(0f) }
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        latestSkipPrev()
+                                    } else {
+                                        heroDragLivePx.floatValue = 0f
+                                        heroScope.launch {
+                                            heroDragAnim.snapTo(finalDx)
+                                            heroDragAnim.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(
+                                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                                    stiffness = Spring.StiffnessMediumLow,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
+                                break
+                            }
+                            val dx = change.position.x - startX
+                            val dy = change.position.y - startY
+                            if (!lockedHorizontal && !lockedVertical) {
+                                if (abs(dx) >= heroDeadZonePx && abs(dx) > abs(dy) * 1.35f) {
+                                    lockedHorizontal = true
+                                    isHeroPointerActive.value = true
+                                } else if (abs(dy) >= heroDeadZonePx && abs(dy) > abs(dx) * 1.25f) {
+                                    lockedVertical = true
+                                }
+                            }
+                            if (lockedHorizontal) {
+                                change.consume()
+                                currentDragDx = dx.coerceIn(-heroMaxDragPx, heroMaxDragPx)
+                                // Tulis langsung sinkron tanpa coroutine dispatch agar 0ms tertinggal dari jari!
+                                heroDragLivePx.floatValue = currentDragDx
+                            } else if (lockedVertical) {
+                                break
+                            }
+                        }
+                    } finally {
+                        if (isHeroPointerActive.value) {
+                            isHeroPointerActive.value = false
+                            val leftDx = currentDragDx
+                            heroDragLivePx.floatValue = 0f
+                            if (leftDx != 0f && incomingHeroPageState == null) {
+                                heroScope.launch {
+                                    heroDragAnim.snapTo(leftDx)
+                                    heroDragAnim.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            Modifier
+        }
+
         HorizontalPager(
             state = pagerState,
+            userScrollEnabled = pages.size > 1,
             modifier = Modifier
                 .fillMaxSize()
+                .then(heroSwipeModifier)
                 .testTag("mupa_home_hero_pager"),
         ) { pageIdx ->
             val page = pages[pageIdx]
-            val pagePalette = page.palette
-                ?: pagePalettes[page.id]
-                ?: extractedPalettes[page.id]
-                ?: activeHeroPalette
+            val heroBottomBg = if (appearance.isOledMode) Color.Black else bgColor
+            val silkyEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
 
-            Box(modifier = Modifier.fillMaxSize()) {
-                // Latar cover (>= 512px) dengan parallax halus 0,5x di fase graphicsLayer
+            // Deck 2-lapis Wait-for-Ready + Handoff 0ms dari geseran jari:
+            LaunchedEffect(page.id, page.artworkUrl) {
+                val activeIncoming = incomingHeroPageState
+                if (activeIncoming != null && activeIncoming.id == page.id) {
+                    // Handoff dari jari sedang berjalan menuju halaman ini — jangan reset animasi!
+                    incomingHeroPageState = page
+                } else if (page.id == settledHeroPageState.id && page.artworkUrl == settledHeroPageState.artworkUrl) {
+                    settledHeroPageState = page
+                    incomingHeroPageState = null
+                } else {
+                    val startP = heroSwipeStartProgress
+                    heroSwipeStartProgress = 0f
+                    incomingHeroPageState = page
+                    incomingHeroReadyState = page.artworkUrl.isNullOrBlank() || page.artworkUrl == settledHeroPageState.artworkUrl
+                    heroCoverAnim.snapTo(startP)
+                }
+            }
+
+            LaunchedEffect(incomingHeroPageState?.id, incomingHeroReadyState) {
+                val target = incomingHeroPageState
+                if (target != null && incomingHeroReadyState) {
+                    val startP = heroSwipeStartProgress.coerceIn(0f, 0.92f)
+                    heroSwipeStartProgress = 0f
+                    if (startP > 0f) heroCoverAnim.snapTo(startP)
+                    heroCoverAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    )
+                    settledHeroPageState = target
+                    incomingHeroPageState = null
+                    heroCoverAnim.snapTo(1f)
+                }
+            }
+
+            // Transisi teks 1-lapis sekuensial (tanpa tumpukan 2 judul putih bersamaan & tanpa lompatan tinggi SizeTransform!)
+            var displayedTextPage by remember { mutableStateOf(page) }
+            val heroTextAlpha = remember { Animatable(1f) }
+            val heroTextSlidePx = remember { Animatable(0f) }
+            val textOutPx = with(density) { 14.dp.toPx() }
+            val textInPx = with(density) { 20.dp.toPx() }
+
+            LaunchedEffect(page.id, page.title, page.subtitle) {
+                if (page.id == displayedTextPage.id) {
+                    displayedTextPage = page
+                } else {
+                    val dir = heroTransitionDir.toFloat()
+                    coroutineScope {
+                        launch {
+                            heroTextAlpha.animateTo(0f, tween(durationMillis = 85))
+                        }
+                        launch {
+                            heroTextSlidePx.animateTo(-textOutPx * dir, tween(durationMillis = 85))
+                        }
+                    }
+                    displayedTextPage = page
+                    heroTextSlidePx.snapTo(textInPx * dir)
+                    coroutineScope {
+                        launch {
+                            heroTextAlpha.animateTo(1f, tween(durationMillis = 220, easing = silkyEase))
+                        }
+                        launch {
+                            heroTextSlidePx.animateTo(0f, tween(durationMillis = 240, easing = silkyEase))
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(heroBottomBg),
+            ) {
+                val incoming = incomingHeroPageState
+                val rightHeroArtUrl = if (incoming != null && heroTransitionDir > 0) incoming.artworkUrl else nextHeroTrack?.artworkUrl
+                val rightHeroTrackId = if (incoming != null && heroTransitionDir > 0) incoming.trackId else nextHeroTrack?.id
+                val leftHeroArtUrl = if (incoming != null && heroTransitionDir < 0) incoming.artworkUrl else prevHeroTrack?.artworkUrl
+                val leftHeroTrackId = if (incoming != null && heroTransitionDir < 0) incoming.trackId else prevHeroTrack?.id
+
+                // Lapis 1 (Dasar): Sampul aktif — membaca drag sinkron & spring HANYA di graphicsLayer (0ms lag, 120fps)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
                             translationY = scrollOffsetProvider() * 0.5f
-                        }
-                        .background(
-                            if (appearance.isOledMode) Color.Black else pagePalette.bgDeep,
-                        ),
+                            val slideActive = incomingHeroPageState != null && incomingHeroReadyState
+                            val baseOffset = if (slideActive) {
+                                -heroCoverAnim.value * heroWidthPx * heroTransitionDir.toFloat()
+                            } else {
+                                val d = if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value
+                                val hasNeighbor = (d < 0f && !rightHeroArtUrl.isNullOrBlank()) || (d > 0f && !leftHeroArtUrl.isNullOrBlank())
+                                if (hasNeighbor) d else d * 0.25f
+                            }
+                            translationX = baseOffset
+                        },
                 ) {
-                    if (!page.artworkUrl.isNullOrBlank()) {
-                        val dataModel: Any = if (page.artworkUrl.startsWith("/")) File(page.artworkUrl) else page.artworkUrl
+                    val baseArt = settledHeroPageState.artworkUrl
+                    if (!baseArt.isNullOrBlank()) {
+                        val dataModel: Any = if (baseArt.startsWith("/")) File(baseArt) else baseArt
+                        val cacheKey = settledHeroPageState.trackId?.let { "mupa_cover_$it" }
                         AsyncImage(
                             model = ImageRequest.Builder(context)
                                 .data(dataModel)
-                                .size(640)
-                                .crossfade(220)
+                                .size(768)
+                                .apply {
+                                    if (cacheKey != null) {
+                                        memoryCacheKey(cacheKey)
+                                        placeholderMemoryCacheKey(cacheKey)
+                                    }
+                                }
+                                .crossfade(false)
                                 .build(),
-                            contentDescription = page.title,
+                            contentDescription = settledHeroPageState.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -655,11 +1800,107 @@ private fun HomeEdgeToEdgeHeroCarousel(
                     }
                 }
 
-                // Glow Ultra Dynamic aktif menyatu dengan sampul (berpindah mulus 600ms antar halaman)
+                // Lapis 2 (Preview Kanan / Next): langsung muncul mengikuti jari 1:1 tanpa jeda saat Hero digeser ke kiri!
+                if (!rightHeroArtUrl.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                translationY = scrollOffsetProvider() * 0.5f
+                                val slideActive = incomingHeroPageState != null && incomingHeroReadyState && heroTransitionDir > 0
+                                val baseOffset = if (slideActive) {
+                                    -heroCoverAnim.value * heroWidthPx
+                                } else {
+                                    (if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value).coerceAtMost(0f)
+                                }
+                                alpha = if (baseOffset < -0.5f || slideActive) 1f else 0f
+                                translationX = baseOffset + heroWidthPx
+                            },
+                    ) {
+                        val dataModel: Any = if (rightHeroArtUrl.startsWith("/")) File(rightHeroArtUrl) else rightHeroArtUrl
+                        val cacheKey = rightHeroTrackId?.let { "mupa_cover_$it" }
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(dataModel)
+                                .size(768)
+                                .apply {
+                                    if (cacheKey != null) {
+                                        memoryCacheKey(cacheKey)
+                                        placeholderMemoryCacheKey(cacheKey)
+                                    }
+                                }
+                                .crossfade(false)
+                                .build(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            onSuccess = {
+                                if (incoming != null && incoming.trackId == rightHeroTrackId) {
+                                    incomingHeroReadyState = true
+                                }
+                            },
+                            onError = {
+                                if (incoming != null && incoming.trackId == rightHeroTrackId) {
+                                    incomingHeroReadyState = true
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+
+                // Lapis 3 (Preview Kiri / Prev): langsung muncul mengikuti jari 1:1 tanpa jeda saat Hero digeser ke kanan!
+                if (!leftHeroArtUrl.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                translationY = scrollOffsetProvider() * 0.5f
+                                val slideActive = incomingHeroPageState != null && incomingHeroReadyState && heroTransitionDir < 0
+                                val baseOffset = if (slideActive) {
+                                    heroCoverAnim.value * heroWidthPx
+                                } else {
+                                    (if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value).coerceAtLeast(0f)
+                                }
+                                alpha = if (baseOffset > 0.5f || slideActive) 1f else 0f
+                                translationX = baseOffset - heroWidthPx
+                            },
+                    ) {
+                        val dataModel: Any = if (leftHeroArtUrl.startsWith("/")) File(leftHeroArtUrl) else leftHeroArtUrl
+                        val cacheKey = leftHeroTrackId?.let { "mupa_cover_$it" }
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(dataModel)
+                                .size(768)
+                                .apply {
+                                    if (cacheKey != null) {
+                                        memoryCacheKey(cacheKey)
+                                        placeholderMemoryCacheKey(cacheKey)
+                                    }
+                                }
+                                .crossfade(false)
+                                .build(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            onSuccess = {
+                                if (incoming != null && incoming.trackId == leftHeroTrackId) {
+                                    incomingHeroReadyState = true
+                                }
+                            },
+                            onError = {
+                                if (incoming != null && incoming.trackId == leftHeroTrackId) {
+                                    incomingHeroReadyState = true
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+
+                // Glow Ultra Dynamic halus (statis di luar layer cover)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = if (appearance.isOledMode) 0f else 0.52f },
+                        .graphicsLayer { alpha = if (appearance.isOledMode) 0f else 0.28f },
                 ) {
                     UltraDynamicBackground(
                         palette = activeHeroPalette,
@@ -667,17 +1908,19 @@ private fun HomeEdgeToEdgeHeroCarousel(
                     )
                 }
 
-                // Scrim status bar di atas + gradasi lembut ke warna latar di bawah
+                // Scrim status bar di atas + gradasi berlapis rapat ke heroBottomBg di bawah
+                // sehingga area dekat bar Mood (Untukmu, Santai, Energi, Viral) 100% bebas kilatan putih
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0.0f to Color.Black.copy(alpha = 0.62f),
-                                0.22f to Color.Black.copy(alpha = 0.24f),
-                                0.52f to bgColor.copy(alpha = 0.44f),
-                                0.82f to bgColor.copy(alpha = 0.90f),
-                                1.0f to bgColor,
+                                0.0f to Color.Black.copy(alpha = 0.60f),
+                                0.20f to Color.Black.copy(alpha = 0.22f),
+                                0.46f to heroBottomBg.copy(alpha = 0.52f),
+                                0.70f to heroBottomBg.copy(alpha = 0.90f),
+                                0.86f to heroBottomBg.copy(alpha = 0.98f),
+                                1.0f to heroBottomBg,
                             ),
                         ),
                 )
@@ -699,34 +1942,52 @@ private fun HomeEdgeToEdgeHeroCarousel(
                         style = MaterialTheme.typography.labelLarge,
                         color = MupaPalette.TextPrimary.copy(alpha = 0.78f),
                         maxLines = 1,
+                        modifier = Modifier.graphicsLayer {
+                            val d = if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value
+                            val dragFrac = (abs(d) / heroWidthPx).coerceIn(0f, 1f)
+                            alpha = (1f - 0.55f * dragFrac).coerceIn(0.25f, 1f)
+                            translationX = d * 0.65f + heroTextSlidePx.value * 0.65f
+                        },
                     )
-                    Text(
-                        text = page.kicker,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            letterSpacing = 1.6.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        color = if (appearance.isOledMode) MupaPalette.CoralPrimary else activeHeroPalette.onAccent,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = page.title,
-                        style = MaterialTheme.typography.displaySmall.copy(
-                            fontSize = 32.sp,
-                            lineHeight = 36.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        color = MupaPalette.TextPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = page.subtitle,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                        color = MupaPalette.TextSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                val d = if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value
+                                val dragFrac = (abs(d) / heroWidthPx).coerceIn(0f, 1f)
+                                alpha = heroTextAlpha.value * (1f - 0.55f * dragFrac).coerceIn(0.25f, 1f)
+                                translationX = heroTextSlidePx.value + d * 0.65f
+                            },
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = displayedTextPage.kicker,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                letterSpacing = 1.6.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = if (appearance.isOledMode) MaterialTheme.colorScheme.primary else activeHeroPalette.onAccent,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = displayedTextPage.title,
+                            style = MaterialTheme.typography.displaySmall.copy(
+                                fontSize = 32.sp,
+                                lineHeight = 36.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = MupaPalette.TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = displayedTextPage.subtitle,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                            color = MupaPalette.TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(6.dp))
 
@@ -809,7 +2070,7 @@ private fun HomeEdgeToEdgeHeroCarousel(
                             .width(if (active) 20.dp else 6.dp)
                             .clip(CircleShape)
                             .background(
-                                if (active) MupaPalette.CoralPrimary else MupaPalette.TextPrimary.copy(alpha = 0.35f),
+                                if (active) MaterialTheme.colorScheme.primary else MupaPalette.TextPrimary.copy(alpha = 0.35f),
                             ),
                     )
                 }

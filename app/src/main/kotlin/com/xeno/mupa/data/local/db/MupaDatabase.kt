@@ -102,6 +102,9 @@ interface LocalTrackDao {
     @Query("UPDATE local_tracks SET isFavorite = NOT isFavorite WHERE uriString = :uriString")
     suspend fun toggleFavorite(uriString: String)
 
+    @Query("UPDATE local_tracks SET isFavorite = :isFavorite WHERE uriString = :uriString")
+    suspend fun setFavorite(uriString: String, isFavorite: Boolean)
+
     @Query("UPDATE local_tracks SET playCount = playCount + 1, lastPlayedEpochMs = :nowMs WHERE uriString = :uriString")
     suspend fun recordPlay(uriString: String, nowMs: Long)
 

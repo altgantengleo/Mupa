@@ -37,7 +37,21 @@ data class CatalogRelease(
 )
 
 /**
- * Hasil pencarian kaya lintas provider: Artis teratas + daftar Artis + Rilisan/Album + hingga 60 Lagu.
+ * Mode filter cerdas ala Spotify untuk pencarian:
+ * - OFFICIAL_CLEAN: menyaring karaoke, tribute, slowed/sped-up/reverb/cover/re-upload tak resmi (kecuali diminta di query) + membuang lagu tak relevan.
+ * - ALL_VERSIONS: menampilkan semua versi termasuk remix, cover, live, akustik, dan unggahan komunitas.
+ * - REMIX_LIVE: menyorot versi remix, live, akustik, slowed/sped-up.
+ */
+enum class SearchSmartFilter(val label: String) {
+    OFFICIAL_CLEAN("Cerdas · Resmi"),
+    ALL_VERSIONS("Semua Versi"),
+    REMIX_LIVE("Remix & Live"),
+}
+
+/**
+ * Hasil pencarian kaya lintas provider ala Spotify:
+ * - Hasil Terbaik (topArtist atau topTrack), daftar Artis, Rilisan/Album, koreksi ejaan (correctedQuery),
+ *   saran pintar (smartSuggestions), serta hingga 60 lagu (standar) atau hingga 120 lagu pada Mode Max Search!
  */
 data class RichSearchBundle(
     val query: String,
@@ -45,15 +59,20 @@ data class RichSearchBundle(
     val artists: List<Artist>,
     val topArtist: Artist?,
     val releases: List<CatalogRelease>,
+    val topTrack: Track? = null,
+    val smartSuggestions: List<String> = emptyList(),
+    val correctedQuery: String? = null,
+    val isMaxMode: Boolean = false,
 )
 
 /**
- * Profil detail artis: Lagu Populer + Rilisan (Album/EP/Single).
+ * Profil detail artis resmi: Lagu Populer ORI + Rilisan (Album/EP/Single) + Artis Serupa.
  */
 data class ArtistProfileBundle(
     val artist: Artist,
     val topTracks: List<Track>,
     val releases: List<CatalogRelease>,
+    val relatedArtists: List<Artist> = emptyList(),
 )
 
 /**
@@ -127,8 +146,9 @@ object ProviderPrewarmer {
 class MultiProviderCatalogAggregator(
     providers: List<CatalogProvider>,
     private val circuitBreaker: ProviderCircuitBreaker = ProviderCircuitBreaker(),
-    private val perProviderTimeoutMs: Long = 4_200L,
+    private val perProviderTimeoutMs: Long = 5_500L,
     private val maxConcurrentRequests: Int = 8,
+    private val suggestHttpClient: OkHttpClient? = null,
 ) {
     private val orderedProviders = providers.sortedBy { it.catalogPriority }
     private val concurrencyGate = Semaphore(maxConcurrentRequests)
@@ -138,12 +158,33 @@ class MultiProviderCatalogAggregator(
     private val artistProfileCache = SwrCache<String, ArtistProfileBundle>(ttlMs = 10 * 60_000L)
     private val releaseTracksCache = SwrCache<String, List<Track>>(ttlMs = 15 * 60_000L)
 
-    fun searchTracksProgressive(query: String, limit: Int = 20): Flow<List<Track>> = channelFlow {
+    /** Sinyal konsensus & posisi teratas lintas provider resmi per kunci lagu agar lagu populer selalu di puncak. */
+    private data class TrackConsensusSignal(
+        val officialProviders: MutableSet<String> = LinkedHashSet(),
+        var bestOfficialPos: Int = Int.MAX_VALUE,
+    )
+
+    private val consensusByQueryTrack = ConcurrentHashMap<String, Pair<Int, Int>>() // "normQuery|trackKey" -> (providerCount, bestPos)
+
+    private fun recordConsensus(normQuery: String, trackKey: String, signal: TrackConsensusSignal) {
+        if (consensusByQueryTrack.size > 6_000) consensusByQueryTrack.clear()
+        consensusByQueryTrack["$normQuery|$trackKey"] = signal.officialProviders.size to signal.bestOfficialPos
+    }
+
+    private fun getConsensus(normQuery: String, trackKey: String): Pair<Int, Int>? =
+        consensusByQueryTrack["$normQuery|$trackKey"]
+
+    fun searchTracksProgressive(
+        query: String,
+        limit: Int = 20,
+        maxMode: Boolean = false,
+    ): Flow<List<Track>> = channelFlow {
         val normQuery = query.trim().lowercase()
+        val cacheKey = if (maxMode) "max|$limit|$normQuery" else "$limit|$normQuery"
         val startMs = System.currentTimeMillis()
         var recordedFirst = false
 
-        val cached = trackSearchCache.get(normQuery)
+        val cached = trackSearchCache.get(cacheKey)
         if (cached != null && cached.value.isNotEmpty()) {
             MupaStreamingDiagnostics.recordFirstResult("search:$normQuery", "swr_cache", 0L, fromCache = true)
             recordedFirst = true
@@ -152,15 +193,24 @@ class MultiProviderCatalogAggregator(
         }
 
         val merged = LinkedHashMap<String, Track>()
+        val signals = HashMap<String, TrackConsensusSignal>()
         val lock = Any()
+        val timeoutMs = if (maxMode) 9_000L else perProviderTimeoutMs
 
         coroutineScope {
             orderedProviders.forEach { provider ->
                 if (circuitBreaker.isOpen(provider.providerId)) return@forEach
                 launch(Dispatchers.IO) {
                     val result = concurrencyGate.withPermit {
-                        withTimeoutOrNull(perProviderTimeoutMs) {
-                            provider.searchTracks(query, limit)
+                        withTimeoutOrNull(timeoutMs) {
+                            when {
+                                maxMode && provider is DeezerCatalogProvider ->
+                                    provider.searchTracksPaginated(query, limit = minOf(100, limit))
+                                maxMode && provider is ItunesCatalogProvider ->
+                                    provider.searchTracksDeep(query, limit = minOf(80, limit))
+                                else ->
+                                    provider.searchTracks(query, limit)
+                            }
                         }
                     }
                     val list = result?.getOrNull()
@@ -168,7 +218,7 @@ class MultiProviderCatalogAggregator(
                         circuitBreaker.recordSuccess(provider.providerId)
                         if (list.isNotEmpty()) {
                             val snapshot = synchronized(lock) {
-                                mergeTracks(merged, list, normQuery, limit)
+                                mergeTracks(merged, list, normQuery, limit, provider.providerId, signals)
                             }
                             if (!recordedFirst) {
                                 recordedFirst = true
@@ -186,11 +236,66 @@ class MultiProviderCatalogAggregator(
                     }
                 }
             }
+
+            // Koreksi kueri otomatis berbasis YouTube Suggest (mis. "blue yungkai" -> "blue yung kai",
+            // "justin biber" -> "justin bieber") agar Deezer ikut mengembalikan skor popularitas asli!
+            val deezer = orderedProviders.filterIsInstance<DeezerCatalogProvider>().firstOrNull()
+            if (deezer != null && suggestHttpClient != null && normQuery.length >= 4) {
+                launch(Dispatchers.IO) {
+                    val canonical = withTimeoutOrNull(1_600L) { resolveCanonicalQueryFromSuggest(query) }
+                    if (canonical != null && !canonical.equals(normQuery, ignoreCase = true)) {
+                        val rescued = withTimeoutOrNull(3_800L) {
+                            deezer.searchTracks(canonical, limit = minOf(30, limit)).getOrDefault(emptyList())
+                        }.orEmpty()
+                        if (rescued.isNotEmpty()) {
+                            val snap = synchronized(lock) {
+                                mergeTracks(merged, rescued, normQuery, limit, DeezerCatalogProvider.PROVIDER_ID, signals)
+                            }
+                            send(snap)
+                        }
+                    }
+                }
+            }
         }
 
-        val finalSnapshot = synchronized(lock) { merged.values.take(limit) }
+        // Mode Max Search: jika gabungan masih < limit/2 dan query multi-kata/pendek, tambahkan pencarian varian cerdas
+        val currentSize = synchronized(lock) { merged.size }
+        if (maxMode && currentSize < (limit * 2 / 3)) {
+            val deezer = orderedProviders.filterIsInstance<DeezerCatalogProvider>().firstOrNull()
+            val extraVariants = buildList {
+                if (!normQuery.contains("remix") && !normQuery.contains("live")) {
+                    add("$query acoustic")
+                    add("$query live")
+                }
+                val firstToken = normQuery.split(' ').firstOrNull { it.length >= 3 }
+                if (firstToken != null && firstToken != normQuery) {
+                    add(firstToken)
+                }
+            }
+            if (deezer != null && extraVariants.isNotEmpty()) {
+                coroutineScope {
+                    extraVariants.take(2).forEach { variant ->
+                        launch(Dispatchers.IO) {
+                            val extra = withTimeoutOrNull(4_500L) {
+                                deezer.searchTracks(variant, limit = 40).getOrDefault(emptyList())
+                            }.orEmpty()
+                            if (extra.isNotEmpty()) {
+                                val snap = synchronized(lock) {
+                                    mergeTracks(merged, extra, normQuery, limit, providerId = null, signals = signals)
+                                }
+                                send(snap)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // WAJIB urutkan finalSnapshot berdasarkan relevansi + popularitas sebelum disimpan ke cache SWR!
+        val finalSnapshot = synchronized(lock) { sortTracksByRelevance(merged.values, normQuery, limit, signals) }
         if (finalSnapshot.isNotEmpty()) {
-            trackSearchCache.put(normQuery, finalSnapshot)
+            trackSearchCache.put(cacheKey, finalSnapshot)
+            send(finalSnapshot)
         }
     }
 
@@ -286,19 +391,226 @@ class MultiProviderCatalogAggregator(
         releaseTracksCache.clear()
     }
 
+    fun resetCircuitBreakers() {
+        orderedProviders.forEach { circuitBreaker.recordSuccess(it.providerId) }
+    }
+
+    suspend fun getLiveChartTracks(limit: Int = 25): List<Track> = withContext(Dispatchers.IO) {
+        val deezer = orderedProviders.filterIsInstance<DeezerCatalogProvider>().firstOrNull()
+            ?: return@withContext emptyList()
+        withTimeoutOrNull(perProviderTimeoutMs) {
+            deezer.getChartTracks(limit).getOrDefault(emptyList())
+        }.orEmpty()
+    }
+
+    suspend fun getOfficialTopTracksForArtist(artistId: String, artistName: String, limit: Int = 15): List<Track> =
+        coroutineScope {
+            val deezer = orderedProviders.filterIsInstance<DeezerCatalogProvider>().firstOrNull()
+            val itunes = orderedProviders.filterIsInstance<ItunesCatalogProvider>().firstOrNull()
+            val dzJob = async(Dispatchers.IO) {
+                withTimeoutOrNull(perProviderTimeoutMs) {
+                    deezer?.getArtistTopTracks(artistId, artistName)?.getOrDefault(emptyList())
+                }.orEmpty()
+            }
+            val itJob = async(Dispatchers.IO) {
+                withTimeoutOrNull(perProviderTimeoutMs) {
+                    itunes?.getOfficialArtistSongs(artistId, artistName, limit = limit)?.getOrDefault(emptyList())
+                }.orEmpty()
+            }
+            val merged = LinkedHashMap<String, Track>()
+            val combined = (dzJob.await() + itJob.await()).filter { isAuthenticArtistTrack(it, artistName) }
+            mergeTracks(merged, combined, SmartQueueFilter.normalizeArtist(artistName), limit)
+        }
+
+    suspend fun getRelatedArtistsForSeeds(seeds: List<Artist>, limit: Int = 12): List<Artist> = coroutineScope {
+        val deezer = orderedProviders.filterIsInstance<DeezerCatalogProvider>().firstOrNull()
+            ?: return@coroutineScope emptyList()
+        val seedNamesLower = seeds.map { it.name.lowercase() }.toSet()
+        val jobs = seeds.take(3).map { artist ->
+            async(Dispatchers.IO) {
+                withTimeoutOrNull(3_500L) {
+                    deezer.getRelatedArtists(artist.id, artist.name, limit = 8).getOrDefault(emptyList())
+                }.orEmpty()
+            }
+        }
+        jobs.awaitAll()
+            .flatten()
+            .filter { it.name.lowercase() !in seedNamesLower && !it.artworkUrl.isNullOrBlank() }
+            .distinctBy { it.name.lowercase() }
+            .take(limit)
+    }
+
     /**
      * Aliran pencarian kaya progresif lintas 4 provider:
      * - Cache SWR langsung tampil dalam 0 ms.
      * - Hasil pertama (biasanya Deezer/iTunes ~250ms) langsung merender UI, lalu diperkaya
      *   secara halus begitu YouTube Music, Audius, dan album resmi artis selesai.
      */
-    fun observeSearchRichProgressive(query: String, trackLimit: Int = 60): Flow<RichSearchBundle> = channelFlow {
+    /**
+     * Saran ketik instan (autocomplete real-time ~70ms) via YouTube Music Suggest API.
+     */
+    suspend fun fetchLiveAutocomplete(query: String, limit: Int = 6): List<String> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        val client = suggestHttpClient ?: return@withContext emptyList()
+        if (trimmed.length < 2) return@withContext emptyList()
+        runCatching {
+            val encoded = java.net.URLEncoder.encode(trimmed, "UTF-8")
+            val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=id&q=$encoded"
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept", "application/json")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching emptyList()
+                val raw = resp.body?.string().orEmpty()
+                // Format Firefox suggest: ["query", ["sug1", "sug2", ...]]
+                val arrStart = raw.indexOf('[', startIndex = raw.indexOf(',') + 1)
+                val arrEnd = raw.lastIndexOf(']')
+                if (arrStart < 0 || arrEnd <= arrStart) return@runCatching emptyList()
+                val inner = raw.substring(arrStart + 1, arrEnd).trimEnd(']', ' ')
+                Regex("\"((?:\\\\\"|[^\"])+)\"")
+                    .findAll(inner)
+                    .map { it.groupValues[1].replace("\\\"", "\"").trim() }
+                    .filter { s ->
+                        s.length >= 2 &&
+                            !s.equals(trimmed, ignoreCase = true) &&
+                            !s.contains("lirik", ignoreCase = true) &&
+                            !s.contains("karaoke", ignoreCase = true) &&
+                            !s.contains("chord", ignoreCase = true)
+                    }
+                    .distinctBy { it.lowercase() }
+                    .take(limit)
+                    .toList()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Mengekstrak kueri kanonik bebas salah-ketik / salah-spasi dari YouTube Suggest
+     * (mis. "blue yungkai" -> "blue yung kai", "justin biber" -> "justin bieber").
+     */
+    private suspend fun resolveCanonicalQueryFromSuggest(query: String): String? = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        val client = suggestHttpClient ?: return@withContext null
+        if (trimmed.length < 4) return@withContext null
+        val cleanOrig = trimmed.lowercase()
+            .replace(Regex("""[^a-z0-9\s]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        val compactOrig = cleanOrig.replace(" ", "")
+        if (compactOrig.length < 4) return@withContext null
+
+        runCatching {
+            val encoded = java.net.URLEncoder.encode(trimmed, "UTF-8")
+            val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=id&q=$encoded"
+            val req = Request.Builder().url(url).header("Accept", "application/json").get().build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val raw = resp.body?.string().orEmpty()
+                val arrStart = raw.indexOf('[', startIndex = raw.indexOf(',') + 1)
+                val arrEnd = raw.lastIndexOf(']')
+                if (arrStart < 0 || arrEnd <= arrStart) return@runCatching null
+                val inner = raw.substring(arrStart + 1, arrEnd).trimEnd(']', ' ')
+                val suggestions = Regex("\"((?:\\\\\"|[^\"])+)\"")
+                    .findAll(inner)
+                    .map { it.groupValues[1].replace("\\\"", "\"").trim() }
+                    .toList()
+                val noiseSuffix = Regex(
+                    """\s+(?:lyrics?|lirik|karaoke|piano|guitar|gitar|cover|slowed|slow|sped\s*up|chord|1\s*jam|1\s*hour|official(?:\s+video|\s+audio)?|mv|music\s+video|instrumental|remix|live|acoustic|audio)\b.*$""",
+                    RegexOption.IGNORE_CASE,
+                )
+                for (s in suggestions.take(8)) {
+                    val stripped = s.replace(noiseSuffix, "")
+                        .lowercase()
+                        .replace(Regex("""[^a-z0-9\s]"""), " ")
+                        .replace(Regex("""\s+"""), " ")
+                        .trim()
+                    if (stripped.length < 4 || stripped == cleanOrig) continue
+                    val compactCand = stripped.replace(" ", "")
+                    // Cocokkan perbaikan spasi ("blue yungkai" -> "blue yung kai") atau typo ringan (<= 2 huruf)
+                    if (compactCand == compactOrig ||
+                        (compactOrig.length >= 6 && editDistanceBounded(compactCand, compactOrig, 2) <= 2)
+                    ) {
+                        return@runCatching stripped
+                    }
+                }
+                null
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Filter cerdas Spotify-style untuk hasil pencarian:
+     * - Menghapus karaoke, tribute, parodi, 8D, slowed/sped-up/cover tak diminta, re-upload berkualitas rendah, & hasil tidak relevan.
+     */
+    fun applySmartFilter(
+        tracks: List<Track>,
+        query: String,
+        filter: SearchSmartFilter,
+        limit: Int = 120,
+    ): List<Track> {
+        if (tracks.isEmpty()) return emptyList()
+        val normQuery = query.trim().lowercase()
+        val queryWantsAlt = ALT_QUERY_HINTS.any { normQuery.contains(it) }
+
+        val filtered = when (filter) {
+            SearchSmartFilter.ALL_VERSIONS -> tracks
+            SearchSmartFilter.REMIX_LIVE -> {
+                val altOnly = tracks.filter { t ->
+                    val lt = t.title.lowercase()
+                    SmartQueueFilter.isAlternateVersionTitle(t.title) ||
+                        lt.contains("remix") || lt.contains("live") || lt.contains("acoustic") ||
+                        lt.contains("slowed") || lt.contains("sped") || lt.contains("dj") || lt.contains("version")
+                }
+                altOnly.ifEmpty { tracks }
+            }
+            SearchSmartFilter.OFFICIAL_CLEAN -> {
+                val clean = tracks.filter { t ->
+                    val lt = t.title.lowercase()
+                    val la = t.artistName.lowercase()
+                    val isBootleg = UNOFFICIAL_BOOTLEG_KEYWORDS.any { lt.contains(it) || la.contains(it) }
+                    if (isBootleg && !queryWantsAlt) return@filter false
+                    if (!queryWantsAlt && SmartQueueFilter.isAlternateVersionTitle(t.title)) return@filter false
+                    if (!queryWantsAlt && t.id.startsWith("au_") && lt.contains(" - ")) return@filter false
+                    // Saring unggahan cover/parodi berformat "Judul - ArtisAsli (versi ...)" oleh uploader lain
+                    val normArtist = SmartQueueFilter.normalizeArtist(t.artistName)
+                    val isDashParodyUpload = !queryWantsAlt &&
+                        lt.contains(" - ") &&
+                        !normQuery.contains("-") &&
+                        (lt.contains("version") || lt.contains("cover") || lt.contains("cat") ||
+                            lt.contains("edit") || (normArtist.isNotEmpty() && !lt.contains(normArtist)))
+                    if (isDashParodyUpload) return@filter false
+                    val textRel = textRelevanceScore(t, normQuery)
+                    textRel >= 25
+                }
+                // Jika filter ketat terlalu sempit (< 4 hasil), longgarkan ke non-bootleg saja
+                if (clean.size >= 4) {
+                    clean
+                } else {
+                    tracks.filter { t ->
+                        val lt = t.title.lowercase()
+                        val la = t.artistName.lowercase()
+                        queryWantsAlt || UNOFFICIAL_BOOTLEG_KEYWORDS.none { lt.contains(it) || la.contains(it) }
+                    }.ifEmpty { tracks }
+                }
+            }
+        }
+        return filtered.take(limit)
+    }
+
+    fun observeSearchRichProgressive(
+        query: String,
+        trackLimit: Int = 60,
+        maxMode: Boolean = false,
+        smartFilter: SearchSmartFilter = SearchSmartFilter.OFFICIAL_CLEAN,
+    ): Flow<RichSearchBundle> = channelFlow {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
             send(RichSearchBundle("", emptyList(), emptyList(), null, emptyList()))
             return@channelFlow
         }
-        val normKey = trimmed.lowercase()
+        val normKey = "${smartFilter.name}|${if (maxMode) "max" else "std"}|$trackLimit|${trimmed.lowercase()}"
         val cached = richSearchCache.get(normKey)
         if (cached != null) {
             send(cached.value)
@@ -310,38 +622,126 @@ class MultiProviderCatalogAggregator(
         val normQ = SmartQueueFilter.normalizeArtist(trimmed)
 
         val lock = Any()
-        var latestTracks: List<Track> = emptyList()
+        var latestRawTracks: List<Track> = emptyList()
         var latestArtists: List<Artist> = emptyList()
+        var liveAutocomplete: List<String> = emptyList()
         val rawReleases = mutableListOf<CatalogRelease>()
         var fetchedTopArtistId: String? = null
 
         fun buildSnapshot(): RichSearchBundle {
+            val filteredTracks = applySmartFilter(latestRawTracks, trimmed, smartFilter, limit = trackLimit)
             val rankedArtists = latestArtists.sortedWith(
-                compareByDescending<Artist> { artistMatchScore(it.name, normQ) }
+                compareByDescending<Artist> { artistMatchScore(it.name, normQ) + artistPopularityBonus(it) }
+                    .thenByDescending { DeezerCatalogProvider.getArtistFans(it) }
                     .thenByDescending { !it.artworkUrl.isNullOrBlank() },
             )
-            val topArtist = rankedArtists.firstOrNull()?.takeIf { artistMatchScore(it.name, normQ) >= 80 }
+            val bestArtist = rankedArtists.firstOrNull()
+            val bestArtistScore = bestArtist?.let { artistMatchScore(it.name, normQ) } ?: 0
+            val bestArtistFans = bestArtist?.let { DeezerCatalogProvider.getArtistFans(it) } ?: 0
+            val bestTrack = filteredTracks.firstOrNull()
+            val bestTrackScore = bestTrack?.let { relevanceScore(it, trimmed.lowercase()) } ?: 0
+            val bestTrackRank = bestTrack?.let { DeezerCatalogProvider.getTrackPopularityRank(it) } ?: 0
+            val bestTrackExactTitle = bestTrack != null &&
+                bestTrack.title.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").replace(Regex("""\s+"""), " ").trim() ==
+                trimmed.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+
+            // Smart Top Result ala Spotify:
+            // - Jika pengguna mengetik nama artis persis/sangat kuat -> tampilkan Kartu Artis Teratas.
+            // - Kecuali jika lagu yang persis sama judulnya jauh lebih viral secara global (mis. ketik "blue" -> lagu viral "BLUE"/"blue" mengalahkan band kecil "Blue").
+            // - Jika pengguna mengetik judul lagu atau "Judul Artis" (mis. "blue yungkai") -> tampilkan Kartu Lagu Teratas!
+            val viralSongBeatsSmallArtist = bestTrack != null &&
+                bestTrackExactTitle &&
+                bestTrackRank >= 550_000 &&
+                bestArtistFans < 2_000_000
+            val showArtistAsTop = bestArtist != null &&
+                bestArtistScore >= 88 &&
+                !viralSongBeatsSmallArtist &&
+                !(bestTrack != null && bestTrackScore >= 240 && bestArtistScore < 120)
+            val topArtist = if (showArtistAsTop) bestArtist else null
+            val topTrack = if (!showArtistAsTop && bestTrack != null && bestTrackScore >= 110) bestTrack else null
+
+            // Deteksi koreksi ejaan otomatis ala Spotify (mis. "blue yungkai" -> "blue yung kai", "justin biber" -> "Justin Bieber")
+            val corrected: String? = run {
+                val cleanTrim = trimmed.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+                val compactTrim = cleanTrim.replace(" ", "")
+                when {
+                    topArtist != null -> {
+                        val normA = SmartQueueFilter.normalizeArtist(topArtist.name)
+                        if (normA != cleanTrim && (normA.replace(" ", "") == compactTrim || editDistanceBounded(normA.replace(" ", ""), compactTrim, 2) <= 2)) {
+                            topArtist.name
+                        } else null
+                    }
+                    topTrack != null -> {
+                        val cleanT = topTrack.title.substringBefore(" (").substringBefore(" [").trim()
+                        val normT = cleanT.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+                        val normTA = "$normT ${SmartQueueFilter.normalizeArtist(topTrack.artistName)}".trim()
+                        when {
+                            normT != cleanTrim && normT.isNotBlank() &&
+                                (normT.replace(" ", "") == compactTrim || editDistanceBounded(normT.replace(" ", ""), compactTrim, 2) <= 2) -> cleanT
+                            normTA != cleanTrim && normTA.isNotBlank() &&
+                                (normTA.replace(" ", "") == compactTrim || editDistanceBounded(normTA.replace(" ", ""), compactTrim, 2) <= 2) ->
+                                "$cleanT ${topTrack.artistName}".trim()
+                            else -> null
+                        }
+                    }
+                    else -> null
+                }
+            }
+
             val mergedReleases = mergeReleases(
-                rawReleases + deriveReleasesFromTracks(latestTracks),
+                rawReleases + deriveReleasesFromTracks(filteredTracks),
                 normQ,
                 topArtist?.name,
-                limit = 24,
+                limit = if (maxMode) 36 else 24,
             )
+
+            // Saran pintar ala Spotify: gabungkan live YouTube Music autocomplete + artis/lagu teratas
+            val suggestions = LinkedHashSet<String>()
+            liveAutocomplete.forEach { suggestions.add(it) }
+            rankedArtists.take(2).forEach { a ->
+                if (!a.name.equals(trimmed, ignoreCase = true)) suggestions.add(a.name)
+            }
+            filteredTracks.take(3).forEach { t ->
+                val cleanTitle = t.title.substringBefore(" (").substringBefore(" [").trim()
+                if (cleanTitle.length >= 2 && !cleanTitle.equals(trimmed, ignoreCase = true)) {
+                    suggestions.add("$cleanTitle ${t.artistName}".trim())
+                }
+            }
+
             return RichSearchBundle(
                 query = trimmed,
-                tracks = latestTracks,
+                tracks = filteredTracks,
                 artists = rankedArtists,
                 topArtist = topArtist,
                 releases = mergedReleases,
+                topTrack = topTrack,
+                smartSuggestions = suggestions.take(7),
+                correctedQuery = corrected,
+                isMaxMode = maxMode,
             )
         }
 
         coroutineScope {
-            // 1. Aliran lagu progresif (tiap provider yang selesai langsung memancarkan hasil)
+            // 0. Live autocomplete paralel (~70ms)
             launch(Dispatchers.IO) {
-                searchTracksProgressive(trimmed, limit = trackLimit).collect { tracks ->
+                val sug = withTimeoutOrNull(1_800L) { fetchLiveAutocomplete(trimmed, limit = 5) }.orEmpty()
+                if (sug.isNotEmpty()) {
                     val snap = synchronized(lock) {
-                        latestTracks = tracks
+                        liveAutocomplete = sug
+                        buildSnapshot()
+                    }
+                    if (snap.tracks.isNotEmpty() || snap.artists.isNotEmpty() || snap.smartSuggestions.isNotEmpty()) {
+                        send(snap)
+                    }
+                }
+            }
+
+            // 1. Aliran lagu progresif (ambil kandidat lebih banyak agar setelah filter cerdas tetap kaya!)
+            val rawFetchLimit = if (maxMode) trackLimit else (trackLimit + 20)
+            launch(Dispatchers.IO) {
+                searchTracksProgressive(trimmed, limit = rawFetchLimit, maxMode = maxMode).collect { tracks ->
+                    val snap = synchronized(lock) {
+                        latestRawTracks = tracks
                         buildSnapshot()
                     }
                     if (snap.tracks.isNotEmpty() || snap.artists.isNotEmpty() || snap.releases.isNotEmpty()) {
@@ -443,10 +843,11 @@ class MultiProviderCatalogAggregator(
     }
 
     /**
-     * Memuat profil lengkap seorang artis (Lagu Populer hingga 40 lagu + daftar Rilisan/Album/EP/Single) dengan SWR cache.
+     * Memuat profil RESMI & ORI seorang artis (Deezer Official Top + iTunes Official Artist Lookup +
+     * Official Albums/EPs/Singles + Artis Serupa) — menyaring cover, karaoke, & re-upload tak resmi!
      */
     suspend fun getArtistProfile(artist: Artist): ArtistProfileBundle = coroutineScope {
-        val cacheKey = "${artist.id}|${artist.name.lowercase()}"
+        val cacheKey = "v2|${artist.id}|${artist.name.lowercase()}"
         val cached = artistProfileCache.get(cacheKey)
         if (cached != null && !cached.isStale) {
             return@coroutineScope cached.value
@@ -460,44 +861,209 @@ class MultiProviderCatalogAggregator(
                 deezer?.getArtistTopTracks(artist.id, artist.name)?.getOrDefault(emptyList())
             }.orEmpty()
         }
-        val searchJob = async(Dispatchers.IO) {
-            searchTracksMerged(artist.name, limit = 40).getOrDefault(emptyList())
+        val itOfficialSongsJob = async(Dispatchers.IO) {
+            withTimeoutOrNull(perProviderTimeoutMs) {
+                itunes?.getOfficialArtistSongs(artist.id, artist.name, limit = 40)?.getOrDefault(emptyList())
+            }.orEmpty()
         }
         val dzAlbumsJob = async(Dispatchers.IO) {
             withTimeoutOrNull(perProviderTimeoutMs) {
-                deezer?.getArtistAlbums(artist.id, artist.name, limit = 20)?.getOrDefault(emptyList())
+                deezer?.getArtistAlbums(artist.id, artist.name, limit = 24)?.getOrDefault(emptyList())
             }.orEmpty()
         }
-        val itAlbumsJob = async(Dispatchers.IO) {
+        val itOfficialAlbumsJob = async(Dispatchers.IO) {
             withTimeoutOrNull(perProviderTimeoutMs) {
-                itunes?.searchAlbums(artist.name, limit = 16)?.getOrDefault(emptyList())
+                itunes?.getOfficialArtistAlbums(artist.id, artist.name, limit = 20)?.getOrDefault(emptyList())
+            }.orEmpty()
+        }
+        val relatedJob = async(Dispatchers.IO) {
+            withTimeoutOrNull(3_500L) {
+                deezer?.getRelatedArtists(artist.id, artist.name, limit = 10)?.getOrDefault(emptyList())
             }.orEmpty()
         }
 
         val normArtist = SmartQueueFilter.normalizeArtist(artist.name)
-        val mergedMap = LinkedHashMap<String, Track>()
-        val combined = dzTopJob.await() + searchJob.await().filter { t ->
-            val a = SmartQueueFilter.normalizeArtist(t.artistName)
-            a.contains(normArtist) || normArtist.contains(a) || t.title.lowercase().contains(normArtist)
+        val officialSongs = (dzTopJob.await() + itOfficialSongsJob.await())
+            .filter { isAuthenticArtistTrack(it, artist.name) }
+
+        // Hanya jatuh ke pencarian umum bila kedua API resmi (Deezer & iTunes) mengembalikan < 5 lagu
+        val finalCandidateSongs = if (officialSongs.size >= 5) {
+            officialSongs
+        } else {
+            val extra = searchTracksMerged(artist.name, limit = 25).getOrDefault(emptyList())
+                .filter { isAuthenticArtistTrack(it, artist.name) }
+            officialSongs + extra
         }
-        val topTracks = mergeTracks(mergedMap, combined, normArtist, limit = 40)
+
+        val mergedMap = LinkedHashMap<String, Track>()
+        for (track in finalCandidateSongs) {
+            val key = SmartQueueFilter.normalizedTrackKey(track)
+            val existing = mergedMap[key]
+            mergedMap[key] = if (existing == null) track else pickRicherTrack(existing, track)
+        }
+        val topTracks = mergedMap.values
+            .sortedWith(
+                compareByDescending<Track> {
+                    val a = SmartQueueFilter.normalizeArtist(it.artistName)
+                    when {
+                        a == normArtist -> 2 // Lagu utama/solo sang artis di puncak
+                        a.startsWith(normArtist) -> 1
+                        else -> 0 // Kolaborasi / featuring
+                    }
+                }
+                    .thenByDescending { !SmartQueueFilter.isAlternateVersionTitle(it.title) }
+                    .thenByDescending { DeezerCatalogProvider.getTrackPopularityRank(it) }
+                    .thenByDescending { !it.artworkUrl.isNullOrBlank() },
+            )
+            .take(40)
+
+        val officialReleases = (dzAlbumsJob.await() + itOfficialAlbumsJob.await())
+            .filter { rel -> isAuthenticArtistRelease(rel, artist.name) }
         val derived = deriveReleasesFromTracks(topTracks)
+            .filter { rel -> isAuthenticArtistRelease(rel, artist.name) }
         val releases = mergeReleases(
-            dzAlbumsJob.await() + itAlbumsJob.await() + derived,
+            officialReleases + derived,
             normQuery = normArtist,
             focusArtistName = artist.name,
-            limit = 24,
+            limit = 28,
         )
 
         val bundle = ArtistProfileBundle(
             artist = artist,
             topTracks = topTracks,
             releases = releases,
+            relatedArtists = relatedJob.await().filter { !it.name.equals(artist.name, ignoreCase = true) },
         )
         if (topTracks.isNotEmpty() || releases.isNotEmpty()) {
             artistProfileCache.put(cacheKey, bundle)
         }
         bundle
+    }
+
+    /**
+     * Radio berbasis artis & artis serupa (Deezer Official Top + Related Artists) agar saat memutar
+     * lagu tertentu dari Pencarian (mis. K-Pop "Super Shy - NewJeans"), antrean tetap konsisten
+     * di genre/skena lagu tersebut dan tidak melenceng ke artis onboarding/pop lokal acak.
+     */
+    suspend fun getSeedRelatedRadioTracks(
+        seedTrack: Track,
+        limit: Int = 18,
+    ): List<Track> = coroutineScope {
+        val primaryArtist = seedTrack.artistName
+            .split(Regex("""(?i)\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|×|x)\s*"""))
+            .firstOrNull { it.isNotBlank() }
+            ?.trim()
+            ?.takeIf { it.isNotBlank() && !it.equals("Artis Tidak Diketahui", ignoreCase = true) }
+            ?: return@coroutineScope emptyList()
+
+        val deezer = orderedProviders.filterIsInstance<DeezerCatalogProvider>().firstOrNull()
+            ?: return@coroutineScope emptyList()
+
+        val seedArtistTracksJob = async(Dispatchers.IO) {
+            withTimeoutOrNull(3_500L) {
+                deezer.getArtistTopTracks(artistId = "", artistName = primaryArtist).getOrDefault(emptyList())
+            }.orEmpty()
+        }
+        val relatedArtistsJob = async(Dispatchers.IO) {
+            withTimeoutOrNull(3_500L) {
+                deezer.getRelatedArtists(artistId = "", artistName = primaryArtist, limit = 6).getOrDefault(emptyList())
+            }.orEmpty()
+        }
+
+        val seedTop = seedArtistTracksJob.await()
+            .filter { !SmartQueueFilter.isAlternateVersionTitle(it.title) }
+            .take(8)
+        val relatedArtists = relatedArtistsJob.await()
+            .filter { !it.name.equals(primaryArtist, ignoreCase = true) }
+            .take(5)
+
+        val relatedBuckets: List<List<Track>> = relatedArtists.map { rel ->
+            async(Dispatchers.IO) {
+                withTimeoutOrNull(3_200L) {
+                    deezer.getArtistTopTracks(artistId = rel.id, artistName = rel.name)
+                        .getOrDefault(emptyList())
+                        .filter { !SmartQueueFilter.isAlternateVersionTitle(it.title) }
+                        .take(4)
+                }.orEmpty()
+            }
+        }.awaitAll().filter { it.isNotEmpty() }
+
+        // Interleave round-robin: campurkan lagu artis terkait (mis. LE SSERAFIM, ILLIT, IVE, aespa) + lagu artis seed (NewJeans)
+        val buckets = mutableListOf<ArrayDeque<Track>>()
+        if (relatedBuckets.isNotEmpty()) {
+            relatedBuckets.forEachIndexed { idx, list ->
+                buckets.add(ArrayDeque(list))
+                if (idx == 0 && seedTop.isNotEmpty()) {
+                    buckets.add(ArrayDeque(seedTop))
+                }
+            }
+        } else if (seedTop.isNotEmpty()) {
+            buckets.add(ArrayDeque(seedTop))
+        }
+
+        val out = ArrayList<Track>(limit)
+        val seenKeys = HashSet<String>()
+        seenKeys.add(SmartQueueFilter.normalizedTrackKey(seedTrack))
+
+        var progressed = true
+        while (out.size < limit && progressed) {
+            progressed = false
+            for (q in buckets) {
+                while (q.isNotEmpty()) {
+                    val cand = q.removeFirst()
+                    val key = SmartQueueFilter.normalizedTrackKey(cand)
+                    if (seenKeys.add(key)) {
+                        out.add(cand)
+                        progressed = true
+                        break
+                    }
+                }
+                if (out.size >= limit) break
+            }
+        }
+        out
+    }
+
+    /**
+     * Filter ketat keaslian lagu artis:
+     * - Nama artis pada track HARUS benar-benar mencantumkan sang artis (bukan uploader acak).
+     * - Menolak karaoke, tribute, type beat, cover tak resmi, ringtone, 8D audio.
+     */
+    private fun isAuthenticArtistTrack(track: Track, targetArtistName: String): Boolean {
+        val normTarget = SmartQueueFilter.normalizeArtist(targetArtistName)
+        if (normTarget.isEmpty()) return true
+        val normTrackArtist = SmartQueueFilter.normalizeArtist(track.artistName)
+        if (normTrackArtist.isEmpty()) return false
+
+        // Pecah kolaborasi ("JVKE & Forrest Frank", "Jimin, JVKE", "Artist feat. JVKE")
+        val artistParts = track.artistName
+            .lowercase()
+            .split(Regex("""\s*(?:,|&|feat\.?|ft\.?|x|with|and|\+)\s*"""))
+            .map { SmartQueueFilter.normalizeArtist(it) }
+            .filter { it.isNotEmpty() }
+
+        val artistMatches = normTrackArtist == normTarget ||
+            artistParts.any { it == normTarget || (normTarget.length >= 4 && it.contains(normTarget)) }
+        if (!artistMatches) return false
+
+        val lowerTitle = track.title.lowercase()
+        val lowerArtist = track.artistName.lowercase()
+        if (UNOFFICIAL_BOOTLEG_KEYWORDS.any { lowerTitle.contains(it) || lowerArtist.contains(it) }) {
+            return false
+        }
+        return true
+    }
+
+    private fun isAuthenticArtistRelease(release: CatalogRelease, targetArtistName: String): Boolean {
+        val normTarget = SmartQueueFilter.normalizeArtist(targetArtistName)
+        if (normTarget.isEmpty()) return true
+        val normRelArtist = SmartQueueFilter.normalizeArtist(release.artistName)
+        val matches = normRelArtist == normTarget ||
+            normRelArtist.contains(normTarget) ||
+            (normRelArtist.length >= 4 && normTarget.contains(normRelArtist))
+        if (!matches) return false
+        val lowerTitle = release.title.lowercase()
+        return UNOFFICIAL_BOOTLEG_KEYWORDS.none { lowerTitle.contains(it) }
     }
 
     /**
@@ -539,13 +1105,40 @@ class MultiProviderCatalogAggregator(
     private fun artistMatchScore(artistName: String, normQuery: String): Int {
         if (normQuery.isBlank()) return 0
         val normArtist = SmartQueueFilter.normalizeArtist(artistName)
+        val compactArtist = normArtist.replace(" ", "")
+        val compactQuery = normQuery.replace(" ", "")
         return when {
-            normArtist == normQuery -> 120
+            normArtist == normQuery || (compactQuery.length >= 3 && compactArtist == compactQuery) -> 120
             normArtist.startsWith(normQuery) && normQuery.length >= 2 -> 95
+            compactArtist.startsWith(compactQuery) && compactQuery.length >= 3 -> 92
             normQuery.startsWith(normArtist) && normArtist.length >= 3 -> 85
             normArtist.contains(normQuery) && normQuery.length >= 3 -> 70
+            compactQuery.length >= 4 && editDistanceBounded(compactArtist, compactQuery, maxDist = 2) <= 2 -> 88
             else -> 0
         }
+    }
+
+    /** Jarak Levenshtein terbatas (cepat O(n*k)) untuk toleransi salah ketik ala Smart Search Spotify. */
+    private fun editDistanceBounded(a: String, b: String, maxDist: Int = 2): Int {
+        if (kotlin.math.abs(a.length - b.length) > maxDist) return maxDist + 1
+        if (a == b) return 0
+        var prev = IntArray(b.length + 1) { it }
+        var curr = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            curr[0] = i
+            var rowMin = curr[0]
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                val v = minOf(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+                curr[j] = v
+                if (v < rowMin) rowMin = v
+            }
+            if (rowMin > maxDist) return maxDist + 1
+            val tmp = prev
+            prev = curr
+            curr = tmp
+        }
+        return prev[b.length]
     }
 
     private fun deriveReleasesFromTracks(tracks: List<Track>): List<CatalogRelease> =
@@ -619,30 +1212,54 @@ class MultiProviderCatalogAggregator(
         incoming: List<Track>,
         normQuery: String,
         limit: Int,
+        providerId: String? = null,
+        signals: MutableMap<String, TrackConsensusSignal>? = null,
     ): List<Track> {
-        for (track in incoming) {
+        val isOfficialProvider = providerId != null && providerId != "audius"
+        incoming.forEachIndexed { idx, track ->
             val key = SmartQueueFilter.normalizedTrackKey(track)
+            if (signals != null && isOfficialProvider) {
+                val sig = signals.getOrPut(key) { TrackConsensusSignal() }
+                sig.officialProviders.add(providerId!!)
+                if (idx < sig.bestOfficialPos) sig.bestOfficialPos = idx
+                recordConsensus(normQuery, key, sig)
+            }
             val existing = target[key]
             if (existing == null) {
                 target[key] = track
             } else {
-                // Utamakan entri yang punya artwork HD, durasi valid, dan ID stream langsung (YouTube 11-char)
+                // Utamakan entri resmi ber-artwork HD, durasi valid, dan ID stream langsung
                 target[key] = pickRicherTrack(existing, track)
             }
         }
-        return target.values
-            .sortedWith(
-                compareByDescending<Track> { relevanceScore(it, normQuery) }
-                    .thenByDescending { !it.artworkUrl.isNullOrBlank() }
-                    .thenByDescending { it.durationMs > 0L },
-            )
-            .take(limit)
+        return sortTracksByRelevance(target.values, normQuery, limit, signals)
     }
 
+    private fun sortTracksByRelevance(
+        values: Collection<Track>,
+        normQuery: String,
+        limit: Int,
+        signals: Map<String, TrackConsensusSignal>? = null,
+    ): List<Track> = values
+        .sortedWith(
+            compareByDescending<Track> { relevanceScore(it, normQuery, signals) }
+                .thenByDescending { DeezerCatalogProvider.getTrackPopularityRank(it) }
+                .thenByDescending { !it.artworkUrl.isNullOrBlank() }
+                .thenByDescending { it.durationMs > 0L },
+        )
+        .take(limit)
+
     private fun pickRicherTrack(a: Track, b: Track): Track {
-        val aIsDirect = !a.id.startsWith("dz_") && !a.id.startsWith("it_") && !a.id.startsWith("au_")
-        val bIsDirect = !b.id.startsWith("dz_") && !b.id.startsWith("it_") && !b.id.startsWith("au_")
-        val base = if (bIsDirect && !aIsDirect) b else a
+        val aIsOfficial = !a.id.startsWith("au_")
+        val bIsOfficial = !b.id.startsWith("au_")
+        val aIsDirect = aIsOfficial && !a.id.startsWith("dz_") && !a.id.startsWith("it_")
+        val bIsDirect = bIsOfficial && !b.id.startsWith("dz_") && !b.id.startsWith("it_")
+        val base = when {
+            bIsOfficial && !aIsOfficial -> b
+            aIsOfficial && !bIsOfficial -> a
+            bIsDirect && !aIsDirect -> b
+            else -> a
+        }
         val other = if (base === a) b else a
         return base.copy(
             artworkUrl = base.artworkUrl?.takeIf { it.isNotBlank() } ?: other.artworkUrl,
@@ -651,37 +1268,187 @@ class MultiProviderCatalogAggregator(
         )
     }
 
-    private fun relevanceScore(track: Track, normQuery: String): Int {
+    /**
+     * Skor relevansi teks murni (tanpa popularitas) dengan pencocokan lintas spasi ("blue yungkai" <-> "blue" + "yung kai")
+     * serta toleransi typo Levenshtein dan penalti tegas untuk parodi/cover/re-upload tak resmi.
+     */
+    private fun textRelevanceScore(track: Track, normQuery: String): Int {
         if (normQuery.isBlank()) return 0
-        val title = track.title.lowercase()
-        val artist = track.artistName.lowercase()
-        val combined = "$title $artist"
-        var score = 0
-        if (title == normQuery) score += 110
-        else if (title.startsWith(normQuery)) score += 70
-        else if (title.contains(normQuery)) score += 45
-        if (artist == normQuery) score += 55
-        else if (artist.contains(normQuery)) score += 30
+        val cleanQuery = normQuery
+            .replace(Regex("""[^a-z0-9\s]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        if (cleanQuery.isEmpty()) return 0
 
-        // Pencocokan berbasis kata kunci (mis. "phonk tiki tiki" tetap mengangkat "TIKI TIKI - QMIIR" ke puncak)
-        val queryTokens = normQuery
-            .split(Regex("""[^a-z0-9]+"""))
-            .filter { it.length >= 2 }
-            .distinct()
-        if (queryTokens.isNotEmpty()) {
-            val titleHits = queryTokens.count { title.contains(it) }
-            val combinedHits = queryTokens.count { combined.contains(it) }
-            score += (titleHits * 45) / queryTokens.size
-            score += (combinedHits * 25) / queryTokens.size
-            if (titleHits == queryTokens.size) score += 25
+        val rawTitle = track.title.lowercase()
+        val cleanTitle = rawTitle
+            .replace(Regex("""\s*[\(\[](feat\.?|ft\.?)[^\)\]]*[\)\]]"""), "")
+            .replace(Regex("""[^a-z0-9\s]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        val cleanArtist = track.artistName.lowercase()
+            .replace(Regex("""[^a-z0-9\s]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        val titleArtist = "$cleanTitle $cleanArtist".trim()
+        val artistTitle = "$cleanArtist $cleanTitle".trim()
+        val compactQuery = cleanQuery.replace(" ", "")
+        val compactTitle = cleanTitle.replace(" ", "")
+        val compactArtist = cleanArtist.replace(" ", "")
+        val compactTitleArtist = compactTitle + compactArtist
+        val compactArtistTitle = compactArtist + compactTitle
+
+        var score = 0
+
+        // 1. Cocok persis gabungan Judul + Artis maupun variasi tanpa spasi ("blue yungkai" <-> "blue" + "yung kai", "supershy" <-> "super shy")
+        when {
+            titleArtist == cleanQuery || artistTitle == cleanQuery ||
+                (compactQuery.length >= 4 && (compactTitleArtist == compactQuery || compactArtistTitle == compactQuery)) ->
+                score += 240
+            cleanTitle == cleanQuery || (compactQuery.length >= 4 && compactTitle == compactQuery) ->
+                score += 190
+            cleanArtist == cleanQuery || (compactQuery.length >= 4 && compactArtist == compactQuery) ->
+                score += 120
+            cleanTitle.startsWith(cleanQuery) || (compactQuery.length >= 4 && compactTitle.startsWith(compactQuery)) ->
+                score += 90
+            cleanTitle.contains(cleanQuery) || (compactQuery.length >= 4 && compactTitle.contains(compactQuery)) ->
+                score += 55
+            cleanArtist.contains(cleanQuery) || (compactQuery.length >= 4 && compactArtist.contains(compactQuery)) ->
+                score += 45
         }
 
-        // Jangan penalti versi slowed/remix/phonk/live bila pengguna memang mengetik kata tersebut
-        val queryWantsAlt = ALT_QUERY_HINTS.any { normQuery.contains(it) }
-        if (!queryWantsAlt && SmartQueueFilter.isAlternateVersionTitle(track.title)) {
-            score -= 25
+        // 2. Pencocokan token cerdas lintas-spasi + toleransi typo (Levenshtein <= 1/2) terpisah antara Judul & Artis
+        val queryTokens = cleanQuery.split(' ').filter { it.length >= 2 }.distinct()
+        if (queryTokens.isNotEmpty()) {
+            val titleTokens = cleanTitle.split(' ').filter { it.isNotEmpty() }.toSet()
+            val artistTokens = cleanArtist.split(' ').filter { it.isNotEmpty() }.toSet()
+            val combinedTokens = titleTokens + artistTokens
+
+            fun matchesTokenSet(qTok: String, tokens: Set<String>, full: String, compactFull: String): Boolean {
+                if (qTok in tokens || full.contains(qTok)) return true
+                // Kunci utama: "yungkai" cocok dengan "yung kai" (compactFull = "yungkai")!
+                if (qTok.length >= 4 && compactFull.contains(qTok)) return true
+                if (qTok.length >= 4) {
+                    val maxD = if (qTok.length >= 6) 2 else 1
+                    if (tokens.any { tok -> tok.length >= 3 && editDistanceBounded(qTok, tok, maxD) <= maxD }) {
+                        return true
+                    }
+                    if (kotlin.math.abs(compactFull.length - qTok.length) <= maxD &&
+                        editDistanceBounded(qTok, compactFull, maxD) <= maxD
+                    ) {
+                        return true
+                    }
+                }
+                return false
+            }
+
+            val exactTitleHits = queryTokens.count { matchesTokenSet(it, titleTokens, cleanTitle, compactTitle) }
+            val exactArtistHits = queryTokens.count { matchesTokenSet(it, artistTokens, cleanArtist, compactArtist) }
+            val coveredTokens = queryTokens.count {
+                matchesTokenSet(it, combinedTokens, titleArtist, compactTitleArtist)
+            }
+
+            score += (coveredTokens * 80) / queryTokens.size
+            // Bonus besar bila KEDUA judul DAN artis cocok (khas pencarian "Judul - Artis" seperti "blue yungkai"!)
+            if (exactTitleHits > 0 && exactArtistHits > 0) {
+                score += 75
+                if (coveredTokens == queryTokens.size) score += 55
+            } else if (exactTitleHits == queryTokens.size) {
+                score += 45
+            } else if (exactArtistHits == queryTokens.size) {
+                score += 35
+            }
+        }
+
+        // Bonus judul orisinal bersih (tanpa tanda kurung tambahan seperti "(with ...)" / "(demo)") bila cocok persis
+        if ((cleanTitle == cleanQuery || compactTitleArtist == compactQuery || compactArtistTitle == compactQuery) &&
+            !rawTitle.contains('(') && !rawTitle.contains('[')
+        ) {
+            score += 20
+        }
+
+        // 3. Prioritas katalog resmi (Deezer / iTunes / YouTube Music) di atas unggahan komunitas Audius
+        if (track.id.startsWith("au_")) {
+            score -= 40
+            if (rawTitle.contains(" - ")) score -= 50
+        } else {
+            score += 25
+        }
+
+        // 4. Penalti versi alternatif/parodi/cover/re-upload bila pengguna TIDAK mengetik kata tersebut
+        val queryWantsAlt = ALT_QUERY_HINTS.any { cleanQuery.contains(it) }
+        if (!queryWantsAlt) {
+            // Deteksi re-upload/parodi berformat "blue - yung kai (spinning cat version)" oleh uploader bukan artis asli
+            if (rawTitle.contains(" - ") && !cleanQuery.contains("-")) {
+                score -= if (rawTitle.contains('(') || rawTitle.contains('[') || rawTitle.contains("version")) 95 else 60
+            }
+            if (SmartQueueFilter.isAlternateVersionTitle(track.title)) {
+                score -= 80
+            }
+            if (UNOFFICIAL_BOOTLEG_KEYWORDS.any { rawTitle.contains(it) || cleanArtist.contains(it) }) {
+                score -= 140
+            }
         }
         return score
+    }
+
+    /**
+     * Skor akhir Smart Search ala Spotify: menggabungkan relevansi teks + popularitas global Deezer (`rank`),
+     * konsensus lintas provider resmi (Deezer + iTunes + YouTube Music), serta peringkat teratas provider.
+     * Popularitas HANYA diberikan jika lagu memang relevan secara teks (`textScore >= 40`) agar lagu populer
+     * yang tidak nyambung tidak membajak hasil pencarian.
+     */
+    private fun relevanceScore(
+        track: Track,
+        normQuery: String,
+        signals: Map<String, TrackConsensusSignal>? = null,
+    ): Int {
+        val textScore = textRelevanceScore(track, normQuery)
+        if (textScore < 40) return textScore
+
+        val key = SmartQueueFilter.normalizedTrackKey(track)
+        val dzRank = DeezerCatalogProvider.getTrackPopularityRank(track)
+        // Skor popularitas global Deezer (0..1_000_000 -> 0..+240 poin): lagu viral (600k-950k) langsung melesat ke puncak!
+        val dzPopBonus = (dzRank / 4_000).coerceIn(0, 240)
+
+        // Konsensus multi-provider resmi & posisi puncak (sangat akurat untuk hits global maupun lokal/K-Pop/Indonesia)
+        val signalPair = signals?.get(key)?.let { it.officialProviders.size to it.bestOfficialPos }
+            ?: getConsensus(normQuery, key)
+        val providerCount = signalPair?.first ?: 0
+        val bestPos = signalPair?.second ?: Int.MAX_VALUE
+
+        val consensusBonus = when {
+            providerCount >= 3 -> 110
+            providerCount == 2 -> 60
+            else -> 0
+        }
+        val positionBonus = when {
+            bestPos == 0 -> 45
+            bestPos == 1 -> 38
+            bestPos == 2 -> 32
+            bestPos in 3..9 -> (10 - bestPos) * 4
+            else -> 0
+        }
+
+        return textScore + dzPopBonus + consensusBonus + positionBonus
+    }
+
+    private fun artistPopularityBonus(artist: Artist): Int {
+        val fans = DeezerCatalogProvider.getArtistFans(artist)
+        if (fans <= 0) return 0
+        // Skala logaritmik: 5jt fans -> +70, 500rb -> +59, 50rb -> +48, 500 -> +28, 5 -> +8
+        return (kotlin.math.ln(fans.toDouble() + 1.0) * 4.5).toInt().coerceIn(0, 75)
+    }
+
+    /**
+     * Mengambil Top 10 Artis Terkenal dari tangga lagu live Deezer (`/chart/0/artists`).
+     */
+    suspend fun getLiveChartArtists(limit: Int = 10): List<Artist> {
+        val deezer = orderedProviders.filterIsInstance<DeezerCatalogProvider>().firstOrNull()
+            ?: return emptyList()
+        return withTimeoutOrNull(perProviderTimeoutMs) {
+            deezer.getTrendingArtists(limit).getOrDefault(emptyList())
+        }.orEmpty()
     }
 
     companion object {
@@ -689,6 +1456,15 @@ class MultiProviderCatalogAggregator(
             "phonk", "funk", "slowed", "sped", "speed", "remix", "dj",
             "reverb", "nightcore", "bass", "live", "cover", "acoustic",
             "karaoke", "instrumental", "edit", "mashup", "koplo",
+            "parody", "lofi", "lo-fi", "piano", "guitar", "version",
+        )
+        private val UNOFFICIAL_BOOTLEG_KEYWORDS = listOf(
+            "karaoke", "tribute", "type beat", "ringtone", "8d audio",
+            "originally performed by", "made famous by", "in the style of",
+            "lullaby rendition", "piano tribute", "cover version",
+            "spinning cat", "parody", "music box", "8-bit", "8bit",
+            "kalimba", "piano version", "guitar version", "lofi version",
+            "chipmunk", "tiktok version", "sped up", "slowed down",
         )
     }
 
@@ -701,7 +1477,10 @@ class MultiProviderCatalogAggregator(
             val key = SmartQueueFilter.normalizeArtist(artist.name)
             if (key.isEmpty()) continue
             val existing = target[key]
-            if (existing == null || (existing.artworkUrl.isNullOrBlank() && !artist.artworkUrl.isNullOrBlank())) {
+            val incomingBetter = existing == null ||
+                DeezerCatalogProvider.getArtistFans(artist) > DeezerCatalogProvider.getArtistFans(existing) ||
+                (existing.artworkUrl.isNullOrBlank() && !artist.artworkUrl.isNullOrBlank())
+            if (incomingBetter) {
                 target[key] = artist
             }
         }
@@ -711,6 +1490,9 @@ class MultiProviderCatalogAggregator(
     private fun rankArtists(values: Collection<Artist>, limit: Int): List<Artist> =
         values
             .distinctBy { it.id }
-            .sortedByDescending { !it.artworkUrl.isNullOrBlank() }
+            .sortedWith(
+                compareByDescending<Artist> { DeezerCatalogProvider.getArtistFans(it) }
+                    .thenByDescending { !it.artworkUrl.isNullOrBlank() },
+            )
             .take(limit)
 }

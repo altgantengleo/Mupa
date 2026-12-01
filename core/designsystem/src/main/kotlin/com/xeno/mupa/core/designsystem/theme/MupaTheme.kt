@@ -10,11 +10,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.xeno.mupa.core.model.GlassStyle
+import com.xeno.mupa.core.model.MupaThemePreset
 import dev.chrisbanes.haze.HazeState
 
 @Immutable
 data class MupaAppearance(
     val glassStyle: GlassStyle = GlassStyle.SOLID,
+    val themePreset: MupaThemePreset = MupaThemePreset.AMBER,
     val isOledMode: Boolean = false,
     val isUltraDynamicEnabled: Boolean = true,
     val isPerformanceMode: Boolean = false,
@@ -79,11 +81,7 @@ fun MupaTheme(
     appearance: MupaAppearance = MupaAppearance(),
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (appearance.isOledMode) {
-        MupaOledColorScheme
-    } else {
-        MupaEmberColorScheme
-    }
+    val colorScheme = appearance.themePreset.toColorScheme(isOled = appearance.isOledMode)
 
     CompositionLocalProvider(LocalMupaAppearance provides appearance) {
         MaterialTheme(

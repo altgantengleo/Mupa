@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -16,6 +17,7 @@ import androidx.core.view.WindowCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xeno.mupa.core.designsystem.theme.MupaTheme
+import com.xeno.mupa.performance.FlagshipHyperEngine
 import com.xeno.mupa.playback.MupaPlaybackService
 import com.xeno.mupa.ui.MupaApp
 import com.xeno.mupa.ui.MupaAppViewModel
@@ -63,6 +65,13 @@ class MainActivity : ComponentActivity() {
 
             keepSplash = !uiState.isReady
 
+            LaunchedEffect(uiState.preferences.flagshipHyperEngineEnabled) {
+                FlagshipHyperEngine.applyWindowRefreshRate(
+                    activity = this@MainActivity,
+                    enabled = uiState.preferences.flagshipHyperEngineEnabled,
+                )
+            }
+
             val resolvedAppearance = uiState.appearance.copy(
                 dynamicCoverAccent = if (playerState.currentTrack != null) {
                     playerState.ultraDynamicPalette.toDynamicCoverAccent()
@@ -89,12 +98,30 @@ class MainActivity : ComponentActivity() {
                     onImportLocalFiles = appViewModel::importLocalFiles,
                     onImportLocalFolder = appViewModel::importLocalFolder,
                     onGlassStyleChange = appViewModel::setGlassStyle,
+                    onThemePresetChange = appViewModel::setThemePreset,
                     onOledModeChange = appViewModel::setOledMode,
                     onAuroraEnabledChange = appViewModel::setAuroraEnabled,
                     onPerformanceModeChange = appViewModel::setPerformanceMode,
                     onStripArtistNameChange = appViewModel::setStripArtistName,
                     onCrossfadeSecondsChange = appViewModel::setCrossfadeSeconds,
+                    onSuperCrossfadeEnabledChange = appViewModel::setSuperCrossfadeEnabled,
                     onPlayerSwipeSensitivityChange = appViewModel::setPlayerSwipeSensitivity,
+                    onSplashScreenEnabledChange = appViewModel::setSplashScreenEnabled,
+                    onFlagshipHyperEngineChange = appViewModel::setFlagshipHyperEngineEnabled,
+                    onDataSaverEnabledChange = appViewModel::setDataSaverEnabled,
+                    onLarpModeEnabledChange = appViewModel::setLarpModeEnabled,
+                    onMupaEngineHiddenChange = appViewModel::setMupaEngineHidden,
+                    onUnlockSecretFlagship = appViewModel::unlockSecretFlagshipWithCode,
+                    onSecretFlagshipActiveChange = appViewModel::setSecretFlagshipActive,
+                    onRemoveSecretFlagship = appViewModel::removeSecretFlagship,
+                    onOverdriveFlagsChange = appViewModel::setOverdriveFlags,
+                    onOptimizeHyperEngineNow = appViewModel::optimizeHyperEngineNow,
+                    onUpdateProfileIdentity = appViewModel::setProfileIdentity,
+                    onPickProfileAvatarUri = appViewModel::setProfileAvatarUri,
+                    onClearProfileAvatar = appViewModel::clearProfileAvatar,
+                    onToggleFollowArtist = appViewModel::toggleFollowArtist,
+                    onPlayNext = playerViewModel::playNext,
+                    onAddToQueue = playerViewModel::addToQueue,
                     onOpenEditFavoriteArtists = appViewModel::openEditFavoriteArtists,
                     onCloseEditFavoriteArtists = appViewModel::closeEditFavoriteArtists,
                     onTogglePlayPause = playerViewModel::togglePlayPause,
@@ -104,11 +131,14 @@ class MainActivity : ComponentActivity() {
                     onToggleShuffle = playerViewModel::toggleShuffle,
                     onCycleRepeat = playerViewModel::cycleRepeatMode,
                     onToggleFavorite = playerViewModel::toggleFavoriteCurrent,
+                    onToggleDownloadCurrent = playerViewModel::toggleDownloadCurrentTrack,
                     onOpenOverlay = playerViewModel::openOverlay,
                     onCloseOverlay = playerViewModel::closeOverlay,
                     onOpenCinema = playerViewModel::openCinemaMode,
                     onCloseCinema = playerViewModel::closeCinemaMode,
                     onRetryLyrics = { playerViewModel.fetchLyricsForCurrentTrack(forceRefresh = true) },
+                    onSelectLyricsProvider = playerViewModel::selectLyricsProvider,
+                    onImportLyricsUri = playerViewModel::importLyricsFromUri,
                     positionProvider = playerViewModel::currentPlaybackPositionMs,
                     onAdjustLyricsOffset = playerViewModel::adjustLyricsOffset,
                     onResetLyricsOffset = playerViewModel::resetLyricsOffset,
@@ -120,6 +150,7 @@ class MainActivity : ComponentActivity() {
                     onMoveQueueItem = playerViewModel::moveQueueItem,
                     onRemoveQueueItem = playerViewModel::removeQueueItem,
                     onClearUpcomingQueue = playerViewModel::clearUpcomingQueue,
+                    onOptimizeQueueByBpm = playerViewModel::optimizeQueueByBpm,
                     onRescanLocalFolders = appViewModel::rescanLocalFolders,
                     onClearAudioCache = appViewModel::clearAudioCache,
                     onClearImageAndLyricsCache = appViewModel::clearImageAndLyricsCache,

@@ -49,6 +49,46 @@
             </intent-filter>
         </service>
 
+        <receiver
+            android:name=".widget.MupaWidgetActionReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".widget.MupaWidgetCompact2x2Provider"
+            android:label="@string/widget_label_2x2"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_2x2" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.MupaWidgetBar4x1Provider"
+            android:label="@string/widget_label_4x1"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_4x1" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.MupaWidgetCard4x2Provider"
+            android:label="@string/widget_label_4x2"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_4x2" />
+        </receiver>
+
     </application>
 
 </manifest>

@@ -1,6 +1,7 @@
 package com.xeno.mupa.data.backup
 
 import com.xeno.mupa.core.model.GlassStyle
+import com.xeno.mupa.core.model.MupaThemePreset
 import com.xeno.mupa.core.model.UserPreferences
 import com.xeno.mupa.playback.eq.EqPreset
 import com.xeno.mupa.playback.eq.FiveBandEqualizerProcessor
@@ -15,6 +16,7 @@ data class MupaBackupPayload(
     val exportedAtEpochMs: Long = 0L,
     val favoriteArtistIds: List<String> = emptyList(),
     val glassStyle: String = GlassStyle.LIQUID_PLUS.name,
+    val themePreset: String = MupaThemePreset.AMBER.name,
     val isOledMode: Boolean = false,
     val isAuroraEnabled: Boolean = true,
     val isPerformanceMode: Boolean = false,
@@ -48,6 +50,7 @@ object MupaBackupCodec {
             exportedAtEpochMs = nowEpochMs,
             favoriteArtistIds = preferences.favoriteArtistIds.sorted(),
             glassStyle = preferences.glassStyle.name,
+            themePreset = preferences.themePreset.name,
             isOledMode = preferences.isOledMode,
             isAuroraEnabled = preferences.isAuroraEnabled,
             isPerformanceMode = preferences.isPerformanceMode,
@@ -78,6 +81,8 @@ object MupaBackupCodec {
         }
 
         val glass = GlassStyle.entries.firstOrNull { it.name == payload.glassStyle } ?: GlassStyle.LIQUID_PLUS
+        val themePreset = MupaThemePreset.entries.firstOrNull { it.name == payload.themePreset }
+            ?: MupaThemePreset.AMBER
         val preset = EqPreset.entries.firstOrNull { it.name == payload.eqPreset } ?: EqPreset.FLAT
         val gains = List(FiveBandEqualizerProcessor.BAND_COUNT) { idx ->
             payload.eqGainsDb.getOrElse(idx) { 0f }
@@ -91,6 +96,7 @@ object MupaBackupCodec {
                     onboardingCompleted = artists.size >= 2,
                     favoriteArtistIds = artists,
                     glassStyle = glass,
+                    themePreset = themePreset,
                     isOledMode = payload.isOledMode,
                     isAuroraEnabled = payload.isAuroraEnabled,
                     isPerformanceMode = payload.isPerformanceMode,

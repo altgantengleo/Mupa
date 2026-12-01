@@ -315,6 +315,10 @@ class LocalLibraryRepository @Inject constructor(
         trackDao.toggleFavorite(uriString)
     }
 
+    suspend fun setFavorite(uriString: String, isFavorite: Boolean) = withContext(Dispatchers.IO) {
+        trackDao.setFavorite(uriString, isFavorite)
+    }
+
     suspend fun recordPlay(uriString: String) = withContext(Dispatchers.IO) {
         trackDao.recordPlay(uriString, System.currentTimeMillis())
     }
@@ -355,9 +359,10 @@ class LocalLibraryRepository @Inject constructor(
 
         runCatching {
             val root = DocumentFile.fromTreeUri(appContext, Uri.parse(treeUriStr)) ?: return@withContext null
-            val targetName = "$baseName.lrc"
-            val lrcDoc = findFileByName(root, targetName, maxDepth = 4) ?: return@withContext null
-            appContext.contentResolver.openInputStream(lrcDoc.uri)?.bufferedReader()?.use { it.readText() }
+            val sidecarDoc = findFileByName(root, "$baseName.ttml", maxDepth = 4)
+                ?: findFileByName(root, "$baseName.lrc", maxDepth = 4)
+                ?: return@withContext null
+            appContext.contentResolver.openInputStream(sidecarDoc.uri)?.bufferedReader()?.use { it.readText() }
         }.getOrNull()
     }
 

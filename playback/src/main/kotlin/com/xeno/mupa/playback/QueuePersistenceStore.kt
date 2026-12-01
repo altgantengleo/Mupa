@@ -43,6 +43,19 @@ object MupaMediaSessionBridge {
     var onToggleShuffleCommand: (() -> Unit)? = null
 
     @Volatile
+    var onPlayPauseCommand: (() -> Unit)? = null
+
+    @Volatile
+    var onSkipNextCommand: (() -> Unit)? = null
+
+    @Volatile
+    var onSkipPreviousCommand: (() -> Unit)? = null
+
+    /** Resolver jalur berkas audio offline (v1.7) agar lagu unduhan langsung diputar tanpa internet. */
+    @Volatile
+    var resolveOfflineFilePath: ((String) -> String?)? = null
+
+    @Volatile
     private var onSessionLayoutRefresh: (() -> Unit)? = null
 
     fun attachSessionRefresher(refresher: (() -> Unit)?) {
@@ -76,6 +89,24 @@ object MupaMediaSessionBridge {
             isShuffleEnabled = !isShuffleEnabled
             onSessionLayoutRefresh?.invoke()
         }
+    }
+
+    fun dispatchPlayPause(): Boolean {
+        val handler = onPlayPauseCommand ?: return false
+        handler.invoke()
+        return true
+    }
+
+    fun dispatchSkipNext(): Boolean {
+        val handler = onSkipNextCommand ?: return false
+        handler.invoke()
+        return true
+    }
+
+    fun dispatchSkipPrevious(): Boolean {
+        val handler = onSkipPreviousCommand ?: return false
+        handler.invoke()
+        return true
     }
 }
 

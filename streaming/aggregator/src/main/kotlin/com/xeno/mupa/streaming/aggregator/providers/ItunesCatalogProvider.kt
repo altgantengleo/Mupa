@@ -6,6 +6,8 @@ import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.api.CatalogProvider
 import com.xeno.mupa.streaming.api.StreamingError
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -37,14 +39,55 @@ class ItunesCatalogProvider(
 
     override suspend fun searchTracks(query: String, limit: Int): Result<List<Track>> =
         withContext(Dispatchers.IO) {
-            val trimmed = query.trim()
-            if (trimmed.isEmpty()) return@withContext Result.success(emptyList())
-            val encoded = URLEncoder.encode(trimmed, "UTF-8")
-            val url = "$baseUrl/search?term=$encoded&country=$countryCode&media=music&entity=song&limit=${limit.coerceIn(1, 50)}"
-            fetchJson(url).fold(
-                onSuccess = { parseTracksResponse(it, limit) },
-                onFailure = { Result.failure(it) },
-            )
+            val cleaned = query.replace(Regex("""\s*[-–—|/]+\s*"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            if (cleaned.isEmpty()) return@withContext Result.success(emptyList())
+            val encoded = URLEncoder.encode(cleaned, "UTF-8")
+            val reqLimit = limit.coerceIn(1, 50)
+            val idRes = fetchJson("$baseUrl/search?term=$encoded&country=$countryCode&media=music&entity=song&limit=$reqLimit")
+                .fold(
+                    onSuccess = { parseTracksResponse(it, reqLimit) },
+                    onFailure = { Result.failure(it) },
+                )
+            val idList = idRes.getOrNull().orEmpty()
+            // Bila hasil katalog regional ID sedikit (< 5), lengkapi otomatis dari katalog global US
+            if (idList.size >= 5) {
+                return@withContext Result.success(idList)
+            }
+            val usRes = fetchJson("$baseUrl/search?term=$encoded&country=US&media=music&entity=song&limit=$reqLimit")
+                .fold(
+                    onSuccess = { parseTracksResponse(it, reqLimit) },
+                    onFailure = { Result.failure(it) },
+                )
+            val merged = (idList + usRes.getOrNull().orEmpty()).distinctBy { it.id }.take(reqLimit)
+            if (merged.isNotEmpty()) Result.success(merged) else idRes
+        }
+
+    /** Pencarian dalam paralel lintas katalog ID + US (hingga 80 lagu unik) khusus Mode Max Search. */
+    suspend fun searchTracksDeep(query: String, limit: Int = 80): Result<List<Track>> =
+        withContext(Dispatchers.IO) {
+            val cleaned = query.replace(Regex("""\s*[-–—|/]+\s*"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            if (cleaned.isEmpty()) return@withContext Result.success(emptyList())
+            val encoded = URLEncoder.encode(cleaned, "UTF-8")
+            coroutineScope {
+                val idJob = async {
+                    fetchJson("$baseUrl/search?term=$encoded&country=$countryCode&media=music&entity=song&limit=50")
+                        .fold(onSuccess = { parseTracksResponse(it, 50) }, onFailure = { Result.failure(it) })
+                }
+                val usJob = async {
+                    fetchJson("$baseUrl/search?term=$encoded&country=US&media=music&entity=song&limit=50")
+                        .fold(onSuccess = { parseTracksResponse(it, 50) }, onFailure = { Result.failure(it) })
+                }
+                val idRes = idJob.await()
+                val usRes = usJob.await()
+                val merged = (idRes.getOrDefault(emptyList()) + usRes.getOrDefault(emptyList()))
+                    .distinctBy { it.id }
+                    .take(limit)
+                if (merged.isNotEmpty()) Result.success(merged) else idRes
+            }
         }
 
     suspend fun searchAlbums(query: String, limit: Int = 15): Result<List<com.xeno.mupa.streaming.aggregator.CatalogRelease>> =
@@ -69,6 +112,64 @@ class ItunesCatalogProvider(
                 onFailure = { Result.failure(it) },
             )
         }
+
+    /**
+     * Mengambil diskografi RESMI artis dari Apple iTunes Lookup API (`/lookup?id={artistId}&entity=song|album`):
+     * hanya mengembalikan lagu & rilisan resmi milik artistId tersebut (bebas cover/karaoke/uploader acak).
+     */
+    suspend fun getOfficialArtistSongs(artistId: String, artistName: String, limit: Int = 40): Result<List<Track>> =
+        withContext(Dispatchers.IO) {
+            val numericId = resolveOfficialArtistId(artistId, artistName)
+                ?: return@withContext Result.success(emptyList())
+            val url = "$baseUrl/lookup?id=$numericId&entity=song&country=$countryCode&limit=${limit.coerceIn(1, 50)}"
+            fetchJson(url).fold(
+                onSuccess = { parseTracksResponse(it, limit) },
+                onFailure = { Result.failure(it) },
+            )
+        }
+
+    suspend fun getOfficialArtistAlbums(artistId: String, artistName: String, limit: Int = 20): Result<List<com.xeno.mupa.streaming.aggregator.CatalogRelease>> =
+        withContext(Dispatchers.IO) {
+            val numericId = resolveOfficialArtistId(artistId, artistName)
+                ?: return@withContext Result.success(emptyList())
+            val url = "$baseUrl/lookup?id=$numericId&entity=album&country=$countryCode&limit=${limit.coerceIn(1, 25)}"
+            fetchJson(url).fold(
+                onSuccess = { parseAlbumsResponse(it, limit) },
+                onFailure = { Result.failure(it) },
+            )
+        }
+
+    private fun resolveOfficialArtistId(artistId: String, artistName: String): String? {
+        val direct = artistId.removePrefix("it_artist_").takeIf { it.all(Char::isDigit) && it.isNotEmpty() }
+        if (direct != null) return direct
+        val trimmed = artistName.trim()
+        if (trimmed.isEmpty()) return null
+        val encoded = URLEncoder.encode(trimmed, "UTF-8")
+        val raw = fetchJson("$baseUrl/search?term=$encoded&country=$countryCode&media=music&entity=musicArtist&limit=6")
+            .getOrNull() ?: return null
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
+        val results = root["results"]?.asArr().orEmpty()
+        val normTarget = trimmed.lowercase().replace(Regex("""[^a-z0-9\s]"""), "").trim()
+        var bestId: String? = null
+        var bestScore = -1
+        for (item in results) {
+            val obj = item.asObj() ?: continue
+            val id = obj["artistId"]?.asStr()?.takeIf { it.all(Char::isDigit) && it.isNotEmpty() } ?: continue
+            val name = obj["artistName"]?.asStr()?.trim().orEmpty()
+            val normName = name.lowercase().replace(Regex("""[^a-z0-9\s]"""), "").trim()
+            val score = when {
+                normName == normTarget -> 100
+                normName.startsWith(normTarget) || normTarget.startsWith(normName) -> 70
+                normName.contains(normTarget) -> 40
+                else -> -1
+            }
+            if (score > bestScore) {
+                bestScore = score
+                bestId = id
+            }
+        }
+        return bestId
+    }
 
     override suspend fun searchArtists(query: String, limit: Int): Result<List<Artist>> =
         withContext(Dispatchers.IO) {

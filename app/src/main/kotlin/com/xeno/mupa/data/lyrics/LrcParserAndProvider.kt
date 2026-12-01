@@ -79,6 +79,10 @@ object LrcParser {
 
     fun parseDetailed(rawText: String): ParsedLyrics {
         if (rawText.isBlank()) return ParsedLyrics(emptyList(), isSynced = false)
+        if (TtmlLyricsParser.looksLikeTtml(rawText)) {
+            val ttmlParsed = TtmlLyricsParser.parse(rawText)
+            if (ttmlParsed.lines.isNotEmpty()) return ttmlParsed
+        }
 
         val normalized = rawText.replace("\r\n", "\n").replace("\r", "\n")
         val offsetMs = offsetRegex.find(normalized)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
@@ -184,24 +188,51 @@ object LrcParser {
             return bodyRaw.replace(Regex("""\s+"""), " ").trim() to emptyList()
         }
 
-        val rawWords = mutableListOf<Pair<Long, String>>()
+        data class RawToken(val startMs: Long, val text: String, val attachToPrev: Boolean)
+        val rawWords = mutableListOf<RawToken>()
+        var trailingEndMs: Long? = null
+        var prevEndedWithSpace = true
+
         for (i in wordMatches.indices) {
             val match = wordMatches[i]
             val startMs = parseTimestampMatch(match, offsetMs) ?: continue
             val textStart = match.range.last + 1
             val textEnd = wordMatches.getOrNull(i + 1)?.range?.first ?: bodyRaw.length
-            val seg = bodyRaw.substring(textStart, textEnd).trim()
+            val rawSeg = bodyRaw.substring(textStart, textEnd)
+            val seg = rawSeg.trim()
             if (seg.isNotEmpty()) {
-                rawWords.add(startMs to seg)
+                val leadingSpace = rawSeg.first().isWhitespace()
+                val attach = rawWords.isNotEmpty() && !prevEndedWithSpace && !leadingSpace
+                rawWords.add(RawToken(startMs, seg, attach))
+                prevEndedWithSpace = rawSeg.lastOrNull()?.isWhitespace() ?: false
+                trailingEndMs = null
+            } else if (i == wordMatches.lastIndex && rawWords.isNotEmpty()) {
+                trailingEndMs = startMs
+            } else if (rawSeg.any { it.isWhitespace() }) {
+                prevEndedWithSpace = true
             }
         }
-        val cleanText = wordTimestampRegex.replace(bodyRaw, " ")
-            .replace(Regex("""\s+"""), " ")
-            .trim()
+        val cleanText = buildString {
+            rawWords.forEachIndexed { idx, w ->
+                if (idx > 0 && !w.attachToPrev) append(' ')
+                append(w.text)
+            }
+        }.ifEmpty {
+            wordTimestampRegex.replace(bodyRaw, " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+        }
 
-        val words = rawWords.mapIndexed { idx, (start, text) ->
-            val end = rawWords.getOrNull(idx + 1)?.first ?: (start + 450L)
-            LyricsWord(startMs = start, endMs = end.coerceAtLeast(start + 80L), text = text)
+        val words = rawWords.mapIndexed { idx, token ->
+            val nextStart = rawWords.getOrNull(idx + 1)?.startMs
+                ?: if (idx == rawWords.lastIndex) trailingEndMs else null
+            val end = nextStart ?: (token.startMs + 450L)
+            LyricsWord(
+                startMs = token.startMs,
+                endMs = end.coerceAtLeast(token.startMs + 80L),
+                text = token.text,
+                attachToPrevious = token.attachToPrev,
+            )
         }
         return cleanText to words
     }
@@ -219,7 +250,7 @@ class LrcLibLyricsProvider(
 
     override val providerId: String = PROVIDER_ID
     override val providerLabel: String = "LRCLIB"
-    override val priority: Int = 20
+    override val priority: Int = 30
 
     private val boundedClient: OkHttpClient = httpClient.newBuilder()
         .callTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)

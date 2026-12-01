@@ -73,7 +73,14 @@ class JioSaavnProvider(
             }
 
             raw.fold(
-                onSuccess = { JioSaavnParser.parseBestStream(it, request.quality) },
+                onSuccess = {
+                    JioSaavnParser.parseBestStream(
+                        rawJson = it,
+                        quality = request.quality,
+                        expectedTitle = request.title,
+                        expectedArtist = request.artistName,
+                    )
+                },
                 onFailure = { Result.failure(it) },
             )
         }
@@ -86,6 +93,8 @@ object JioSaavnParser {
     fun parseBestStream(
         rawJson: String,
         quality: AudioQualityPreference = AudioQualityPreference.HIGH,
+        expectedTitle: String = "",
+        expectedArtist: String = "",
     ): Result<ResolvedStream> {
         val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }
             .getOrElse { return Result.failure(StreamingError.ParseError("JSON JioSaavn tidak valid", it)) }
@@ -93,35 +102,88 @@ object JioSaavnParser {
         val results = root["results"]?.jsonArray
             ?: return Result.failure(StreamingError.Unavailable("Hasil pencarian JioSaavn kosong"))
 
+        val normTargetTitle = normalizeSimple(expectedTitle)
+        val normTargetArtist = normalizeSimple(expectedArtist)
+        val checkStrict = normTargetTitle.isNotEmpty()
+
+        var bestUrl: String? = null
+        var bestScore = -1f
+
         for (item in results) {
             val obj = runCatching { item.jsonObject }.getOrNull() ?: continue
             val moreInfo = runCatching { obj["more_info"]?.jsonObject }.getOrNull() ?: continue
             val encrypted = moreInfo["encrypted_media_url"]?.jsonPrimitive?.contentOrNull ?: continue
             val decoded = decryptMediaUrl(encrypted) ?: continue
-            val targetSuffix = when (quality) {
-                AudioQualityPreference.LOW -> "_96.mp4"
-                AudioQualityPreference.MEDIUM -> "_160.mp4"
-                AudioQualityPreference.HIGH -> "_320.mp4"
+
+            val score = if (checkStrict) {
+                val candTitle = normalizeSimple(obj["title"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                val candSubtitle = normalizeSimple(obj["subtitle"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                val primaryArtists = normalizeSimple(
+                    moreInfo["artistMap"]?.jsonObject?.get("primary_artists")?.jsonArray
+                        ?.mapNotNull { runCatching { it.jsonObject["name"]?.jsonPrimitive?.contentOrNull }.getOrNull() }
+                        ?.joinToString(" ").orEmpty(),
+                )
+                val candArtist = (if (primaryArtists.isNotBlank()) primaryArtists else candSubtitle)
+                val titleSim = tokenSim(normTargetTitle, candTitle)
+                val artistSim = if (normTargetArtist.isNotEmpty() && candArtist.isNotEmpty()) {
+                    tokenSim(normTargetArtist, candArtist)
+                } else {
+                    0.5f
+                }
+                if (titleSim < 0.55f) continue
+                if (normTargetArtist.isNotEmpty() && artistSim < 0.35f) continue
+                titleSim * 0.65f + artistSim * 0.35f
+            } else {
+                1f
             }
-            val finalUrl = decoded
-                .replace("_96.mp4", targetSuffix)
-                .replace("_160.mp4", targetSuffix)
-                .replace("http://", "https://")
-            val bitrate = when (quality) {
-                AudioQualityPreference.LOW -> 96
-                AudioQualityPreference.MEDIUM -> 160
-                AudioQualityPreference.HIGH -> 320
+
+            if (score > bestScore) {
+                val targetSuffix = when (quality) {
+                    AudioQualityPreference.LOW -> "_96.mp4"
+                    AudioQualityPreference.MEDIUM -> "_160.mp4"
+                    AudioQualityPreference.HIGH -> "_320.mp4"
+                }
+                bestUrl = decoded
+                    .replace("_96.mp4", targetSuffix)
+                    .replace("_160.mp4", targetSuffix)
+                    .replace("http://", "https://")
+                bestScore = score
             }
-            return Result.success(
-                ResolvedStream(
-                    url = finalUrl,
-                    mimeType = "audio/mp4",
-                    bitrateKbps = bitrate,
-                ),
-            )
         }
 
-        return Result.failure(StreamingError.Unavailable("Tidak ada stream cocok di JioSaavn"))
+        val finalUrl = bestUrl
+            ?: return Result.failure(StreamingError.Unavailable("Tidak ada stream cocok di JioSaavn"))
+        val bitrate = when (quality) {
+            AudioQualityPreference.LOW -> 96
+            AudioQualityPreference.MEDIUM -> 160
+            AudioQualityPreference.HIGH -> 320
+        }
+        return Result.success(
+            ResolvedStream(
+                url = finalUrl,
+                mimeType = "audio/mp4",
+                bitrateKbps = bitrate,
+            ),
+        )
+    }
+
+    private fun normalizeSimple(raw: String): String = raw
+        .lowercase()
+        .replace("&amp;", " ")
+        .replace("&quot;", " ")
+        .replace(Regex("""[\(\[](feat\.?|ft\.?|official|video|audio|lyrics?)[^\)\]]*[\)\]]"""), " ")
+        .replace(Regex("""[^a-z0-9\s]"""), " ")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+
+    private fun tokenSim(a: String, b: String): Float {
+        if (a.isEmpty() || b.isEmpty()) return 0f
+        if (a == b) return 1f
+        if (a.contains(b) || b.contains(a)) return 0.90f
+        val ta = a.split(' ').filter { it.isNotBlank() }.toSet()
+        val tb = b.split(' ').filter { it.isNotBlank() }.toSet()
+        val union = ta.union(tb).size.toFloat()
+        return if (union > 0f) ta.intersect(tb).size.toFloat() / union else 0f
     }
 
     internal fun decryptMediaUrl(encryptedBase64: String): String? = runCatching {

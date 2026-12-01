@@ -3,6 +3,7 @@ package com.xeno.mupa.core.domain
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.GlassStyle
+import com.xeno.mupa.core.model.MupaThemePreset
 import com.xeno.mupa.core.model.Playlist
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.UserPreferences
@@ -41,6 +42,7 @@ data class ResolvedStream(
 interface ArtistRepository {
     suspend fun getSuggestedArtists(query: String = ""): Result<List<Artist>>
     suspend fun getArtistsByIds(ids: Set<String>): Result<List<Artist>>
+    suspend fun rememberArtist(artist: Artist) = Unit
 }
 
 interface PreferencesRepository {
@@ -48,11 +50,28 @@ interface PreferencesRepository {
     suspend fun setOnboardingCompleted(artistIds: Set<String>)
     suspend fun updateFavoriteArtists(artistIds: Set<String>)
     suspend fun setGlassStyle(style: GlassStyle)
+    suspend fun setThemePreset(preset: MupaThemePreset) = Unit
     suspend fun setOledMode(enabled: Boolean)
     suspend fun setAuroraEnabled(enabled: Boolean)
     suspend fun setPerformanceMode(enabled: Boolean)
     suspend fun setStripArtistName(enabled: Boolean)
     suspend fun setActiveSource(source: AudioSourceType)
     suspend fun setCrossfadeSeconds(seconds: Int) = Unit
+    suspend fun setSuperCrossfadeEnabled(enabled: Boolean) = Unit
     suspend fun setPlayerSwipeSensitivity(level: Int) = Unit
+    suspend fun setSplashScreenEnabled(enabled: Boolean) = Unit
+    suspend fun setFlagshipHyperEngineEnabled(enabled: Boolean) = Unit
+    suspend fun setDataSaverEnabled(enabled: Boolean) = Unit
+    suspend fun setLarpModeEnabled(enabled: Boolean) = Unit
+    suspend fun setMupaEngineHidden(hidden: Boolean) = Unit
+    suspend fun setSecretFlagshipUnlocked(unlocked: Boolean, active: Boolean) = Unit
+    suspend fun setSecretFlagshipActive(active: Boolean) = Unit
+    suspend fun setOverdriveFlags(
+        audioPrefetch: Boolean,
+        zeroCrossfade: Boolean,
+        searchBoost: Boolean,
+        networkLock: Boolean,
+    ) = Unit
+    suspend fun setProfileIdentity(displayName: String, accentIndex: Int) = Unit
+    suspend fun setProfileAvatarPath(path: String?) = Unit
 }

@@ -8,6 +8,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
@@ -18,15 +19,55 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
+data class TrackAudioFeatures(
+    val bpm: Float? = null,
+    /** Loudness relatif (dB, mis. -8.8 dB dari ReplayGain Deezer atau estimasi RMS). */
+    val loudnessDb: Float? = null,
+    /** Energi 0..1 untuk mencegah lonjakan suasana ekstrem di antrean. */
+    val energy: Float? = null,
+    /** Durasi hening awal (ms) agar lagu masuk langsung tanpa jeda kosong. */
+    val introSilenceMs: Long = 0L,
+)
+
+data class SuperCrossfadePlan(
+    val durationMs: Long,
+    /** Mulai overlap sedikit lebih awal (sebelum lagu habis total) agar ritme lagu lama masih hidup! */
+    val earlyOutroLeadMs: Long = 0L,
+    val useDjFilterSweep: Boolean = false,
+    val waitForRealBeat: Boolean = false,
+    /** Kecepatan konstan dek masuk (set SEKALI sebelum play -> 0 stutter!), lalu meluncur ke 1.0x pasca-swap. */
+    val incomingLockedSpeed: Float = 1f,
+    val incomingCueOffsetMs: Long = 0L,
+    val incomingLoudnessTrim: Float = 1f,
+    val label: String = "Standar",
+)
+
+data class SuperCrossfadeTelemetry(
+    val activeTrackId: String? = null,
+    val activeBpm: Float? = null,
+    val nextBpm: Float? = null,
+    val compatibilityLabel: String? = null,
+    val isTransitioning: Boolean = false,
+)
+
 /**
- * Konfigurasi live durasi Crossfade (0 = Mati, 1..12 detik) yang dibaca langsung
- * oleh MupaCrossfadeEngine tanpa perlu restart service.
+ * Konfigurasi live Crossfade (0..12 detik) & Super Crossfade (DJ HPF/LPF Sweep + Tempo-Lock + Outro Cue).
  */
 object MupaCrossfadeConfig {
     const val MIN_SECONDS = 0
@@ -34,6 +75,15 @@ object MupaCrossfadeConfig {
     const val DEFAULT_SECONDS = 5
 
     private val durationSecondsAtomic = AtomicInteger(DEFAULT_SECONDS)
+    private val superCrossfadeAtomic = AtomicBoolean(false)
+    private val currentPlayingTrackIdAtomic = AtomicReference<String?>(null)
+    private val trackFeaturesStore = ConcurrentHashMap<String, TrackAudioFeatures>()
+
+    private val _bpmVersion = MutableStateFlow(0)
+    val bpmVersion: StateFlow<Int> = _bpmVersion.asStateFlow()
+
+    private val _telemetry = MutableStateFlow(SuperCrossfadeTelemetry())
+    val telemetry: StateFlow<SuperCrossfadeTelemetry> = _telemetry.asStateFlow()
 
     fun getDurationSeconds(): Int = durationSecondsAtomic.get()
 
@@ -41,36 +91,192 @@ object MupaCrossfadeConfig {
         durationSecondsAtomic.set(seconds.coerceIn(MIN_SECONDS, MAX_SECONDS))
     }
 
+    fun isSuperCrossfadeEnabled(): Boolean = superCrossfadeAtomic.get()
+
+    fun setSuperCrossfadeEnabled(enabled: Boolean) {
+        superCrossfadeAtomic.set(enabled)
+    }
+
+    fun getCurrentPlayingTrackId(): String? = currentPlayingTrackIdAtomic.get()
+
+    fun setCurrentPlayingTrackId(trackId: String?) {
+        currentPlayingTrackIdAtomic.set(trackId)
+    }
+
+    fun putTrackBpm(trackId: String, bpm: Float) {
+        if (trackId.isBlank() || bpm < 45f || bpm > 220f || bpm.isNaN()) return
+        val existing = trackFeaturesStore[trackId]
+        val updated = (existing ?: TrackAudioFeatures()).copy(bpm = bpm)
+        trackFeaturesStore[trackId] = updated
+        if (existing?.bpm == null || abs(existing.bpm - bpm) >= 1f) {
+            _bpmVersion.value = _bpmVersion.value + 1
+        }
+    }
+
+    fun putTrackFeatures(trackId: String, features: TrackAudioFeatures) {
+        if (trackId.isBlank()) return
+        val existing = trackFeaturesStore[trackId]
+        val merged = TrackAudioFeatures(
+            bpm = features.bpm?.takeIf { it in 45f..220f } ?: existing?.bpm,
+            loudnessDb = features.loudnessDb ?: existing?.loudnessDb,
+            energy = features.energy ?: existing?.energy,
+            introSilenceMs = if (features.introSilenceMs > 0L) features.introSilenceMs else (existing?.introSilenceMs ?: 0L),
+        )
+        trackFeaturesStore[trackId] = merged
+        if (merged.bpm != existing?.bpm) {
+            _bpmVersion.value = _bpmVersion.value + 1
+        }
+    }
+
+    fun getTrackFeatures(trackId: String?): TrackAudioFeatures? = trackId?.let { trackFeaturesStore[it] }
+
+    fun getTrackBpm(trackId: String?): Float? = trackId?.let { trackFeaturesStore[it]?.bpm }
+
+    fun snapshotTrackBpms(): Map<String, Float> {
+        val out = HashMap<String, Float>(trackFeaturesStore.size)
+        trackFeaturesStore.forEach { (id, f) ->
+            val b = f.bpm
+            if (b != null) out[id] = b
+        }
+        return out
+    }
+
+    fun snapshotTrackFeatures(): Map<String, TrackAudioFeatures> = HashMap(trackFeaturesStore)
+
+    internal fun updateTelemetry(telemetry: SuperCrossfadeTelemetry) {
+        _telemetry.value = telemetry
+    }
+
+    /** Jarak tempo harmonik (termasuk half-time & double-time, mis. 72 <-> 144 BPM). */
+    fun harmonicBpmDistance(bpmA: Float, bpmB: Float): Float {
+        if (bpmA <= 0f || bpmB <= 0f) return Float.MAX_VALUE
+        val direct = abs(bpmA - bpmB)
+        val half = abs(bpmA - (bpmB * 0.5f))
+        val dbl = abs(bpmA - (bpmB * 2.0f))
+        return minOf(direct, half, dbl)
+    }
+
     /**
-     * Kurva equal-power psikoakustik (smootherstep orde-5 + cos/sin^1.25) ala Spotify:
-     * - Turunan pertama & kedua bernilai 0 di awal/akhir -> awal masuk & akhir pudar tak terasa.
-     * - Eksponen 1.25 menyesuaikan skala amplitudo linear Android AudioTrack ke persepsi dB telinga.
+     * Rasio Tempo-Lock konstan (±8% pitch-safe) untuk mengunci ketukan dek masuk ke BPM lagu keluar.
      */
+    fun computeConstantTempoLockSpeed(outgoingBpm: Float, incomingBpm: Float): Float {
+        if (outgoingBpm <= 0f || incomingBpm <= 0f) return 1f
+        val candidates = listOf(incomingBpm, incomingBpm * 0.5f, incomingBpm * 2.0f)
+        val closest = candidates.minByOrNull { abs(outgoingBpm - it) } ?: incomingBpm
+        val ratio = outgoingBpm / closest
+        return if (ratio in 0.92f..1.08f) ratio else 1f
+    }
+
+    fun computeSmartFadePlan(
+        currentFeatures: TrackAudioFeatures?,
+        nextFeatures: TrackAudioFeatures?,
+        baseSeconds: Int,
+        superEnabled: Boolean,
+    ): SuperCrossfadePlan {
+        val safeBase = baseSeconds.coerceIn(0, MAX_SECONDS)
+        if (safeBase <= 0) {
+            return SuperCrossfadePlan(durationMs = 0L, label = "Mati")
+        }
+        if (!superEnabled) {
+            return SuperCrossfadePlan(durationMs = safeBase * 1_000L, useDjFilterSweep = false, label = "${safeBase}d")
+        }
+
+        val loudnessTrim = if (currentFeatures?.loudnessDb != null && nextFeatures?.loudnessDb != null) {
+            val deltaDb = (currentFeatures.loudnessDb - nextFeatures.loudnessDb).coerceIn(-3.0f, 3.0f)
+            10.0.pow(deltaDb / 20.0).toFloat().coerceIn(0.75f, 1.25f)
+        } else {
+            1f
+        }
+        val cueOffset = (nextFeatures?.introSilenceMs ?: 0L).coerceIn(0L, 3_500L)
+
+        val currentBpm = currentFeatures?.bpm
+        val nextBpm = nextFeatures?.bpm
+        if (currentBpm == null || nextBpm == null) {
+            val sec = maxOf(safeBase, 8).coerceIn(8, 11)
+            return SuperCrossfadePlan(
+                durationMs = sec * 1_000L,
+                earlyOutroLeadMs = 3_500L,
+                useDjFilterSweep = true,
+                waitForRealBeat = true,
+                incomingLockedSpeed = 1f,
+                incomingCueOffsetMs = cueOffset,
+                incomingLoudnessTrim = loudnessTrim,
+                label = currentBpm?.let { "${it.roundToInt()} BPM" } ?: "DJ Mix",
+            )
+        }
+
+        val dist = harmonicBpmDistance(currentBpm, nextBpm)
+        val lockedSpeed = computeConstantTempoLockSpeed(currentBpm, nextBpm)
+        return when {
+            dist <= 10f -> {
+                // Tempo dekat / harmonik -> DJ Mix panjang 10-12 dtk + Tempo-Lock nyata + masuk lebih awal saat beat masih hidup!
+                val sec = maxOf(safeBase, 10).coerceIn(10, 12)
+                SuperCrossfadePlan(
+                    durationMs = sec * 1_000L,
+                    earlyOutroLeadMs = 4_500L,
+                    useDjFilterSweep = true,
+                    waitForRealBeat = true,
+                    incomingLockedSpeed = lockedSpeed,
+                    incomingCueOffsetMs = cueOffset,
+                    incomingLoudnessTrim = loudnessTrim,
+                    label = "${currentBpm.roundToInt()} → ${nextBpm.roundToInt()} BPM",
+                )
+            }
+            dist <= 22f -> {
+                val sec = maxOf(safeBase, 8).coerceIn(7, 10)
+                SuperCrossfadePlan(
+                    durationMs = sec * 1_000L,
+                    earlyOutroLeadMs = 3_000L,
+                    useDjFilterSweep = true,
+                    waitForRealBeat = true,
+                    incomingLockedSpeed = lockedSpeed,
+                    incomingCueOffsetMs = cueOffset,
+                    incomingLoudnessTrim = loudnessTrim,
+                    label = "${currentBpm.roundToInt()} → ${nextBpm.roundToInt()} BPM",
+                )
+            }
+            else -> {
+                // Tempo jauh -> DJ Filter Sweep bersih 5-6 dtk tanpa tempo-stretch berlebihan
+                val sec = safeBase.coerceIn(5, 6)
+                SuperCrossfadePlan(
+                    durationMs = sec * 1_000L,
+                    earlyOutroLeadMs = 2_000L,
+                    useDjFilterSweep = true,
+                    waitForRealBeat = false,
+                    incomingLockedSpeed = 1f,
+                    incomingCueOffsetMs = cueOffset,
+                    incomingLoudnessTrim = loudnessTrim,
+                    label = "${currentBpm.roundToInt()} → ${nextBpm.roundToInt()} BPM",
+                )
+            }
+        }
+    }
+
     fun computeEqualPowerGains(progress: Float): Pair<Float, Float> {
         val p = progress.coerceIn(0f, 1f)
-        // Smootherstep orde-5: p^3 * (p * (6p - 15) + 10)
         val s = p * p * p * (p * (p * 6f - 15f) + 10f)
         val angle = s * (PI / 2.0)
-        val outGain = cos(angle).coerceAtLeast(0.0).pow(1.25).toFloat().coerceIn(0f, 1f)
-        val inGain = sin(angle).coerceAtLeast(0.0).pow(1.25).toFloat().coerceIn(0f, 1f)
+        val outGain = cos(angle).coerceAtLeast(0.0).pow(1.12).toFloat().coerceIn(0f, 1f)
+        val inGain = sin(angle).coerceAtLeast(0.0).pow(1.12).toFloat().coerceIn(0f, 1f)
         return outGain to inGain
     }
 }
 
 /**
- * Mesin Crossfade Dual-Deck Ping-Pong Sejati ala Spotify untuk Media3 ExoPlayer:
- * - Dua dek ExoPlayer identik bergantian menjadi activePlayer di MediaLibrarySession (tanpa seek ulang!).
- * - Lagu berikutnya dipra-muat 8 detik sebelum jendela crossfade di dek standby.
- * - Overlap nyata pada 100 Hz (10 ms) memakai kurva psikoakustik smootherstep + equal-power.
- * - Di akhir fade, antrean disisipkan di sekitar lagu aktif pada dek masuk tanpa memutus audio sedetik pun,
- *   lalu MediaLibrarySession.setPlayer(dekMasuk) dipanggil -> nol stutter, nol echo, nol lonjakan volume.
+ * Mesin Crossfade Dual-Deck Ping-Pong + Super Crossfade DJ Nyata:
+ * - Butterworth HPF (masuk) & LPF (keluar) sweep yang terdengar jelas & hangat di speaker HP maupun earphone.
+ * - Constant Tempo-Lock (±8%) diset SEKALI sebelum play() (0 stutter!), lalu meluncur halus ke 1.0x pasca-swap.
+ * - Masuk lebih awal saat outro beat masih hidup + otomatis skip intro sunyi dek masuk!
+ * - Menjaga dek standby tetap hangat saat user menggeser seekbar ke ujung lagu untuk mengetes transisi.
  */
 @OptIn(UnstableApi::class)
 class MupaCrossfadeEngine(
     private val context: Context,
     initialActivePlayer: ExoPlayer,
+    initialActiveMixDsp: MupaMixDspProcessor?,
     private val dataSourceFactory: DataSource.Factory,
-    private val audioProcessorsFactory: () -> List<AudioProcessor>,
+    private val loadErrorHandlingPolicy: LoadErrorHandlingPolicy = DefaultLoadErrorHandlingPolicy(),
+    private val audioProcessorsFactory: () -> Pair<List<AudioProcessor>, MupaMixDspProcessor>,
     private val onReleaseProcessors: (List<AudioProcessor>) -> Unit = {},
     private val onActivePlayerSwapped: (ExoPlayer) -> Unit = {},
 ) {
@@ -81,7 +287,9 @@ class MupaCrossfadeEngine(
         .build()
 
     private var activePlayer: ExoPlayer = initialActivePlayer
+    private var activeMixDsp: MupaMixDspProcessor? = initialActiveMixDsp
     private var standbyPlayer: ExoPlayer? = null
+    private var standbyMixDsp: MupaMixDspProcessor? = null
     private val createdExtraProcessors = mutableListOf<List<AudioProcessor>>()
 
     private var stagedMediaId: String? = null
@@ -91,8 +299,34 @@ class MupaCrossfadeEngine(
     private var isCrossfading: Boolean = false
     private var crossfadeStartElapsedMs: Long = 0L
     private var activeCrossfadeDurationMs: Long = 0L
+    private var activeFadePlan: SuperCrossfadePlan = SuperCrossfadePlan(durationMs = 5_000L)
     private var handoffTargetIndex: Int = C.INDEX_UNSET
     private var isPerformingSwap: Boolean = false
+    private var incomingSilenceNudged: Boolean = false
+
+    // Pemulihan halus tempo pasca-swap (langkah 1.2% tiap 420ms -> 0 stutter, tak terasa telinga)
+    private var currentPostSwapSpeed: Float = 1f
+    private val tempoRecoveryRunnable = object : Runnable {
+        override fun run() {
+            if (isCrossfading || abs(currentPostSwapSpeed - 1f) < 0.006f) {
+                currentPostSwapSpeed = 1f
+                if (activePlayer.playbackParameters.speed != 1f) {
+                    activePlayer.playbackParameters = PlaybackParameters.DEFAULT
+                }
+                return
+            }
+            val diff = 1f - currentPostSwapSpeed
+            val step = diff.coerceIn(-0.012f, 0.012f)
+            currentPostSwapSpeed += step
+            if (abs(currentPostSwapSpeed - 1f) < 0.008f) {
+                currentPostSwapSpeed = 1f
+                activePlayer.playbackParameters = PlaybackParameters.DEFAULT
+            } else {
+                activePlayer.playbackParameters = PlaybackParameters(currentPostSwapSpeed, 1f)
+                handler.postDelayed(this, TEMPO_RECOVERY_STEP_MS)
+            }
+        }
+    }
 
     private val activeListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -103,7 +337,10 @@ class MupaCrossfadeEngine(
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            MupaCrossfadeConfig.setCurrentPlayingTrackId(mediaItem?.mediaId)
+            activeMixDsp?.resetAudioDetection()
             if (!isPerformingSwap) {
+                stopTempoRecovery()
                 cancelCrossfade(resetActiveVolume = true)
                 clearStandbyDeck()
             }
@@ -117,7 +354,12 @@ class MupaCrossfadeEngine(
         ) {
             if (!isPerformingSwap && reason == Player.DISCONTINUITY_REASON_SEEK) {
                 cancelCrossfade(resetActiveVolume = true)
-                clearStandbyDeck()
+                // JANGAN bersihkan dek standby jika lagu berikutnya sama -> seek ke ujung langsung siap Super Crossfade!
+                val nextIdx = activePlayer.nextMediaItemIndex
+                val nextId = if (nextIdx != C.INDEX_UNSET) activePlayer.getMediaItemAt(nextIdx).mediaId else null
+                if (nextId != stagedMediaId) {
+                    clearStandbyDeck()
+                }
             }
         }
 
@@ -152,6 +394,7 @@ class MupaCrossfadeEngine(
 
     fun attach() {
         activePlayer.addListener(activeListener)
+        MupaCrossfadeConfig.setCurrentPlayingTrackId(activePlayer.currentMediaItem?.mediaId)
         schedulePollIfNeeded()
     }
 
@@ -165,6 +408,7 @@ class MupaCrossfadeEngine(
             standbyPlayer?.release()
         }
         standbyPlayer = null
+        standbyMixDsp = null
         runCatching { activePlayer.release() }
         createdExtraProcessors.forEach { list ->
             runCatching { onReleaseProcessors(list) }
@@ -179,11 +423,19 @@ class MupaCrossfadeEngine(
         }
     }
 
+    private fun stopTempoRecovery() {
+        handler.removeCallbacks(tempoRecoveryRunnable)
+        currentPostSwapSpeed = 1f
+        if (activePlayer.playbackParameters.speed != 1f) {
+            activePlayer.playbackParameters = PlaybackParameters.DEFAULT
+        }
+    }
+
     private fun ensureStandbyPlayer(): ExoPlayer {
         standbyPlayer?.let { return it }
-        // Instance AudioProcessor terpisah per dek agar ByteBuffer EQ tidak pernah bentrok
-        val freshProcessors = audioProcessorsFactory()
+        val (freshProcessors, freshMixDsp) = audioProcessorsFactory()
         createdExtraProcessors.add(freshProcessors)
+        standbyMixDsp = freshMixDsp
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 45_000, 650, 1_400)
@@ -204,13 +456,16 @@ class MupaCrossfadeEngine(
 
         return ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(dataSourceFactory)
+                    .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy),
+            )
             .setAudioAttributes(musicAudioAttributes, /* handleAudioFocus = */ false)
             .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
             .also { created ->
-                created.volume = 0f
+                created.volume = 1f
                 created.addListener(standbyListener)
                 standbyPlayer = created
             }
@@ -218,7 +473,10 @@ class MupaCrossfadeEngine(
 
     private fun tick() {
         val configuredSec = MupaCrossfadeConfig.getDurationSeconds()
-        if (configuredSec <= 0) {
+        val superEnabled = MupaCrossfadeConfig.isSuperCrossfadeEnabled()
+        val effectiveBaseSec = if (superEnabled && configuredSec <= 0) 8 else configuredSec
+
+        if (effectiveBaseSec <= 0) {
             if (isCrossfading) cancelCrossfade(resetActiveVolume = true)
             return
         }
@@ -241,49 +499,124 @@ class MupaCrossfadeEngine(
         val remainingMs = durationMs - positionMs
         if (remainingMs <= 0L) return
 
-        val requestedFadeMs = configuredSec * 1_000L
-        // Jangan pernah memakan lebih dari 30% durasi lagu pendek
-        val effectiveFadeMs = requestedFadeMs.coerceAtMost((durationMs * 3L / 10L).coerceAtLeast(1_500L))
-        val preStageWindowMs = effectiveFadeMs + PRE_STAGE_LEAD_MS
-
+        val currentMediaId = activePlayer.currentMediaItem?.mediaId
         val nextItem = activePlayer.getMediaItemAt(nextIndex)
+        MupaCrossfadeConfig.setCurrentPlayingTrackId(currentMediaId)
 
-        // 1. Pra-muat dek standby 8 detik sebelum jendela crossfade agar buffer 100% siap
-        if (remainingMs <= preStageWindowMs && stagedMediaId != nextItem.mediaId) {
-            stageNextOnStandby(nextItem, nextIndex)
+        val currentFeat = MupaCrossfadeConfig.getTrackFeatures(currentMediaId)
+        val nextFeat = MupaCrossfadeConfig.getTrackFeatures(nextItem.mediaId)
+        val plan = MupaCrossfadeConfig.computeSmartFadePlan(
+            currentFeatures = currentFeat,
+            nextFeatures = nextFeat,
+            baseSeconds = effectiveBaseSec,
+            superEnabled = superEnabled,
+        )
+
+        if (superEnabled) {
+            MupaCrossfadeConfig.updateTelemetry(
+                SuperCrossfadeTelemetry(
+                    activeTrackId = currentMediaId,
+                    activeBpm = currentFeat?.bpm,
+                    nextBpm = nextFeat?.bpm,
+                    compatibilityLabel = plan.label,
+                    isTransitioning = false,
+                ),
+            )
         }
 
-        // 2. Mulai overlap equal-power begitu masuk jendela crossfade dan dek standby siap
-        if (remainingMs <= effectiveFadeMs && remainingMs >= MIN_TRIGGER_REMAINING_MS) {
+        val maxAllowedFadeMs = (durationMs * 3L / 10L).coerceAtLeast(2_000L)
+        val effectiveFadeMs = plan.durationMs.coerceAtMost(maxAllowedFadeMs)
+        // Super Crossfade masuk sedikit lebih awal (sebelum bagian hening outro) agar ritme benar-benar menyambung!
+        val earlyLeadMs = if (superEnabled && durationMs > 45_000L) {
+            val quietBonus = if (activeMixDsp?.isOutroQuiet == true) 2_500L else 0L
+            plan.earlyOutroLeadMs + quietBonus
+        } else {
+            0L
+        }
+        val triggerWindowMs = (effectiveFadeMs + earlyLeadMs).coerceAtMost(durationMs * 35L / 100L)
+        val preStageWindowMs = triggerWindowMs + PRE_STAGE_LEAD_MS
+
+        // 1. Pra-muat dek standby 18 detik sebelum jendela mix (selalu siap bahkan saat user seek ke ujung!)
+        if (remainingMs <= preStageWindowMs && stagedMediaId != nextItem.mediaId) {
+            stageNextOnStandby(nextItem, nextIndex, plan)
+        }
+
+        // 2. Mulai DJ Mix saat masuk jendela dan ketukan kick nyata terdeteksi
+        if (remainingMs <= triggerWindowMs && remainingMs >= MIN_TRIGGER_REMAINING_MS) {
             if (stagedMediaId == nextItem.mediaId && isStandbyReady) {
-                startCrossfade(nextIndex, remainingMs.coerceAtMost(effectiveFadeMs))
+                val now = SystemClock.elapsedRealtime()
+                val lastBeat = activeMixDsp?.lastBeatElapsedMs ?: 0L
+                val justHitRealBeat = lastBeat > 0L && (now - lastBeat) <= REAL_BEAT_SNAP_MS
+                val beatGraceExpired = remainingMs <= (triggerWindowMs - MAX_BEAT_WAIT_MS)
+                val readyToDrop = !plan.waitForRealBeat || justHitRealBeat || beatGraceExpired
+                if (readyToDrop) {
+                    val actualFadeMs = remainingMs.coerceAtMost(effectiveFadeMs)
+                    startCrossfade(nextIndex, actualFadeMs, plan)
+                }
             }
         }
     }
 
-    private fun stageNextOnStandby(item: MediaItem, index: Int) {
+    private fun stageNextOnStandby(item: MediaItem, index: Int, plan: SuperCrossfadePlan) {
         val standby = ensureStandbyPlayer()
         stagedMediaId = item.mediaId
         stagedTargetIndex = index
         isStandbyReady = false
         standby.stop()
         standby.clearMediaItems()
-        standby.volume = 0f
+        standby.playbackParameters = PlaybackParameters.DEFAULT
+        if (plan.useDjFilterSweep && standbyMixDsp != null) {
+            standby.volume = 1f
+            standbyMixDsp?.prepareIncomingDeck(loudnessTrim = plan.incomingLoudnessTrim)
+        } else {
+            standbyMixDsp?.setPassThrough()
+            standby.volume = 0f
+        }
         standby.setMediaItem(item)
         standby.playWhenReady = false
         standby.prepare()
     }
 
-    private fun startCrossfade(targetIndex: Int, fadeDurationMs: Long) {
+    private fun startCrossfade(targetIndex: Int, fadeDurationMs: Long, plan: SuperCrossfadePlan) {
         val standby = standbyPlayer ?: return
+        stopTempoRecovery()
         isCrossfading = true
+        incomingSilenceNudged = false
         handoffTargetIndex = targetIndex
-        activeCrossfadeDurationMs = fadeDurationMs.coerceAtLeast(800L)
+        activeFadePlan = plan
+        activeCrossfadeDurationMs = fadeDurationMs.coerceAtLeast(1_500L)
         crossfadeStartElapsedMs = SystemClock.elapsedRealtime()
-        standby.volume = 0f
-        standby.seekTo(0L)
+
+        // Kunci tempo dek masuk SEKALI sebelum play() -> nol stutter Sonic, beat menyatu mulus!
+        val lockSpeed = plan.incomingLockedSpeed.coerceIn(0.92f, 1.08f)
+        standby.playbackParameters = if (plan.useDjFilterSweep && abs(lockSpeed - 1f) >= 0.008f) {
+            PlaybackParameters(lockSpeed, 1f)
+        } else {
+            PlaybackParameters.DEFAULT
+        }
+
+        if (plan.useDjFilterSweep && activeMixDsp != null && standbyMixDsp != null) {
+            activePlayer.volume = 1f
+            standby.volume = 1f
+            activeMixDsp?.updateMixProgress(MixDeckRole.OUTGOING, 0f, 1f, 1f)
+            standbyMixDsp?.prepareIncomingDeck(loudnessTrim = plan.incomingLoudnessTrim)
+        } else {
+            activeMixDsp?.setPassThrough()
+            standbyMixDsp?.setPassThrough()
+            standby.volume = 0f
+        }
+
+        standby.seekTo(plan.incomingCueOffsetMs.coerceAtLeast(0L))
         standby.play()
-        // Segera beralih ke tick 10ms (~100fps) agar kurva gain ultra-halus
+
+        if (MupaCrossfadeConfig.isSuperCrossfadeEnabled()) {
+            MupaCrossfadeConfig.updateTelemetry(
+                MupaCrossfadeConfig.telemetry.value.copy(
+                    compatibilityLabel = plan.label,
+                    isTransitioning = true,
+                ),
+            )
+        }
         handler.removeCallbacks(pollRunnable)
         handler.postDelayed(pollRunnable, FADE_STEP_MS)
     }
@@ -299,12 +632,34 @@ class MupaCrossfadeEngine(
         val durationMs = activePlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: Long.MAX_VALUE
         val activeRemaining = (durationMs - activePlayer.currentPosition).coerceAtLeast(0L)
 
+        // Jika dek masuk masih hening total setelah 550ms (intro kosong lagu streaming), lompat cepat +1.8 detik!
+        val plan = activeFadePlan
+        if (plan.useDjFilterSweep &&
+            !incomingSilenceNudged &&
+            elapsed >= 550L &&
+            standbyMixDsp?.hasDetectedAudioOnDeck == false
+        ) {
+            incomingSilenceNudged = true
+            val standbyDur = standby.duration.takeIf { it > 15_000L && it != C.TIME_UNSET } ?: 0L
+            if (standbyDur > 15_000L) {
+                val jumpTo = (standby.currentPosition + 1_800L).coerceAtMost(standbyDur / 5L)
+                standby.seekTo(jumpTo)
+            }
+        }
+
         val progress = (elapsed.toFloat() / activeCrossfadeDurationMs.toFloat()).coerceIn(0f, 1f)
         val (outGain, inGain) = MupaCrossfadeConfig.computeEqualPowerGains(progress)
-        activePlayer.volume = outGain
-        standby.volume = inGain
 
-        // Tukar dek secara mulus tanpa seek ulang saat fade tuntas atau 60ms sebelum lagu lama habis
+        if (plan.useDjFilterSweep && activeMixDsp != null && standbyMixDsp != null) {
+            val trimEase = 1f - ((progress - 0.65f) / 0.35f).coerceIn(0f, 1f)
+            val currentTrim = 1f + (plan.incomingLoudnessTrim - 1f) * trimEase
+            activeMixDsp?.updateMixProgress(MixDeckRole.OUTGOING, progress, outGain, 1f)
+            standbyMixDsp?.updateMixProgress(MixDeckRole.INCOMING, progress, inGain, currentTrim)
+        } else {
+            activePlayer.volume = outGain
+            standby.volume = inGain
+        }
+
         if (progress >= 1f || activeRemaining <= SWAP_LEAD_MS) {
             performZeroSeekDeckSwap(standby)
         }
@@ -312,6 +667,8 @@ class MupaCrossfadeEngine(
 
     private fun performZeroSeekDeckSwap(incomingDeck: ExoPlayer) {
         val outgoingDeck = activePlayer
+        val outgoingDsp = activeMixDsp
+        val incomingDsp = standbyMixDsp
         val targetIdx = handoffTargetIndex
         val totalItems = outgoingDeck.mediaItemCount
         if (targetIdx == C.INDEX_UNSET || targetIdx !in 0 until totalItems) {
@@ -322,11 +679,14 @@ class MupaCrossfadeEngine(
         isPerformingSwap = true
         isCrossfading = false
 
-        // Pastikan volume akhir bersih sebelum swap (outgoing senyap total, incoming penuh)
-        outgoingDeck.volume = 0f
-        incomingDeck.volume = 1f
+        val lockedSpeedAtSwap = incomingDeck.playbackParameters.speed
 
-        // Sisipkan item sebelum & sesudah targetIdx ke incomingDeck TANPA memutus lagu yang sedang diputar!
+        outgoingDeck.volume = 0f
+        outgoingDeck.playbackParameters = PlaybackParameters.DEFAULT
+        outgoingDsp?.setPassThrough()
+        incomingDeck.volume = 1f
+        incomingDsp?.setPassThrough()
+
         val beforeItems = if (targetIdx > 0) {
             List(targetIdx) { idx -> outgoingDeck.getMediaItemAt(idx) }
         } else {
@@ -349,11 +709,9 @@ class MupaCrossfadeEngine(
             incomingDeck.addMediaItems(afterItems)
         }
 
-        // Tukar listener & peran dek
         outgoingDeck.removeListener(activeListener)
         incomingDeck.removeListener(standbyListener)
 
-        // Lepas audio focus dari dek lama (sudah 0f) lalu serahkan ke dek aktif baru
         outgoingDeck.setAudioAttributes(musicAudioAttributes, /* handleAudioFocus = */ false)
         outgoingDeck.pause()
         outgoingDeck.stop()
@@ -363,18 +721,34 @@ class MupaCrossfadeEngine(
 
         activePlayer = incomingDeck
         standbyPlayer = outgoingDeck
+        activeMixDsp = incomingDsp
+        standbyMixDsp = outgoingDsp
+        activeMixDsp?.resetAudioDetection()
 
         activePlayer.addListener(activeListener)
         standbyPlayer?.addListener(standbyListener)
 
-        // Reset staging untuk lagu berikutnya
+        MupaCrossfadeConfig.setCurrentPlayingTrackId(activePlayer.currentMediaItem?.mediaId)
+        MupaCrossfadeConfig.updateTelemetry(
+            MupaCrossfadeConfig.telemetry.value.copy(isTransitioning = false),
+        )
+
         stagedMediaId = null
         stagedTargetIndex = C.INDEX_UNSET
         isStandbyReady = false
         handoffTargetIndex = C.INDEX_UNSET
 
-        // Pindahkan MediaLibrarySession ke dek aktif baru (MediaController tersinkron tanpa memutus audio!)
         onActivePlayerSwapped(activePlayer)
+
+        // Setelah swap selesai, luncurkan kecepatan dek aktif kembali ke 1.00x secara halus (0 stutter!)
+        if (abs(lockedSpeedAtSwap - 1f) >= 0.008f) {
+            currentPostSwapSpeed = lockedSpeedAtSwap
+            handler.removeCallbacks(tempoRecoveryRunnable)
+            handler.postDelayed(tempoRecoveryRunnable, TEMPO_RECOVERY_STEP_MS)
+        } else {
+            currentPostSwapSpeed = 1f
+            activePlayer.playbackParameters = PlaybackParameters.DEFAULT
+        }
 
         isPerformingSwap = false
         schedulePollIfNeeded()
@@ -383,23 +757,31 @@ class MupaCrossfadeEngine(
     private fun cancelCrossfade(resetActiveVolume: Boolean) {
         isCrossfading = false
         handoffTargetIndex = C.INDEX_UNSET
+        activeMixDsp?.setPassThrough()
+        standbyMixDsp?.setPassThrough()
         if (resetActiveVolume) {
             activePlayer.volume = 1f
         }
         standbyPlayer?.let { standby ->
             runCatching {
                 standby.volume = 0f
+                standby.playbackParameters = PlaybackParameters.DEFAULT
                 standby.pause()
             }
         }
+        MupaCrossfadeConfig.updateTelemetry(
+            MupaCrossfadeConfig.telemetry.value.copy(isTransitioning = false),
+        )
     }
 
     private fun clearStandbyDeck() {
         stagedMediaId = null
         stagedTargetIndex = C.INDEX_UNSET
         isStandbyReady = false
+        standbyMixDsp?.setPassThrough()
         standbyPlayer?.let { standby ->
             runCatching {
+                standby.playbackParameters = PlaybackParameters.DEFAULT
                 standby.stop()
                 standby.clearMediaItems()
             }
@@ -407,10 +789,13 @@ class MupaCrossfadeEngine(
     }
 
     companion object {
-        private const val MONITOR_INTERVAL_MS = 200L
-        private const val FADE_STEP_MS = 10L
-        private const val PRE_STAGE_LEAD_MS = 8_000L
-        private const val MIN_TRIGGER_REMAINING_MS = 400L
+        private const val MONITOR_INTERVAL_MS = 160L
+        private const val FADE_STEP_MS = 16L
+        private const val PRE_STAGE_LEAD_MS = 18_000L
+        private const val MIN_TRIGGER_REMAINING_MS = 500L
         private const val SWAP_LEAD_MS = 60L
+        private const val REAL_BEAT_SNAP_MS = 140L
+        private const val MAX_BEAT_WAIT_MS = 900L
+        private const val TEMPO_RECOVERY_STEP_MS = 420L
     }
 }

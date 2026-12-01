@@ -8,8 +8,12 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,14 +22,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +65,7 @@ import com.xeno.mupa.navigation.MupaFloatingBottomBar
 import com.xeno.mupa.navigation.MupaNavHost
 import com.xeno.mupa.navigation.MupaTopLevelDestination
 import com.xeno.mupa.navigation.navigateToTopLevel
+import com.xeno.mupa.ui.components.MupaSplashOverlay
 import com.xeno.mupa.ui.onboarding.ArtistOnboardingScreen
 import com.xeno.mupa.ui.onboarding.ArtistOnboardingViewModel
 import com.xeno.mupa.ui.player.MupaPlayerMorphMath
@@ -75,12 +88,30 @@ fun MupaApp(
     onImportLocalFiles: (List<android.net.Uri>) -> Unit = {},
     onImportLocalFolder: (android.net.Uri) -> Unit = {},
     onGlassStyleChange: (GlassStyle) -> Unit,
+    onThemePresetChange: (com.xeno.mupa.core.model.MupaThemePreset) -> Unit = {},
     onOledModeChange: (Boolean) -> Unit,
     onAuroraEnabledChange: (Boolean) -> Unit,
     onPerformanceModeChange: (Boolean) -> Unit,
     onStripArtistNameChange: (Boolean) -> Unit,
     onCrossfadeSecondsChange: (Int) -> Unit = {},
+    onSuperCrossfadeEnabledChange: (Boolean) -> Unit = {},
     onPlayerSwipeSensitivityChange: (Int) -> Unit = {},
+    onSplashScreenEnabledChange: (Boolean) -> Unit = {},
+    onFlagshipHyperEngineChange: (Boolean) -> Unit = {},
+    onDataSaverEnabledChange: (Boolean) -> Unit = {},
+    onLarpModeEnabledChange: (Boolean) -> Unit = {},
+    onMupaEngineHiddenChange: (Boolean) -> Unit = {},
+    onUnlockSecretFlagship: (String) -> Boolean = { false },
+    onSecretFlagshipActiveChange: (Boolean) -> Unit = {},
+    onRemoveSecretFlagship: () -> Unit = {},
+    onOverdriveFlagsChange: (Boolean, Boolean, Boolean, Boolean) -> Unit = { _, _, _, _ -> },
+    onOptimizeHyperEngineNow: () -> Unit = {},
+    onUpdateProfileIdentity: (String, Int) -> Unit = { _, _ -> },
+    onPickProfileAvatarUri: (android.net.Uri) -> Unit = {},
+    onClearProfileAvatar: () -> Unit = {},
+    onToggleFollowArtist: (com.xeno.mupa.core.model.Artist) -> Unit = {},
+    onPlayNext: (Track) -> Unit = {},
+    onAddToQueue: (Track) -> Unit = {},
     onOpenEditFavoriteArtists: () -> Unit,
     onCloseEditFavoriteArtists: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -90,11 +121,14 @@ fun MupaApp(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onToggleDownloadCurrent: () -> Unit = {},
     onOpenOverlay: (PlayerOverlayPane) -> Unit,
     onCloseOverlay: () -> Unit,
     onOpenCinema: () -> Unit = {},
     onCloseCinema: () -> Unit = {},
     onRetryLyrics: () -> Unit = {},
+    onSelectLyricsProvider: (String) -> Unit = {},
+    onImportLyricsUri: (android.net.Uri) -> Unit = {},
     positionProvider: () -> Long = { playerState.positionMs },
     onAdjustLyricsOffset: (Long) -> Unit,
     onResetLyricsOffset: () -> Unit,
@@ -106,6 +140,7 @@ fun MupaApp(
     onMoveQueueItem: (Int, Int) -> Unit,
     onRemoveQueueItem: (Int) -> Unit,
     onClearUpcomingQueue: () -> Unit = {},
+    onOptimizeQueueByBpm: () -> Unit = {},
     onRescanLocalFolders: () -> Unit = {},
     onClearAudioCache: () -> Unit = {},
     onClearImageAndLyricsCache: () -> Unit = {},
@@ -113,13 +148,23 @@ fun MupaApp(
     onImportBackupUri: (android.net.Uri) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    var showSplashIntro by rememberSaveable { mutableStateOf(true) }
+
     if (!uiState.isReady) {
+        // Sistem Android SplashScreen menahan frame sampai DataStore siap,
+        // sehingga jika Splash Screen OFF tidak ada kilatan animasi sama sekali.
         Box(
             modifier = modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background),
         )
         return
+    }
+
+    LaunchedEffect(uiState.preferences.splashScreenEnabled) {
+        if (!uiState.preferences.splashScreenEnabled) {
+            showSplashIntro = false
+        }
     }
 
     // Onboarding Artis Favorit wajib saat pertama kali dibuka
@@ -153,6 +198,11 @@ fun MupaApp(
         lastTopLevelDestination = currentDestination
     }
     val showBottomBar = currentDestination != null
+    var homeScrollToTopSignal by remember { mutableIntStateOf(0) }
+    var searchScrollToTopSignal by remember { mutableIntStateOf(0) }
+    var libraryScrollToTopSignal by remember { mutableIntStateOf(0) }
+    var accountScrollToTopSignal by remember { mutableIntStateOf(0) }
+    var pendingPlayerArtistToOpen by remember { mutableStateOf<com.xeno.mupa.core.model.Artist?>(null) }
 
     val playerSheetState = rememberMupaPlayerSheetState()
     LaunchedEffect(openNowPlayingSignal) {
@@ -187,10 +237,11 @@ fun MupaApp(
                 .fillMaxSize()
                 .background(bgColor),
         ) {
+            val useHazeSource = LocalMupaAppearance.current.shouldUseBlurEffect
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .hazeSource(state = hazeState),
+                    .then(if (useHazeSource) Modifier.hazeSource(state = hazeState) else Modifier),
             ) {
                 UltraDynamicBackground(
                     palette = LocalMupaAppearance.current.effectiveUltraDynamicPalette,
@@ -209,16 +260,40 @@ fun MupaApp(
                     onImportLocalFiles = onImportLocalFiles,
                     onImportLocalFolder = onImportLocalFolder,
                     onGlassStyleChange = onGlassStyleChange,
+                    onThemePresetChange = onThemePresetChange,
                     onOledModeChange = onOledModeChange,
                     onAuroraEnabledChange = onAuroraEnabledChange,
                     onPerformanceModeChange = onPerformanceModeChange,
                     onStripArtistNameChange = onStripArtistNameChange,
                     onCrossfadeSecondsChange = onCrossfadeSecondsChange,
+                    onSuperCrossfadeEnabledChange = onSuperCrossfadeEnabledChange,
                     onPlayerSwipeSensitivityChange = onPlayerSwipeSensitivityChange,
+                    onSplashScreenEnabledChange = onSplashScreenEnabledChange,
+                    onFlagshipHyperEngineChange = onFlagshipHyperEngineChange,
+                    onDataSaverEnabledChange = onDataSaverEnabledChange,
+                    onLarpModeEnabledChange = onLarpModeEnabledChange,
+                    onMupaEngineHiddenChange = onMupaEngineHiddenChange,
+                    onUnlockSecretFlagship = onUnlockSecretFlagship,
+                    onSecretFlagshipActiveChange = onSecretFlagshipActiveChange,
+                    onRemoveSecretFlagship = onRemoveSecretFlagship,
+                    onOverdriveFlagsChange = onOverdriveFlagsChange,
+                    onOptimizeHyperEngineNow = onOptimizeHyperEngineNow,
+                    homeScrollToTopSignal = homeScrollToTopSignal,
+                    searchScrollToTopSignal = searchScrollToTopSignal,
+                    libraryScrollToTopSignal = libraryScrollToTopSignal,
+                    accountScrollToTopSignal = accountScrollToTopSignal,
+                    onUpdateProfileIdentity = onUpdateProfileIdentity,
+                    onPickProfileAvatarUri = onPickProfileAvatarUri,
+                    onClearProfileAvatar = onClearProfileAvatar,
+                    onToggleFollowArtist = onToggleFollowArtist,
+                    onPlayNext = onPlayNext,
+                    onAddToQueue = onAddToQueue,
                     onEditFavoriteArtists = onOpenEditFavoriteArtists,
                     continueTrack = playerState.currentTrack,
                     continueQueue = playerState.queue,
                     continueIndex = playerState.currentIndex,
+                    onSkipNext = onSkipNext,
+                    onSkipPrevious = onSkipPrevious,
                     eqPreset = playerState.eqPreset,
                     eqGainsDb = playerState.eqGainsDb,
                     onSelectEqPreset = onSelectEqPreset,
@@ -229,6 +304,8 @@ fun MupaApp(
                     onClearImageAndLyricsCache = onClearImageAndLyricsCache,
                     onExportBackupUri = onExportBackupUri,
                     onImportBackupUri = onImportBackupUri,
+                    externalArtistToOpen = pendingPlayerArtistToOpen,
+                    onExternalArtistConsumed = { pendingPlayerArtistToOpen = null },
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -260,6 +337,116 @@ fun MupaApp(
                             ),
                     )
                 }
+
+                // Banner melayang otomatis saat koneksi putus/kembali & beralih Lokal <-> Streaming
+                val showTransientNotice = !uiState.connectivityNotice.isNullOrBlank()
+                val showForcedCloudOfflinePill = !showTransientNotice &&
+                    uiState.isDeviceOffline &&
+                    uiState.preferences.activeSource == com.xeno.mupa.core.model.AudioSourceType.STREAMING &&
+                    currentDestination != MupaTopLevelDestination.HOME &&
+                    playerSheetState.progress < 0.2f
+
+                AnimatedVisibility(
+                    visible = showTransientNotice,
+                    enter = slideInVertically(
+                        animationSpec = MupaMotion.emphasizedTween(260),
+                        initialOffsetY = { -it },
+                    ) + fadeIn(animationSpec = MupaMotion.standardTween(180)),
+                    exit = slideOutVertically(
+                        animationSpec = MupaMotion.emphasizedTween(220),
+                        targetOffsetY = { -it },
+                    ) + fadeOut(animationSpec = MupaMotion.standardTween(160)),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = statusBarTop + 10.dp, start = 20.dp, end = 20.dp),
+                ) {
+                    val notice = uiState.connectivityNotice.orEmpty()
+                    Row(
+                        modifier = Modifier
+                            .background(
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+                                shape = com.xeno.mupa.core.designsystem.theme.MupaRadii.Pill,
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                                shape = com.xeno.mupa.core.designsystem.theme.MupaRadii.Pill,
+                            )
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (uiState.isDeviceOffline) Icons.Rounded.WifiOff else Icons.Rounded.Wifi,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = notice,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                // Indikator persisten saat pengguna memaksa Mode Awan padahal tidak ada koneksi internet
+                AnimatedVisibility(
+                    visible = showForcedCloudOfflinePill,
+                    enter = slideInVertically(
+                        animationSpec = MupaMotion.emphasizedTween(240),
+                        initialOffsetY = { -it },
+                    ) + fadeIn(animationSpec = MupaMotion.standardTween(180)),
+                    exit = slideOutVertically(
+                        animationSpec = MupaMotion.emphasizedTween(200),
+                        targetOffsetY = { -it },
+                    ) + fadeOut(animationSpec = MupaMotion.standardTween(160)),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = statusBarTop + 10.dp, start = 16.dp, end = 16.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .background(
+                                color = Color(0xFF1F1616).copy(alpha = 0.95f),
+                                shape = com.xeno.mupa.core.designsystem.theme.MupaRadii.Pill,
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                                shape = com.xeno.mupa.core.designsystem.theme.MupaRadii.Pill,
+                            )
+                            .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WifiOff,
+                            contentDescription = "Tidak ada internet",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = "Tanpa internet · Mode Awan",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "Ke Lokal",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = com.xeno.mupa.core.designsystem.theme.MupaPalette.LogoCharcoal,
+                            modifier = Modifier
+                                .background(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shape = com.xeno.mupa.core.designsystem.theme.MupaRadii.Pill,
+                                )
+                                .clickable { onActiveSourceChange(com.xeno.mupa.core.model.AudioSourceType.LOCAL) }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
             }
 
             // Scrim gradasi bawah + Mini Player + Bottom Nav beranimasi halus saat masuk/keluar Pengaturan
@@ -276,6 +463,29 @@ fun MupaApp(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
+                    val appearance = LocalMupaAppearance.current
+                    val bottomScrimBrush = when {
+                        appearance.isOledMode || appearance.glassStyle == com.xeno.mupa.core.model.GlassStyle.SOLID ->
+                            Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                0.16f to bgColor.copy(alpha = 0.90f),
+                                0.45f to bgColor.copy(alpha = 0.97f),
+                                1.0f to bgColor.copy(alpha = 0.99f),
+                            )
+                        appearance.glassStyle == com.xeno.mupa.core.model.GlassStyle.CRYSTAL ->
+                            Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                0.45f to bgColor.copy(alpha = 0.30f),
+                                1.0f to bgColor.copy(alpha = 0.64f),
+                            )
+                        else ->
+                            // iOS Liquid Glass: biarkan konten/sampul mengalir bening di belakang Mini Player & Nav Bar
+                            Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                0.62f to bgColor.copy(alpha = 0.14f),
+                                1.0f to bgColor.copy(alpha = 0.38f),
+                            )
+                    }
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -285,14 +495,7 @@ fun MupaApp(
                                 val p = playerSheetState.progress
                                 alpha = (1f - p / 0.35f).coerceIn(0f, 1f)
                             }
-                            .background(
-                                Brush.verticalGradient(
-                                    0.0f to Color.Transparent,
-                                    0.16f to bgColor.copy(alpha = 0.90f),
-                                    0.45f to bgColor.copy(alpha = 0.97f),
-                                    1.0f to bgColor.copy(alpha = 0.99f),
-                                ),
-                            ),
+                            .background(bottomScrimBrush),
                     )
 
                     MupaPlayerOverlayHost(
@@ -308,11 +511,14 @@ fun MupaApp(
                         onToggleShuffle = onToggleShuffle,
                         onCycleRepeat = onCycleRepeat,
                         onToggleFavorite = onToggleFavorite,
+                        onToggleDownloadCurrent = onToggleDownloadCurrent,
                         onOpenOverlay = onOpenOverlay,
                         onCloseOverlay = onCloseOverlay,
                         onOpenCinema = onOpenCinema,
                         onCloseCinema = onCloseCinema,
                         onRetryLyrics = onRetryLyrics,
+                        onSelectLyricsProvider = onSelectLyricsProvider,
+                        onImportLyricsUri = onImportLyricsUri,
                         onAdjustLyricsOffset = onAdjustLyricsOffset,
                         onResetLyricsOffset = onResetLyricsOffset,
                         onCycleSleepTimer = onCycleSleepTimer,
@@ -323,6 +529,11 @@ fun MupaApp(
                         onMoveQueueItem = onMoveQueueItem,
                         onRemoveQueueItem = onRemoveQueueItem,
                         onClearUpcomingQueue = onClearUpcomingQueue,
+                        onOptimizeQueueByBpm = onOptimizeQueueByBpm,
+                        onOpenArtist = { artist ->
+                            pendingPlayerArtistToOpen = artist
+                            navController.navigateToTopLevel(MupaTopLevelDestination.SEARCH)
+                        },
                         swipeSensitivity = uiState.preferences.playerSwipeSensitivity,
                     )
 
@@ -332,6 +543,14 @@ fun MupaApp(
                         onSelectDestination = { destination ->
                             if (destination != currentDestination) {
                                 navController.navigateToTopLevel(destination)
+                            }
+                        },
+                        onReselectDestination = { destination ->
+                            when (destination) {
+                                MupaTopLevelDestination.HOME -> homeScrollToTopSignal += 1
+                                MupaTopLevelDestination.SEARCH -> searchScrollToTopSignal += 1
+                                MupaTopLevelDestination.LIBRARY -> libraryScrollToTopSignal += 1
+                                MupaTopLevelDestination.ACCOUNT -> accountScrollToTopSignal += 1
                             }
                         },
                         modifier = Modifier
@@ -381,6 +600,15 @@ fun MupaApp(
                         }
                     },
                     onNavigateBackOrExit = onCloseEditFavoriteArtists,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            // Splash screen animasi halus saat pertama kali masuk aplikasi (bisa dimatikan di Pengaturan)
+            if (showSplashIntro && uiState.preferences.splashScreenEnabled) {
+                MupaSplashOverlay(
+                    isAppReady = uiState.isReady,
+                    onFinished = { showSplashIntro = false },
                     modifier = Modifier.fillMaxSize(),
                 )
             }

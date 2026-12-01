@@ -25,6 +25,7 @@ data class InnerTubeClientProfile(
     val apiFormatVersion: String? = null,
     val ownVisitorId: Boolean = false,
     val platform: String = "MOBILE",
+    val isNativeApp: Boolean = true,
 ) {
     fun buildContextJson(
         hl: String = "id",
@@ -42,10 +43,23 @@ data class InnerTubeClientProfile(
             deviceMake?.let { put("deviceMake", it) }
             deviceModel?.let { put("deviceModel", it) }
             androidSdkVersion?.let { put("androidSdkVersion", it) }
-            clientScreen?.let { put("clientScreen", it) }
+            clientScreen?.let {
+                put("clientScreen", it)
+                put("utcOffsetMinutes", 0)
+            }
             if (!visitorData.isNullOrBlank()) {
                 put("visitorData", visitorData)
             }
+        }
+    }
+
+    fun buildStreamHeaders(): Map<String, String> = buildMap {
+        put("User-Agent", userAgent)
+        put("Accept", "*/*")
+        put("Accept-Language", "en-US,en;q=0.9")
+        if (!isNativeApp) {
+            put("Origin", apiOrigin)
+            put("Referer", "$apiOrigin/")
         }
     }
 }
@@ -60,8 +74,9 @@ object InnerTubeProfiles {
         clientNameHeaderId = "67",
         clientVersion = "1.20260707.12.00",
         apiOrigin = YTM_ORIGIN,
-        userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36",
+        userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0",
         platform = "DESKTOP",
+        isNativeApp = false,
     )
 
     val VISIONOS = InnerTubeClientProfile(
@@ -79,6 +94,24 @@ object InnerTubeProfiles {
         apiFormatVersion = "2",
         ownVisitorId = true,
         platform = "MOBILE",
+        isNativeApp = true,
+    )
+
+    val ANDROID_VR_1_43 = InnerTubeClientProfile(
+        id = "android_vr_143",
+        clientName = "ANDROID_VR",
+        clientNameHeaderId = "28",
+        clientVersion = "1.43.32",
+        apiOrigin = YT_ORIGIN,
+        userAgent = "com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)",
+        osName = "Android",
+        osVersion = "12",
+        deviceMake = "Oculus",
+        deviceModel = "Quest 3",
+        androidSdkVersion = 32,
+        ownVisitorId = true,
+        platform = "MOBILE",
+        isNativeApp = true,
     )
 
     val ANDROID_VR = InnerTubeClientProfile(
@@ -95,6 +128,23 @@ object InnerTubeProfiles {
         androidSdkVersion = 32,
         ownVisitorId = true,
         platform = "MOBILE",
+        isNativeApp = true,
+    )
+
+    val IPADOS = InnerTubeClientProfile(
+        id = "ipados",
+        clientName = "IOS",
+        clientNameHeaderId = "5",
+        clientVersion = "21.03.3",
+        apiOrigin = YT_ORIGIN,
+        userAgent = "com.google.ios.youtube/21.03.3 (iPad7,6; U; CPU iPadOS 17_7_10 like Mac OS X; en-US)",
+        osName = "iPadOS",
+        osVersion = "17.7.10.21H450",
+        deviceMake = "Apple",
+        deviceModel = "iPad7,6",
+        ownVisitorId = true,
+        platform = "MOBILE",
+        isNativeApp = true,
     )
 
     val IOS = InnerTubeClientProfile(
@@ -108,7 +158,9 @@ object InnerTubeProfiles {
         osVersion = "18.2.22C152",
         ownVisitorId = true,
         platform = "MOBILE",
+        isNativeApp = true,
     )
 
-    val STREAM_WALK_ORDER: List<InnerTubeClientProfile> = listOf(VISIONOS, ANDROID_VR, IOS, WEB_REMIX)
+    // VISIONOS PERTAMA: satu-satunya klien tamu yang melayani berkas penuh (206 hingga byte akhir) tanpa PoToken & bebas 403!
+    val STREAM_WALK_ORDER: List<InnerTubeClientProfile> = listOf(VISIONOS, ANDROID_VR_1_43, ANDROID_VR, IPADOS, IOS, WEB_REMIX)
 }

@@ -4,6 +4,9 @@ import android.app.ActivityManager
 import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.StrictMode
 import android.util.Log
 import coil3.ImageLoader
@@ -11,7 +14,11 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import com.xeno.mupa.core.model.MupaHyperEngineConfig
+import com.xeno.mupa.performance.FlagshipHyperEngine
+import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
 import com.xeno.mupa.streaming.aggregator.ProviderPrewarmer
 import com.xeno.mupa.streaming.api.MupaStreamingDiagnostics
 import dagger.hilt.android.HiltAndroidApp
@@ -30,6 +37,9 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
     @Inject
     lateinit var okHttpClient: OkHttpClient
 
+    @Inject
+    lateinit var catalogAggregator: MultiProviderCatalogAggregator
+
     val isLowRamDevice: Boolean
         get() {
             val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
@@ -38,8 +48,15 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        // Deteksi hardware flagship & muat status HyperEngine SEBELUM Hilt membentuk OkHttp/Cache/AudioEngine!
+        runCatching { FlagshipHyperEngine.initialize(base) }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        FlagshipHyperEngine.initialize(this)
         MupaStreamingDiagnostics.isDebugLoggingEnabled = BuildConfig.DEBUG
         if (BuildConfig.DEBUG) {
             MupaStreamingDiagnostics.logger = { msg -> Log.d("MupaPerf", msg) }
@@ -47,13 +64,62 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
         }
         // Pra-panas DNS/TLS/HTTP2 ke host provider secara ringan di background
         if (::okHttpClient.isInitialized) {
-            appScope.launch { ProviderPrewarmer.prewarm(okHttpClient) }
+            appScope.launch {
+                val t0 = android.os.SystemClock.elapsedRealtime()
+                ProviderPrewarmer.prewarm(okHttpClient)
+                MupaHyperEngineConfig.lastWarmupMs = (android.os.SystemClock.elapsedRealtime() - t0).coerceAtLeast(1L)
+            }
+            registerNetworkRecoveryCallback()
+        }
+    }
+
+    /**
+     * Pemulihan otomatis saat perpindahan Wi-Fi <-> 4G/5G atau sinyal kembali:
+     * buang socket mati, reset circuit breaker, dan hangatkan ulang koneksi provider.
+     */
+    private fun registerNetworkRecoveryCallback() {
+        runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            cm.registerDefaultNetworkCallback(
+                object : ConnectivityManager.NetworkCallback() {
+                    private var lastNetHandle: Long = -1L
+
+                    override fun onAvailable(network: Network) {
+                        val handle = network.networkHandle
+                        if (lastNetHandle != -1L && lastNetHandle != handle) {
+                            appScope.launch {
+                                runCatching { okHttpClient.connectionPool.evictAll() }
+                                if (::catalogAggregator.isInitialized) {
+                                    catalogAggregator.resetCircuitBreakers()
+                                }
+                                ProviderPrewarmer.prewarm(okHttpClient)
+                            }
+                        }
+                        lastNetHandle = handle
+                    }
+
+                    override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                        if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+                            ::catalogAggregator.isInitialized
+                        ) {
+                            catalogAggregator.resetCircuitBreakers()
+                        }
+                    }
+                },
+            )
         }
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
-        val memPercent = if (isLowRamDevice) 0.12 else 0.20
+        val memPercent = MupaHyperEngineConfig.artworkMemoryPercent(isLowRamDevice)
+        val diskBytes = MupaHyperEngineConfig.artworkDiskCacheBytes
+        val crossfadeMs = MupaHyperEngineConfig.imageCrossfadeMs
         return ImageLoader.Builder(context)
+            .components {
+                if (::okHttpClient.isInitialized) {
+                    add(OkHttpNetworkFetcherFactory(callFactory = { okHttpClient }))
+                }
+            }
             .memoryCache {
                 MemoryCache.Builder()
                     .maxSizePercent(context, memPercent)
@@ -62,10 +128,10 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
             .diskCache {
                 DiskCache.Builder()
                     .directory(File(cacheDir, "coil_artwork_cache").toOkioPath())
-                    .maxSizeBytes(64L * 1024L * 1024L)
+                    .maxSizeBytes(diskBytes)
                     .build()
             }
-            .crossfade(180)
+            .crossfade(crossfadeMs)
             .build()
     }
 

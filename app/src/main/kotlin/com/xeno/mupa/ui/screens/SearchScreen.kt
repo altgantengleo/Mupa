@@ -1,6 +1,15 @@
 package com.xeno.mupa.ui.screens
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material3.CircularProgressIndicator
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -30,6 +39,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -39,13 +50,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Nightlight
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,27 +74,42 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaChipRow
 import com.xeno.mupa.core.designsystem.component.MupaEmptyState
 import com.xeno.mupa.core.designsystem.component.MupaErrorState
 import com.xeno.mupa.core.designsystem.component.MupaFilterChip
+import com.xeno.mupa.core.designsystem.component.MupaGenreCard
 import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
+import com.xeno.mupa.core.designsystem.component.MupaRankedTrackRow
 import com.xeno.mupa.core.designsystem.component.MupaSecondaryButton
 import com.xeno.mupa.core.designsystem.component.MupaSectionHeader
 import com.xeno.mupa.core.designsystem.component.MupaSegmentedTabs
 import com.xeno.mupa.core.designsystem.component.MupaSourceSwitch
+import com.xeno.mupa.core.designsystem.component.MupaTextButton
+import com.xeno.mupa.core.designsystem.component.MupaTrackContextSheet
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
 import com.xeno.mupa.core.designsystem.component.MupaTrackRowSkeleton
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
@@ -87,8 +123,14 @@ import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.QueueSource
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
+import com.xeno.mupa.data.favorites.FavoritesRepository
+import com.xeno.mupa.data.offline.OfflineDownloadRepository
+import com.xeno.mupa.data.playlists.MupaUserPlaylist
+import com.xeno.mupa.data.playlists.UserPlaylistStore
 import com.xeno.mupa.streaming.aggregator.CatalogRelease
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
+import com.xeno.mupa.streaming.aggregator.SearchSmartFilter
+import com.xeno.mupa.ui.components.MupaAddToPlaylistSheet
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -118,31 +160,75 @@ private enum class SearchViewLayer {
 data class SearchUiState(
     val query: String = "",
     val activeScope: SearchScope = SearchScope.ALL,
+    val smartFilter: SearchSmartFilter = SearchSmartFilter.OFFICIAL_CLEAN,
     val source: AudioSourceType = AudioSourceType.STREAMING,
     val results: List<Track> = emptyList(),
     val topArtist: Artist? = null,
+    val topTrack: Track? = null,
+    val smartSuggestions: List<String> = emptyList(),
+    val correctedQuery: String? = null,
     val artists: List<Artist> = emptyList(),
     val releases: List<CatalogRelease> = emptyList(),
     val openArtist: Artist? = null,
     val artistTopTracks: List<Track> = emptyList(),
     val artistReleases: List<CatalogRelease> = emptyList(),
+    val artistRelated: List<Artist> = emptyList(),
     val isArtistLoading: Boolean = false,
     val openRelease: CatalogRelease? = null,
     val releaseTracks: List<Track> = emptyList(),
     val isReleaseLoading: Boolean = false,
     val recentQueries: List<String> = emptyList(),
+    val trendingTracks: List<Track> = emptyList(),
+    val trendingArtists: List<Artist> = emptyList(),
+    val favoriteTrackIds: Set<String> = emptySet(),
+    val offlineTrackIds: Set<String> = emptySet(),
+    val localImportTrackKeys: Set<String> = emptySet(),
+    val downloadProgress: Map<String, Float> = emptyMap(),
+    val userPlaylists: List<MupaUserPlaylist> = emptyList(),
     val isLoading: Boolean = false,
+    val isMaxSearchMode: Boolean = false,
+    val isLoadingMaxSearch: Boolean = false,
     val hasSearched: Boolean = false,
     val errorMessage: String? = null,
+) {
+    fun isTrackInLocalImports(track: Track): Boolean {
+        if (track.sourceType == AudioSourceType.LOCAL) return true
+        return OfflineDownloadRepository.buildDuplicateKeys(track).any { it in localImportTrackKeys }
+    }
+}
+
+private data class ExploreGenreItem(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val query: String,
+    val startColor: Color,
+    val endColor: Color,
+    val icon: ImageVector,
+)
+
+private val ExploreGenres = listOf(
+    ExploreGenreItem("chill", "Santai", "Akustik & lo-fi", "chill acoustic lofi", Color(0xFF225B58), Color(0xFF15292B), Icons.Rounded.Headphones),
+    ExploreGenreItem("galau", "Galau", "Pop & balada", "lagu pop galau indonesia", Color(0xFF6B2D4A), Color(0xFF281725), Icons.Rounded.Nightlight),
+    ExploreGenreItem("phonk", "Phonk & Drift", "Bass & viral", "phonk drift funk", Color(0xFF8C3123), Color(0xFF2B1718), Icons.Rounded.Whatshot),
+    ExploreGenreItem("indie", "Indie Lokal", "Band & alternatif", "indie indonesia terbaik", Color(0xFF7B4C1D), Color(0xFF292017), Icons.Rounded.MusicNote),
+    ExploreGenreItem("energi", "Energi", "Workout & hype", "electronic workout hype hits", Color(0xFF3F3578), Color(0xFF1C1A32), Icons.Rounded.Bolt),
+    ExploreGenreItem("kpop", "K-Pop & Hits", "Populer global", "kpop global hits", Color(0xFF2A4D7C), Color(0xFF182233), Icons.Rounded.AutoAwesome),
 )
 
 @HiltViewModel
 class SearchViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val musicSource: MusicSource,
     private val catalogAggregator: MultiProviderCatalogAggregator,
     private val preferencesRepository: PreferencesRepository,
+    private val favoritesRepository: FavoritesRepository,
+    private val userPlaylistStore: UserPlaylistStore,
+    private val offlineDownloadRepository: OfflineDownloadRepository,
 ) : ViewModel() {
 
+    private val recentStoreFile = File(appContext.filesDir, "mupa_recent_searches.json")
+    private val recentJson = Json { ignoreUnknownKeys = true; isLenient = true }
     private val _uiState = MutableStateFlow(SearchUiState())
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
@@ -150,20 +236,72 @@ class SearchViewModel @Inject constructor(
     private var detailJob: Job? = null
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = runCatching {
+                if (recentStoreFile.exists()) {
+                    recentJson.decodeFromString<List<String>>(recentStoreFile.readText()).take(10)
+                } else {
+                    emptyList()
+                }
+            }.getOrDefault(emptyList())
+            if (saved.isNotEmpty()) {
+                _uiState.update { it.copy(recentQueries = saved) }
+            }
+        }
+        viewModelScope.launch {
+            favoritesRepository.favoriteIds.collect { ids ->
+                _uiState.update { it.copy(favoriteTrackIds = ids) }
+            }
+        }
+        viewModelScope.launch {
+            offlineDownloadRepository.offlineTrackIds.collect { ids ->
+                _uiState.update { it.copy(offlineTrackIds = ids) }
+            }
+        }
+        viewModelScope.launch {
+            offlineDownloadRepository.localImportTrackKeys.collect { keys ->
+                _uiState.update { it.copy(localImportTrackKeys = keys) }
+            }
+        }
+        viewModelScope.launch {
+            offlineDownloadRepository.activeProgress.collect { map ->
+                _uiState.update { it.copy(downloadProgress = map) }
+            }
+        }
+        viewModelScope.launch {
+            userPlaylistStore.playlists.collect { pls ->
+                _uiState.update { it.copy(userPlaylists = pls) }
+            }
+        }
+        viewModelScope.launch {
+            val charts = runCatching { catalogAggregator.getLiveChartTracks(limit = 10) }.getOrDefault(emptyList())
+            if (charts.isNotEmpty()) {
+                _uiState.update { it.copy(trendingTracks = charts) }
+            }
+        }
+        viewModelScope.launch {
+            val famousArtists = runCatching { catalogAggregator.getLiveChartArtists(limit = 10) }.getOrDefault(emptyList())
+            if (famousArtists.isNotEmpty()) {
+                _uiState.update { it.copy(trendingArtists = famousArtists) }
+            }
+        }
+        var initializedSource = false
         viewModelScope.launch {
             preferencesRepository.userPreferences
                 .map { it.activeSource }
                 .distinctUntilChanged()
                 .collect { src ->
+                    val firstEmit = !initializedSource
+                    initializedSource = true
                     if (_uiState.value.source != src) {
                         _uiState.update {
                             it.copy(
                                 source = src,
-                                openArtist = null,
-                                openRelease = null,
+                                openArtist = if (firstEmit) it.openArtist else null,
+                                openRelease = if (firstEmit) it.openRelease else null,
                             )
                         }
-                        if (_uiState.value.query.isNotBlank() || src == AudioSourceType.LOCAL) {
+                        if (_uiState.value.openArtist == null && (_uiState.value.query.isNotBlank() || src == AudioSourceType.LOCAL)) {
                             triggerSearch(_uiState.value.query, _uiState.value.activeScope, src, immediate = true)
                         }
                     }
@@ -172,7 +310,15 @@ class SearchViewModel @Inject constructor(
     }
 
     fun onQueryChange(query: String) {
-        _uiState.update { it.copy(query = query, openArtist = null, openRelease = null) }
+        _uiState.update {
+            it.copy(
+                query = query,
+                openArtist = null,
+                openRelease = null,
+                isMaxSearchMode = false,
+                isLoadingMaxSearch = false,
+            )
+        }
         val state = _uiState.value
         if (query.isBlank() && state.source == AudioSourceType.STREAMING) {
             searchJob?.cancel()
@@ -180,9 +326,13 @@ class SearchViewModel @Inject constructor(
                 it.copy(
                     results = emptyList(),
                     topArtist = null,
+                    topTrack = null,
+                    smartSuggestions = emptyList(),
                     artists = emptyList(),
                     releases = emptyList(),
                     isLoading = false,
+                    isMaxSearchMode = false,
+                    isLoadingMaxSearch = false,
                     hasSearched = false,
                     errorMessage = null,
                 )
@@ -194,11 +344,28 @@ class SearchViewModel @Inject constructor(
             scope = state.activeScope,
             source = state.source,
             immediate = state.source == AudioSourceType.LOCAL,
+            maxMode = false,
         )
     }
 
     fun onSelectScope(scope: SearchScope) {
         _uiState.update { it.copy(activeScope = scope) }
+    }
+
+    fun onSelectSmartFilter(filter: SearchSmartFilter) {
+        if (_uiState.value.smartFilter == filter) return
+        _uiState.update { it.copy(smartFilter = filter) }
+        val st = _uiState.value
+        if (st.query.isNotBlank() && st.source == AudioSourceType.STREAMING) {
+            triggerSearch(
+                query = st.query,
+                scope = st.activeScope,
+                source = st.source,
+                immediate = true,
+                maxMode = st.isMaxSearchMode,
+                smartFilter = filter,
+            )
+        }
     }
 
     fun onToggleSource() {
@@ -237,47 +404,105 @@ class SearchViewModel @Inject constructor(
         }
     }
 
+    private fun persistRecentQueries(list: List<String>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { recentStoreFile.writeText(recentJson.encodeToString(list)) }
+        }
+    }
+
     fun onSubmitQuery(query: String) {
         val trimmed = query.trim()
         if (trimmed.isNotEmpty()) {
+            val updated = (listOf(trimmed) + _uiState.value.recentQueries.filterNot { it.equals(trimmed, true) }).take(10)
             _uiState.update { state ->
-                val updated = (listOf(trimmed) + state.recentQueries.filterNot { it.equals(trimmed, true) }).take(8)
-                state.copy(query = trimmed, recentQueries = updated, openArtist = null, openRelease = null)
+                state.copy(
+                    query = trimmed,
+                    recentQueries = updated,
+                    openArtist = null,
+                    openRelease = null,
+                    isMaxSearchMode = false,
+                    isLoadingMaxSearch = false,
+                )
             }
+            persistRecentQueries(updated)
         }
-        triggerSearch(trimmed, _uiState.value.activeScope, _uiState.value.source, immediate = true)
+        triggerSearch(trimmed, _uiState.value.activeScope, _uiState.value.source, immediate = true, maxMode = false)
+    }
+
+    /** Mode Max Search: menyisir mendalam hingga 120 hasil lintas semua katalog saat hasil standar belum cukup. */
+    fun triggerMaxSearch() {
+        val state = _uiState.value
+        val trimmed = state.query.trim()
+        if (trimmed.isEmpty() || state.source != AudioSourceType.STREAMING || state.isLoadingMaxSearch) return
+        triggerSearch(
+            query = trimmed,
+            scope = state.activeScope,
+            source = AudioSourceType.STREAMING,
+            immediate = true,
+            maxMode = true,
+        )
     }
 
     fun onRemoveRecent(query: String) {
-        _uiState.update { state ->
-            state.copy(recentQueries = state.recentQueries.filterNot { it == query })
+        val updated = _uiState.value.recentQueries.filterNot { it == query }
+        _uiState.update { it.copy(recentQueries = updated) }
+        persistRecentQueries(updated)
+    }
+
+    fun onClearAllRecent() {
+        _uiState.update { it.copy(recentQueries = emptyList()) }
+        persistRecentQueries(emptyList())
+    }
+
+    fun toggleFavoriteTrack(track: Track) {
+        favoritesRepository.toggleFavorite(track)
+    }
+
+    fun addTrackToPlaylist(playlistId: String, track: Track) {
+        userPlaylistStore.addTrackToPlaylist(playlistId, track)
+    }
+
+    fun createPlaylistWithTrack(name: String, track: Track) {
+        val created = userPlaylistStore.createPlaylist(name, track.sourceType) ?: return
+        userPlaylistStore.addTrackToPlaylist(created.id, track)
+    }
+
+    fun toggleDownloadTrack(track: Track) {
+        if (offlineDownloadRepository.isDownloaded(track.id)) {
+            offlineDownloadRepository.deleteDownload(track.id)
+        } else {
+            offlineDownloadRepository.downloadTrack(track, showFeedback = true)
         }
+    }
+
+    fun downloadTracks(tracks: List<Track>) {
+        offlineDownloadRepository.downloadTracks(tracks)
     }
 
     fun openArtist(artist: Artist) {
         detailJob?.cancel()
-        val initialTracks = _uiState.value.results.filter {
-            it.artistName.contains(artist.name, ignoreCase = true)
-        }
+        val streamingArtist = artist.copy(sourceType = AudioSourceType.STREAMING)
         val initialReleases = _uiState.value.releases.filter {
-            it.artistName.contains(artist.name, ignoreCase = true)
+            !it.id.startsWith("local_album_") && it.artistName.equals(streamingArtist.name, ignoreCase = true)
         }
         _uiState.update {
             it.copy(
-                openArtist = artist,
+                openArtist = streamingArtist,
                 openRelease = null,
-                artistTopTracks = initialTracks,
+                artistTopTracks = emptyList(),
                 artistReleases = initialReleases,
+                artistRelated = emptyList(),
                 isArtistLoading = true,
             )
         }
         detailJob = viewModelScope.launch {
-            val profile = catalogAggregator.getArtistProfile(artist)
+            val profile = catalogAggregator.getArtistProfile(streamingArtist)
             _uiState.update { state ->
-                if (state.openArtist?.id != artist.id) return@update state
+                if (state.openArtist?.id != streamingArtist.id) return@update state
                 state.copy(
-                    artistTopTracks = profile.topTracks.ifEmpty { initialTracks },
+                    artistTopTracks = profile.topTracks,
                     artistReleases = profile.releases.ifEmpty { initialReleases },
+                    artistRelated = profile.relatedArtists,
                     isArtistLoading = false,
                 )
             }
@@ -334,13 +559,19 @@ class SearchViewModel @Inject constructor(
         scope: SearchScope,
         source: AudioSourceType,
         immediate: Boolean,
+        maxMode: Boolean = false,
+        smartFilter: SearchSmartFilter = _uiState.value.smartFilter,
     ) {
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             if (!immediate && source == AudioSourceType.STREAMING) {
-                delay(280L)
+                delay(240L)
             }
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            if (maxMode) {
+                _uiState.update { it.copy(isLoadingMaxSearch = true, errorMessage = null) }
+            } else {
+                _uiState.update { it.copy(isLoading = true, isMaxSearchMode = false, isLoadingMaxSearch = false, errorMessage = null) }
+            }
             if (source == AudioSourceType.LOCAL) {
                 musicSource.searchTracks(query, AudioSourceType.LOCAL)
                     .onSuccess { list ->
@@ -376,9 +607,13 @@ class SearchViewModel @Inject constructor(
                             it.copy(
                                 results = list,
                                 topArtist = null,
+                                topTrack = list.firstOrNull()?.takeIf { query.trim().length >= 2 },
+                                smartSuggestions = emptyList(),
                                 artists = localArtists,
                                 releases = localReleases,
                                 isLoading = false,
+                                isMaxSearchMode = false,
+                                isLoadingMaxSearch = false,
                                 hasSearched = true,
                                 errorMessage = null,
                             )
@@ -388,6 +623,7 @@ class SearchViewModel @Inject constructor(
                         _uiState.update {
                             it.copy(
                                 isLoading = false,
+                                isLoadingMaxSearch = false,
                                 hasSearched = true,
                                 errorMessage = err.message ?: "Pencarian lokal gagal.",
                             )
@@ -396,33 +632,47 @@ class SearchViewModel @Inject constructor(
                 return@launch
             }
 
-            // Streaming: aliran progresif lintas 4 provider (hasil tercepat langsung tampil ~250ms, lalu diperkaya hingga 60 lagu)
+            // Streaming: aliran progresif lintas 4 provider (standar hingga 60 lagu, Mode Max hingga 120 lagu!)
+            val targetLimit = if (maxMode) MAX_DEEP_SEARCH_TRACKS else MAX_SEARCH_TRACKS
             var emittedAny = false
-            catalogAggregator.observeSearchRichProgressive(query, trackLimit = MAX_SEARCH_TRACKS)
+            catalogAggregator.observeSearchRichProgressive(
+                query = query,
+                trackLimit = targetLimit,
+                maxMode = maxMode,
+                smartFilter = smartFilter,
+            )
                 .collect { bundle ->
                     emittedAny = true
                     _uiState.update {
                         it.copy(
                             results = bundle.tracks,
                             topArtist = bundle.topArtist,
+                            topTrack = bundle.topTrack,
+                            smartSuggestions = bundle.smartSuggestions,
+                            correctedQuery = bundle.correctedQuery,
                             artists = bundle.artists,
                             releases = bundle.releases,
                             isLoading = false,
+                            isMaxSearchMode = maxMode || bundle.isMaxMode,
                             hasSearched = true,
                             errorMessage = null,
                         )
                     }
                 }
-            if (!emittedAny) {
+            _uiState.update { it.copy(isLoading = false, isLoadingMaxSearch = false) }
+            if (!emittedAny && !maxMode) {
                 _uiState.update {
                     it.copy(
                         results = emptyList(),
                         topArtist = null,
+                        topTrack = null,
+                        smartSuggestions = emptyList(),
                         artists = emptyList(),
                         releases = emptyList(),
                         isLoading = false,
+                        isLoadingMaxSearch = false,
                         hasSearched = true,
-                        errorMessage = "Hasil tidak ditemukan untuk \"${query.trim()}\".",
+                        errorMessage = null,
                     )
                 }
             }
@@ -431,6 +681,7 @@ class SearchViewModel @Inject constructor(
 
     companion object {
         const val MAX_SEARCH_TRACKS = 60
+        const val MAX_DEEP_SEARCH_TRACKS = 120
     }
 }
 
@@ -443,11 +694,14 @@ fun SearchScreen(
     contentPadding: PaddingValues,
     onQueryChange: (String) -> Unit,
     onSelectScope: (SearchScope) -> Unit,
+    onSelectSmartFilter: (SearchSmartFilter) -> Unit = {},
     onToggleSource: () -> Unit,
     onSubmitQuery: (String) -> Unit,
+    onTriggerMaxSearch: () -> Unit = {},
     onRemoveRecent: (String) -> Unit,
     onPlayTrack: (List<Track>, Int) -> Unit,
     onRetry: () -> Unit,
+    onClearAllRecent: () -> Unit = {},
     onImportLocalFiles: () -> Unit = {},
     onSwitchSource: ((AudioSourceType) -> Unit)? = null,
     onPlayFromSearch: ((Track) -> Unit)? = null,
@@ -456,8 +710,66 @@ fun SearchScreen(
     onOpenRelease: (CatalogRelease) -> Unit = {},
     onCloseDetail: () -> Unit = {},
     favoriteArtists: List<Artist> = emptyList(),
+    followedArtistIds: Set<String> = emptySet(),
+    onToggleFollowArtist: (Artist) -> Unit = {},
+    onToggleFavoriteTrack: (Track) -> Unit = {},
+    onAddTrackToPlaylist: (String, Track) -> Unit = { _, _ -> },
+    onCreatePlaylistWithTrack: (String, Track) -> Unit = { _, _ -> },
+    onToggleDownloadTrack: (Track) -> Unit = {},
+    onDownloadTracks: (List<Track>) -> Unit = {},
+    onPlayNext: (Track) -> Unit = {},
+    onAddToQueue: (Track) -> Unit = {},
+    scrollToTopSignal: Int = 0,
     modifier: Modifier = Modifier,
 ) {
+    var contextTrack by remember { mutableStateOf<Track?>(null) }
+    var trackForPlaylistSheet by remember { mutableStateOf<Track?>(null) }
+
+    MupaAddToPlaylistSheet(
+        track = trackForPlaylistSheet,
+        playlists = uiState.userPlaylists.filter {
+            val targetSrc = trackForPlaylistSheet?.sourceType ?: uiState.source
+            it.sourceType == targetSrc
+        },
+        onDismiss = { trackForPlaylistSheet = null },
+        onSelectPlaylist = onAddTrackToPlaylist,
+        onCreatePlaylistWithTrack = onCreatePlaylistWithTrack,
+    )
+
+    contextTrack?.let { tr ->
+        val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
+        val isFav = tr.isFavorite || tr.id in uiState.favoriteTrackIds
+        MupaTrackContextSheet(
+            visible = true,
+            title = disp.title,
+            subtitle = disp.subtitle,
+            artworkUrl = tr.artworkUrl,
+            isFavorite = isFav,
+            onDismiss = { contextTrack = null },
+            onToggleFavorite = { onToggleFavoriteTrack(tr) },
+            onAddToPlaylist = { trackForPlaylistSheet = tr },
+            isDownloaded = tr.id in uiState.offlineTrackIds,
+            isAlreadyInLocal = tr.sourceType == AudioSourceType.STREAMING && uiState.isTrackInLocalImports(tr),
+            downloadProgress = uiState.downloadProgress[tr.id],
+            onToggleDownload = if (tr.sourceType == AudioSourceType.STREAMING) {
+                { onToggleDownloadTrack(tr) }
+            } else {
+                null
+            },
+            onPlayNext = { onPlayNext(tr) },
+            onAddToQueue = { onAddToQueue(tr) },
+            onOpenArtist = {
+                onOpenArtist(
+                    Artist(
+                        id = "search_art_${tr.artistName.lowercase().hashCode()}",
+                        name = tr.artistName,
+                        artworkUrl = tr.artworkUrl,
+                        sourceType = tr.sourceType,
+                    ),
+                )
+            },
+        )
+    }
     val activeLayer = when {
         uiState.openRelease != null -> SearchViewLayer.RELEASE_DETAIL
         uiState.openArtist != null -> SearchViewLayer.ARTIST_DETAIL
@@ -466,6 +778,12 @@ fun SearchScreen(
 
     BackHandler(enabled = activeLayer != SearchViewLayer.RESULTS) {
         onCloseDetail()
+    }
+
+    LaunchedEffect(scrollToTopSignal) {
+        if (scrollToTopSignal > 0 && activeLayer != SearchViewLayer.RESULTS) {
+            onCloseDetail()
+        }
     }
 
     AnimatedContent(
@@ -507,6 +825,7 @@ fun SearchScreen(
                         currentPlayingTrackId = currentPlayingTrackId,
                         contentPadding = contentPadding,
                         onBack = onCloseDetail,
+                        onDownloadAll = { onDownloadTracks(uiState.releaseTracks) },
                         onPlayAll = { list, idx -> onPlayTrack(list, idx) },
                         onPlayShuffled = { list ->
                             if (onPlayShuffled != null) {
@@ -522,6 +841,7 @@ fun SearchScreen(
                                 onPlayTrack(list.shuffled(), 0)
                             }
                         },
+                        onTrackMore = { contextTrack = it },
                     )
                 }
             }
@@ -529,16 +849,23 @@ fun SearchScreen(
             SearchViewLayer.ARTIST_DETAIL -> {
                 val artist = uiState.openArtist
                 if (artist != null) {
+                    val isArtistFollowed = artist.id in followedArtistIds ||
+                        favoriteArtists.any { it.name.trim().equals(artist.name.trim(), ignoreCase = true) }
                     SearchArtistDetailView(
                         artist = artist,
                         topTracks = uiState.artistTopTracks,
                         releases = uiState.artistReleases,
+                        relatedArtists = uiState.artistRelated,
                         isLoading = uiState.isArtistLoading,
+                        isFollowed = isArtistFollowed,
                         stripArtistName = stripArtistName,
                         currentPlayingTrackId = currentPlayingTrackId,
                         contentPadding = contentPadding,
                         onBack = onCloseDetail,
+                        onToggleFollow = { onToggleFollowArtist(artist) },
                         onOpenRelease = onOpenRelease,
+                        onOpenRelatedArtist = onOpenArtist,
+                        onDownloadAll = { onDownloadTracks(uiState.artistTopTracks) },
                         onPlayTrack = { list, idx -> onPlayTrack(list, idx) },
                         onPlayShuffled = { list ->
                             if (onPlayShuffled != null) {
@@ -553,6 +880,7 @@ fun SearchScreen(
                                 onPlayTrack(list.shuffled(), 0)
                             }
                         },
+                        onTrackMore = { contextTrack = it },
                     )
                 }
             }
@@ -565,9 +893,12 @@ fun SearchScreen(
                     contentPadding = contentPadding,
                     onQueryChange = onQueryChange,
                     onSelectScope = onSelectScope,
+                    onSelectSmartFilter = onSelectSmartFilter,
                     onToggleSource = onToggleSource,
                     onSubmitQuery = onSubmitQuery,
+                    onTriggerMaxSearch = onTriggerMaxSearch,
                     onRemoveRecent = onRemoveRecent,
+                    onClearAllRecent = onClearAllRecent,
                     onPlayTrack = onPlayTrack,
                     onRetry = onRetry,
                     onImportLocalFiles = onImportLocalFiles,
@@ -575,7 +906,11 @@ fun SearchScreen(
                     onPlayFromSearch = onPlayFromSearch,
                     onOpenArtist = onOpenArtist,
                     onOpenRelease = onOpenRelease,
+                    onTrackMore = { contextTrack = it },
                     favoriteArtists = favoriteArtists,
+                    followedArtistIds = followedArtistIds,
+                    onToggleFollowArtist = onToggleFollowArtist,
+                    scrollToTopSignal = scrollToTopSignal,
                 )
             }
         }
@@ -591,9 +926,12 @@ private fun SearchMainResultsView(
     contentPadding: PaddingValues,
     onQueryChange: (String) -> Unit,
     onSelectScope: (SearchScope) -> Unit,
+    onSelectSmartFilter: (SearchSmartFilter) -> Unit = {},
     onToggleSource: () -> Unit,
     onSubmitQuery: (String) -> Unit,
+    onTriggerMaxSearch: () -> Unit = {},
     onRemoveRecent: (String) -> Unit,
+    onClearAllRecent: () -> Unit,
     onPlayTrack: (List<Track>, Int) -> Unit,
     onRetry: () -> Unit,
     onImportLocalFiles: () -> Unit,
@@ -601,8 +939,18 @@ private fun SearchMainResultsView(
     onPlayFromSearch: ((Track) -> Unit)?,
     onOpenArtist: (Artist) -> Unit,
     onOpenRelease: (CatalogRelease) -> Unit,
+    onTrackMore: (Track) -> Unit,
     favoriteArtists: List<Artist>,
+    followedArtistIds: Set<String> = emptySet(),
+    onToggleFollowArtist: (Artist) -> Unit = {},
+    scrollToTopSignal: Int = 0,
 ) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(scrollToTopSignal) {
+        if (scrollToTopSignal > 0 && (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)) {
+            listState.animateScrollToItem(0)
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -660,10 +1008,25 @@ private fun SearchMainResultsView(
                     onSelect = { idx -> onSelectScope(SearchScope.entries[idx]) },
                 )
             }
+
+            // Filter Cerdas ala Spotify (Resmi & Asli / Semua Versi / Remix & Live) saat mencari online
+            if (uiState.query.isNotBlank() && uiState.source == AudioSourceType.STREAMING) {
+                MupaChipRow {
+                    SearchSmartFilter.entries.forEach { filter ->
+                        MupaFilterChip(
+                            label = filter.label,
+                            selected = uiState.smartFilter == filter,
+                            leadingIcon = if (filter == SearchSmartFilter.OFFICIAL_CLEAN) Icons.Rounded.AutoAwesome else null,
+                            onClick = { onSelectSmartFilter(filter) },
+                        )
+                    }
+                }
+            }
         }
 
         // Daftar hasil terstruktur
         LazyColumn(
+            state = listState,
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(
                 start = MupaSpacing.ScreenHorizontal,
@@ -689,106 +1052,218 @@ private fun SearchMainResultsView(
                 }
 
                 uiState.query.isBlank() && uiState.source == AudioSourceType.STREAMING -> {
+                    // 1. Riwayat pencarian ringkas (baris chip horizontal + Hapus semua)
                     if (uiState.recentQueries.isNotEmpty()) {
                         item(key = "recent_header") {
                             MupaSectionHeader(
                                 title = "Terakhir dicari",
-                                modifier = Modifier.padding(vertical = 8.dp),
+                                actionText = "Hapus",
+                                onActionClick = onClearAllRecent,
+                                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
                             )
                         }
-                        items(
-                            items = uiState.recentQueries,
-                            key = { "recent_$it" },
-                        ) { recent ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .clickable { onSubmitQuery(recent) }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        item(key = "recent_chips_row") {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(vertical = 2.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.History,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Text(
-                                    text = recent,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                IconButton(
-                                    onClick = { onRemoveRecent(recent) },
-                                    modifier = Modifier.size(48.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Hapus $recent dari riwayat",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp),
+                                items(
+                                    items = uiState.recentQueries,
+                                    key = { "recent_chip_$it" },
+                                ) { recent ->
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(MupaRadii.Pill)
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
+                                            .clickable { onSubmitQuery(recent) }
+                                            .padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.History,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = recent,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clip(CircleShape)
+                                                .clickable { onRemoveRecent(recent) },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Hapus $recent",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. Pintasan Artis Favorit (avatar bulat langsung ke profil diskografi resmi)
+                    if (favoriteArtists.isNotEmpty()) {
+                        item(key = "search_fav_artists_header") {
+                            MupaSectionHeader(
+                                title = "Artis Favoritmu",
+                                subtitle = "Ketuk langsung untuk diskografi resmi",
+                                modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
+                            )
+                        }
+                        item(key = "search_fav_artists_row") {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                contentPadding = PaddingValues(vertical = 2.dp),
+                            ) {
+                                items(
+                                    items = favoriteArtists,
+                                    key = { "fav_shortcut_${it.id}" },
+                                ) { artist ->
+                                    ArtistAvatarTile(
+                                        artist = artist,
+                                        onClick = { onOpenArtist(artist) },
                                     )
                                 }
                             }
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         }
-                    } else if (favoriteArtists.isNotEmpty()) {
-                        item(key = "search_fav_artists_shortcuts") {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                MupaSectionHeader(
-                                    title = "Pintasan Artis Favorit",
-                                    subtitle = "Ketuk untuk melihat lagu & rilisan mereka",
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    }
+
+                    // 3. Grid Jelajahi Mood & Genre (2 kolom bergaya Ember Editorial)
+                    item(key = "explore_genres_header") {
+                        MupaSectionHeader(
+                            title = "Jelajahi Mood & Genre",
+                            subtitle = "Temukan suasana baru dengan satu ketukan",
+                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                        )
+                    }
+                    item(key = "explore_genres_grid") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            ExploreGenres.chunked(2).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    favoriteArtists.forEach { artist ->
-                                        MupaFilterChip(
-                                            label = artist.name,
-                                            selected = false,
-                                            leadingIcon = Icons.Rounded.Search,
-                                            onClick = { onSubmitQuery(artist.name) },
+                                    pair.forEach { genre ->
+                                        MupaGenreCard(
+                                            title = genre.title,
+                                            subtitle = genre.subtitle,
+                                            gradientStart = genre.startColor,
+                                            gradientEnd = genre.endColor,
+                                            icon = genre.icon,
+                                            onClick = { onSubmitQuery(genre.query) },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                    if (pair.size == 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 4. Top 10 Artis Terkenal (tangga artis global live -> buka profil diskografi resmi!)
+                    if (uiState.trendingArtists.isNotEmpty()) {
+                        item(key = "top10_famous_artists_header") {
+                            MupaSectionHeader(
+                                title = "Top 10 Artis Terkenal",
+                                subtitle = "Artis paling populer sekarang · ketuk untuk diskografi resmi",
+                                modifier = Modifier.padding(top = 14.dp, bottom = 4.dp),
+                            )
+                        }
+                        item(key = "top10_famous_artists_row") {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                contentPadding = PaddingValues(vertical = 2.dp),
+                            ) {
+                                itemsIndexed(
+                                    items = uiState.trendingArtists.take(10),
+                                    key = { _, artist -> "top10_art_${artist.id}" },
+                                ) { idx, artist ->
+                                    Column(
+                                        modifier = Modifier
+                                            .width(86.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onOpenArtist(artist) }
+                                            .padding(horizontal = 2.dp, vertical = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.BottomEnd) {
+                                            MupaArtworkBox(
+                                                artworkUrl = artist.artworkUrl,
+                                                contentDescription = artist.name,
+                                                size = 74.dp,
+                                                shape = CircleShape,
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (idx < 3) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                                    )
+                                                    .border(1.dp, MaterialTheme.colorScheme.background, CircleShape)
+                                                    .padding(horizontal = 6.dp, vertical = 1.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = "#${idx + 1}",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = if (idx < 3) MupaPalette.LogoCharcoal else MaterialTheme.colorScheme.onSurface,
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = artist.name,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
                             }
                         }
-                    } else {
-                        item(key = "search_initial_hint") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 8.dp)
-                                    .clip(MupaRadii.ArtworkMedium)
-                                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.ArtworkMedium)
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = null,
-                                    tint = MupaPalette.CoralPrimary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Text(
-                                    text = "Ketik judul lagu, artis, atau album. Hasil menampilkan profil artis, rilisan, dan hingga 60 lagu.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                    }
+
+                    // 5. Top 10 Lagu Teratas (Tangga Lagu Terkenal)
+                    if (uiState.trendingTracks.isNotEmpty()) {
+                        item(key = "trending_header") {
+                            MupaSectionHeader(
+                                title = "Top 10 Lagu Teratas",
+                                subtitle = "Hits terkenal global saat ini · ketuk untuk putar",
+                                actionText = "Putar semua",
+                                onActionClick = { onPlayTrack(uiState.trendingTracks, 0) },
+                                modifier = Modifier.padding(top = 14.dp, bottom = 4.dp),
+                            )
+                        }
+                        itemsIndexed(
+                            items = uiState.trendingTracks.take(10),
+                            key = { _, track -> "trend_${track.id}" },
+                        ) { idx, track ->
+                            val disp = TrackDisplayRules.formatTrack(track, stripArtistName)
+                            MupaRankedTrackRow(
+                                rank = idx + 1,
+                                title = disp.title,
+                                subtitle = disp.subtitle,
+                                artworkUrl = track.artworkUrl,
+                                trailingMeta = disp.durationText,
+                                isPlaying = track.id == currentPlayingTrackId,
+                                onClick = { onPlayTrack(uiState.trendingTracks, idx) },
+                                onMoreClick = { onTrackMore(track) },
+                            )
                         }
                     }
                 }
@@ -809,31 +1284,119 @@ private fun SearchMainResultsView(
                                 modifier = Modifier.padding(top = 16.dp),
                             )
                         } else {
-                            MupaEmptyState(
-                                icon = Icons.Rounded.Search,
-                                title = "Tidak ada hasil",
-                                subtitle = "Coba kata kunci lain untuk \"${uiState.query}\".",
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.padding(top = 16.dp),
-                            )
+                            ) {
+                                MupaEmptyState(
+                                    icon = Icons.Rounded.Search,
+                                    title = "Tidak ada hasil standar",
+                                    subtitle = "Coba kata kunci lain atau aktifkan Mode Max Search untuk menyisir hingga 120 hasil lintas semua katalog.",
+                                )
+                                if (uiState.query.isNotBlank()) {
+                                    ModeMaxSearchFooterCard(
+                                        resultCount = 0,
+                                        isMaxModeActive = uiState.isMaxSearchMode,
+                                        isLoadingMax = uiState.isLoadingMaxSearch,
+                                        onTriggerMaxSearch = onTriggerMaxSearch,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
                 else -> {
+                    // Banner Koreksi Cerdas ala Spotify (mis. "justin biber" -> "Justin Bieber")
+                    val corrected = uiState.correctedQuery
+                    if (!corrected.isNullOrBlank() && uiState.source == AudioSourceType.STREAMING) {
+                        item(key = "smart_autocorrect_banner") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MupaRadii.ArtworkSmall)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f), MupaRadii.ArtworkSmall)
+                                    .clickable { onSubmitQuery(corrected) }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "Pencarian Cerdas · Menampilkan hasil terbaik untuk \"$corrected\"",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+
+                    // Saran pintar ala Spotify (autocomplete / kueri terkait instan saat mencari)
+                    if (uiState.smartSuggestions.isNotEmpty() && uiState.query.isNotBlank() && uiState.source == AudioSourceType.STREAMING) {
+                        item(key = "smart_suggestions_strip") {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(vertical = 2.dp),
+                            ) {
+                                items(
+                                    items = uiState.smartSuggestions,
+                                    key = { "smart_sug_$it" },
+                                ) { sug ->
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(MupaRadii.Pill)
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
+                                            .clickable { onSubmitQuery(sug) }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Search,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = sug,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     when (uiState.activeScope) {
                         SearchScope.ALL -> {
-                            // 1. Sorotan Artis Teratas (mis. cari "jvke" -> muncul kartu profil JVKE + tombol Putar)
+                            // 1. Kartu Hasil Terbaik ala Spotify (Artis Teratas ATAU Lagu Teratas!)
                             val topArtist = uiState.topArtist
+                            val topTrack = uiState.topTrack
                             if (topArtist != null) {
                                 item(key = "top_artist_${topArtist.id}") {
                                     val artistTracks = uiState.results.filter {
                                         it.artistName.contains(topArtist.name, ignoreCase = true)
                                     }.ifEmpty { uiState.results }
+                                    val isTopArtistFollowed = topArtist.id in followedArtistIds ||
+                                        favoriteArtists.any { it.name.trim().equals(topArtist.name.trim(), ignoreCase = true) }
                                     TopArtistSpotlightCard(
                                         artist = topArtist,
                                         releasesCount = uiState.releases.count {
                                             it.artistName.contains(topArtist.name, ignoreCase = true)
                                         },
+                                        isFollowed = isTopArtistFollowed,
+                                        onToggleFollow = { onToggleFollowArtist(topArtist) },
                                         onClick = { onOpenArtist(topArtist) },
                                         onPlay = {
                                             if (artistTracks.isNotEmpty()) {
@@ -842,9 +1405,86 @@ private fun SearchMainResultsView(
                                         },
                                     )
                                 }
+                            } else if (topTrack != null) {
+                                item(key = "top_track_${topTrack.id}") {
+                                    TopTrackSpotlightCard(
+                                        track = topTrack,
+                                        stripArtistName = stripArtistName,
+                                        isPlaying = topTrack.id == currentPlayingTrackId,
+                                        onPlay = {
+                                            if (topTrack.sourceType == AudioSourceType.STREAMING && onPlayFromSearch != null) {
+                                                onPlayFromSearch(topTrack)
+                                            } else {
+                                                onPlayTrack(uiState.results, 0)
+                                            }
+                                        },
+                                        onMoreClick = { onTrackMore(topTrack) },
+                                    )
+                                }
                             }
 
-                            // 2. Segmen Rilisan & Album (karusel horizontal)
+                            // 2. Lagu Teratas (4 pilihan paling relevan tepat di bawah Hasil Terbaik, ala Spotify!)
+                            val quickTopTracks = uiState.results
+                                .filterNot { topTrack != null && it.id == topTrack.id }
+                                .take(4)
+                            if (quickTopTracks.isNotEmpty()) {
+                                item(key = "quick_top_tracks_header") {
+                                    MupaSectionHeader(
+                                        title = if (topArtist != null) "Lagu Populer ${topArtist.name}" else "Lagu Teratas",
+                                        subtitle = if (uiState.smartFilter == SearchSmartFilter.OFFICIAL_CLEAN) {
+                                            "Disaring resmi · bebas karaoke & re-upload"
+                                        } else {
+                                            uiState.smartFilter.label
+                                        },
+                                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                                    )
+                                }
+                                itemsIndexed(
+                                    items = quickTopTracks,
+                                    key = { _, track -> "sr_top4_${track.id}" },
+                                ) { _, track ->
+                                    val origIdx = uiState.results.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                                    SearchTrackItemRow(
+                                        track = track,
+                                        index = origIdx,
+                                        allTracks = uiState.results,
+                                        stripArtistName = stripArtistName,
+                                        currentPlayingTrackId = currentPlayingTrackId,
+                                        onPlayTrack = onPlayTrack,
+                                        onPlayFromSearch = onPlayFromSearch,
+                                        onMoreClick = { onTrackMore(track) },
+                                    )
+                                }
+                            }
+
+                            // 3. Segmen Artis (selalu tampil bila ada artis lain yang relevan, seperti Spotify!)
+                            val otherArtists = uiState.artists.filter { it.id != topArtist?.id }.take(10)
+                            if (otherArtists.isNotEmpty()) {
+                                item(key = "artists_strip_header") {
+                                    MupaSectionHeader(
+                                        title = if (topArtist != null) "Artis Terkait" else "Artis",
+                                        modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
+                                    )
+                                }
+                                item(key = "artists_strip") {
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        contentPadding = PaddingValues(vertical = 2.dp),
+                                    ) {
+                                        items(
+                                            items = otherArtists,
+                                            key = { "art_chip_${it.id}" },
+                                        ) { artist ->
+                                            ArtistAvatarTile(
+                                                artist = artist,
+                                                onClick = { onOpenArtist(artist) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 4. Segmen Rilisan & Album (karusel horizontal)
                             if (uiState.releases.isNotEmpty()) {
                                 item(key = "releases_header") {
                                     MupaSectionHeader(
@@ -871,54 +1511,51 @@ private fun SearchMainResultsView(
                                 }
                             }
 
-                            // 3. Segmen Artis Terkait (jika ada artis lain selain topArtist)
-                            val otherArtists = uiState.artists.filter { it.id != topArtist?.id }.take(10)
-                            if (otherArtists.isNotEmpty() && topArtist == null) {
-                                item(key = "artists_strip_header") {
-                                    MupaSectionHeader(
-                                        title = "Artis",
-                                        modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
-                                    )
-                                }
-                                item(key = "artists_strip") {
-                                    LazyRow(
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        contentPadding = PaddingValues(vertical = 2.dp),
-                                    ) {
-                                        items(
-                                            items = otherArtists,
-                                            key = { "art_chip_${it.id}" },
-                                        ) { artist ->
-                                            ArtistAvatarTile(
-                                                artist = artist,
-                                                onClick = { onOpenArtist(artist) },
-                                            )
-                                        }
-                                    }
-                                }
+                            // 5. Segmen Lagu Lainnya (hingga 60 standar / hingga 120 Mode Max!)
+                            val shownTopIds = buildSet {
+                                topTrack?.id?.let { add(it) }
+                                quickTopTracks.forEach { add(it.id) }
                             }
-
-                            // 4. Segmen Lagu (hingga 60 lagu!)
-                            if (uiState.results.isNotEmpty()) {
+                            val remainingTracks = uiState.results.filterNot { it.id in shownTopIds }
+                            if (remainingTracks.isNotEmpty()) {
                                 item(key = "tracks_header") {
                                     MupaSectionHeader(
-                                        title = if (topArtist != null) "Lagu Populer" else "Lagu",
-                                        subtitle = "${uiState.results.size} lagu ditemukan",
+                                        title = "Lagu Lainnya",
+                                        subtitle = if (uiState.isMaxSearchMode) {
+                                            "${uiState.results.size} total lagu · Mode Max Search"
+                                        } else {
+                                            "${uiState.results.size} lagu tersaring cerdas"
+                                        },
                                         modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
                                     )
                                 }
                                 itemsIndexed(
-                                    items = uiState.results,
+                                    items = remainingTracks,
                                     key = { _, track -> "sr_all_${track.id}" },
-                                ) { index, track ->
+                                ) { _, track ->
+                                    val origIdx = uiState.results.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                                     SearchTrackItemRow(
                                         track = track,
-                                        index = index,
+                                        index = origIdx,
                                         allTracks = uiState.results,
                                         stripArtistName = stripArtistName,
                                         currentPlayingTrackId = currentPlayingTrackId,
                                         onPlayTrack = onPlayTrack,
                                         onPlayFromSearch = onPlayFromSearch,
+                                        onMoreClick = { onTrackMore(track) },
+                                    )
+                                }
+                            }
+
+                            // 5. Kartu Mode Max Search (Up to 120) di PALING BAWAH halaman hasil cari!
+                            if (uiState.source == AudioSourceType.STREAMING && uiState.query.isNotBlank()) {
+                                item(key = "max_search_footer_all") {
+                                    ModeMaxSearchFooterCard(
+                                        resultCount = uiState.results.size,
+                                        isMaxModeActive = uiState.isMaxSearchMode,
+                                        isLoadingMax = uiState.isLoadingMaxSearch,
+                                        onTriggerMaxSearch = onTriggerMaxSearch,
+                                        modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
                                     )
                                 }
                             }
@@ -928,7 +1565,11 @@ private fun SearchMainResultsView(
                             item(key = "songs_only_header") {
                                 MupaSectionHeader(
                                     title = "Lagu",
-                                    subtitle = "${uiState.results.size} hasil",
+                                    subtitle = if (uiState.isMaxSearchMode) {
+                                        "${uiState.results.size} hasil · Mode Max Search"
+                                    } else {
+                                        "${uiState.results.size} hasil"
+                                    },
                                     modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
                                 )
                             }
@@ -944,7 +1585,19 @@ private fun SearchMainResultsView(
                                     currentPlayingTrackId = currentPlayingTrackId,
                                     onPlayTrack = onPlayTrack,
                                     onPlayFromSearch = onPlayFromSearch,
+                                    onMoreClick = { onTrackMore(track) },
                                 )
+                            }
+                            if (uiState.source == AudioSourceType.STREAMING && uiState.query.isNotBlank()) {
+                                item(key = "max_search_footer_songs") {
+                                    ModeMaxSearchFooterCard(
+                                        resultCount = uiState.results.size,
+                                        isMaxModeActive = uiState.isMaxSearchMode,
+                                        isLoadingMax = uiState.isLoadingMaxSearch,
+                                        onTriggerMaxSearch = onTriggerMaxSearch,
+                                        modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
+                                    )
+                                }
                             }
                         }
 
@@ -1009,6 +1662,7 @@ private fun SearchTrackItemRow(
     currentPlayingTrackId: String?,
     onPlayTrack: (List<Track>, Int) -> Unit,
     onPlayFromSearch: ((Track) -> Unit)?,
+    onMoreClick: (() -> Unit)? = null,
 ) {
     val display = TrackDisplayRules.formatTrack(track, stripArtistName)
     MupaTrackRow(
@@ -1028,6 +1682,7 @@ private fun SearchTrackItemRow(
                 onPlayTrack(allTracks, index)
             }
         },
+        onMoreClick = onMoreClick,
     )
 }
 
@@ -1035,9 +1690,112 @@ private fun SearchTrackItemRow(
 private fun TopArtistSpotlightCard(
     artist: Artist,
     releasesCount: Int,
+    isFollowed: Boolean = false,
+    onToggleFollow: () -> Unit = {},
     onClick: () -> Unit,
     onPlay: () -> Unit,
 ) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MupaRadii.ArtworkLarge)
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                        MaterialTheme.colorScheme.surfaceContainer,
+                    ),
+                ),
+            )
+            .border(
+                1.dp,
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                MupaRadii.ArtworkLarge,
+            )
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            MupaArtworkBox(
+                artworkUrl = artist.artworkUrl,
+                contentDescription = artist.name,
+                size = 64.dp,
+                shape = CircleShape,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "HASIL TERBAIK · ARTIS",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = artist.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (releasesCount > 0) {
+                        "Artis · $releasesCount rilisan · Ketuk untuk profil"
+                    } else {
+                        "Artis · Ketuk untuk lagu & rilisan"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+                    .clickable(onClick = onPlay),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Putar ${artist.name}",
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MupaFilterChip(
+                label = if (isFollowed) "Diikuti" else "Ikuti",
+                selected = isFollowed,
+                leadingIcon = if (isFollowed) Icons.Rounded.Check else Icons.Rounded.FavoriteBorder,
+                onClick = onToggleFollow,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TopTrackSpotlightCard(
+    track: Track,
+    stripArtistName: Boolean,
+    isPlaying: Boolean,
+    onPlay: () -> Unit,
+    onMoreClick: () -> Unit,
+) {
+    val disp = TrackDisplayRules.formatTrack(track, stripArtistName)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1045,71 +1803,171 @@ private fun TopArtistSpotlightCard(
             .background(
                 Brush.horizontalGradient(
                     colors = listOf(
-                        MupaPalette.CoralPrimary.copy(alpha = 0.16f),
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
                         MaterialTheme.colorScheme.surfaceContainer,
                     ),
                 ),
             )
             .border(
                 1.dp,
-                MupaPalette.CoralPrimary.copy(alpha = 0.28f),
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
                 MupaRadii.ArtworkLarge,
             )
-            .clickable(onClick = onClick)
+            .clickable(onClick = onPlay)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         MupaArtworkBox(
-            artworkUrl = artist.artworkUrl,
-            contentDescription = artist.name,
-            size = 64.dp,
-            shape = CircleShape,
+            artworkUrl = track.artworkUrl,
+            contentDescription = disp.title,
+            size = 66.dp,
+            shape = MupaRadii.ArtworkMedium,
         )
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Text(
-                text = "ARTIS TERATAS",
+                text = if (isPlaying) "SEDANG DIPUTAR · HASIL TERBAIK" else "HASIL TERBAIK · LAGU",
                 style = MaterialTheme.typography.labelSmall,
-                color = MupaPalette.CoralPrimary,
+                color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = artist.name,
+                text = disp.title,
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            val meta = buildString {
+                append(disp.subtitle)
+                if (!disp.durationText.isNullOrBlank()) {
+                    append(" · ")
+                    append(disp.durationText)
+                }
+            }
             Text(
-                text = if (releasesCount > 0) {
-                    "Artis · $releasesCount rilisan · Ketuk untuk profil"
-                } else {
-                    "Artis · Ketuk untuk lagu & rilisan"
-                },
+                text = meta,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        IconButton(
+            onClick = onMoreClick,
+            modifier = Modifier.size(36.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = "Opsi ${disp.title}",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Box(
             modifier = Modifier
                 .size(44.dp)
                 .clip(CircleShape)
-                .background(MupaPalette.CoralPrimary)
+                .background(MaterialTheme.colorScheme.primary)
                 .clickable(onClick = onPlay),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = "Putar ${artist.name}",
+                contentDescription = "Putar ${disp.title}",
                 tint = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier.size(24.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun ModeMaxSearchFooterCard(
+    resultCount: Int,
+    isMaxModeActive: Boolean,
+    isLoadingMax: Boolean,
+    onTriggerMaxSearch: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(MupaRadii.ArtworkLarge)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(
+                1.dp,
+                if (isMaxModeActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.40f) else MaterialTheme.colorScheme.outlineVariant,
+                MupaRadii.ArtworkLarge,
+            )
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.TravelExplore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isMaxModeActive) "Mode Max Search Aktif" else "Belum menemukan lagumu?",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = when {
+                        isLoadingMax -> "Menyisir hingga 120 hasil lintas Deezer, iTunes, YouTube Music & Audius..."
+                        isMaxModeActive -> "Menampilkan $resultCount hasil terdalam (maks. 120 lagu lintas semua katalog)."
+                        else -> "Aktifkan Mode Max Search untuk menggali hingga 120 lagu lintas semua katalog."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (!isMaxModeActive || isLoadingMax) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MupaRadii.Pill)
+                    .background(
+                        if (isLoadingMax) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.primary,
+                    )
+                    .clickable(enabled = !isLoadingMax, onClick = onTriggerMaxSearch)
+                    .padding(vertical = 12.dp, horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                if (isLoadingMax) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Menyisir hingga 120 hasil...",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                } else {
+                    Text(
+                        text = "Mode Max Search (Hingga 120)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
         }
     }
 }
@@ -1300,121 +2158,282 @@ private fun SearchArtistDetailView(
     artist: Artist,
     topTracks: List<Track>,
     releases: List<CatalogRelease>,
+    relatedArtists: List<Artist>,
     isLoading: Boolean,
+    isFollowed: Boolean,
     stripArtistName: Boolean,
     currentPlayingTrackId: String?,
     contentPadding: PaddingValues,
     onBack: () -> Unit,
+    onToggleFollow: () -> Unit,
     onOpenRelease: (CatalogRelease) -> Unit,
+    onOpenRelatedArtist: (Artist) -> Unit,
+    onDownloadAll: () -> Unit = {},
     onPlayTrack: (List<Track>, Int) -> Unit,
     onPlayShuffled: (List<Track>) -> Unit,
+    onTrackMore: (Track) -> Unit,
 ) {
+    val context = LocalContext.current
+    val bgColor = MaterialTheme.colorScheme.background
+    var showAllTracks by remember(artist.id) { mutableStateOf(false) }
+    var releaseFilter by remember(artist.id) { mutableStateOf(0) } // 0=Semua, 1=Album, 2=Single/EP
+
+    val filteredReleases = remember(releases, releaseFilter) {
+        when (releaseFilter) {
+            1 -> releases.filter { it.releaseType.contains("album", ignoreCase = true) }
+            2 -> releases.filterNot { it.releaseType.contains("album", ignoreCase = true) }
+            else -> releases
+        }
+    }
+    val visibleTracks = if (showAllTracks) topTracks else topTracks.take(5)
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            start = MupaSpacing.ScreenHorizontal,
-            end = MupaSpacing.ScreenHorizontal,
-            top = contentPadding.calculateTopPadding(),
+            start = 0.dp,
+            end = 0.dp,
+            top = 0.dp,
             bottom = contentPadding.calculateBottomPadding(),
         ),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "artist_detail_topbar") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+        // Full-Bleed Editorial Artist Hero Banner
+        item(key = "artist_detail_hero") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(290.dp + contentPadding.calculateTopPadding()),
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
+                if (!artist.artworkUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(artist.artworkUrl)
+                            .size(640)
+                            .crossfade(220)
+                            .build(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), bgColor),
+                                ),
+                            ),
+                    )
+                }
+
+                // Scrim gradasi Editorial menuju latar gelap
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = 0.52f),
+                                0.38f to bgColor.copy(alpha = 0.45f),
+                                0.78f to bgColor.copy(alpha = 0.92f),
+                                1.0f to bgColor,
+                            ),
+                        ),
+                )
+
+                // Tombol kembali mengambang di kiri atas
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 12.dp, top = contentPadding.calculateTopPadding() + 4.dp)
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.42f)),
+                ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "Kembali ke pencarian",
-                        tint = MaterialTheme.colorScheme.onBackground,
+                        tint = MupaPalette.LogoCream,
                     )
                 }
-                Text(
-                    text = "Profil Artis",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
 
-        item(key = "artist_detail_hero") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(MupaRadii.ArtworkLarge)
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.ArtworkLarge)
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                // Identitas Artis & Tombol Aksi di bawah banner
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = MupaSpacing.ScreenHorizontal, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    MupaArtworkBox(
-                        artworkUrl = artist.artworkUrl,
-                        contentDescription = artist.name,
-                        size = 84.dp,
-                        shape = CircleShape,
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        Text(
-                            text = artist.name,
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                        MupaArtworkBox(
+                            artworkUrl = artist.artworkUrl,
+                            contentDescription = artist.name,
+                            size = 76.dp,
+                            shape = CircleShape,
                         )
-                        Text(
-                            text = "${topTracks.size} lagu · ${releases.size} rilisan",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = "KATALOG RESMI",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = artist.name,
+                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MupaPalette.LogoCream,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (isLoading) {
+                                    "Memuat diskografi resmi..."
+                                } else {
+                                    "${topTracks.size} lagu populer · ${releases.size} rilisan"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MupaPalette.LogoCream.copy(alpha = 0.75f),
+                            )
+                        }
                     }
-                }
-                if (topTracks.isNotEmpty()) {
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        MupaPrimaryButton(
-                            text = "Putar",
-                            icon = Icons.Rounded.PlayArrow,
-                            onClick = { onPlayTrack(topTracks, 0) },
-                            modifier = Modifier.weight(1f),
+                        if (topTracks.isNotEmpty()) {
+                            MupaPrimaryButton(
+                                text = "Putar",
+                                icon = Icons.Rounded.PlayArrow,
+                                onClick = { onPlayTrack(topTracks, 0) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            MupaSecondaryButton(
+                                text = "Acak",
+                                icon = Icons.Rounded.Shuffle,
+                                onClick = { onPlayShuffled(topTracks) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        MupaFilterChip(
+                            label = if (isFollowed) "Diikuti" else "Ikuti",
+                            selected = isFollowed,
+                            leadingIcon = if (isFollowed) Icons.Rounded.Check else Icons.Rounded.FavoriteBorder,
+                            onClick = onToggleFollow,
                         )
-                        MupaSecondaryButton(
-                            text = "Acak",
-                            icon = Icons.Rounded.Shuffle,
-                            onClick = { onPlayShuffled(topTracks) },
-                            modifier = Modifier.weight(1f),
-                        )
+                        if (topTracks.isNotEmpty()) {
+                            IconButton(
+                                onClick = onDownloadAll,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DownloadForOffline,
+                                    contentDescription = "Unduh semua lagu ${artist.name}",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
+        // Lagu Populer (5 teratas + tombol Lihat Semua)
+        item(key = "artist_songs_header") {
+            MupaSectionHeader(
+                title = "Lagu Populer",
+                subtitle = if (isLoading && topTracks.isEmpty()) "Memuat lagu..." else "${topTracks.size} lagu resmi",
+                actionText = if (topTracks.size > 5) {
+                    if (showAllTracks) "Ringkas" else "Lihat semua"
+                } else {
+                    null
+                },
+                onActionClick = if (topTracks.size > 5) {
+                    { showAllTracks = !showAllTracks }
+                } else {
+                    null
+                },
+                modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
+            )
+        }
+
+        if (isLoading && topTracks.isEmpty()) {
+            items(5) {
+                Box(modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal)) {
+                    MupaTrackRowSkeleton()
+                }
+            }
+        } else if (topTracks.isEmpty()) {
+            item(key = "artist_songs_empty") {
+                Box(modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal)) {
+                    MupaEmptyState(
+                        icon = Icons.Rounded.Search,
+                        title = "Belum ada lagu dimuat",
+                        subtitle = "Coba kembali dan ketuk ulang artis ini.",
+                    )
+                }
+            }
+        } else {
+            itemsIndexed(
+                items = visibleTracks,
+                key = { _, track -> "art_trk_${track.id}" },
+            ) { idx, track ->
+                val display = TrackDisplayRules.formatTrack(track, stripArtistName)
+                MupaRankedTrackRow(
+                    rank = idx + 1,
+                    title = display.title,
+                    subtitle = display.subtitle,
+                    artworkUrl = track.artworkUrl,
+                    trailingMeta = display.durationText,
+                    isPlaying = track.id == currentPlayingTrackId,
+                    onClick = { onPlayTrack(topTracks, idx) },
+                    onMoreClick = { onTrackMore(track) },
+                    modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
+                )
+            }
+        }
+
+        // Diskografi dengan filter Semua · Album · Single & EP
         if (releases.isNotEmpty()) {
             item(key = "artist_releases_header") {
-                MupaSectionHeader(
-                    title = "Rilisan & Album",
-                    subtitle = "${releases.size} album, EP & single",
-                    modifier = Modifier.padding(top = 6.dp),
-                )
+                Column(
+                    modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    MupaSectionHeader(
+                        title = "Diskografi",
+                        subtitle = "${releases.size} album, EP & single resmi",
+                    )
+                    MupaChipRow {
+                        listOf("Semua", "Album", "Single & EP").forEachIndexed { idx, label ->
+                            MupaFilterChip(
+                                label = label,
+                                selected = releaseFilter == idx,
+                                onClick = { releaseFilter = idx },
+                            )
+                        }
+                    }
+                }
             }
             item(key = "artist_releases_row") {
                 LazyRow(
+                    contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(
-                        items = releases,
+                        items = filteredReleases.ifEmpty { releases },
                         key = { "art_rel_${it.id}" },
                     ) { rel ->
                         ReleaseCardCompact(
@@ -1426,38 +2445,31 @@ private fun SearchArtistDetailView(
             }
         }
 
-        item(key = "artist_songs_header") {
-            MupaSectionHeader(
-                title = "Lagu Populer",
-                subtitle = if (isLoading && topTracks.isEmpty()) "Memuat lagu..." else "${topTracks.size} lagu",
-                modifier = Modifier.padding(top = 6.dp),
-            )
-        }
-
-        if (isLoading && topTracks.isEmpty()) {
-            items(5) { MupaTrackRowSkeleton() }
-        } else if (topTracks.isEmpty()) {
-            item(key = "artist_songs_empty") {
-                MupaEmptyState(
-                    icon = Icons.Rounded.Search,
-                    title = "Belum ada lagu dimuat",
-                    subtitle = "Coba kembali dan ketuk ulang artis ini.",
+        if (relatedArtists.isNotEmpty()) {
+            item(key = "artist_related_header") {
+                MupaSectionHeader(
+                    title = "Artis Serupa",
+                    subtitle = "Penggemar ${artist.name} juga mendengarkan",
+                    modifier = Modifier
+                        .padding(horizontal = MupaSpacing.ScreenHorizontal)
+                        .padding(top = 8.dp),
                 )
             }
-        } else {
-            itemsIndexed(
-                items = topTracks,
-                key = { _, track -> "art_trk_${track.id}" },
-            ) { idx, track ->
-                val display = TrackDisplayRules.formatTrack(track, stripArtistName)
-                MupaTrackRow(
-                    title = display.title,
-                    subtitle = display.subtitle,
-                    durationText = display.durationText,
-                    artworkUrl = track.artworkUrl,
-                    isPlaying = track.id == currentPlayingTrackId,
-                    onClick = { onPlayTrack(topTracks, idx) },
-                )
+            item(key = "artist_related_row") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(
+                        items = relatedArtists,
+                        key = { "rel_art_${it.id}" },
+                    ) { relArtist ->
+                        ArtistAvatarTile(
+                            artist = relArtist,
+                            onClick = { onOpenRelatedArtist(relArtist) },
+                        )
+                    }
+                }
             }
         }
     }
@@ -1472,8 +2484,10 @@ private fun SearchReleaseDetailView(
     currentPlayingTrackId: String?,
     contentPadding: PaddingValues,
     onBack: () -> Unit,
+    onDownloadAll: () -> Unit = {},
     onPlayAll: (List<Track>, Int) -> Unit,
     onPlayShuffled: (List<Track>) -> Unit,
+    onTrackMore: (Track) -> Unit = {},
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1541,7 +2555,7 @@ private fun SearchReleaseDetailView(
                         Text(
                             text = release.artistName,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MupaPalette.CoralPrimary,
+                            color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1581,6 +2595,20 @@ private fun SearchReleaseDetailView(
                             onClick = { onPlayShuffled(tracks) },
                             modifier = Modifier.weight(1f),
                         )
+                        IconButton(
+                            onClick = onDownloadAll,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DownloadForOffline,
+                                contentDescription = "Unduh semua lagu album",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -1609,6 +2637,7 @@ private fun SearchReleaseDetailView(
                     artworkUrl = track.artworkUrl ?: release.artworkUrl,
                     isPlaying = track.id == currentPlayingTrackId,
                     onClick = { onPlayAll(tracks, idx) },
+                    onMoreClick = { onTrackMore(track) },
                 )
             }
         }
@@ -1629,7 +2658,7 @@ private fun SearchInputPill(
         textStyle = MaterialTheme.typography.bodyLarge.copy(
             color = MaterialTheme.colorScheme.onSurface,
         ),
-        cursorBrush = SolidColor(MupaPalette.CoralPrimary),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
         decorationBox = { inner ->

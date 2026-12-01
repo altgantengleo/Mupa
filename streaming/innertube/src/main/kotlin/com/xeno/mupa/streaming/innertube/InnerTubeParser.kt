@@ -444,6 +444,40 @@ object InnerTubeParser {
     private fun extractRunsText(element: JsonElement): String =
         extractRunsList(element).joinToString("").trim()
 
+    fun parseLyricsBrowseIdFromNext(rawJson: String): String? {
+        val root = runCatching { tolerantJson.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return null
+        val tabs = root["contents"]?.asObjectOrNull()
+            ?.get("singleColumnMusicWatchNextResultsRenderer")?.asObjectOrNull()
+            ?.get("tabbedRenderer")?.asObjectOrNull()
+            ?.get("watchNextTabbedResultsRenderer")?.asObjectOrNull()
+            ?.get("tabs")?.asArrayOrNull()
+            .orEmpty()
+        return tabs.firstNotNullOfOrNull { item ->
+            val tab = item.asObjectOrNull()?.get("tabRenderer")?.asObjectOrNull() ?: return@firstNotNullOfOrNull null
+            val browseId = tab["endpoint"]?.asObjectOrNull()
+                ?.get("browseEndpoint")?.asObjectOrNull()
+                ?.get("browseId")?.asStringOrNull()
+                ?.takeIf { it.startsWith("MPLY", ignoreCase = true) }
+            browseId
+        }
+    }
+
+    fun parseLyricsFromBrowse(rawJson: String): String? {
+        val root = runCatching { tolerantJson.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return null
+        fun walkDesc(node: JsonElement): String? = when (node) {
+            is JsonObject -> {
+                node["musicDescriptionShelfRenderer"]?.asObjectOrNull()?.let { shelf ->
+                    val desc = shelf["description"]?.let { extractRunsText(it) }?.trim()
+                    if (!desc.isNullOrBlank()) return desc
+                }
+                node.values.firstNotNullOfOrNull(::walkDesc)
+            }
+            is JsonArray -> node.firstNotNullOfOrNull(::walkDesc)
+            else -> null
+        }
+        return walkDesc(root)
+    }
+
     private fun extractRunsList(element: JsonElement): List<String> {
         val runs = mutableListOf<String>()
         fun walk(e: JsonElement) {

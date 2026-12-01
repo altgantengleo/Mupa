@@ -35,12 +35,14 @@ class AudiusCatalogProvider(
 
     override suspend fun searchTracks(query: String, limit: Int): Result<List<Track>> =
         withContext(Dispatchers.IO) {
-            val trimmed = query.trim()
-            if (trimmed.isEmpty()) return@withContext Result.success(emptyList())
-            val encoded = URLEncoder.encode(trimmed, "UTF-8")
+            val cleaned = query.replace(Regex("""\s*[-–—|/]+\s*"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            if (cleaned.isEmpty()) return@withContext Result.success(emptyList())
+            val encoded = URLEncoder.encode(cleaned, "UTF-8")
             val url = "$baseUrl/tracks/search?query=$encoded&app_name=Mupa"
             fetchJson(url).fold(
-                onSuccess = { parseTracksResponse(it, limit.coerceIn(1, 30)) },
+                onSuccess = { parseTracksResponse(it, limit.coerceIn(1, 40)) },
                 onFailure = { Result.failure(it) },
             )
         }
@@ -95,10 +97,16 @@ class AudiusCatalogProvider(
             val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }
                 .getOrElse { return Result.failure(StreamingError.ParseError("JSON Audius tidak valid", it)) }
             val data = root["data"]?.asArr().orEmpty()
-            val tracks = data.mapNotNull { item ->
+            // Urutkan berdasarkan play_count tertinggi dan saring re-upload bajakan ber-play sangat rendah
+            val ranked = data.mapNotNull { item ->
                 val obj = item.asObj() ?: return@mapNotNull null
                 val id = obj["id"]?.asStr()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 val title = obj["title"]?.asStr()?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val lowerTitle = title.lowercase()
+                if (lowerTitle.contains("128k") || lowerTitle.contains(".mp3") || lowerTitle.contains("ringtone")) {
+                    return@mapNotNull null
+                }
+                val playCount = obj["play_count"]?.asInt() ?: 0
                 val userObj = obj["user"]?.asObj()
                 val artistName = userObj?.get("name")?.asStr()?.trim()?.takeIf { it.isNotBlank() }
                     ?: "Artis Tidak Diketahui"
@@ -115,9 +123,15 @@ class AudiusCatalogProvider(
                     durationMs = durationSec * 1_000L,
                     artworkUrl = artwork?.takeIf { it.startsWith("http") },
                     sourceType = AudioSourceType.STREAMING,
-                )
-            }.distinctBy { it.id }.take(limit)
-            return Result.success(tracks)
+                ) to playCount
+            }
+            val qualityTracks = ranked
+                .filter { it.second >= 50 || ranked.size <= 3 }
+                .sortedByDescending { it.second }
+                .map { it.first }
+                .distinctBy { it.id }
+                .take(limit)
+            return Result.success(qualityTracks)
         }
 
         fun parseArtistsResponse(rawJson: String, limit: Int = 15): Result<List<Artist>> {

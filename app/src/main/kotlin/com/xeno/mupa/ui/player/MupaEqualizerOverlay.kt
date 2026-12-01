@@ -104,7 +104,7 @@ fun MupaEqualizerOverlay(
                     onClick = { onSelectPreset(preset) },
                     label = { Text(preset.label) },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MupaPalette.CoralPrimary,
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
                         selectedLabelColor = MupaPalette.LogoCharcoal,
                     ),
                 )
@@ -135,8 +135,8 @@ fun MupaEqualizerOverlay(
                     onValueChange = { value -> onBandGainChange(index, value.roundToInt().toFloat()) },
                     valueRange = FiveBandEqualizerProcessor.MIN_GAIN_DB..FiveBandEqualizerProcessor.MAX_GAIN_DB,
                     colors = SliderDefaults.colors(
-                        thumbColor = MupaPalette.CoralPrimary,
-                        activeTrackColor = MupaPalette.CoralPrimary,
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
                     ),
                     modifier = Modifier.fillMaxWidth(),
                 )

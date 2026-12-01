@@ -7,6 +7,8 @@ import com.xeno.mupa.core.designsystem.theme.UltraDynamicPalette
 import com.xeno.mupa.core.model.LyricsLine
 import com.xeno.mupa.core.model.QueueSource
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.data.lyrics.LyricsProviderAttempt
+import com.xeno.mupa.data.lyrics.LyricsSyncQuality
 import com.xeno.mupa.playback.eq.EqPreset
 import kotlin.math.cbrt
 import kotlin.math.pow
@@ -46,7 +48,10 @@ data class MupaPlayerUiState(
     val lyricsIsPlain: Boolean = false,
     val lyricsLoading: Boolean = false,
     val lyricsError: String? = null,
+    val lyricsProviderId: String? = null,
     val lyricsProviderLabel: String? = null,
+    val lyricsSyncQuality: LyricsSyncQuality? = null,
+    val lyricsProviderAttempts: List<LyricsProviderAttempt> = emptyList(),
     val lyricsOffsetMs: Long = 0L,
     val eqPreset: EqPreset = EqPreset.FLAT,
     val eqGainsDb: List<Float> = EqPreset.FLAT.gainsDb,
@@ -54,6 +59,13 @@ data class MupaPlayerUiState(
     val isCinemaMode: Boolean = false,
     val sleepTimerMinutes: Int? = null,
     val isBuffering: Boolean = false,
+    val isCurrentTrackDownloaded: Boolean = false,
+    val isCurrentTrackInLocalImports: Boolean = false,
+    val currentTrackDownloadProgress: Float? = null,
+    val trackBpms: Map<String, Float> = emptyMap(),
+    val superCrossfadeEnabled: Boolean = false,
+    val superCrossfadeStatusLabel: String? = null,
+    val isOptimizingQueueBpm: Boolean = false,
     val errorMessage: String? = null,
     val ultraDynamicPalette: UltraDynamicPalette = UltraDynamicPalette.BrandNoCover,
 ) {

@@ -16,8 +16,8 @@ import java.util.concurrent.ConcurrentHashMap
  * Circuit Breaker per penyedia streaming untuk mencegah kegagalan beruntun dan spam jaringan.
  */
 class ProviderCircuitBreaker(
-    private val failureThreshold: Int = 3,
-    private val openDurationMs: Long = 60_000L,
+    private val failureThreshold: Int = 5,
+    private val openDurationMs: Long = 25_000L,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     private data class BreakerState(
@@ -144,18 +144,23 @@ class ProviderRegistry(
             )
         }
 
-        // Hedged resolution (~800ms): jalankan provider primer lebih dulu; bila belum selesai dalam hedgeDelayMs
+        // Hedged resolution: jalankan provider primer lebih dulu; bila belum selesai dalam hedgeDelayMs
         // dan ada provider kedua, picu provider kedua secara paralel lalu ambil respons sukses pertama.
+        val alreadyTried = HashSet<String>()
+        var lastError: Throwable = StreamingError.Unavailable("Tidak ada penyedia streaming aktif")
+
         if (activeProviders.size >= 2 && hedgeDelayMs > 0L) {
             val primary = activeProviders[0]
             val secondary = activeProviders[1]
-            val hedged = resolveHedgedPair(primary, secondary, request, startMs)
+            val (hedged, hedgedErr) = resolveHedgedPair(primary, secondary, request, startMs)
             if (hedged != null) return Result.success(hedged)
+            if (hedgedErr != null) lastError = hedgedErr
+            alreadyTried.add(primary.providerId)
+            alreadyTried.add(secondary.providerId)
         }
 
-        var lastError: Throwable = StreamingError.Unavailable("Tidak ada penyedia streaming aktif")
-
         for (provider in activeProviders) {
+            if (provider.providerId in alreadyTried) continue
             if (circuitBreaker.isOpen(provider.providerId)) {
                 lastError = StreamingError.CircuitOpen(provider.providerId)
                 continue
@@ -197,7 +202,7 @@ class ProviderRegistry(
         secondary: StreamingAudioProvider,
         request: StreamLookupRequest,
         startMs: Long,
-    ): ResolutionOutcome? = coroutineScope {
+    ): Pair<ResolutionOutcome?, Throwable?> = coroutineScope {
         val primaryDeferred = async { primary.providerId to resolveWithRetry(primary, request) }
         val earlyPrimary = select<Pair<String, Result<ResolvedStream>>?> {
             primaryDeferred.onAwait { it }
@@ -207,21 +212,23 @@ class ProviderRegistry(
             val stream = earlyPrimary.second.getOrNull()
             if (stream != null) {
                 coroutineContext.cancelChildren()
-                return@coroutineScope finalizeSuccess(earlyPrimary.first, stream, request, startMs)
+                return@coroutineScope finalizeSuccess(earlyPrimary.first, stream, request, startMs) to null
             }
-            recordError(earlyPrimary.first, earlyPrimary.second.exceptionOrNull())
+            val primErr = earlyPrimary.second.exceptionOrNull()
+            recordError(earlyPrimary.first, primErr)
             val secResult = resolveWithRetry(secondary, request)
             val secStream = secResult.getOrNull()
             coroutineContext.cancelChildren()
             return@coroutineScope if (secStream != null) {
-                finalizeSuccess(secondary.providerId, secStream, request, startMs)
+                finalizeSuccess(secondary.providerId, secStream, request, startMs) to null
             } else {
-                recordError(secondary.providerId, secResult.exceptionOrNull())
-                null
+                val secErr = secResult.exceptionOrNull()
+                recordError(secondary.providerId, secErr)
+                null to (primErr ?: secErr)
             }
         }
 
-        // Primary melewati 800ms -> picu secondary secara hedged paralel
+        // Primary melewati hedgeDelayMs -> picu secondary secara hedged paralel
         val secondaryDeferred = async { secondary.providerId to resolveWithRetry(secondary, request) }
         val firstWinner = select<Pair<String, Result<ResolvedStream>>> {
             primaryDeferred.onAwait { it }
@@ -230,18 +237,20 @@ class ProviderRegistry(
         val firstStream = firstWinner.second.getOrNull()
         if (firstStream != null) {
             coroutineContext.cancelChildren()
-            return@coroutineScope finalizeSuccess(firstWinner.first, firstStream, request, startMs)
+            return@coroutineScope finalizeSuccess(firstWinner.first, firstStream, request, startMs) to null
         }
-        recordError(firstWinner.first, firstWinner.second.exceptionOrNull())
+        val firstErr = firstWinner.second.exceptionOrNull()
+        recordError(firstWinner.first, firstErr)
 
         val other = if (firstWinner.first == primary.providerId) secondaryDeferred.await() else primaryDeferred.await()
         val otherStream = other.second.getOrNull()
         coroutineContext.cancelChildren()
         if (otherStream != null) {
-            finalizeSuccess(other.first, otherStream, request, startMs)
+            finalizeSuccess(other.first, otherStream, request, startMs) to null
         } else {
-            recordError(other.first, other.second.exceptionOrNull())
-            null
+            val otherErr = other.second.exceptionOrNull()
+            recordError(other.first, otherErr)
+            null to (firstErr ?: otherErr)
         }
     }
 

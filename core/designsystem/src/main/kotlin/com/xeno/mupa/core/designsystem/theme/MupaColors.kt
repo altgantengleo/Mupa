@@ -1,8 +1,10 @@
 package com.xeno.mupa.core.designsystem.theme
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import com.xeno.mupa.core.model.MupaThemePreset
 
 /**
  * Palet Mupa Calm — Opsi A: Ember Editorial (berbasis warna logo terverifikasi).
@@ -123,3 +125,108 @@ val MupaOledColorScheme = MupaEmberColorScheme.copy(
     surfaceContainerHighest = Color(0xFF1C1C24),
     outlineVariant = MupaPalette.OledBorder,
 )
+
+@Immutable
+data class MupaThemePaletteSpec(
+    val preset: MupaThemePreset,
+    val primary: Color,
+    val secondary: Color,
+    val background: Color,
+    val surface1: Color,
+    val surface2: Color,
+    val surface3: Color,
+    val solidGlassTop: Color,
+    val solidGlassBase: Color,
+    val crystalGlassTint: Color,
+    val liquidGlassTint: Color,
+    val liquidRimAccent: Color,
+    val previewBgStart: Color,
+    val previewBgMid: Color,
+    val previewBgEnd: Color,
+)
+
+fun MupaThemePreset.paletteSpec(): MupaThemePaletteSpec = when (this) {
+    MupaThemePreset.FROSTED -> MupaThemePaletteSpec(
+        preset = this,
+        primary = Color(0xFF8CD3FF),
+        secondary = Color(0xFFD8F0FF),
+        background = Color(0xFF10151D),
+        surface1 = Color(0xFF171E29),
+        surface2 = Color(0xFF1F2836),
+        surface3 = Color(0xFF283344),
+        solidGlassTop = Color(0xFF222C3B),
+        solidGlassBase = Color(0xFF171E29),
+        crystalGlassTint = Color(0xFF212D3E),
+        liquidGlassTint = Color(0xFF18202B),
+        liquidRimAccent = Color(0xFFC8EAFF),
+        previewBgStart = Color(0xFF18263A),
+        previewBgMid = Color(0xFF283E5C),
+        previewBgEnd = Color(0xFF131B29),
+    )
+    MupaThemePreset.LIQUID -> MupaThemePaletteSpec(
+        preset = this,
+        primary = Color(0xFFEDF3FA),
+        secondary = Color(0xFF8ED8FF),
+        background = Color(0xFF0B0D12),
+        surface1 = Color(0xFF13161D),
+        surface2 = Color(0xFF1A1E27),
+        surface3 = Color(0xFF232834),
+        solidGlassTop = Color(0xFF222630),
+        solidGlassBase = Color(0xFF14171F),
+        crystalGlassTint = Color(0xFF1E222B),
+        liquidGlassTint = Color(0xFF161922),
+        liquidRimAccent = Color(0xFFFFFFFF),
+        previewBgStart = Color(0xFF212838),
+        previewBgMid = Color(0xFF141822),
+        previewBgEnd = Color(0xFF1E2D3D),
+    )
+    MupaThemePreset.AMBER -> MupaThemePaletteSpec(
+        preset = this,
+        primary = MupaPalette.CoralPrimary,
+        secondary = MupaPalette.WarmAmber,
+        background = MupaPalette.Background,
+        surface1 = MupaPalette.Surface1,
+        surface2 = MupaPalette.Surface2,
+        surface3 = MupaPalette.Surface3,
+        solidGlassTop = Color(0xFF24242B),
+        solidGlassBase = MupaPalette.Surface1,
+        crystalGlassTint = Color(0xFF222229),
+        liquidGlassTint = Color(0xFF1A1B20),
+        liquidRimAccent = MupaPalette.WarmAmber,
+        previewBgStart = Color(0xFF3E1C16),
+        previewBgMid = Color(0xFF6B2A1E),
+        previewBgEnd = Color(0xFF1D1D22),
+    )
+}
+
+fun MupaThemePreset.toColorScheme(isOled: Boolean): ColorScheme {
+    val spec = paletteSpec()
+    if (isOled) {
+        return MupaOledColorScheme.copy(
+            primary = spec.primary,
+            tertiary = spec.secondary,
+        )
+    }
+    if (this == MupaThemePreset.AMBER) {
+        return MupaEmberColorScheme
+    }
+    return MupaEmberColorScheme.copy(
+        primary = spec.primary,
+        onPrimary = MupaPalette.LogoCharcoal,
+        primaryContainer = spec.surface2,
+        onPrimaryContainer = MupaPalette.LogoCream,
+        secondary = spec.surface2,
+        secondaryContainer = spec.surface2,
+        tertiary = spec.secondary,
+        background = spec.background,
+        surface = spec.background,
+        surfaceVariant = spec.surface2,
+        surfaceContainerLowest = spec.background,
+        surfaceContainerLow = spec.background,
+        surfaceContainer = spec.surface1,
+        surfaceContainerHigh = spec.surface2,
+        surfaceContainerHighest = spec.surface3,
+        outline = spec.primary.copy(alpha = 0.28f),
+        outlineVariant = spec.primary.copy(alpha = 0.14f),
+    )
+}

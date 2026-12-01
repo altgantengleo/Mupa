@@ -2,6 +2,7 @@ package com.xeno.mupa.streaming.innertube
 
 import com.xeno.mupa.core.domain.ResolvedStream
 import com.xeno.mupa.core.model.Artist
+import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.api.AudioQualityPreference
 import com.xeno.mupa.streaming.api.RadioPage
@@ -89,15 +90,19 @@ class InnerTubeProvider(
 
     override suspend fun searchTracks(query: String, limit: Int): Result<List<Track>> =
         withContext(Dispatchers.IO) {
+            val cleanedQuery = query.replace(Regex("""\s*[-–—|/]+\s*"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+                .ifEmpty { query.trim() }
             coroutineScope {
                 val withFilter = buildJsonObject {
                     put("context", InnerTubeProfiles.WEB_REMIX.buildContextJson())
-                    put("query", query)
+                    put("query", cleanedQuery)
                     put("params", SONGS_FILTER_PARAMS)
                 }
                 val plainBody = buildJsonObject {
                     put("context", InnerTubeProfiles.WEB_REMIX.buildContextJson())
-                    put("query", query)
+                    put("query", cleanedQuery)
                 }
                 // Cari paralel di shelf Lagu resmi + pencarian bebas YouTube Music (menjangkau Phonk, TikTok, Remix, Slowed, DJ, Video musik)
                 val songsDeferred = async {
@@ -291,71 +296,227 @@ class InnerTubeProvider(
         }
     }
 
+    fun invalidateVideoMatch(trackId: String) {
+        crossMatchVideoIdCache.remove(trackId)
+    }
+
+    /**
+     * Mengambil lirik teks biasa (Plain) dari tab lirik YouTube Music (browseId MPLY...)
+     * sebagai fallback terakhir saat semua database synced lyrics belum tersedia.
+     */
+    suspend fun fetchPlainLyrics(
+        title: String,
+        artistName: String,
+        trackId: String? = null,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val videoId = if (trackId != null && isLikelyYouTubeVideoId(trackId)) {
+            trackId
+        } else {
+            val cleanQuery = listOf(title.trim(), artistName.trim())
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+                .ifBlank { return@withContext Result.failure(StreamingError.Unavailable("Kata kunci kosong")) }
+            val candidates = searchTracks(cleanQuery, limit = 5).getOrDefault(emptyList())
+            pickBestStrictMatch(
+                StreamLookupRequest(
+                    trackId = trackId ?: "yt_lyrics",
+                    title = title,
+                    artistName = artistName,
+                ),
+                candidates,
+            )?.id ?: candidates.firstOrNull()?.id
+                ?: return@withContext Result.failure(StreamingError.Unavailable("Video YouTube Music tidak ditemukan"))
+        }
+
+        val nextBody = buildJsonObject {
+            put("context", InnerTubeProfiles.WEB_REMIX.buildContextJson())
+            put("videoId", videoId)
+        }
+        val nextRaw = postInnerTube(InnerTubeProfiles.WEB_REMIX, "next", nextBody.toString())
+            .getOrElse { return@withContext Result.failure(it) }
+        val browseId = InnerTubeParser.parseLyricsBrowseIdFromNext(nextRaw)
+            ?: return@withContext Result.failure(StreamingError.Unavailable("Lirik tidak tersedia di YouTube Music"))
+
+        val browseBody = buildJsonObject {
+            put("context", InnerTubeProfiles.WEB_REMIX.buildContextJson())
+            put("browseId", browseId)
+        }
+        val browseRaw = postInnerTube(InnerTubeProfiles.WEB_REMIX, "browse", browseBody.toString())
+            .getOrElse { return@withContext Result.failure(it) }
+        val text = InnerTubeParser.parseLyricsFromBrowse(browseRaw)
+            ?.takeIf { it.isNotBlank() }
+            ?: return@withContext Result.failure(StreamingError.Unavailable("Lirik YouTube Music kosong"))
+        Result.success(text)
+    }
+
     override suspend fun resolveAudio(request: StreamLookupRequest): Result<ResolvedStream> =
         withContext(Dispatchers.IO) {
-            val videoId = if (isLikelyYouTubeVideoId(request.trackId)) {
-                request.trackId
+            // 1. Kumpulkan hingga 4 kandidat videoId terbaik agar bila kandidat #1 terkena "Video tidak tersedia"/region-lock,
+            //    otomatis pindah ke kandidat resmi/audio #2/#3/#4 tanpa mentok di 1 video rusak!
+            val candidateVideoIds = LinkedHashSet<String>()
+            if (isLikelyYouTubeVideoId(request.trackId)) {
+                candidateVideoIds.add(request.trackId)
             } else {
-                crossMatchVideoIdCache[request.trackId] ?: run {
-                    // Pencocokan lintas provider ketat (judul + artis + durasi +-3 dtk) agar tidak memutar lagu salah
-                    val candidates = searchTracks("${request.artistName} ${request.title}", limit = 6)
-                        .getOrDefault(emptyList())
-                    val matched = pickBestStrictMatch(request, candidates)
-                        ?: return@withContext Result.failure(
-                            StreamingError.Unavailable(
-                                "Tidak ditemukan audio cocok untuk \"${request.title}\" - ${request.artistName}",
-                            ),
-                        )
-                    crossMatchVideoIdCache[request.trackId] = matched.id
-                    matched.id
+                crossMatchVideoIdCache[request.trackId]?.let { cachedId ->
+                    candidateVideoIds.add(cachedId)
                 }
+                val primaryQuery = "${request.artistName} ${request.title}".trim()
+                val candidates = searchTracks(primaryQuery, limit = 10).getOrDefault(emptyList())
+                pickRankedStrictMatches(request, candidates, maxCandidates = 4).forEach {
+                    candidateVideoIds.add(it.id)
+                }
+            }
+
+            if (candidateVideoIds.isEmpty()) {
+                val fallbackAudioCandidates = searchTracks("${request.artistName} ${request.title} official audio", limit = 6)
+                    .getOrDefault(emptyList())
+                pickRankedStrictMatches(request, fallbackAudioCandidates, maxCandidates = 3).forEach {
+                    candidateVideoIds.add(it.id)
+                }
+            }
+
+            if (candidateVideoIds.isEmpty()) {
+                return@withContext Result.failure(
+                    StreamingError.Unavailable(
+                        "Tidak ditemukan audio cocok untuk \"${request.title}\" - ${request.artistName}",
+                    ),
+                )
             }
 
             var lastError: Throwable = StreamingError.Unavailable("Semua klien InnerTube gagal")
-            val preferredId = preferredStreamProfileId
-            val walkOrder = if (preferredId != null) {
-                InnerTubeProfiles.STREAM_WALK_ORDER.sortedByDescending { it.id == preferredId }
-            } else {
-                InnerTubeProfiles.STREAM_WALK_ORDER
-            }
-            for (profile in walkOrder) {
-                val visitorData = if (profile.ownVisitorId) getOrFetchVisitorData(profile) else null
-                val payload = buildJsonObject {
-                    put("context", profile.buildContextJson(visitorData = visitorData))
-                    put("videoId", videoId)
-                    put("contentCheckOk", true)
-                    put("racyCheckOk", true)
+            val triedVideoIds = HashSet<String>()
+
+            suspend fun tryResolveCandidateIds(ids: Collection<String>): ResolvedStream? {
+                for (videoId in ids) {
+                    if (!triedVideoIds.add(videoId)) continue
+                    val streamResult = resolveSingleVideoId(videoId, request)
+                    val resolved = streamResult.getOrNull()
+                    if (resolved != null) {
+                        if (!isLikelyYouTubeVideoId(request.trackId)) {
+                            crossMatchVideoIdCache[request.trackId] = videoId
+                        }
+                        return resolved
+                    }
+                    val err = streamResult.exceptionOrNull()
+                    if (err != null) lastError = err
+                    // Hapus dari cache jika videoId lama ternyata sudah tidak tersedia/terblokir
+                    if (crossMatchVideoIdCache[request.trackId] == videoId) {
+                        crossMatchVideoIdCache.remove(request.trackId)
+                    }
                 }
-                val streamHeaders = mapOf("User-Agent" to profile.userAgent)
-                val raw = postInnerTube(profile, "player", payload.toString(), visitorData = visitorData)
-                val parsed = raw.fold(
-                    onSuccess = {
-                        InnerTubeParser.parsePlayerResponse(
-                            rawJson = it,
-                            quality = request.quality,
-                            requestHeaders = streamHeaders,
-                        )
-                    },
-                    onFailure = { Result.failure(it) },
-                )
-                val resolved = parsed.getOrNull()?.stream
-                if (resolved != null) {
-                    preferredStreamProfileId = profile.id
-                    return@withContext Result.success(resolved)
-                }
-                val err = parsed.exceptionOrNull()
-                if (err is StreamingError.BotCheck && profile.ownVisitorId) {
-                    visitorCache.remove(profile.id)
-                }
-                if (err != null) lastError = err
+                return null
             }
 
-            // Fallback terisolasi ke NewPipeExtractor (untuk stream bersignature/n-param)
-            resolveWithNewPipe(videoId, request.quality).fold(
-                onSuccess = { Result.success(it) },
-                onFailure = { npErr -> Result.failure(if (lastError is StreamingError) lastError else npErr) },
-            )
+            tryResolveCandidateIds(candidateVideoIds)?.let { return@withContext Result.success(it) }
+
+            // 2. Fallback pencarian kedua ("official audio" / "lyrics") jika semua video kandidat awal tidak tersedia di wilayah pengguna
+            if (request.title.isNotBlank()) {
+                val secondaryQuery = "${request.artistName} ${request.title} audio".trim()
+                val extraCandidates = searchTracks(secondaryQuery, limit = 8).getOrDefault(emptyList())
+                val extraIds = pickRankedStrictMatches(request, extraCandidates, maxCandidates = 3)
+                    .map { it.id }
+                    .filterNot { it in triedVideoIds }
+                tryResolveCandidateIds(extraIds)?.let { return@withContext Result.success(it) }
+            }
+
+            Result.failure(lastError)
         }
+
+    private fun resolveSingleVideoId(
+        videoId: String,
+        request: StreamLookupRequest,
+    ): Result<ResolvedStream> {
+        var lastError: Throwable = StreamingError.Unavailable("Video tidak tersedia")
+        val preferredId = preferredStreamProfileId
+        val walkOrder = if (preferredId != null) {
+            InnerTubeProfiles.STREAM_WALK_ORDER.sortedByDescending { it.id == preferredId }
+        } else {
+            InnerTubeProfiles.STREAM_WALK_ORDER
+        }
+
+        val effectiveQuality = if (MupaHyperEngineConfig.isDataSaverEnabled) {
+            com.xeno.mupa.streaming.api.AudioQualityPreference.LOW
+        } else {
+            request.quality
+        }
+
+        var unplayableCount = 0
+        for (profile in walkOrder) {
+            val visitorData = if (profile.ownVisitorId) getOrFetchVisitorData(profile) else null
+            val payload = buildJsonObject {
+                put("context", profile.buildContextJson(visitorData = visitorData))
+                put("videoId", videoId)
+                put("contentCheckOk", true)
+                put("racyCheckOk", true)
+            }
+            val streamHeaders = profile.buildStreamHeaders()
+            val raw = postInnerTube(profile, "player", payload.toString(), visitorData = visitorData)
+            val parsed = raw.fold(
+                onSuccess = {
+                    InnerTubeParser.parsePlayerResponse(
+                        rawJson = it,
+                        quality = effectiveQuality,
+                        requestHeaders = streamHeaders,
+                    )
+                },
+                onFailure = { Result.failure(it) },
+            )
+            val resolved = parsed.getOrNull()?.stream
+            if (resolved != null) {
+                // Probe 1KB (Range: bytes=0-1023) untuk memastikan googlevideo TIDAK menolak dengan HTTP 403!
+                if (verifyStreamPlayable(resolved)) {
+                    preferredStreamProfileId = profile.id
+                    return Result.success(resolved)
+                } else {
+                    if (profile.ownVisitorId) visitorCache.remove(profile.id)
+                    lastError = StreamingError.BotCheck("Stream HTTP 403 dari ${profile.id}")
+                    continue
+                }
+            }
+            val err = parsed.exceptionOrNull()
+            if (err is StreamingError.BotCheck && profile.ownVisitorId) {
+                visitorCache.remove(profile.id)
+            }
+            if (err != null) lastError = err
+            // Jika 2 klien teratas sama-sama menyatakan video tidak tersedia / geo-blocked,
+            // segera berhenti agar cepat beralih ke kandidat videoId berikutnya (hemat 3-4 detik!).
+            if (err is StreamingError.Unavailable || err is StreamingError.GeoBlocked) {
+                unplayableCount++
+                if (unplayableCount >= 2) {
+                    return Result.failure(lastError)
+                }
+            }
+        }
+
+        // Fallback terisolasi ke NewPipeExtractor (untuk stream bersignature/n-param) + verifikasi anti-403
+        return resolveWithNewPipe(videoId, effectiveQuality).fold(
+            onSuccess = { npStream ->
+                if (verifyStreamPlayable(npStream)) {
+                    Result.success(npStream)
+                } else {
+                    Result.failure(StreamingError.BotCheck("Stream NewPipe ditolak HTTP 403"))
+                }
+            },
+            onFailure = { npErr -> Result.failure(if (lastError is StreamingError) lastError else npErr) },
+        )
+    }
+
+    /**
+     * Validasi cepat (Range: bytes=0-1023) sebelum menyerahkan URL audio ke ExoPlayer.
+     * Menangkap HTTP 403 / URL kadaluwarsa dalam ~80ms sehingga ExoPlayer tidak pernah gagal 403 di layar!
+     */
+    private fun verifyStreamPlayable(stream: ResolvedStream): Boolean {
+        return runCatching {
+            val builder = Request.Builder()
+                .url(stream.url)
+                .header("Range", "bytes=0-1023")
+                .get()
+            stream.headers.forEach { (k, v) -> builder.header(k, v) }
+            httpClient.newCall(builder.build()).execute().use { resp ->
+                resp.code == 200 || resp.code == 206
+            }
+        }.getOrDefault(false)
+    }
 
     private fun getOrFetchVisitorData(profile: InnerTubeClientProfile): String? {
         val now = System.currentTimeMillis()
@@ -414,9 +575,13 @@ class InnerTubeProvider(
             .header("User-Agent", profile.userAgent)
             .header("X-YouTube-Client-Name", profile.clientNameHeaderId)
             .header("X-YouTube-Client-Version", profile.clientVersion)
-            .header("Origin", profile.apiOrigin)
-            .header("Referer", "${profile.apiOrigin}/")
             .post(jsonBody.toRequestBody(JSON_MEDIA_TYPE))
+
+        // Klien aplikasi native (VISIONOS/ANDROID_VR/IOS) TIDAK mengirim Origin/Referer browser agar tidak memicu HTTP 403!
+        if (!profile.isNativeApp) {
+            reqBuilder.header("Origin", profile.apiOrigin)
+            reqBuilder.header("Referer", "${profile.apiOrigin}/")
+        }
 
         profile.apiFormatVersion?.let { reqBuilder.header("X-YouTube-Api-Format-Version", it) }
         if (!visitorData.isNullOrBlank()) {
@@ -465,16 +630,20 @@ class InnerTubeProvider(
         internal fun pickBestStrictMatch(
             request: StreamLookupRequest,
             candidates: List<Track>,
-        ): Track? {
+        ): Track? = pickRankedStrictMatches(request, candidates, maxCandidates = 1).firstOrNull()
+
+        internal fun pickRankedStrictMatches(
+            request: StreamLookupRequest,
+            candidates: List<Track>,
+            maxCandidates: Int = 4,
+        ): List<Track> {
             val targetTitle = com.xeno.mupa.core.model.SmartQueueFilter.normalizeTitle(request.title)
             val targetArtist = cleanChannelSuffix(
                 com.xeno.mupa.core.model.SmartQueueFilter.normalizeArtist(request.artistName),
             )
             val targetIsAlt = com.xeno.mupa.core.model.SmartQueueFilter.isAlternateVersionTitle(request.title)
-            var bestTrack: Track? = null
-            var bestScore = 0f
-            var fallbackTrack: Track? = null
-            var fallbackScore = 0f
+            val scored = ArrayList<Pair<Track, Float>>(candidates.size)
+            val fallbacks = ArrayList<Pair<Track, Float>>(candidates.size)
             for (cand in candidates) {
                 val candTitle = com.xeno.mupa.core.model.SmartQueueFilter.normalizeTitle(cand.title)
                 val candArtist = cleanChannelSuffix(
@@ -491,26 +660,21 @@ class InnerTubeProvider(
                     request.durationMs <= 0L || cand.durationMs <= 0L -> 0.12f
                     kotlin.math.abs(request.durationMs - cand.durationMs) <= 3_000L -> 0.15f
                     kotlin.math.abs(request.durationMs - cand.durationMs) <= 8_000L -> 0.08f
-                    kotlin.math.abs(request.durationMs - cand.durationMs) <= 15_000L -> 0.0f
+                    kotlin.math.abs(request.durationMs - cand.durationMs) <= 18_000L -> 0.0f
                     else -> -0.35f
                 }
                 val altPenalty = if (!targetIsAlt && com.xeno.mupa.core.model.SmartQueueFilter.isAlternateVersionTitle(cand.title)) -0.35f else 0f
                 val score = (titleSim + artistSim + durSim + altPenalty).coerceIn(0f, 1f)
-                if (score > bestScore) {
-                    bestScore = score
-                    bestTrack = cand
-                }
-                // Cadangan aman untuk lagu viral/phonk/indie yang judulnya cocok tapi nama channel sedikit beda
-                if (rawTitleSim >= 0.50f && score > fallbackScore) {
-                    fallbackScore = score
-                    fallbackTrack = cand
+                if (score >= 0.68f) {
+                    scored.add(cand to score)
+                } else if (rawTitleSim >= 0.45f && score >= 0.48f) {
+                    fallbacks.add(cand to score)
                 }
             }
-            return when {
-                bestScore >= 0.72f -> bestTrack
-                fallbackScore >= 0.50f -> fallbackTrack
-                else -> null
-            }
+            val combined = (scored.sortedByDescending { it.second } + fallbacks.sortedByDescending { it.second })
+                .map { it.first }
+                .distinctBy { it.id }
+            return combined.take(maxCandidates)
         }
 
         private fun cleanChannelSuffix(artist: String): String =

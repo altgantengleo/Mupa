@@ -1,0 +1,397 @@
+package com.xeno.mupa.data.lyrics
+
+import com.xeno.mupa.core.model.TrackDisplayRules
+import com.xeno.mupa.streaming.api.StreamingError
+import com.xeno.mupa.streaming.innertube.InnerTubeProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.math.abs
+import kotlin.math.roundToLong
+
+private const val MUPA_LYRICS_UA = "MupaAndroid/2.1.0 (GPL-3.0; https://github.com/altgantengleo/Mupa)"
+
+/**
+ * Penyedia #1 Word-Sync: YouLyPlus / LyricsPlus backend (`/v2/lyrics/get`).
+ * Mengembalikan sinkronisasi per-kata / per-suku-kata dari sumber Apple Music, Musixmatch, QQ, dan Spotify.
+ */
+@Singleton
+class LyricsPlusLyricsProvider @Inject constructor(
+    httpClient: OkHttpClient,
+) : LyricsProvider {
+
+    override val providerId: String = PROVIDER_ID
+    override val providerLabel: String = "YouLyPlus"
+    override val priority: Int = 15
+
+    private val client = httpClient.newBuilder()
+        .callTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .build()
+
+    private val mirrors = listOf(
+        "https://lyricsplus.binimum.org",
+        "https://lyricsplus.prjktla.my.id",
+    )
+
+    override suspend fun fetch(request: LyricsRequest): Result<LyricsDocument> = withContext(Dispatchers.IO) {
+        val cleanTitle = TrackDisplayRules.cleanTitleForLyrics(request.title)
+        val cleanArtist = LrcLibLyricsProvider.cleanArtistForLyrics(request.artistName)
+        if (cleanTitle.isBlank()) {
+            return@withContext Result.failure(StreamingError.Unavailable("Judul lagu kosong"))
+        }
+
+        var lastNetworkErr: Throwable? = null
+        for (base in mirrors) {
+            val url = "$base/v2/lyrics/get".toHttpUrl().newBuilder()
+                .addQueryParameter("title", cleanTitle)
+                .apply {
+                    if (cleanArtist.isNotBlank()) addQueryParameter("artist", cleanArtist)
+                    if (!request.albumTitle.isNullOrBlank()) addQueryParameter("album", request.albumTitle.trim())
+                    if (request.durationMs > 0L) {
+                        addQueryParameter("duration", (request.durationMs / 1000.0).roundToLong().toString())
+                    }
+                    addQueryParameter("source", "apple,lyricsplus,musixmatch,spotify,qq")
+                }
+                .build()
+
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", MUPA_LYRICS_UA)
+                .get()
+                .build()
+
+            val attempt = try {
+                client.newCall(req).execute().use { resp ->
+                    when {
+                        resp.code == 404 -> Result.failure(StreamingError.Unavailable("YouLyPlus 404"))
+                        resp.code !in 200..299 -> Result.failure(StreamingError.Network("YouLyPlus HTTP ${resp.code}"))
+                        else -> Result.success(resp.body?.string().orEmpty())
+                    }
+                }
+            } catch (io: IOException) {
+                Result.failure(StreamingError.Network("YouLyPlus koneksi gagal: ${io.message}", io))
+            }
+
+            if (attempt.isSuccess) {
+                val parsed = LyricsPlusParser.parse(attempt.getOrThrow())
+                if (parsed != null && parsed.parsed.lines.isNotEmpty()) {
+                    val canonical = EnhancedLrcCodec.encode(parsed.parsed.lines, parsed.parsed.isSynced)
+                    val label = parsed.metadataSource
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { "YouLyPlus ($it)" }
+                        ?: providerLabel
+                    return@withContext Result.success(
+                        LyricsDocument(
+                            lines = parsed.parsed.lines,
+                            rawText = canonical,
+                            isSynced = parsed.parsed.isSynced,
+                            providerId = PROVIDER_ID,
+                            providerLabel = label,
+                        ),
+                    )
+                }
+            } else {
+                val err = attempt.exceptionOrNull()
+                if (err is StreamingError.Network) lastNetworkErr = err
+            }
+        }
+
+        Result.failure(lastNetworkErr ?: StreamingError.Unavailable("Lirik tidak ditemukan di YouLyPlus"))
+    }
+
+    companion object {
+        const val PROVIDER_ID = "youlyplus"
+    }
+}
+
+/**
+ * Penyedia #2 Word-Sync: Better Lyrics / katalog `lrc.red` (`lyrics-api.boidu.dev/getLyrics`).
+ * Mengembalikan XML TTML Apple Music (`itunes:timing="Word"`) per-kata dan per-suku-kata.
+ */
+@Singleton
+class LrcRedBetterLyricsProvider @Inject constructor(
+    httpClient: OkHttpClient,
+) : LyricsProvider {
+
+    override val providerId: String = PROVIDER_ID
+    override val providerLabel: String = "lrc.red"
+    override val priority: Int = 18
+
+    private val client = httpClient.newBuilder()
+        .callTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .build()
+
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    override suspend fun fetch(request: LyricsRequest): Result<LyricsDocument> = withContext(Dispatchers.IO) {
+        val cleanTitle = TrackDisplayRules.cleanTitleForLyrics(request.title)
+        val cleanArtist = LrcLibLyricsProvider.cleanArtistForLyrics(request.artistName)
+        if (cleanTitle.isBlank() || cleanArtist.isBlank()) {
+            return@withContext Result.failure(StreamingError.Unavailable("Judul/artis tidak lengkap untuk lrc.red"))
+        }
+
+        val url = "https://lyrics-api.boidu.dev/getLyrics".toHttpUrl().newBuilder()
+            .addQueryParameter("s", cleanTitle)
+            .addQueryParameter("a", cleanArtist)
+            .apply {
+                if (!request.albumTitle.isNullOrBlank()) addQueryParameter("al", request.albumTitle.trim())
+                if (request.durationMs > 0L) {
+                    addQueryParameter("d", (request.durationMs / 1000.0).roundToLong().toString())
+                }
+            }
+            .build()
+
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", MUPA_LYRICS_UA)
+            .get()
+            .build()
+
+        val body = try {
+            client.newCall(req).execute().use { resp ->
+                when {
+                    resp.code == 404 -> return@withContext Result.failure(StreamingError.Unavailable("lrc.red 404"))
+                    resp.code !in 200..299 -> return@withContext Result.failure(StreamingError.Network("lrc.red HTTP ${resp.code}"))
+                    else -> resp.body?.string().orEmpty()
+                }
+            }
+        } catch (io: IOException) {
+            return@withContext Result.failure(StreamingError.Network("lrc.red gagal: ${io.message}", io))
+        }
+
+        val ttml = runCatching { json.parseToJsonElement(body).jsonObject["ttml"]?.jsonPrimitive?.contentOrNull }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: return@withContext Result.failure(StreamingError.Unavailable("TTML tidak ditemukan di lrc.red"))
+
+        val parsed = TtmlLyricsParser.parse(ttml)
+        if (parsed.lines.isEmpty()) {
+            return@withContext Result.failure(StreamingError.Unavailable("TTML lrc.red kosong"))
+        }
+        val canonical = EnhancedLrcCodec.encode(parsed.lines, parsed.isSynced)
+        Result.success(
+            LyricsDocument(
+                lines = parsed.lines,
+                rawText = canonical,
+                isSynced = parsed.isSynced,
+                providerId = PROVIDER_ID,
+                providerLabel = providerLabel,
+            ),
+        )
+    }
+
+    companion object {
+        const val PROVIDER_ID = "lrc_red"
+    }
+}
+
+/**
+ * Penyedia #3 Word-Sync + Line-Sync: NetEase Cloud Music (`music.163.com`).
+ * Memprioritaskan format YRC word-by-word, lalu jatuh ke LRC standar.
+ */
+@Singleton
+class NetEaseLyricsProvider @Inject constructor(
+    httpClient: OkHttpClient,
+) : LyricsProvider {
+
+    override val providerId: String = PROVIDER_ID
+    override val providerLabel: String = "NetEase"
+    override val priority: Int = 22
+
+    private val client = httpClient.newBuilder()
+        .callTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .build()
+
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    override suspend fun fetch(request: LyricsRequest): Result<LyricsDocument> = withContext(Dispatchers.IO) {
+        val cleanTitle = TrackDisplayRules.cleanTitleForLyrics(request.title)
+        val cleanArtist = LrcLibLyricsProvider.cleanArtistForLyrics(request.artistName)
+        if (cleanTitle.isBlank()) {
+            return@withContext Result.failure(StreamingError.Unavailable("Judul lagu kosong"))
+        }
+
+        val query = listOf(cleanTitle, cleanArtist).filter { it.isNotBlank() }.joinToString(" ")
+        val searchUrl = "https://music.163.com/api/search/get".toHttpUrl().newBuilder()
+            .addQueryParameter("s", query)
+            .addQueryParameter("type", "1")
+            .addQueryParameter("limit", "6")
+            .build()
+
+        val searchBody = executeGet(searchUrl.toString()).getOrElse { return@withContext Result.failure(it) }
+        val songs = runCatching {
+            json.parseToJsonElement(searchBody).jsonObject["result"]
+                ?.jsonObject?.get("songs")
+                ?.jsonArray
+        }.getOrNull().orEmpty()
+
+        val normTitle = cleanTitle.lowercase().replace(Regex("""[^a-z0-9\p{L}]"""), "")
+        val normArtist = cleanArtist.lowercase().replace(Regex("""[^a-z0-9\p{L}]"""), "")
+
+        val pickedId = songs.mapNotNull { el ->
+            val obj = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
+            val id = obj["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+            val name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                .lowercase().replace(Regex("""[^a-z0-9\p{L}]"""), "")
+            val artistStr = obj["artists"]?.let { runCatching { it.jsonArray }.getOrNull() }
+                ?.joinToString(" ") { a ->
+                    runCatching { a.jsonObject["name"]?.jsonPrimitive?.contentOrNull.orEmpty() }.getOrDefault("")
+                }.orEmpty().lowercase().replace(Regex("""[^a-z0-9\p{L}]"""), "")
+            val durMs = obj["duration"]?.jsonPrimitive?.longOrNull ?: 0L
+
+            if (normTitle.isNotEmpty() && !name.contains(normTitle) && !normTitle.contains(name)) {
+                return@mapNotNull null
+            }
+            var score = 0
+            if (name == normTitle) score += 50 else if (normTitle.isNotEmpty()) score += 25
+            if (normArtist.isNotEmpty() && (artistStr.contains(normArtist) || normArtist.contains(artistStr))) {
+                score += 40
+            } else if (normArtist.isNotEmpty()) {
+                return@mapNotNull null
+            }
+            if (request.durationMs > 0L && durMs > 0L) {
+                val diff = abs(durMs - request.durationMs)
+                score += when {
+                    diff <= 3_000L -> 30
+                    diff <= 8_000L -> 15
+                    diff <= 15_000L -> 0
+                    else -> -40
+                }
+            }
+            if (score < 40) return@mapNotNull null
+            id to score
+        }.maxByOrNull { it.second }?.first
+            ?: return@withContext Result.failure(StreamingError.Unavailable("Lagu tidak cocok di NetEase"))
+
+        val lyricUrl = "https://music.163.com/api/song/lyric".toHttpUrl().newBuilder()
+            .addQueryParameter("os", "pc")
+            .addQueryParameter("id", pickedId.toString())
+            .addQueryParameter("lv", "-1")
+            .addQueryParameter("kv", "-1")
+            .addQueryParameter("tv", "-1")
+            .addQueryParameter("yv", "-1")
+            .build()
+
+        val lyricBody = executeGet(lyricUrl.toString()).getOrElse { return@withContext Result.failure(it) }
+        val lyricObj = runCatching { json.parseToJsonElement(lyricBody).jsonObject }.getOrNull()
+            ?: return@withContext Result.failure(StreamingError.Unavailable("Respon NetEase tidak valid"))
+
+        val rawYrc = lyricObj["yrc"]?.let { runCatching { it.jsonObject["lyric"]?.jsonPrimitive?.contentOrNull }.getOrNull() }
+        if (!rawYrc.isNullOrBlank()) {
+            val parsedYrc = NetEaseYrcParser.parse(rawYrc)
+            if (parsedYrc.lines.isNotEmpty()) {
+                val canonical = EnhancedLrcCodec.encode(parsedYrc.lines, parsedYrc.isSynced)
+                return@withContext Result.success(
+                    LyricsDocument(
+                        lines = parsedYrc.lines,
+                        rawText = canonical,
+                        isSynced = parsedYrc.isSynced,
+                        providerId = PROVIDER_ID,
+                        providerLabel = providerLabel,
+                    ),
+                )
+            }
+        }
+
+        val rawLrc = lyricObj["lrc"]?.let { runCatching { it.jsonObject["lyric"]?.jsonPrimitive?.contentOrNull }.getOrNull() }
+        if (!rawLrc.isNullOrBlank()) {
+            val parsedLrc = LrcParser.parseDetailed(rawLrc)
+            if (parsedLrc.lines.isNotEmpty()) {
+                return@withContext Result.success(
+                    LyricsDocument(
+                        lines = parsedLrc.lines,
+                        rawText = rawLrc,
+                        isSynced = parsedLrc.isSynced,
+                        providerId = PROVIDER_ID,
+                        providerLabel = providerLabel,
+                    ),
+                )
+            }
+        }
+
+        Result.failure(StreamingError.Unavailable("Lirik tidak ditemukan di NetEase"))
+    }
+
+    private fun executeGet(url: String): Result<String> {
+        val req = Request.Builder()
+            .url(url)
+            .header("Referer", "https://music.163.com/")
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36")
+            .get()
+            .build()
+        return try {
+            client.newCall(req).execute().use { resp ->
+                if (resp.code !in 200..299) {
+                    Result.failure(StreamingError.Network("NetEase HTTP ${resp.code}"))
+                } else {
+                    Result.success(resp.body?.string().orEmpty())
+                }
+            }
+        } catch (io: IOException) {
+            Result.failure(StreamingError.Network("NetEase gagal: ${io.message}", io))
+        }
+    }
+
+    companion object {
+        const val PROVIDER_ID = "netease"
+    }
+}
+
+/**
+ * Penyedia #5 Plain Fallback: Tab lirik resmi YouTube Music via InnerTube.
+ */
+@Singleton
+class YouTubeMusicLyricsProvider @Inject constructor(
+    private val innerTubeProvider: InnerTubeProvider,
+) : LyricsProvider {
+
+    override val providerId: String = PROVIDER_ID
+    override val providerLabel: String = "YouTube Music"
+    override val priority: Int = 40
+
+    override suspend fun fetch(request: LyricsRequest): Result<LyricsDocument> {
+        val cleanTitle = TrackDisplayRules.cleanTitleForLyrics(request.title)
+        val cleanArtist = LrcLibLyricsProvider.cleanArtistForLyrics(request.artistName)
+        val rawText = innerTubeProvider.fetchPlainLyrics(
+            title = cleanTitle.ifBlank { request.title },
+            artistName = cleanArtist,
+            trackId = request.trackId,
+        ).getOrElse { return Result.failure(it) }
+
+        val parsed = LrcParser.parseDetailed(rawText)
+        if (parsed.lines.isEmpty()) {
+            return Result.failure(StreamingError.Unavailable("Lirik YouTube Music kosong"))
+        }
+        return Result.success(
+            LyricsDocument(
+                lines = parsed.lines,
+                rawText = rawText,
+                isSynced = false,
+                providerId = PROVIDER_ID,
+                providerLabel = providerLabel,
+            ),
+        )
+    }
+
+    companion object {
+        const val PROVIDER_ID = "ytmusic"
+    }
+}

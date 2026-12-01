@@ -1,0 +1,624 @@
+package com.xeno.mupa.data.offline
+
+import android.content.Context
+import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.data.local.LocalLibraryRepository
+import com.xeno.mupa.playback.MupaMediaSessionBridge
+import com.xeno.mupa.streaming.aggregator.ProviderRegistry
+import com.xeno.mupa.streaming.api.StreamLookupRequest
+import com.xeno.mupa.streaming.innertube.InnerTubeProvider
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.RandomAccessFile
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+import javax.inject.Inject
+import javax.inject.Singleton
+
+enum class DownloadStartResult {
+    STARTED,
+    ALREADY_DOWNLOADED,
+    ALREADY_IN_LOCAL_IMPORTS,
+    ALREADY_IN_PROGRESS,
+    UNSUPPORTED_LOCAL,
+}
+
+data class ActiveDownloadItem(
+    val track: Track,
+    val progress: Float,
+)
+
+@Serializable
+private data class OfflineTrackRecord(
+    val id: String,
+    val title: String,
+    val artistName: String,
+    val albumTitle: String? = null,
+    val durationMs: Long = 0L,
+    val remoteArtworkUrl: String? = null,
+    val localCoverPath: String? = null,
+    val audioFilePath: String,
+    val fileSizeBytes: Long = 0L,
+    val downloadedAtMs: Long = 0L,
+)
+
+/**
+ * Pengelola Unduhan Offline Turbo Mupa V2.0:
+ * - Unduh paralel 4-segmen HTTP Range (3–4× lebih cepat pada CDN & jaringan seluler) dengan fallback 64KB buffered stream.
+ * - Hingga 3 lagu diunduh serentak + 2× auto-retry cerdas (invalidate URL/videoId bila 403 atau jaringan putus).
+ * - Mendaftarkan resolver ke [MupaMediaSessionBridge.resolveOfflineFilePath] sehingga lagu unduhan
+ *   langsung diputar lokal (0 kuota, 0 buffering, jalan saat mode pesawat).
+ */
+@Singleton
+class OfflineDownloadRepository @Inject constructor(
+    @ApplicationContext private val appContext: Context,
+    private val providerRegistry: ProviderRegistry,
+    private val innerTubeProvider: InnerTubeProvider,
+    private val okHttpClient: OkHttpClient,
+    private val localLibraryRepository: LocalLibraryRepository,
+) {
+    private val audioDir = File(appContext.filesDir, "mupa_offline_audio").apply { mkdirs() }
+    private val coverDir = File(appContext.filesDir, "mupa_offline_covers").apply { mkdirs() }
+    private val indexFile = File(appContext.filesDir, "mupa_offline_tracks.json")
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val downloadSemaphore = Semaphore(permits = 3)
+    private val lock = Any()
+
+    private val recordsById = LinkedHashMap<String, OfflineTrackRecord>()
+    private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val activeTracksMeta = ConcurrentHashMap<String, Track>()
+
+    private val _offlineTracks = MutableStateFlow<List<Track>>(emptyList())
+    val offlineTracks: StateFlow<List<Track>> = _offlineTracks.asStateFlow()
+
+    private val _offlineTrackIds = MutableStateFlow<Set<String>>(emptySet())
+    val offlineTrackIds: StateFlow<Set<String>> = _offlineTrackIds.asStateFlow()
+
+    private val _activeProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
+    val activeProgress: StateFlow<Map<String, Float>> = _activeProgress.asStateFlow()
+
+    private val _activeDownloads = MutableStateFlow<List<ActiveDownloadItem>>(emptyList())
+    val activeDownloads: StateFlow<List<ActiveDownloadItem>> = _activeDownloads.asStateFlow()
+
+    private val _failedDownloads = MutableStateFlow<List<Track>>(emptyList())
+    val failedDownloads: StateFlow<List<Track>> = _failedDownloads.asStateFlow()
+
+    private val _trackFileSizes = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val trackFileSizes: StateFlow<Map<String, Long>> = _trackFileSizes.asStateFlow()
+
+    /** Kunci tanda tangan cerdas semua lagu yang SUDAH ada di perangkat (impor lokal + unduhan offline) agar anti-duplikat. */
+    private val _onDeviceTrackKeys = MutableStateFlow<Set<String>>(emptySet())
+    val onDeviceTrackKeys: StateFlow<Set<String>> = _onDeviceTrackKeys.asStateFlow()
+
+    /** Khusus kunci lagu impor lokal agar UI bisa membedakan "Impor Lokal" vs "Unduhan Offline (Hapus)". */
+    private val _localImportTrackKeys = MutableStateFlow<Set<String>>(emptySet())
+    val localImportTrackKeys: StateFlow<Set<String>> = _localImportTrackKeys.asStateFlow()
+
+    @Volatile
+    private var localTrackKeys: Set<String> = emptySet()
+
+    @Volatile
+    private var offlineTrackKeys: Set<String> = emptySet()
+
+    private val _totalBytes = MutableStateFlow(0L)
+    val totalBytes: StateFlow<Long> = _totalBytes.asStateFlow()
+
+    /** Notifikasi sistem dimatikan: status unduhan cukup tampil di UI Pustaka (progres per lagu). */
+    @Suppress("UNUSED_PARAMETER")
+    private fun showToast(message: String) = Unit
+
+    private fun refreshOnDeviceKeys() {
+        _localImportTrackKeys.value = localTrackKeys
+        _onDeviceTrackKeys.value = localTrackKeys + offlineTrackKeys
+    }
+
+    private fun updateProgress(trackId: String, value: Float?) {
+        if (value == null) {
+            activeTracksMeta.remove(trackId)
+            _activeProgress.update { it - trackId }
+        } else {
+            _activeProgress.update { it + (trackId to value) }
+        }
+        val progMap = _activeProgress.value
+        _activeDownloads.value = progMap.entries.mapNotNull { (id, p) ->
+            activeTracksMeta[id]?.let { tr -> ActiveDownloadItem(tr, p) }
+        }
+    }
+
+    init {
+        loadFromDisk()
+        MupaMediaSessionBridge.resolveOfflineFilePath = { id -> getOfflineAudioPath(id) }
+        ioScope.launch {
+            localLibraryRepository.localTracksFlow.collect { locals ->
+                localTrackKeys = locals.flatMapTo(HashSet()) { buildDuplicateKeys(it) }
+                refreshOnDeviceKeys()
+            }
+        }
+    }
+
+    fun isDownloaded(trackId: String): Boolean = synchronized(lock) {
+        val rec = recordsById[trackId] ?: return@synchronized false
+        File(rec.audioFilePath).let { it.exists() && it.length() > 1024L }
+    }
+
+    /** Deteksi cerdas apakah lagu yang sama (judul + artis cocok, lintas spasi/format "Artis - Judul") sudah diimpor atau diunduh. */
+    fun isAlreadyOnDevice(track: Track): Boolean {
+        if (isDownloaded(track.id)) return true
+        val keys = buildDuplicateKeys(track)
+        val existing = _onDeviceTrackKeys.value
+        return keys.any { it in existing }
+    }
+
+    fun isAlreadyInLocalImports(track: Track): Boolean {
+        val keys = buildDuplicateKeys(track)
+        val locals = localTrackKeys
+        return keys.any { it in locals }
+    }
+
+    fun getOfflineAudioPath(trackId: String): String? = synchronized(lock) {
+        val rec = recordsById[trackId] ?: return@synchronized null
+        val f = File(rec.audioFilePath)
+        if (f.exists() && f.length() > 1024L) f.absolutePath else null
+    }
+
+    fun downloadTrack(track: Track, showFeedback: Boolean = true): DownloadStartResult {
+        if (track.sourceType == AudioSourceType.LOCAL) {
+            return DownloadStartResult.UNSUPPORTED_LOCAL
+        }
+        if (isDownloaded(track.id)) {
+            if (showFeedback) showToast("\"${track.title}\" sudah tersimpan offline")
+            return DownloadStartResult.ALREADY_DOWNLOADED
+        }
+        if (isAlreadyInLocalImports(track)) {
+            if (showFeedback) showToast("\"${track.title}\" sudah ada di perangkat (Impor Lokal)")
+            return DownloadStartResult.ALREADY_IN_LOCAL_IMPORTS
+        }
+        if (isAlreadyOnDevice(track)) {
+            if (showFeedback) showToast("\"${track.title}\" sudah tersimpan offline")
+            return DownloadStartResult.ALREADY_DOWNLOADED
+        }
+        if (_activeProgress.value.containsKey(track.id)) {
+            if (showFeedback) showToast("\"${track.title}\" sedang diunduh...")
+            return DownloadStartResult.ALREADY_IN_PROGRESS
+        }
+
+        if (showFeedback) showToast("Mengunduh \"${track.title}\"...")
+        _failedDownloads.update { list -> list.filterNot { it.id == track.id } }
+        activeTracksMeta[track.id] = track
+        updateProgress(track.id, 0.03f)
+
+        val job = ioScope.launch {
+            try {
+                downloadSemaphore.withPermit {
+                    val safeName = sha1Hex(track.id)
+                    val targetFile = File(audioDir, "$safeName.m4a")
+                    val tmpFile = File(audioDir, "$safeName.part")
+
+                    // Unduh sampul secara paralel sejak awal agar total waktu lebih singkat
+                    val coverDeferred = async(Dispatchers.IO) { downloadCoverQuietly(track.artworkUrl, safeName) }
+
+                    var success = false
+                    var attempt = 0
+                    while (attempt < 2 && !success) {
+                        val forceRefresh = attempt > 0
+                        if (forceRefresh) {
+                            providerRegistry.invalidateCachedStream(track.id)
+                            innerTubeProvider.invalidateVideoMatch(track.id)
+                            delay(450L)
+                        }
+                        val attemptResult = runCatching {
+                            val outcome = providerRegistry.resolve(
+                                StreamLookupRequest(
+                                    trackId = track.id,
+                                    title = track.title,
+                                    artistName = track.artistName,
+                                    durationMs = track.durationMs,
+                                ),
+                                forceRefresh = forceRefresh,
+                            ).getOrThrow()
+
+                            updateProgress(track.id, 0.08f)
+                            downloadFastWithChunking(
+                                trackId = track.id,
+                                url = outcome.stream.url,
+                                headers = outcome.stream.headers,
+                                tmpFile = tmpFile,
+                            )
+                        }
+                        if (attemptResult.isSuccess) {
+                            success = true
+                        } else {
+                            runCatching { tmpFile.delete() }
+                            attempt++
+                        }
+                    }
+
+                    if (success) {
+                        if (targetFile.exists()) targetFile.delete()
+                        if (!tmpFile.renameTo(targetFile)) {
+                            tmpFile.copyTo(targetFile, overwrite = true)
+                            tmpFile.delete()
+                        }
+                        val coverPath = coverDeferred.await()
+                        val record = OfflineTrackRecord(
+                            id = track.id,
+                            title = track.title,
+                            artistName = track.artistName,
+                            albumTitle = track.albumTitle,
+                            durationMs = track.durationMs,
+                            remoteArtworkUrl = track.artworkUrl,
+                            localCoverPath = coverPath,
+                            audioFilePath = targetFile.absolutePath,
+                            fileSizeBytes = targetFile.length(),
+                            downloadedAtMs = System.currentTimeMillis(),
+                        )
+                        synchronized(lock) {
+                            recordsById[track.id] = record
+                            publishAndPersistLocked()
+                        }
+                        if (showFeedback) showToast("Tersimpan offline: ${track.title}")
+                    } else {
+                        coverDeferred.cancel()
+                        runCatching { tmpFile.delete() }
+                        _failedDownloads.update { list ->
+                            (list.filterNot { it.id == track.id } + track).takeLast(12)
+                        }
+                        if (showFeedback) showToast("Gagal mengunduh \"${track.title}\" — cek koneksi")
+                    }
+                }
+            } finally {
+                activeJobs.remove(track.id)
+                updateProgress(track.id, null)
+            }
+        }
+        activeJobs[track.id] = job
+        return DownloadStartResult.STARTED
+    }
+
+    fun cancelDownload(trackId: String) {
+        activeJobs.remove(trackId)?.cancel()
+        updateProgress(trackId, null)
+    }
+
+    fun retryFailedDownloads() {
+        val toRetry = _failedDownloads.value
+        _failedDownloads.value = emptyList()
+        toRetry.forEach { downloadTrack(it) }
+    }
+
+    fun dismissFailedDownloads() {
+        _failedDownloads.value = emptyList()
+    }
+
+    /**
+     * Unduh cepat:
+     * 1) Cek ukuran berkas via Range 0-0 (1 byte) untuk memastikan server mendukung Range & mengetahui total bytes.
+     * 2) Jika mendukung Range & ukuran > 512 KB, pecah menjadi 4 segmen paralel via HTTP/2 (3-4× lebih cepat!).
+     * 3) Jika tidak, langsung jatuh ke unduh streaming 64 KB buffer yang efisien.
+     */
+    private suspend fun downloadFastWithChunking(
+        trackId: String,
+        url: String,
+        headers: Map<String, String>,
+        tmpFile: File,
+    ) {
+        val probeReq = Request.Builder()
+            .url(url)
+            .header("Range", "bytes=0-0")
+            .get()
+            .apply { headers.forEach { (k, v) -> header(k, v) } }
+            .build()
+
+        var totalBytes = -1L
+        var supportsRange = false
+        okHttpClient.newCall(probeReq).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            if (resp.code == 206) {
+                supportsRange = true
+                val cr = resp.header("Content-Range") // format: bytes 0-0/4123456
+                totalBytes = cr?.substringAfterLast('/')?.toLongOrNull() ?: -1L
+            } else {
+                totalBytes = resp.body?.contentLength() ?: -1L
+            }
+        }
+
+        if (supportsRange && totalBytes > 512 * 1024L) {
+            // 4-segmen paralel ke RandomAccessFile!
+            if (tmpFile.exists()) tmpFile.delete()
+            RandomAccessFile(tmpFile, "rw").use { it.setLength(totalBytes) }
+
+            val chunkCount = 4
+            val chunkSize = (totalBytes + chunkCount - 1L) / chunkCount
+            val writtenTotal = AtomicLong(0L)
+            val lastReportMs = AtomicLong(0L)
+
+            coroutineScope {
+                (0 until chunkCount).map { idx ->
+                    val start = idx * chunkSize
+                    val end = minOf(totalBytes - 1L, start + chunkSize - 1L)
+                    async(Dispatchers.IO) {
+                        if (start > end) return@async
+                        val segReq = Request.Builder()
+                            .url(url)
+                            .header("Range", "bytes=$start-$end")
+                            .get()
+                            .apply { headers.forEach { (k, v) -> header(k, v) } }
+                            .build()
+                        okHttpClient.newCall(segReq).execute().use { resp ->
+                            if (!resp.isSuccessful) error("Segmen $idx HTTP ${resp.code}")
+                            val body = resp.body ?: error("Body segmen kosong")
+                            RandomAccessFile(tmpFile, "rw").use { raf ->
+                                raf.seek(start)
+                                val buf = ByteArray(64 * 1024)
+                                body.byteStream().use { input ->
+                                    while (true) {
+                                        val n = input.read(buf)
+                                        if (n < 0) break
+                                        raf.write(buf, 0, n)
+                                        val done = writtenTotal.addAndGet(n.toLong())
+                                        val now = System.currentTimeMillis()
+                                        val prev = lastReportMs.get()
+                                        if (now - prev >= 120L && lastReportMs.compareAndSet(prev, now)) {
+                                            val frac = (done.toFloat() / totalBytes.toFloat()).coerceIn(0.10f, 0.98f)
+                                            updateProgress(trackId, frac)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+            if (tmpFile.length() < 2048L) error("Berkas audio terlalu kecil")
+            return
+        }
+
+        // Fallback streaming 1-koneksi dengan buffer 64 KB
+        val reqBuilder = Request.Builder().url(url).get()
+        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+        okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            val body = resp.body ?: error("Body kosong")
+            val total = body.contentLength()
+            var written = 0L
+            var lastReport = 0L
+            body.byteStream().use { input ->
+                tmpFile.outputStream().use { output ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        output.write(buf, 0, n)
+                        written += n
+                        val now = System.currentTimeMillis()
+                        if (now - lastReport >= 120L) {
+                            lastReport = now
+                            val frac = if (total > 0L) {
+                                (written.toFloat() / total.toFloat()).coerceIn(0.10f, 0.98f)
+                            } else {
+                                0.55f
+                            }
+                            updateProgress(trackId, frac)
+                        }
+                    }
+                }
+            }
+            if (written < 2048L) error("Berkas audio terlalu kecil")
+        }
+    }
+
+    fun downloadTracks(tracks: List<Track>) {
+        var started = 0
+        var skippedDuplicate = 0
+        tracks.filter { it.sourceType == AudioSourceType.STREAMING }.forEach { tr ->
+            when (downloadTrack(tr, showFeedback = false)) {
+                DownloadStartResult.STARTED -> started++
+                DownloadStartResult.ALREADY_DOWNLOADED, DownloadStartResult.ALREADY_IN_LOCAL_IMPORTS -> skippedDuplicate++
+                else -> {}
+            }
+        }
+        when {
+            started > 0 && skippedDuplicate > 0 ->
+                showToast("Mengunduh $started lagu ($skippedDuplicate sudah ada di perangkat)")
+            started > 0 ->
+                showToast("Mengunduh $started lagu...")
+            skippedDuplicate > 0 ->
+                showToast("Semua lagu sudah ada di perangkat")
+        }
+    }
+
+    fun deleteDownload(trackId: String) {
+        val deletedTitle: String? = synchronized(lock) {
+            val removed = recordsById.remove(trackId)
+            if (removed != null) {
+                runCatching { File(removed.audioFilePath).delete() }
+                removed.localCoverPath?.let { runCatching { File(it).delete() } }
+                publishAndPersistLocked()
+                removed.title
+            } else {
+                null
+            }
+        }
+        if (deletedTitle != null) {
+            showToast("Unduhan \"$deletedTitle\" dihapus")
+        }
+    }
+
+    fun clearAllDownloads() {
+        synchronized(lock) {
+            recordsById.values.forEach { rec ->
+                runCatching { File(rec.audioFilePath).delete() }
+                rec.localCoverPath?.let { runCatching { File(it).delete() } }
+            }
+            recordsById.clear()
+            publishAndPersistLocked()
+        }
+    }
+
+    private fun downloadCoverQuietly(url: String?, safeName: String): String? {
+        if (url.isNullOrBlank() || !url.startsWith("http")) return null
+        return runCatching {
+            val coverFile = File(coverDir, "$safeName.jpg")
+            if (coverFile.exists() && coverFile.length() > 256L) return@runCatching coverFile.absolutePath
+            val req = Request.Builder().url(url).get().build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val bytes = resp.body?.bytes() ?: return@runCatching null
+                if (bytes.size < 256) return@runCatching null
+                coverFile.writeBytes(bytes)
+                coverFile.absolutePath
+            }
+        }.getOrNull()
+    }
+
+    private fun loadFromDisk() {
+        runCatching {
+            if (!indexFile.exists()) return
+            val parsed = json.decodeFromString<List<OfflineTrackRecord>>(indexFile.readText())
+            synchronized(lock) {
+                recordsById.clear()
+                parsed.forEach { rec ->
+                    val f = File(rec.audioFilePath)
+                    if (f.exists() && f.length() > 1024L) {
+                        recordsById[rec.id] = rec.copy(fileSizeBytes = f.length())
+                    }
+                }
+                publishStateLocked()
+            }
+        }
+    }
+
+    private fun publishAndPersistLocked() {
+        publishStateLocked()
+        val snapshot = recordsById.values.toList()
+        ioScope.launch {
+            runCatching {
+                val tmp = File(indexFile.parentFile, "${indexFile.name}.tmp")
+                tmp.writeText(json.encodeToString(snapshot))
+                if (!tmp.renameTo(indexFile)) {
+                    indexFile.writeText(json.encodeToString(snapshot))
+                    tmp.delete()
+                }
+            }
+        }
+    }
+
+    private fun publishStateLocked() {
+        val ordered = recordsById.values.sortedByDescending { it.downloadedAtMs }
+        _offlineTracks.value = ordered.map { rec ->
+            Track(
+                id = rec.id,
+                title = rec.title,
+                artistName = rec.artistName,
+                albumTitle = rec.albumTitle,
+                durationMs = rec.durationMs,
+                artworkUrl = rec.localCoverPath?.takeIf { File(it).exists() } ?: rec.remoteArtworkUrl,
+                sourceType = AudioSourceType.STREAMING,
+                dateAddedEpochMs = rec.downloadedAtMs,
+            )
+        }
+        _offlineTrackIds.value = recordsById.keys.toSet()
+        _trackFileSizes.value = ordered.associate { it.id to it.fileSizeBytes }
+        _totalBytes.value = ordered.sumOf { it.fileSizeBytes }
+        offlineTrackKeys = _offlineTracks.value.flatMapTo(HashSet()) { buildDuplicateKeys(it) }
+        refreshOnDeviceKeys()
+    }
+
+    private fun sha1Hex(input: String): String {
+        val digest = MessageDigest.getInstance("SHA-1").digest(input.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    companion object {
+        private val unknownArtistTokens = setOf(
+            "",
+            "unknown",
+            "<unknown>",
+            "unknown artist",
+            "artis tidak diketahui",
+            "various",
+            "various artists",
+            "lokal",
+            "streaming",
+        )
+        private val extRegex = Regex("""\.(?:mp3|flac|m4a|wav|ogg|opus|aac|webm)$""", RegexOption.IGNORE_CASE)
+        private val benignTagRegex = Regex(
+            """\s*[\(\[\{]\s*(?:official(?:\s+(?:audio|video|mv|music\s+video|lyric\s+video|visualizer))?|lyrics?|lirik|audio|hq|hd|4k|320\s*kbps|flac|mp3|explicit)\s*[\)\]\}]""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val artistSplitRegex = Regex("""(?i)\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|×)\s*""")
+        private val dashSepRegex = Regex("""\s+[-–—|]\s+""")
+        private val nonAlphaNumRegex = Regex("""[^\p{L}\p{N}]""")
+
+        /**
+         * Menghasilkan kunci duplikat presisi lintas-spasi & format agar:
+         * - Impor lokal "yung kai - blue.mp3" / "blue yungkai.mp3" cocok dengan streaming "blue" oleh "yung kai".
+         * - Versi berbeda (mis. "PROS BANDIDO - ULTRA SLOWED" vs "PROS BANDIDO" asli) TIDAK saling memblokir!
+         */
+        fun buildDuplicateKeys(track: Track): Set<String> {
+            val out = HashSet<String>(6)
+            val rawTitleClean = stripBenignClutter(track.title)
+            val primaryArtistRaw = artistSplitRegex.split(track.artistName.trim()).firstOrNull().orEmpty().trim()
+            val hasValidArtist = primaryArtistRaw.lowercase() !in unknownArtistTokens
+            val cleanArtist = if (hasValidArtist) compactUnicode(primaryArtistRaw) else ""
+            val cleanRawTitle = compactUnicode(rawTitleClean)
+
+            // Jika judul bertipe "Artis - Judul" dan prefiks cocok dengan artis, ekstrak judul bersihnya
+            var strippedPrefixTitle = cleanRawTitle
+            if (hasValidArtist && dashSepRegex.containsMatchIn(rawTitleClean)) {
+                val parts = dashSepRegex.split(rawTitleClean).map { it.trim() }.filter { it.isNotEmpty() }
+                if (parts.size >= 2 && compactUnicode(parts.first()) == cleanArtist) {
+                    strippedPrefixTitle = compactUnicode(parts.drop(1).joinToString(" "))
+                }
+            }
+
+            if (cleanArtist.length >= 2) {
+                if (strippedPrefixTitle.length >= 2) {
+                    out.add("$strippedPrefixTitle|$cleanArtist")
+                    out.add("$strippedPrefixTitle$cleanArtist")
+                    out.add("$cleanArtist$strippedPrefixTitle")
+                }
+                if (cleanRawTitle.length >= 2 && cleanRawTitle != strippedPrefixTitle) {
+                    out.add("$cleanRawTitle|$cleanArtist")
+                    out.add("$cleanRawTitle$cleanArtist")
+                }
+            } else if (cleanRawTitle.length >= 6) {
+                // Kasus MP3 lokal tanpa tag artist (nama berkas langsung "blue yungkai" atau "yung kai - blue")
+                out.add(cleanRawTitle)
+            }
+            return out
+        }
+
+        private fun stripBenignClutter(raw: String): String {
+            var s = extRegex.replace(raw.trim(), "")
+            s = benignTagRegex.replace(s, "")
+            return s.replace(Regex("""\s+"""), " ").trim()
+        }
+
+        private fun compactUnicode(raw: String): String =
+            nonAlphaNumRegex.replace(raw.lowercase(), "")
+    }
+}

@@ -1,6 +1,14 @@
 package com.xeno.mupa.ui.screens
 
+import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,64 +30,118 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AddAPhoto
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.xeno.mupa.BuildConfig
+import java.io.File
+import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaBrandMark
 import com.xeno.mupa.core.designsystem.component.MupaFilterChip
+import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
+import com.xeno.mupa.core.designsystem.component.MupaRankedTrackRow
 import com.xeno.mupa.core.designsystem.component.MupaSecondaryButton
 import com.xeno.mupa.core.designsystem.component.MupaSectionHeader
 import com.xeno.mupa.core.designsystem.component.MupaSegmentedTabs
 import com.xeno.mupa.core.designsystem.component.MupaSettingRow
 import com.xeno.mupa.core.designsystem.component.MupaStatTile
 import com.xeno.mupa.core.designsystem.component.MupaTextButton
+import com.xeno.mupa.core.designsystem.component.MupaWeeklyBarChart
+import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
+import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaSpacing
+import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
+import com.xeno.mupa.core.designsystem.theme.paletteSpec
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.GlassStyle
+import com.xeno.mupa.core.model.MupaThemePreset
+import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.UserPreferences
+import com.xeno.mupa.data.stats.ListeningStatsSnapshot
+import com.xeno.mupa.performance.FlagshipHardwareProfile
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
+private val ProfileAccentPairs = listOf(
+    MupaPalette.CoralPrimary to MupaPalette.WarmAmber,
+    Color(0xFF7B5BF2) to Color(0xFFB478FF),
+    Color(0xFF1F9D8E) to Color(0xFF5CD4B6),
+    Color(0xFFD94C7A) to Color(0xFFFF8BA7),
+    Color(0xFF3E7BFA) to Color(0xFF7AB8FF),
+)
+
 /**
- * Tab Akun ringkas (perbaikan N6 & N7):
- * - Header profil ringkas + ikon gerigi kanan-atas membuka layar Pengaturan terpisah.
- * - 3 StatTile konsisten dengan sumber aktif (Lagu Lokal / Lagu Streaming, Favorit, Artis Pilihan).
- * - Artis Favorit (+ "Ubah").
- * - Satu baris pintasan "Pengaturan" (tanpa menumpuk kontrol pengaturan / atribusi panjang).
+ * Tab Akun (v1.5 — Profil Mupa Personal, 100% lokal / mode tamu):
+ * - Kartu identitas monogram dengan nama & warna aksen yang dapat diedit.
+ * - Grafik aktivitas 7 hari, streak, Top Artis, Top Lagu, dan kartu Mupa Recap Lokal.
+ * - Strip Artis Favorit berfoto bulat + pintasan cepat (Equalizer, Pengaturan, Atribusi).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -91,58 +153,192 @@ fun AccountScreen(
     contentPadding: PaddingValues,
     onEditFavoriteArtists: () -> Unit,
     onOpenSettings: () -> Unit = {},
+    listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot(),
+    onUpdateProfileIdentity: (String, Int) -> Unit = { _, _ -> },
+    onPickProfileAvatarUri: (Uri) -> Unit = {},
+    onClearProfileAvatar: () -> Unit = {},
+    onOpenEqualizer: () -> Unit = {},
+    onOpenAttribution: () -> Unit = {},
+    onPlayTrack: (List<Track>, Int) -> Unit = { _, _ -> },
+    onOpenArtist: (Artist) -> Unit = {},
     onGlassStyleChange: (GlassStyle) -> Unit = {},
     onOledModeChange: (Boolean) -> Unit = {},
     onAuroraEnabledChange: (Boolean) -> Unit = {},
     onPerformanceModeChange: (Boolean) -> Unit = {},
     onStripArtistNameChange: (Boolean) -> Unit = {},
+    scrollToTopSignal: Int = 0,
     modifier: Modifier = Modifier,
 ) {
-    // Parameter callback tampilan dipertahankan agar kompatibel dengan pengujian lama
     @Suppress("UNUSED_EXPRESSION")
     listOf(onGlassStyleChange, onOledModeChange, onAuroraEnabledChange, onPerformanceModeChange, onStripArtistNameChange)
 
-    val sourceTracksLabel = if (preferences.activeSource == AudioSourceType.LOCAL) {
-        "Lagu Lokal"
-    } else {
-        "Lagu"
+    val listState = rememberLazyListState()
+    LaunchedEffect(scrollToTopSignal) {
+        if (scrollToTopSignal > 0 && (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)) {
+            listState.animateScrollToItem(0)
+        }
+    }
+
+    val context = LocalContext.current
+    var showEditProfileDialog by remember { mutableStateOf(false) }
+    var draftName by remember(preferences.profileDisplayName) { mutableStateOf(preferences.profileDisplayName) }
+    var draftAccent by remember(preferences.profileAccentIndex) { mutableIntStateOf(preferences.profileAccentIndex) }
+
+    val avatarPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) onPickProfileAvatarUri(uri)
+    }
+
+    val avatarFile = remember(preferences.profileAvatarPath) {
+        preferences.profileAvatarPath?.let { File(it) }?.takeIf { it.exists() }
+    }
+
+    val accentPair = ProfileAccentPairs[preferences.profileAccentIndex.coerceIn(0, ProfileAccentPairs.lastIndex)]
+    val initials = remember(preferences.profileDisplayName) {
+        val parts = preferences.profileDisplayName.trim().split(" ").filter { it.isNotBlank() }
+        when {
+            parts.size >= 2 -> "${parts[0].first()}${parts[1].first()}".uppercase()
+            parts.size == 1 -> parts[0].take(2).uppercase()
+            else -> "MP"
+        }
+    }
+    val sinceLabel = remember(listeningStats.firstEventEpochMs) {
+        if (listeningStats.firstEventEpochMs > 0L) {
+            val fmt = SimpleDateFormat("MMM yyyy", Locale("id", "ID"))
+            "Sejak ${fmt.format(Date(listeningStats.firstEventEpochMs))}"
+        } else {
+            "Mode Tamu · Lokal di perangkat"
+        }
+    }
+    val sourceTracksLabel = if (preferences.activeSource == AudioSourceType.LOCAL) "Lagu Lokal" else "Lagu"
+
+    if (showEditProfileDialog) {
+        val draftPair = ProfileAccentPairs[draftAccent.coerceIn(0, ProfileAccentPairs.lastIndex)]
+        AlertDialog(
+            onDismissRequest = { showEditProfileDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            title = { Text("Ubah Profil Lokal", color = MaterialTheme.colorScheme.onSurface) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    // Pratinjau Avatar + tombol Pilih Foto / Hapus Foto
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(Brush.linearGradient(listOf(draftPair.first, draftPair.second)))
+                                .clickable { avatarPickerLauncher.launch(arrayOf("image/*")) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (avatarFile != null) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(avatarFile)
+                                        .size(256)
+                                        .crossfade(160)
+                                        .build(),
+                                    contentDescription = "Foto profil",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Text(
+                                    text = initials,
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MupaPalette.LogoCharcoal,
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            MupaSecondaryButton(
+                                text = if (avatarFile != null) "Ganti Foto" else "Pilih Foto",
+                                icon = Icons.Rounded.AddAPhoto,
+                                onClick = { avatarPickerLauncher.launch(arrayOf("image/*")) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            if (avatarFile != null) {
+                                MupaTextButton(
+                                    text = "Hapus Foto (Pakai Monogram)",
+                                    onClick = onClearProfileAvatar,
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = draftName,
+                        onValueChange = { if (it.length <= 28) draftName = it },
+                        label = { Text("Nama tampilan") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Warna aksen profil",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            ProfileAccentPairs.forEachIndexed { idx, pair ->
+                                val selected = draftAccent == idx
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(Brush.linearGradient(listOf(pair.first, pair.second)))
+                                        .border(
+                                            width = if (selected) 2.5.dp else 1.dp,
+                                            color = if (selected) MupaPalette.LogoCream else Color.White.copy(alpha = 0.2f),
+                                            shape = CircleShape,
+                                        )
+                                        .clickable { draftAccent = idx },
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                MupaPrimaryButton(
+                    text = "Simpan",
+                    onClick = {
+                        onUpdateProfileIdentity(draftName, draftAccent)
+                        showEditProfileDialog = false
+                    },
+                )
+            },
+            dismissButton = {
+                MupaTextButton(text = "Batal", onClick = { showEditProfileDialog = false })
+            },
+        )
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(MupaSpacing.SectionGap),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        // Header profil ringkas + tombol gerigi kanan-atas
+        // 1. Header Akun + Tombol Pengaturan
         item(key = "acc_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = "Akun",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        MupaBrandMark(glyphSize = 22.dp)
-                        Text(
-                            text = "· Tanpa login · ${if (preferences.activeSource == AudioSourceType.LOCAL) "Lokal" else "Streaming"}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+                Text(
+                    text = "Akun",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
                 IconButton(
                     onClick = onOpenSettings,
                     modifier = Modifier
@@ -158,7 +354,94 @@ fun AccountScreen(
             }
         }
 
-        // 3 StatTile satu baris konsisten dengan sumber aktif (N6)
+        // 2. Kartu Identitas Profil Mupa Personal (Monogram + Edit Nama/Warna)
+        item(key = "acc_profile_card") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MupaRadii.ArtworkLarge)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                accentPair.first.copy(alpha = 0.20f),
+                                MaterialTheme.colorScheme.surfaceContainer,
+                            ),
+                        ),
+                    )
+                    .border(1.dp, accentPair.first.copy(alpha = 0.30f), MupaRadii.ArtworkLarge)
+                    .clickable {
+                        draftName = preferences.profileDisplayName
+                        draftAccent = preferences.profileAccentIndex
+                        showEditProfileDialog = true
+                    }
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(60.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(accentPair.first, accentPair.second)))
+                        .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (avatarFile != null) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(avatarFile)
+                                .size(256)
+                                .crossfade(160)
+                                .build(),
+                            contentDescription = "Foto profil ${preferences.profileDisplayName}",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Text(
+                            text = initials,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MupaPalette.LogoCharcoal,
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        text = preferences.profileDisplayName,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "$sinceLabel · ${if (preferences.activeSource == AudioSourceType.LOCAL) "Ponsel" else "Awan"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = "Ubah profil",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+
+        // 3. 3 StatTile konsisten dengan sumber aktif
         item(key = "acc_stats") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -182,12 +465,117 @@ fun AccountScreen(
             }
         }
 
-        // Artis Favorit (chip + tombol teks "Ubah")
+        // 4. Kartu Aktivitas Minggu Ini (Grafik Batang 7 Hari + Streak)
+        item(key = "acc_weekly_chart") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MupaRadii.Card)
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Card)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Minggu Ini",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = if (listeningStats.weeklyMinutes > 0) {
+                                "${listeningStats.weeklyMinutes} menit mendengarkan · ${listeningStats.totalPlays} putar"
+                            } else {
+                                "Mulai putar lagu untuk melihat grafik mendengarkanmu"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (listeningStats.streakDays > 0) {
+                        Row(
+                            modifier = Modifier
+                                .clip(MupaRadii.Pill)
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocalFireDepartment,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "${listeningStats.streakDays} hr",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                                ),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+
+                if (listeningStats.dailyMinutesLast7Days.isNotEmpty()) {
+                    val todayIdx = listeningStats.dailyMinutesLast7Days.indexOfFirst { it.isToday }
+                        .takeIf { it >= 0 } ?: (listeningStats.dailyMinutesLast7Days.lastIndex)
+                    MupaWeeklyBarChart(
+                        dayLabels = listeningStats.dailyMinutesLast7Days.map { it.dayLabel },
+                        dayMinutes = listeningStats.dailyMinutesLast7Days.map { it.minutes },
+                        todayIndex = todayIdx,
+                    )
+                }
+            }
+        }
+
+        // 5. Top Lagu yang Paling Sering Diputar (maks 3 baris)
+        if (listeningStats.topTracks.isNotEmpty()) {
+            item(key = "acc_top_tracks") {
+                val topList = listeningStats.topTracks.take(3)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MupaSectionHeader(
+                        title = "Sering Kamu Putar",
+                        subtitle = "Berdasarkan riwayat di perangkat ini",
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MupaRadii.Card)
+                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Card)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                    ) {
+                        val tracksOnly = topList.map { it.track }
+                        topList.forEachIndexed { idx, stat ->
+                            MupaRankedTrackRow(
+                                rank = idx + 1,
+                                title = stat.track.title,
+                                subtitle = stat.track.artistName,
+                                artworkUrl = stat.track.artworkUrl,
+                                trailingMeta = "${stat.playCount}×",
+                                onClick = { onPlayTrack(tracksOnly, idx) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7. Artis Favorit (Avatar Bulat Horizontal + tombol "Atur")
         item(key = "acc_artists") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 MupaSectionHeader(
                     title = "Artis Favorit",
-                    actionText = "Ubah",
+                    subtitle = "Memengaruhi racikan Beranda & radio",
+                    actionText = "Atur",
                     onActionClick = onEditFavoriteArtists,
                 )
                 if (favoriteArtists.isEmpty()) {
@@ -197,72 +585,131 @@ fun AccountScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        favoriteArtists.forEach { artist ->
-                            MupaFilterChip(
-                                label = artist.name,
-                                selected = false,
-                                onClick = onEditFavoriteArtists,
-                            )
+                        items(
+                            items = favoriteArtists,
+                            key = { "acc_fav_art_${it.id}" },
+                        ) { artist ->
+                            Column(
+                                modifier = Modifier
+                                    .width(78.dp)
+                                    .clip(MupaRadii.ArtworkSmall)
+                                    .clickable { onOpenArtist(artist) }
+                                    .padding(vertical = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                MupaArtworkBox(
+                                    artworkUrl = artist.artworkUrl,
+                                    contentDescription = artist.name,
+                                    size = 68.dp,
+                                    shape = CircleShape,
+                                    iconSize = 24.dp,
+                                )
+                                Text(
+                                    text = artist.name,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Satu baris pintasan menuju layar Pengaturan terpisah (N7)
-        item(key = "acc_settings_shortcut") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("account_settings_row")
-                    .clip(MupaRadii.Card)
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Card)
-                    .clickable(onClick = onOpenSettings)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Box(
+        // 8. Pintasan Cepat (Equalizer, Pengaturan, Atribusi) + Footer Versi
+        item(key = "acc_quick_shortcuts") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MupaFilterChip(
+                        label = "Equalizer",
+                        selected = false,
+                        leadingIcon = Icons.Rounded.Equalizer,
+                        onClick = onOpenEqualizer,
+                    )
+                    MupaFilterChip(
+                        label = "Atribusi & Lisensi",
+                        selected = false,
+                        leadingIcon = Icons.Rounded.Gavel,
+                        onClick = onOpenAttribution,
+                    )
+                }
+
+                Row(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth()
+                        .testTag("account_settings_row")
+                        .clip(MupaRadii.Card)
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Card)
+                        .clickable(onClick = onOpenSettings)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Pengaturan Lengkap",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Tampilan, Splash Screen, crossfade, pustaka & cadangan",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Icon(
-                        imageVector = Icons.Rounded.Settings,
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                         contentDescription = null,
-                        tint = MupaPalette.CoralPrimary,
-                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
                 ) {
+                    MupaBrandMark(glyphSize = 16.dp)
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Pengaturan",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "Tampilan, pemutaran, pustaka, cadangan & lisensi",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
     }
@@ -273,21 +720,47 @@ fun AccountScreen(
  * 5 grup: Tampilan, Pemutaran, Pustaka, Data, Tentang.
  * Setiap baris: judul 16sp, deskripsi maks 2 baris, kontrol kanan. Hanya kontrol yang benar-benar bekerja.
  */
+private enum class SettingsCategory(
+    val title: String,
+    val icon: ImageVector,
+) {
+    APPEARANCE("Tampilan & Tema", Icons.Rounded.Palette),
+    AUDIO("Audio & Pemutaran", Icons.Rounded.GraphicEq),
+    LIBRARY("Pustaka & Lokal", Icons.Rounded.LibraryMusic),
+    DATA("Data & Cadangan", Icons.Rounded.CloudSync),
+    ENGINE("MupaEngine", Icons.Rounded.Bolt),
+    ABOUT("Tentang & Lainnya", Icons.Rounded.Info),
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     preferences: UserPreferences,
+    hardwareProfile: FlagshipHardwareProfile = FlagshipHardwareProfile(),
     connectedFoldersCount: Int,
     audioCacheBytes: Long,
     statusMessage: String?,
     onBack: () -> Unit,
     onGlassStyleChange: (GlassStyle) -> Unit,
+    onThemePresetChange: (MupaThemePreset) -> Unit = {},
     onOledModeChange: (Boolean) -> Unit,
     onUltraDynamicChange: (Boolean) -> Unit,
     onPerformanceModeChange: (Boolean) -> Unit,
     onStripArtistNameChange: (Boolean) -> Unit,
     onOpenEqualizer: () -> Unit,
     onCrossfadeSecondsChange: (Int) -> Unit = {},
+    onSuperCrossfadeEnabledChange: (Boolean) -> Unit = {},
     onPlayerSwipeSensitivityChange: (Int) -> Unit = {},
+    onSplashScreenEnabledChange: (Boolean) -> Unit = {},
+    onFlagshipHyperEngineChange: (Boolean) -> Unit = {},
+    onDataSaverEnabledChange: (Boolean) -> Unit = {},
+    onLarpModeEnabledChange: (Boolean) -> Unit = {},
+    onMupaEngineHiddenChange: (Boolean) -> Unit = {},
+    onUnlockSecretFlagship: (String) -> Boolean = { false },
+    onSecretFlagshipActiveChange: (Boolean) -> Unit = {},
+    onRemoveSecretFlagship: () -> Unit = {},
+    onOverdriveFlagsChange: (Boolean, Boolean, Boolean, Boolean) -> Unit = { _, _, _, _ -> },
+    onOptimizeHyperEngineNow: () -> Unit = {},
     onClearAudioCache: () -> Unit,
     onImportLocalFolder: () -> Unit,
     onRescanLocalFolders: () -> Unit,
@@ -301,362 +774,1063 @@ fun SettingsScreen(
         val mb = audioCacheBytes.toDouble() / (1024.0 * 1024.0)
         String.format(Locale.US, "%.1f MB terpakai", mb)
     }
+    var boltTapCount by remember { mutableIntStateOf(0) }
+    var lastBoltTapMs by remember { mutableStateOf(0L) }
+    var showSecretCodeDialog by remember { mutableStateOf(false) }
+    var secretCodeInput by remember { mutableStateOf("") }
+    var secretCodeError by remember { mutableStateOf<String?>(null) }
+    var activeCategory by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
 
-    LazyColumn(
+    BackHandler(enabled = activeCategory != null) {
+        activeCategory = null
+    }
+
+    fun onBoltLogoTapped() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val nextCount = if (now - lastBoltTapMs <= 2_200L) boltTapCount + 1 else 1
+        lastBoltTapMs = now
+        if (nextCount >= 3) {
+            boltTapCount = 0
+            secretCodeInput = ""
+            secretCodeError = null
+            showSecretCodeDialog = true
+        } else {
+            boltTapCount = nextCount
+        }
+    }
+
+    if (showSecretCodeDialog) {
+        AlertDialog(
+            onDismissRequest = { showSecretCodeDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            icon = {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = null,
+                        tint = MupaPalette.LogoCharcoal,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            },
+            title = {
+                Text(
+                    text = "Kode Akses MupaEngine",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Masukkan kode rahasia untuk membuka pengaturan Flagship Overdrive tambahan.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = secretCodeInput,
+                        onValueChange = {
+                            secretCodeInput = it.uppercase().take(24)
+                            secretCodeError = null
+                        },
+                        label = { Text("Kode akses") },
+                        placeholder = { Text("Contoh: ...") },
+                        singleLine = true,
+                        isError = secretCodeError != null,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (!secretCodeError.isNullOrBlank()) {
+                        Text(
+                            text = secretCodeError!!,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                MupaPrimaryButton(
+                    text = "Buka",
+                    onClick = {
+                        if (onUnlockSecretFlagship(secretCodeInput)) {
+                            showSecretCodeDialog = false
+                            onMupaEngineHiddenChange(false)
+                        } else {
+                            secretCodeError = "Kode salah. Periksa kembali kode aksesmu."
+                        }
+                    },
+                )
+            },
+            dismissButton = {
+                MupaTextButton(text = "Batal", onClick = { showSecretCodeDialog = false })
+            },
+        )
+    }
+
+    val themePrimary = MaterialTheme.colorScheme.primary
+    val themePrimaryTint = themePrimary.copy(alpha = 0.14f)
+    val glassLabel = when (preferences.glassStyle) {
+        GlassStyle.SOLID -> "Solid"
+        GlassStyle.CRYSTAL -> "Frosted"
+        GlassStyle.LIQUID_PLUS -> "Liquid Glass"
+    }
+    val crossfadeLabel = if (preferences.crossfadeSeconds <= 0) "Mati" else "${preferences.crossfadeSeconds} dtk"
+    val visibleCategories = remember(preferences.mupaEngineHiddenInSettings) {
+        buildList {
+            add(SettingsCategory.APPEARANCE)
+            add(SettingsCategory.AUDIO)
+            add(SettingsCategory.LIBRARY)
+            add(SettingsCategory.DATA)
+            if (!preferences.mupaEngineHiddenInSettings) {
+                add(SettingsCategory.ENGINE)
+            }
+            add(SettingsCategory.ABOUT)
+        }
+    }
+
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding(),
-        contentPadding = PaddingValues(
-            start = MupaSpacing.ScreenHorizontal,
-            end = MupaSpacing.ScreenHorizontal,
-            top = 8.dp,
-            bottom = 32.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        item(key = "settings_topbar") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+        // Topbar adaptif: di Hub tampil "Pengaturan", di sub-halaman tampil nama kategori
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = MupaSpacing.ScreenHorizontal, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            IconButton(
+                onClick = {
+                    if (activeCategory != null) {
+                        activeCategory = null
+                    } else {
+                        onBack()
+                    }
+                },
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("settings_back_button"),
             ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("settings_back_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Kembali ke Akun",
-                        tint = MaterialTheme.colorScheme.onBackground,
-                    )
-                }
-                Text(
-                    text = "Pengaturan",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = if (activeCategory != null) "Kembali ke Pengaturan" else "Kembali ke Akun",
+                    tint = MaterialTheme.colorScheme.onBackground,
                 )
             }
+            Text(
+                text = activeCategory?.title ?: "Pengaturan",
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
 
-        if (!statusMessage.isNullOrBlank()) {
-            item(key = "settings_status") {
-                Text(
-                    text = statusMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MupaPalette.CoralPrimary,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(MupaRadii.ArtworkSmall)
-                        .background(MupaPalette.CoralTint14)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                )
-            }
-        }
-
-        // Grup 1: Tampilan
-        item(key = "group_appearance") {
-            SettingsGroupCard(title = "Tampilan") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Permukaan Melayang",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            "Pilih tampilan pill navigasi & pemutar mini (Crystal & Liquid+ memakai Haze)."
-                        } else {
-                            "Solid aktif. Efek kaca memerlukan Android 12+."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    SurfaceStylePreviewStrip(
-                        selectedStyle = preferences.glassStyle,
-                        isOled = preferences.isOledMode,
-                    )
-                    MupaSegmentedTabs(
-                        items = listOf("Solid", "Crystal", "Liquid+"),
-                        selectedIndex = preferences.glassStyle.ordinal,
-                        onSelect = { idx -> onGlassStyleChange(GlassStyle.entries[idx]) },
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                MupaSettingRow(
-                    title = "Ultra Dynamic",
-                    subtitle = "Latar & kilau warna mengikuti palet sampul lagu secara halus",
-                    checked = preferences.isAuroraEnabled,
-                    onCheckedChange = onUltraDynamicChange,
-                    enabled = !preferences.isOledMode,
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                MupaSettingRow(
-                    title = "Mode OLED",
-                    subtitle = "Hitam pekat #000000 tanpa kilau latar atau blur",
-                    checked = preferences.isOledMode,
-                    onCheckedChange = onOledModeChange,
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                MupaSettingRow(
-                    title = "Mode Performa",
-                    subtitle = "Hemat baterai & GPU: latar statis tanpa blur atau drift",
-                    checked = preferences.isPerformanceMode,
-                    onCheckedChange = onPerformanceModeChange,
-                )
-            }
-        }
-
-        // Grup 2: Pemutaran
-        item(key = "group_playback") {
-            SettingsGroupCard(title = "Pemutaran") {
-                // Crossfade Equal-Power ala Spotify (0 = Mati, 1..12 detik)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
+        AnimatedContent(
+            targetState = activeCategory,
+            transitionSpec = {
+                fadeIn(animationSpec = MupaMotion.standardTween(170)) togetherWith
+                    fadeOut(animationSpec = MupaMotion.standardTween(130))
+            },
+            label = "settingsCategoryTransition",
+            modifier = Modifier.weight(1f),
+        ) { currentCategory ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = MupaSpacing.ScreenHorizontal,
+                    end = MupaSpacing.ScreenHorizontal,
+                    top = 4.dp,
+                    bottom = 32.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (!statusMessage.isNullOrBlank()) {
+                    item(key = "settings_status") {
                         Text(
-                            text = "Crossfade",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = if (preferences.crossfadeSeconds <= 0) {
-                                "Mati"
-                            } else {
-                                "${preferences.crossfadeSeconds} detik"
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (preferences.crossfadeSeconds > 0) {
-                                MupaPalette.CoralPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                            text = statusMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = themePrimary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MupaRadii.ArtworkSmall)
+                                .background(themePrimaryTint)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
                         )
                     }
-                    Text(
-                        text = "Perpaduan halus equal-power antar lagu tanpa jeda (0–12 dtk).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                    )
-                    Slider(
-                        value = preferences.crossfadeSeconds.toFloat(),
-                        onValueChange = { onCrossfadeSecondsChange(it.roundToInt().coerceIn(0, 12)) },
-                        valueRange = 0f..12f,
-                        steps = 11,
-                        colors = SliderDefaults.colors(
-                            thumbColor = MupaPalette.CoralPrimary,
-                            activeTrackColor = MupaPalette.CoralPrimary,
-                            inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            activeTickColor = MupaPalette.LogoCharcoal.copy(alpha = 0.45f),
-                            inactiveTickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f),
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                // Sensitivitas seret turun pemutar penuh ke Mini Player (0 = Rendah/Aman, 1 = Sedang, 2 = Cepat)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Sensitivitas Geser ke Mini",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = when (preferences.playerSwipeSensitivity) {
-                            0 -> "Rendah (Aman): butuh tarikan turun mantap agar tidak sengaja tertutup."
-                            2 -> "Cepat: responsif dengan sapuan ringan ke bawah."
-                            else -> "Sedang: seimbang antara nyaman dan tetap aman."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                    )
-                    MupaSegmentedTabs(
-                        items = listOf("Rendah", "Sedang", "Cepat"),
-                        selectedIndex = preferences.playerSwipeSensitivity.coerceIn(0, 2),
-                        onSelect = onPlayerSwipeSensitivityChange,
-                    )
+                if (currentCategory == null) {
+                    // Hub Pengaturan Ringkas: kotak-kotak kategori rapi 2 kolom
+                    val categoryRows = visibleCategories.chunked(2)
+                    itemsIndexed(
+                        items = categoryRows,
+                        key = { idx, _ -> "settings_hub_row_$idx" },
+                    ) { _, rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            rowItems.forEach { cat ->
+                                val summary = when (cat) {
+                                    SettingsCategory.APPEARANCE -> "${preferences.themePreset.displayName} · $glassLabel"
+                                    SettingsCategory.AUDIO -> "Crossfade $crossfadeLabel · EQ"
+                                    SettingsCategory.LIBRARY -> if (connectedFoldersCount > 0) {
+                                        "$connectedFoldersCount folder · Judul"
+                                    } else {
+                                        "Folder lokal & judul"
+                                    }
+                                    SettingsCategory.DATA -> if (preferences.dataSaverEnabled) {
+                                        "Hemat Kuota · Backup"
+                                    } else {
+                                        "Kuota, backup & cache"
+                                    }
+                                    SettingsCategory.ENGINE -> if (preferences.flagshipHyperEngineEnabled) {
+                                        "${hardwareProfile.peakRefreshRateHz} Hz · Aktif"
+                                    } else {
+                                        "Performa perangkat"
+                                    }
+                                    SettingsCategory.ABOUT -> "v${BuildConfig.VERSION_NAME} · LARP & Lisensi"
+                                }
+                                SettingsCategoryBox(
+                                    title = cat.title,
+                                    subtitle = summary,
+                                    icon = cat.icon,
+                                    onClick = { activeCategory = cat },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                SettingsActionRow(
-                    icon = Icons.Rounded.Equalizer,
-                    title = "Equalizer",
-                    subtitle = "Atur 5-band equalizer dan preset suara",
-                    onClick = onOpenEqualizer,
-                    trailing = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                // Sub-halaman: MupaEngine (isi lengkap tetap sama)
+                if (currentCategory == SettingsCategory.ENGINE && !preferences.mupaEngineHiddenInSettings) {
+                    item(key = "group_mupa_engine") {
+                        val isEngineOn = preferences.flagshipHyperEngineEnabled
+                        val isOverdriveOn = isEngineOn && preferences.secretFlagshipUnlocked && preferences.secretFlagshipActive
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = if (isOverdriveOn) "MupaEngine · Flagship Overdrive" else "MupaEngine · Flagship",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = themePrimary,
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .clip(MupaRadii.Pill)
+                                        .clickable {
+                                            onMupaEngineHiddenChange(true)
+                                            activeCategory = null
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.VisibilityOff,
+                                        contentDescription = "Sembunyikan MupaEngine",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = "Sembunyikan",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
 
-                SettingsActionRow(
-                    icon = Icons.Rounded.DeleteSweep,
-                    title = "Cache audio",
-                    subtitle = audioCacheMbText,
-                    onClick = onClearAudioCache,
-                    trailing = {
-                        MupaTextButton(
-                            text = "Hapus",
-                            accent = true,
-                            onClick = onClearAudioCache,
-                        )
-                    },
-                )
-            }
-        }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MupaRadii.Card)
+                                    .background(
+                                        if (isEngineOn) {
+                                            Brush.linearGradient(
+                                                colors = listOf(
+                                                    themePrimary.copy(alpha = if (isOverdriveOn) 0.24f else 0.16f),
+                                                    MaterialTheme.colorScheme.surfaceContainer,
+                                                    MaterialTheme.colorScheme.tertiary.copy(alpha = if (isOverdriveOn) 0.16f else 0.10f),
+                                                ),
+                                            )
+                                        } else {
+                                            Brush.linearGradient(
+                                                colors = listOf(
+                                                    MaterialTheme.colorScheme.surfaceContainer,
+                                                    MaterialTheme.colorScheme.surfaceContainer,
+                                                ),
+                                            )
+                                        },
+                                    )
+                                    .border(
+                                        width = if (isEngineOn) 1.25.dp else 1.dp,
+                                        color = if (isEngineOn) {
+                                            themePrimary.copy(alpha = if (isOverdriveOn) 0.65f else 0.45f)
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        },
+                                        shape = MupaRadii.Card,
+                                    )
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    // Ketuk Logo Petir 3x untuk membuka input kode FLAGSHIPMUPA
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(themePrimary, MaterialTheme.colorScheme.tertiary),
+                                                ),
+                                            )
+                                            .clickable { onBoltLogoTapped() },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Bolt,
+                                            contentDescription = "Logo MupaEngine",
+                                            tint = MupaPalette.LogoCharcoal,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (hardwareProfile.isFlagshipDevice) "MupaEngine · Flagship Terdeteksi" else "MupaEngine · Perangkat Standar",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = if (hardwareProfile.isFlagshipDevice) themePrimary else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = hardwareProfile.summaryLine,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
 
-        // Grup 3: Pustaka
-        item(key = "group_library") {
-            SettingsGroupCard(title = "Pustaka") {
-                MupaSettingRow(
-                    title = "Hapus Nama Artis dari Judul",
-                    subtitle = "Rapikan format \"Artis - Judul\" tanpa menghilangkan nama artis",
-                    checked = preferences.stripArtistName,
-                    onCheckedChange = onStripArtistNameChange,
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                SettingsActionRow(
-                    icon = Icons.Rounded.Folder,
-                    title = "Folder musik lokal",
-                    subtitle = if (connectedFoldersCount > 0) {
-                        "$connectedFoldersCount folder tersambung · Ketuk untuk tambah folder"
-                    } else {
-                        "Belum ada folder SAF · Ketuk untuk memilih folder musik"
-                    },
-                    onClick = onImportLocalFolder,
-                    trailing = {
-                        if (connectedFoldersCount > 0) {
-                            MupaTextButton(
-                                text = "Pindai",
-                                accent = true,
-                                onClick = onRescanLocalFolders,
+                                MupaSettingRow(
+                                    title = "MupaEngine",
+                                    subtitle = "Kunci ${hardwareProfile.peakRefreshRateHz} Hz, DNS 0ms, RAM Art 38%, Cache Audio 1.5 GB, 5× Prefetch & 256 KB Pre-Buffer",
+                                    checked = isEngineOn,
+                                    onCheckedChange = onFlagshipHyperEngineChange,
+                                )
+
+                                if (isEngineOn) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        val chips = buildList {
+                                            add("${hardwareProfile.peakRefreshRateHz} Hz Lock")
+                                            if (preferences.dataSaverEnabled) {
+                                                add("Hemat Kuota · 64-80kbps")
+                                                add("0 Prefetch · Buffer 22s")
+                                            } else {
+                                                add(if (isOverdriveOn && preferences.overdriveAudioPrefetch) "Cache 2 GB · 6× Stream" else "Cache 1.5 GB · 5× Stream")
+                                            }
+                                            add(if (isOverdriveOn && preferences.overdriveZeroCrossfade) "RAM 45% · 0ms Snap" else "RAM 38% · 60ms")
+                                            add(
+                                                if (hardwareProfile.dnsCacheHits > 0L) {
+                                                    "DNS ${hardwareProfile.dnsCacheHits} hit"
+                                                } else {
+                                                    "DNS Cache 0ms"
+                                                },
+                                            )
+                                            if (!preferences.dataSaverEnabled && hardwareProfile.audioHeadPrefetchHits > 0L) {
+                                                add("Pre-Buffer ${hardwareProfile.audioHeadPrefetchHits}×")
+                                            }
+                                            if (hardwareProfile.lastWarmupMs > 0L) {
+                                                add("Warmup ${hardwareProfile.lastWarmupMs}ms")
+                                            }
+                                        }
+                                        chips.forEach { badge ->
+                                            Text(
+                                                text = badge,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                                                ),
+                                                color = themePrimary,
+                                                modifier = Modifier
+                                                    .clip(MupaRadii.Pill)
+                                                    .background(themePrimaryTint)
+                                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                                            )
+                                        }
+                                    }
+
+                                    // Info rekomendasi mode paling pas otomatis untuk HP ini
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f))
+                                            .padding(horizontal = 11.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = hardwareProfile.recommendedProfileTitle,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = hardwareProfile.recommendedProfileReason,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+
+                                    MupaSecondaryButton(
+                                        text = "Optimalkan & Hangatkan Koneksi",
+                                        icon = Icons.Rounded.Speed,
+                                        onClick = onOptimizeHyperEngineNow,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+
+                                // Panel Pengaturan Flagship Tambahan (terbuka via kode FLAGSHIPMUPA, bisa ON/OFF atau Hapus)
+                                if (preferences.secretFlagshipUnlocked) {
+                                    HorizontalDivider(color = themePrimary.copy(alpha = 0.35f))
+
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
+                                            .border(1.dp, themePrimary.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.LockOpen,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.tertiary,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                                Text(
+                                                    text = "Flagship Overdrive · Ekstra",
+                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                    color = MaterialTheme.colorScheme.tertiary,
+                                                )
+                                            }
+                                            MupaTextButton(
+                                                text = "Hapus",
+                                                accent = true,
+                                                onClick = onRemoveSecretFlagship,
+                                            )
+                                        }
+
+                                        MupaSettingRow(
+                                            title = "Aktifkan Mode Overdrive",
+                                            subtitle = "Sakelar utama seluruh percepatan ekstrem FLAGSHIPMUPA",
+                                            checked = preferences.secretFlagshipActive,
+                                            onCheckedChange = onSecretFlagshipActiveChange,
+                                            enabled = isEngineOn,
+                                        )
+
+                                        if (preferences.secretFlagshipActive && isEngineOn) {
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                            MupaSettingRow(
+                                                title = "Pre-Buffer 256 KB & 6× Stream",
+                                                subtitle = "Start 180ms, buffer 180 dtk (64 MB), 2× pre-warm audio & Cache 2 GB",
+                                                checked = preferences.overdriveAudioPrefetch,
+                                                onCheckedChange = { checked ->
+                                                    onOverdriveFlagsChange(
+                                                        checked,
+                                                        preferences.overdriveZeroCrossfade,
+                                                        preferences.overdriveSearchBoost,
+                                                        preferences.overdriveNetworkLock,
+                                                    )
+                                                },
+                                            )
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                            MupaSettingRow(
+                                                title = "Zero-Crossfade 0ms & RAM 45%",
+                                                subtitle = "Gambar langsung tajam 0ms, 512 MB disk art & 8× pra-dekode sampul HD",
+                                                checked = preferences.overdriveZeroCrossfade,
+                                                onCheckedChange = { checked ->
+                                                    onOverdriveFlagsChange(
+                                                        preferences.overdriveAudioPrefetch,
+                                                        checked,
+                                                        preferences.overdriveSearchBoost,
+                                                        preferences.overdriveNetworkLock,
+                                                    )
+                                                },
+                                            )
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                            MupaSettingRow(
+                                                title = "Ultra Search 20× & Hedge 450ms",
+                                                subtitle = "200 koneksi OkHttp, 20 jalur pencarian paralel & failover super cepat",
+                                                checked = preferences.overdriveSearchBoost,
+                                                onCheckedChange = { checked ->
+                                                    onOverdriveFlagsChange(
+                                                        preferences.overdriveAudioPrefetch,
+                                                        preferences.overdriveZeroCrossfade,
+                                                        checked,
+                                                        preferences.overdriveNetworkLock,
+                                                    )
+                                                },
+                                            )
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                            MupaSettingRow(
+                                                title = "Kunci Wi-Fi/5G High-Performance",
+                                                subtitle = "Network WakeLock agar kecepatan streaming tidak dicekik saat layar mati",
+                                                checked = preferences.overdriveNetworkLock,
+                                                onCheckedChange = { checked ->
+                                                    onOverdriveFlagsChange(
+                                                        preferences.overdriveAudioPrefetch,
+                                                        preferences.overdriveZeroCrossfade,
+                                                        preferences.overdriveSearchBoost,
+                                                        checked,
+                                                    )
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Sub-halaman: Tampilan & Tema (isi Themes + Tampilan tetap sama)
+                if (currentCategory == SettingsCategory.APPEARANCE) {
+                    item(key = "group_themes") {
+                        SettingsGroupCard(title = "Themes") {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Tema Warna",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = "Saat ini: ${preferences.themePreset.displayName} · ${preferences.themePreset.description}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+
+                                // 3 Tema v2.2: Frosted, Liquid, Amber
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    MupaThemePreset.entries.forEach { preset ->
+                                        val spec = preset.paletteSpec()
+                                        val isSelected = preferences.themePreset == preset
+                                        val isLiquidPreset = preset == MupaThemePreset.LIQUID
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(
+                                                    when {
+                                                        isLiquidPreset && isSelected -> Brush.verticalGradient(
+                                                            listOf(
+                                                                Color.White.copy(alpha = 0.16f),
+                                                                Color(0xFF171B26).copy(alpha = 0.62f),
+                                                                Color.White.copy(alpha = 0.08f),
+                                                            ),
+                                                        )
+                                                        isSelected -> Brush.verticalGradient(listOf(spec.surface2, spec.surface1))
+                                                        else -> Brush.verticalGradient(
+                                                            listOf(
+                                                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.62f),
+                                                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.62f),
+                                                            ),
+                                                        )
+                                                    },
+                                                )
+                                                .border(
+                                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                                    brush = if (isLiquidPreset && isSelected) {
+                                                        Brush.linearGradient(
+                                                            listOf(
+                                                                Color.White.copy(alpha = 0.80f),
+                                                                Color.White.copy(alpha = 0.18f),
+                                                                Color(0xFFDDF4FF).copy(alpha = 0.45f),
+                                                                Color.White.copy(alpha = 0.60f),
+                                                            ),
+                                                        )
+                                                    } else {
+                                                        val borderColor = if (isSelected) spec.primary else MaterialTheme.colorScheme.outlineVariant
+                                                        Brush.linearGradient(listOf(borderColor, borderColor))
+                                                    },
+                                                    shape = RoundedCornerShape(14.dp),
+                                                )
+                                                .clickable { onThemePresetChange(preset) }
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (isLiquidPreset) {
+                                                            Brush.linearGradient(
+                                                                listOf(
+                                                                    Color.White.copy(alpha = 0.92f),
+                                                                    Color(0xFFAADFFF).copy(alpha = 0.72f),
+                                                                    Color(0xFF283244),
+                                                                ),
+                                                            )
+                                                        } else {
+                                                            Brush.linearGradient(listOf(spec.primary, spec.secondary))
+                                                        },
+                                                    )
+                                                    .border(1.dp, spec.liquidRimAccent.copy(alpha = 0.70f), CircleShape),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                if (isSelected) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = null,
+                                                        tint = MupaPalette.LogoCharcoal,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                            }
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                            ) {
+                                                Text(
+                                                    text = preset.displayName,
+                                                    style = MaterialTheme.typography.titleSmall.copy(
+                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                                Text(
+                                                    text = preset.description,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "group_appearance") {
+                        SettingsGroupCard(title = "Tampilan") {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Permukaan Melayang",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = when (preferences.glassStyle) {
+                                            GlassStyle.SOLID -> "Mini Player & Bar Bawah: Solid — satin tenang mengikuti palet tema."
+                                            GlassStyle.CRYSTAL -> "Mini Player & Bar Bawah: Frosted — kaca buram matte dengan blur lembut."
+                                            GlassStyle.LIQUID_PLUS -> "Mini Player & Bar Bawah: Liquid — iOS Liquid Glass bening, kilau cembung & tepian spekular."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+
+                                SurfaceStylePreviewStrip(
+                                    selectedStyle = preferences.glassStyle,
+                                    selectedTheme = preferences.themePreset,
+                                    isOled = preferences.isOledMode,
+                                )
+
+                                MupaSegmentedTabs(
+                                    items = listOf("Solid", "Frosted", "Liquid"),
+                                    selectedIndex = GlassStyle.entries.indexOf(preferences.glassStyle).coerceIn(0, 2),
+                                    onSelect = { idx ->
+                                        GlassStyle.entries.getOrNull(idx)?.let(onGlassStyleChange)
+                                    },
+                                )
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            MupaSettingRow(
+                                title = "Ultra Dynamic",
+                                subtitle = "Latar & kilau warna mengikuti palet sampul lagu secara halus",
+                                checked = preferences.isAuroraEnabled,
+                                onCheckedChange = onUltraDynamicChange,
+                                enabled = !preferences.isOledMode,
                             )
-                        } else {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            MupaSettingRow(
+                                title = "Mode OLED",
+                                subtitle = "Hitam pekat #000000 tanpa kilau latar atau blur",
+                                checked = preferences.isOledMode,
+                                onCheckedChange = onOledModeChange,
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            MupaSettingRow(
+                                title = "Mode Performa",
+                                subtitle = "Hemat baterai & GPU: latar statis tanpa blur atau drift",
+                                checked = preferences.isPerformanceMode,
+                                onCheckedChange = onPerformanceModeChange,
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            MupaSettingRow(
+                                title = "Splash Screen",
+                                subtitle = "Tampilkan animasi pembuka saat masuk; jika mati langsung ke aplikasi",
+                                checked = preferences.splashScreenEnabled,
+                                onCheckedChange = onSplashScreenEnabledChange,
                             )
                         }
-                    },
-                )
-            }
-        }
-
-        // Grup 4: Data
-        item(key = "group_data") {
-            SettingsGroupCard(title = "Data") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Cadangkan & Pulihkan",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "Ekspor atau impor preferensi, artis favorit, dan preset EQ dalam format JSON.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        MupaSecondaryButton(
-                            text = "Cadangkan",
-                            icon = Icons.Rounded.SaveAlt,
-                            onClick = onExportBackup,
-                            modifier = Modifier.weight(1f),
-                        )
-                        MupaSecondaryButton(
-                            text = "Pulihkan",
-                            icon = Icons.Rounded.Restore,
-                            onClick = onImportBackup,
-                            modifier = Modifier.weight(1f),
-                        )
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                // Sub-halaman: Audio & Pemutaran (isi lengkap tetap sama)
+                if (currentCategory == SettingsCategory.AUDIO) {
+                    item(key = "group_playback") {
+                        SettingsGroupCard(title = "Pemutaran") {
+                            // Crossfade Equal-Power ala Spotify (0 = Mati, 1..12 detik)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = "Crossfade",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = if (preferences.crossfadeSeconds <= 0) {
+                                            "Mati"
+                                        } else {
+                                            "${preferences.crossfadeSeconds} detik"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (preferences.crossfadeSeconds > 0) {
+                                            themePrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                }
+                                Text(
+                                    text = "Perpaduan halus equal-power antar lagu tanpa jeda (0–12 dtk).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                )
+                                Slider(
+                                    value = preferences.crossfadeSeconds.toFloat(),
+                                    onValueChange = { onCrossfadeSecondsChange(it.roundToInt().coerceIn(0, 12)) },
+                                    valueRange = 0f..12f,
+                                    steps = 11,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = themePrimary,
+                                        activeTrackColor = themePrimary,
+                                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        activeTickColor = MupaPalette.LogoCharcoal.copy(alpha = 0.45f),
+                                        inactiveTickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f),
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                SettingsActionRow(
-                    icon = Icons.Rounded.CleaningServices,
-                    title = "Hapus cache gambar & lirik",
-                    subtitle = "Bersihkan thumbnail sampul, palet UD, dan cache lirik tersimpan",
-                    onClick = onClearImageAndLyricsCache,
-                    trailing = {
-                        MupaTextButton(
-                            text = "Bersihkan",
-                            accent = true,
-                            onClick = onClearImageAndLyricsCache,
-                        )
-                    },
-                )
-            }
-        }
+                            MupaSettingRow(
+                                title = "Super Crossfade",
+                                subtitle = "Transisi DJ otomatis dengan bass-swap, analisis BPM audio nyata, dan pengurutan tempo antrean",
+                                checked = preferences.superCrossfadeEnabled,
+                                onCheckedChange = onSuperCrossfadeEnabledChange,
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        // Grup 5: Tentang
-        item(key = "group_about") {
-            SettingsGroupCard(title = "Tentang") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Mupa v${BuildConfig.VERSION_NAME}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "Lisensi GNU GPL-3.0 · Clean-room Open Source",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                        )
+                            // Sensitivitas seret turun pemutar penuh ke Mini Player (0 = Rendah/Aman, 1 = Sedang, 2 = Cepat)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Sensitivitas Geser ke Mini",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = when (preferences.playerSwipeSensitivity) {
+                                        0 -> "Rendah (Aman): butuh tarikan turun mantap agar tidak sengaja tertutup."
+                                        2 -> "Cepat: responsif dengan sapuan ringan ke bawah."
+                                        else -> "Sedang: seimbang antara nyaman dan tetap aman."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                )
+                                MupaSegmentedTabs(
+                                    items = listOf("Rendah", "Sedang", "Cepat"),
+                                    selectedIndex = preferences.playerSwipeSensitivity.coerceIn(0, 2),
+                                    onSelect = onPlayerSwipeSensitivityChange,
+                                )
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            SettingsActionRow(
+                                icon = Icons.Rounded.Equalizer,
+                                title = "Equalizer",
+                                subtitle = "Atur 5-band equalizer dan preset suara",
+                                onClick = onOpenEqualizer,
+                                trailing = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            SettingsActionRow(
+                                icon = Icons.Rounded.DeleteSweep,
+                                title = "Cache audio",
+                                subtitle = audioCacheMbText,
+                                onClick = onClearAudioCache,
+                                trailing = {
+                                    MupaTextButton(
+                                        text = "Hapus",
+                                        accent = true,
+                                        onClick = onClearAudioCache,
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                SettingsActionRow(
-                    icon = Icons.Rounded.Gavel,
-                    title = "Atribusi & Lisensi",
-                    subtitle = "Lihat daftar pustaka sumber terbuka & teks NOTICE",
-                    onClick = onOpenAttribution,
-                    modifier = Modifier.testTag("settings_attribution_row"),
-                    trailing = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                )
+                // Sub-halaman: Pustaka & Lokal (isi lengkap tetap sama)
+                if (currentCategory == SettingsCategory.LIBRARY) {
+                    item(key = "group_library") {
+                        SettingsGroupCard(title = "Pustaka") {
+                            MupaSettingRow(
+                                title = "Hapus Nama Artis dari Judul",
+                                subtitle = "Rapikan format \"Artis - Judul\" tanpa menghilangkan nama artis",
+                                checked = preferences.stripArtistName,
+                                onCheckedChange = onStripArtistNameChange,
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            SettingsActionRow(
+                                icon = Icons.Rounded.Folder,
+                                title = "Folder musik lokal",
+                                subtitle = if (connectedFoldersCount > 0) {
+                                    "$connectedFoldersCount folder tersambung · Ketuk untuk tambah folder"
+                                } else {
+                                    "Belum ada folder SAF · Ketuk untuk memilih folder musik"
+                                },
+                                onClick = onImportLocalFolder,
+                                trailing = {
+                                    if (connectedFoldersCount > 0) {
+                                        MupaTextButton(
+                                            text = "Pindai",
+                                            accent = true,
+                                            onClick = onRescanLocalFolders,
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+
+                // Sub-halaman: Data & Cadangan (isi lengkap tetap sama)
+                if (currentCategory == SettingsCategory.DATA) {
+                    item(key = "group_data") {
+                        SettingsGroupCard(title = "Data") {
+                            MupaSettingRow(
+                                title = "Mode Hemat Kuota (Data Saver)",
+                                subtitle = "Hemat hingga ~60% data: audio Opus 64–80 kbps, hentikan prefetch latar, buffer hemat 22 dtk & sampul 256px (120 Hz tetap aktif)",
+                                checked = preferences.dataSaverEnabled,
+                                onCheckedChange = onDataSaverEnabledChange,
+                            )
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Cadangkan & Pulihkan",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Ekspor atau impor preferensi, artis favorit, dan preset EQ dalam format JSON.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    MupaSecondaryButton(
+                                        text = "Cadangkan",
+                                        icon = Icons.Rounded.SaveAlt,
+                                        onClick = onExportBackup,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    MupaSecondaryButton(
+                                        text = "Pulihkan",
+                                        icon = Icons.Rounded.Restore,
+                                        onClick = onImportBackup,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            SettingsActionRow(
+                                icon = Icons.Rounded.CleaningServices,
+                                title = "Hapus cache gambar & lirik",
+                                subtitle = "Bersihkan thumbnail sampul, palet UD, dan cache lirik tersimpan",
+                                onClick = onClearImageAndLyricsCache,
+                                trailing = {
+                                    MupaTextButton(
+                                        text = "Bersihkan",
+                                        accent = true,
+                                        onClick = onClearImageAndLyricsCache,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+
+                // Sub-halaman: Eksperimental & Tentang (isi lengkap tetap sama)
+                if (currentCategory == SettingsCategory.ABOUT) {
+                    item(key = "group_experimental") {
+                        SettingsGroupCard(title = "Eksperimental") {
+                            MupaSettingRow(
+                                title = "LARP Mode",
+                                subtitle = "Disiapkan di pengaturan (belum ada fungsi aktif)",
+                                checked = preferences.larpModeEnabled,
+                                onCheckedChange = onLarpModeEnabledChange,
+                            )
+                        }
+                    }
+
+                    item(key = "group_about") {
+                        SettingsGroupCard(title = "Tentang") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Mupa v${BuildConfig.VERSION_NAME}",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = "Lisensi GNU GPL-3.0 · Clean-room Open Source",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            SettingsActionRow(
+                                icon = Icons.Rounded.Gavel,
+                                title = "Atribusi & Lisensi",
+                                subtitle = "Lihat daftar pustaka sumber terbuka & teks NOTICE",
+                                onClick = onOpenAttribution,
+                                modifier = Modifier.testTag("settings_attribution_row"),
+                                trailing = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                            )
+
+                            if (preferences.mupaEngineHiddenInSettings) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                SettingsActionRow(
+                                    icon = Icons.Rounded.Bolt,
+                                    title = "Tampilkan MupaEngine",
+                                    subtitle = if (preferences.flagshipHyperEngineEnabled) {
+                                        "Aktif di latar belakang (${hardwareProfile.peakRefreshRateHz} Hz) · Ketuk untuk menampilkan kartu"
+                                    } else {
+                                        "Sedang disembunyikan · Ketuk untuk menampilkan kembali"
+                                    },
+                                    onClick = { onMupaEngineHiddenChange(false) },
+                                    trailing = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Visibility,
+                                            contentDescription = "Tampilkan MupaEngine",
+                                            tint = themePrimary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -741,6 +1915,71 @@ fun AttributionScreen(
     }
 }
 
+/** Kotak kategori Pengaturan ringkas (adaptif terhadap tema Amber / Frosted / Liquid). */
+@Composable
+private fun SettingsCategoryBox(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cardShape = RoundedCornerShape(20.dp)
+    val accent = MaterialTheme.colorScheme.primary
+    Column(
+        modifier = modifier
+            .heightIn(min = 122.dp)
+            .mupaThemeCardSurface(shape = cardShape)
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 @Composable
 private fun SettingsGroupCard(
     title: String,
@@ -751,15 +1990,13 @@ private fun SettingsGroupCard(
             text = title,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
-            color = MupaPalette.CoralPrimary,
+            color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.padding(start = 4.dp),
         )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(MupaRadii.Card)
-                .background(MaterialTheme.colorScheme.surfaceContainer)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Card)
+                .mupaThemeCardSurface(shape = MupaRadii.Card)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -815,29 +2052,69 @@ private fun SettingsActionRow(
     }
 }
 
-/** Pratinjau mini visual gaya permukaan (Solid / Crystal / Liquid+) untuk membantu pengguna memilih. */
+/** Pratinjau visual Permukaan Melayang Mini Player & Bar Bawah (Solid / Frosted / iOS Liquid Glass). */
 @Composable
 private fun SurfaceStylePreviewStrip(
     selectedStyle: GlassStyle,
+    selectedTheme: MupaThemePreset,
     isOled: Boolean,
 ) {
-    val pillBg = when {
-        isOled -> Color(0xFF0A0A0A)
-        selectedStyle == GlassStyle.SOLID -> MupaPalette.Surface2
-        selectedStyle == GlassStyle.CRYSTAL -> MupaPalette.Surface2.copy(alpha = 0.80f)
-        else -> MupaPalette.Surface2.copy(alpha = 0.74f)
+    val spec = selectedTheme.paletteSpec()
+    val styleLabel = when (selectedStyle) {
+        GlassStyle.SOLID -> "Solid"
+        GlassStyle.CRYSTAL -> "Frosted"
+        GlassStyle.LIQUID_PLUS -> "Liquid Glass"
     }
-    val pillBorder = when {
-        isOled -> Color.White.copy(alpha = 0.14f)
-        selectedStyle == GlassStyle.LIQUID_PLUS -> Color.White.copy(alpha = 0.24f)
-        selectedStyle == GlassStyle.CRYSTAL -> Color.White.copy(alpha = 0.16f)
-        else -> MupaPalette.Outline
+
+    val pillBrush = when {
+        isOled -> Brush.verticalGradient(listOf(Color(0xFF0A0A0A), Color(0xFF0A0A0A)))
+        selectedStyle == GlassStyle.SOLID -> Brush.verticalGradient(
+            listOf(spec.solidGlassTop, spec.solidGlassBase),
+        )
+        selectedStyle == GlassStyle.CRYSTAL -> Brush.verticalGradient(
+            listOf(
+                spec.crystalGlassTint.copy(alpha = 0.72f),
+                spec.surface1.copy(alpha = 0.80f),
+            ),
+        )
+        else -> Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to Color.White.copy(alpha = 0.36f),
+                0.14f to Color.White.copy(alpha = 0.14f),
+                0.52f to Color(0xFF141822).copy(alpha = 0.14f),
+                0.86f to Color(0xFF10141D).copy(alpha = 0.12f),
+                1.0f to Color.White.copy(alpha = 0.18f),
+            ),
+        )
+    }
+    val pillBorderBrush = when {
+        isOled -> Brush.linearGradient(listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.14f)))
+        selectedStyle == GlassStyle.LIQUID_PLUS -> Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = 0.82f),
+                Color.White.copy(alpha = 0.18f),
+                Color(0xFFDDF4FF).copy(alpha = 0.32f),
+                Color.White.copy(alpha = 0.58f),
+            ),
+        )
+        selectedStyle == GlassStyle.CRYSTAL -> Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.38f),
+                Color.White.copy(alpha = 0.10f),
+            ),
+        )
+        else -> Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.14f),
+                Color.White.copy(alpha = 0.05f),
+            ),
+        )
     }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(54.dp)
+            .height(68.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(
                 if (isOled) {
@@ -845,9 +2122,10 @@ private fun SurfaceStylePreviewStrip(
                 } else {
                     Brush.horizontalGradient(
                         listOf(
-                            Color(0xFF1A293C),
-                            Color(0xFF2B2220),
-                            Color(0xFF1F2A26),
+                            spec.previewBgStart,
+                            spec.primary.copy(alpha = 0.55f),
+                            spec.secondary.copy(alpha = 0.50f),
+                            spec.previewBgEnd,
                         ),
                     )
                 },
@@ -857,11 +2135,11 @@ private fun SurfaceStylePreviewStrip(
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth(0.84f)
-                .height(34.dp)
+                .fillMaxWidth(0.90f)
+                .height(40.dp)
                 .clip(MupaRadii.Pill)
-                .background(pillBg)
-                .border(1.dp, pillBorder, MupaRadii.Pill)
+                .background(pillBrush)
+                .border(if (selectedStyle == GlassStyle.LIQUID_PLUS) 1.35.dp else 1.dp, pillBorderBrush, MupaRadii.Pill)
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -874,16 +2152,12 @@ private fun SurfaceStylePreviewStrip(
                     modifier = Modifier
                         .size(16.dp)
                         .clip(CircleShape)
-                        .background(MupaPalette.CoralPrimary),
+                        .background(spec.primary),
                 )
                 Text(
-                    text = when (selectedStyle) {
-                        GlassStyle.SOLID -> "Pratinjau Solid"
-                        GlassStyle.CRYSTAL -> "Pratinjau Crystal"
-                        GlassStyle.LIQUID_PLUS -> "Pratinjau Liquid+"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MupaPalette.TextPrimary,
+                    text = "Mini Player · $styleLabel",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White,
                 )
             }
             Spacer(modifier = Modifier.width(8.dp))
@@ -892,7 +2166,7 @@ private fun SurfaceStylePreviewStrip(
                     .width(24.dp)
                     .height(6.dp)
                     .clip(CircleShape)
-                    .background(MupaPalette.TextSecondary.copy(alpha = 0.45f)),
+                    .background(spec.secondary.copy(alpha = 0.85f)),
             )
         }
     }

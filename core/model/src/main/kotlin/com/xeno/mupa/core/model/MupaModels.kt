@@ -11,6 +11,15 @@ enum class GlassStyle {
     LIQUID_PLUS,
 }
 
+enum class MupaThemePreset(
+    val displayName: String,
+    val description: String,
+) {
+    FROSTED("Frosted", "Nuansa salju sejuk, slate & kaca buram"),
+    LIQUID("Liquid", "Estetika iOS obsidian & kilau kristal jernih"),
+    AMBER("Amber", "Warna utama Mupa 2.1 — koral khas & arang hangat"),
+}
+
 data class Artist(
     val id: String,
     val name: String,
@@ -62,18 +71,35 @@ data class LyricsWord(
     val startMs: Long,
     val endMs: Long,
     val text: String,
+    val attachToPrevious: Boolean = false,
 )
 
 data class UserPreferences(
     val onboardingCompleted: Boolean = false,
     val favoriteArtistIds: Set<String> = emptySet(),
     val glassStyle: GlassStyle = GlassStyle.SOLID,
+    val themePreset: MupaThemePreset = MupaThemePreset.AMBER,
     val isOledMode: Boolean = false,
     val isAuroraEnabled: Boolean = true,
     val isPerformanceMode: Boolean = false,
     val stripArtistName: Boolean = true,
     val activeSource: AudioSourceType = AudioSourceType.STREAMING,
     val crossfadeSeconds: Int = 5,
+    val superCrossfadeEnabled: Boolean = false,
     /** 0 = Rendah (Aman), 1 = Sedang, 2 = Cepat */
     val playerSwipeSensitivity: Int = 1,
+    val splashScreenEnabled: Boolean = true,
+    val flagshipHyperEngineEnabled: Boolean = false,
+    val dataSaverEnabled: Boolean = false,
+    val larpModeEnabled: Boolean = false,
+    val mupaEngineHiddenInSettings: Boolean = false,
+    val secretFlagshipUnlocked: Boolean = false,
+    val secretFlagshipActive: Boolean = false,
+    val overdriveAudioPrefetch: Boolean = true,
+    val overdriveZeroCrossfade: Boolean = true,
+    val overdriveSearchBoost: Boolean = true,
+    val overdriveNetworkLock: Boolean = true,
+    val profileDisplayName: String = "Pendengar Mupa",
+    val profileAccentIndex: Int = 0,
+    val profileAvatarPath: String? = null,
 )

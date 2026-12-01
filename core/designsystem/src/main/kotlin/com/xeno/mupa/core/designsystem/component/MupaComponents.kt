@@ -102,7 +102,10 @@ fun MupaArtworkBox(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val decodePx = decodeSizePxOverride ?: with(LocalDensity.current) { size.roundToPx().coerceIn(96, 768) }
+    val maxCap = com.xeno.mupa.core.model.MupaHyperEngineConfig.artworkMaxDecodePx
+    val decodePx = (decodeSizePxOverride ?: with(LocalDensity.current) { size.roundToPx().coerceIn(96, 768) })
+        .coerceAtMost(maxCap)
+    val crossfadeDuration = com.xeno.mupa.core.model.MupaHyperEngineConfig.imageCrossfadeMs
 
     Box(
         modifier = modifier
@@ -129,7 +132,11 @@ fun MupaArtworkBox(
                             memoryCacheKey(memoryCacheKey)
                             placeholderMemoryCacheKey(memoryCacheKey)
                         }
-                        if (enableCrossfade) crossfade(160) else crossfade(false)
+                        if (enableCrossfade && crossfadeDuration > 0) {
+                            crossfade(crossfadeDuration)
+                        } else {
+                            crossfade(false)
+                        }
                     }
                     .build(),
                 contentDescription = contentDescription,
@@ -277,7 +284,7 @@ fun MupaTrackRow(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = if (isPlaying) MupaPalette.CoralPrimary else MaterialTheme.colorScheme.onSurface,
+                    color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -351,7 +358,7 @@ private fun PlayingBarsIndicator(modifier: Modifier = Modifier) {
                     .width(2.5.dp)
                     .height(14.dp * fraction)
                     .clip(CircleShape)
-                    .background(MupaPalette.CoralPrimary),
+                    .background(MaterialTheme.colorScheme.primary),
             )
         }
     }
@@ -376,7 +383,7 @@ fun MupaSegmentedTabs(
         items.forEachIndexed { index, label ->
             val isSelected = index == selectedIndex
             val bg by animateColorAsState(
-                targetValue = if (isSelected) MupaPalette.CoralPrimary else Color.Transparent,
+                targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                 animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs),
                 label = "segBg_$index",
             )
@@ -445,7 +452,7 @@ fun MupaSourceSwitch(
         options.forEach { (source, pair) ->
             val isSelected = activeSource == source
             val bg by animateColorAsState(
-                targetValue = if (isSelected) MupaPalette.CoralPrimary else Color.Transparent,
+                targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                 animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs),
                 label = "mupaSourceBg_${source.name}",
             )
@@ -506,7 +513,7 @@ fun MupaFilterChip(
     modifier: Modifier = Modifier,
 ) {
     val bg by animateColorAsState(
-        targetValue = if (selected) MupaPalette.CoralPrimary else MaterialTheme.colorScheme.surfaceContainerHigh,
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
         animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs),
         label = "chipBg_$label",
     )
@@ -598,7 +605,7 @@ fun MupaFilterSheet(
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .clip(MupaRadii.ArtworkSmall)
-                        .background(if (isSelected) MupaPalette.CoralTint14 else Color.Transparent)
+                        .background(if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent)
                         .clickable {
                             onSelect(idx)
                             onDismiss()
@@ -610,13 +617,13 @@ fun MupaFilterSheet(
                     Text(
                         text = label,
                         style = MaterialTheme.typography.titleMedium,
-                        color = if (isSelected) MupaPalette.CoralPrimary else MaterialTheme.colorScheme.onSurface,
+                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     )
                     if (isSelected) {
                         Icon(
                             imageVector = Icons.Rounded.Check,
                             contentDescription = "Dipilih",
-                            tint = MupaPalette.CoralPrimary,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -640,7 +647,7 @@ fun MupaPrimaryButton(
         shape = MupaRadii.Pill,
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = MupaPalette.CoralPrimary,
+            containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MupaPalette.LogoCharcoal,
             disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -708,7 +715,7 @@ fun MupaTextButton(
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
-            color = if (accent) MupaPalette.CoralPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (accent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -790,7 +797,7 @@ fun MupaSettingRow(
             enabled = enabled,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = MupaPalette.LogoCharcoal,
-                checkedTrackColor = MupaPalette.CoralPrimary,
+                checkedTrackColor = MaterialTheme.colorScheme.primary,
                 uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 uncheckedBorderColor = MaterialTheme.colorScheme.outlineVariant,

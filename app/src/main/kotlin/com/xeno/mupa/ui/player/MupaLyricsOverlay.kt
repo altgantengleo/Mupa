@@ -1,5 +1,8 @@
 package com.xeno.mupa.ui.player
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
@@ -32,11 +35,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -58,13 +67,13 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,17 +85,17 @@ import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.model.LyricsLine
+import com.xeno.mupa.data.lyrics.LyricsSyncQuality
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
  * Panel Lirik inline premium di atas latar Ultra Dynamic Now Playing:
- * - Sorotan kata-per-kata (Enhanced LRC nyata + aliran progresif halus untuk LRC standar)
- *   menggunakan SpanStyle sehingga aman untuk baris multi-line wrap tanpa garis potong.
- * - Masking gradasi halus di tepi atas & bawah + titik jeda instrumental animatif.
- * - Kontrol sinkronisasi presisi ±0,25 detik + tombol cepat kembali ke baris aktif saat scroll manual.
+ * - Memprioritaskan Word-Synced nyata (`YouLyPlus`, `lrc.red`, `NetEase YRC`) per kata / suku kata ~30fps.
+ * - Pill sumber lirik ringkas di atas untuk melihat status penyedia, ganti sumber manual, offset ±0,25 dtk, atau impor `.lrc`/`.ttml`/`.txt`.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MupaInlineLyricsPanel(
     playerState: MupaPlayerUiState,
@@ -95,8 +104,218 @@ fun MupaInlineLyricsPanel(
     onAdjustOffset: (Long) -> Unit,
     onResetOffset: () -> Unit,
     onRetry: () -> Unit,
+    onSelectProvider: (String) -> Unit = {},
+    onImportLyricsUri: (Uri) -> Unit = {},
+    showSourcesSheet: Boolean = false,
+    onOpenSourcesSheet: () -> Unit = {},
+    onDismissSourcesSheet: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val lyricsFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            onImportLyricsUri(uri)
+            onDismissSourcesSheet()
+        }
+    }
+
+    if (showSourcesSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = onDismissSourcesSheet,
+            sheetState = sheetState,
+            containerColor = Color(0xFF141418),
+            contentColor = Color.White,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column {
+                        Text(
+                            text = "Sumber Lirik",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                        )
+                        Text(
+                            text = "Utamakan Word Sync · Ketuk sumber hijau untuk pindah",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.62f),
+                        )
+                    }
+                    IconButton(onClick = onRetry) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Muat ulang semua sumber",
+                            tint = Color.White.copy(alpha = 0.85f),
+                        )
+                    }
+                }
+
+                // Kartu Tambah Lirik Manual (.lrc, .ttml, .txt)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MupaRadii.ArtworkMedium)
+                        .background(Color.White.copy(alpha = 0.05f))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), MupaRadii.ArtworkMedium)
+                        .clickable {
+                            lyricsFilePicker.launch(arrayOf("*/*"))
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.UploadFile,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Tambah Lirik",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White,
+                        )
+                        Text(
+                            text = "File .lrc, .ttml atau .txt dari perangkat",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.58f),
+                        )
+                    }
+                }
+
+                // Daftar penyedia & status (mirip daftar status Word synced / Line synced / Plain / Not found)
+                val attempts = playerState.lyricsProviderAttempts
+                if (attempts.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        attempts.forEach { attempt ->
+                            val isActive = playerState.lyricsProviderId == attempt.providerId
+                            val dotColor = when {
+                                attempt.isSearching -> MupaPalette.WarmAmber
+                                attempt.isFound -> Color(0xFF4ADE80)
+                                else -> Color(0xFFF87171)
+                            }
+                            val statusText = when {
+                                attempt.isSearching -> "Mencari…"
+                                isActive -> "In use · ${attempt.syncQuality?.badgeLabel ?: ""}".trimEnd(' ', '·')
+                                attempt.isFound -> attempt.syncQuality?.badgeLabel ?: "Ditemukan"
+                                else -> "Not found"
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MupaRadii.ArtworkSmall)
+                                    .background(
+                                        if (isActive) Color.White.copy(alpha = 0.11f)
+                                        else Color.White.copy(alpha = 0.045f),
+                                    )
+                                    .clickable(enabled = attempt.isFound) {
+                                        onSelectProvider(attempt.providerId)
+                                        onDismissSourcesSheet()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = attempt.providerLabel,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = if (attempt.isFound) FontWeight.SemiBold else FontWeight.Normal,
+                                        ),
+                                        color = if (attempt.isFound || attempt.isSearching) {
+                                            Color.White
+                                        } else {
+                                            Color.White.copy(alpha = 0.45f)
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val sub = attempt.detailNote
+                                    if (!sub.isNullOrBlank()) {
+                                        Text(
+                                            text = sub,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.55f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                    ),
+                                    color = when {
+                                        isActive -> Color(0xFF4ADE80)
+                                        attempt.isFound && attempt.syncQuality == LyricsSyncQuality.WORD_SYNCED -> Color.White.copy(alpha = 0.90f)
+                                        attempt.isFound -> Color.White.copy(alpha = 0.72f)
+                                        else -> Color.White.copy(alpha = 0.42f)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Kontrol offset halus (-0.25s / reset / +0.25s)
+                if (!playerState.lyricsIsPlain && playerState.lyrics.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MupaRadii.Pill)
+                            .background(Color.White.copy(alpha = 0.06f))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Sinkronisasi Waktu",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.78f),
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            IconButton(onClick = { onAdjustOffset(-250L) }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Rounded.Remove, contentDescription = "Mundur 0.25 dtk", tint = Color.White)
+                            }
+                            val secStr = String.format(Locale.US, "%+.2fs", playerState.lyricsOffsetMs / 1000f)
+                            Text(
+                                text = secStr,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (playerState.lyricsOffsetMs == 0L) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.clickable { onResetOffset() }.padding(horizontal = 6.dp),
+                            )
+                            IconButton(onClick = { onAdjustOffset(250L) }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Rounded.Add, contentDescription = "Maju 0.25 dtk", tint = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
@@ -138,6 +357,8 @@ fun MupaInlineLyricsPanel(
                         subtitle = "Belum ada lirik yang cocok untuk lagu ini.",
                         actionLabel = "Cari ulang",
                         onAction = onRetry,
+                        secondaryActionLabel = "Impor File",
+                        onSecondaryAction = onOpenSourcesSheet,
                     )
                 }
 
@@ -155,19 +376,14 @@ fun MupaInlineLyricsPanel(
             }
         }
     }
-    @Suppress("UNUSED_EXPRESSION")
-    listOf(onAdjustOffset, onResetOffset)
 }
 
 /**
  * Daftar lirik tersinkron bergaya Apple Music / Spotify:
- * - Ticker 33ms (~30fps) memberi sorotan kata-per-kata halus pada baris aktif via SpanStyle
- *   (mendukung Enhanced LRC `<mm:ss.xx>kata` maupun estimasi kata halus untuk LRC standar).
+ * - Ticker 33ms (~30fps) memberi sorotan kata-per-kata nyata (`wordTimings`) maupun estimasi kata halus.
  * - Hierarki kedalaman: baris aktif terang + glow lembut (scale 1.03f), baris berikutnya 0.62f,
  *   baris jauh 0.36f, baris lampau 0.25f.
  * - Masking gradasi tepi atas/bawah + indikator titik instrumental saat jeda panjang.
- * - Auto-scroll memusatkan baris aktif di ~32% viewport; jeda 3,5 detik saat user scroll manual
- *   dengan tombol cepat "Ke baris aktif".
  */
 @Composable
 fun MupaSyncedLyricsList(
@@ -185,7 +401,7 @@ fun MupaSyncedLyricsList(
     var lastUserScrollMs by remember { mutableLongStateOf(0L) }
     var userScrolledAway by remember { mutableStateOf(false) }
 
-    var activeIndex by remember(lines) { mutableIntStateOf(if (isPlain) -1 else -1) }
+    var activeIndex by remember(lines) { mutableIntStateOf(-1) }
     var activeLineProgress by remember(lines) { mutableFloatStateOf(0f) }
     var liveEffectivePosMs by remember(lines) { mutableLongStateOf(0L) }
 
@@ -248,7 +464,6 @@ fun MupaSyncedLyricsList(
                 .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                 .drawWithContent {
                     drawContent()
-                    // Masking halus di tepi atas & bawah agar teks meluruh ke latar Ultra Dynamic
                     val fadeHeight = (size.height * 0.12f).coerceIn(24f, 96f)
                     drawRect(
                         brush = Brush.verticalGradient(
@@ -332,7 +547,7 @@ fun MupaSyncedLyricsList(
                     null
                 }
 
-                // Cek jeda instrumental panjang setelah baris aktif (>= 6 detik)
+                // Cek jeda instrumental panjang setelah baris aktif (>= 7.5 detik)
                 val nextLineTs = lines.getOrNull(index + 1)?.timestampMs
                 val hasLongInterludeAfter = isActive && nextLineTs != null &&
                     (nextLineTs - line.timestampMs) >= 7_500L &&
@@ -399,7 +614,6 @@ fun MupaSyncedLyricsList(
             }
         }
 
-        // Tombol ringkas kembali ke baris aktif bila user scroll manual menjauh
         AnimatedVisibility(
             visible = userScrolledAway && !isPlain && activeIndex >= 0,
             enter = fadeIn(MupaMotion.standardTween(180)),
@@ -427,7 +641,7 @@ fun MupaSyncedLyricsList(
                 Icon(
                     imageVector = Icons.Rounded.MyLocation,
                     contentDescription = "Kembali ke baris aktif",
-                    tint = MupaPalette.CoralPrimary,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(15.dp),
                 )
                 Text(
@@ -441,8 +655,8 @@ fun MupaSyncedLyricsList(
 }
 
 /**
- * Membangun teks lirik dengan sorotan kata-per-kata (Enhanced LRC nyata atau aliran kata halus).
- * Menggunakan AnnotatedString SpanStyle sehingga 100% bebas artefak clip pada baris wrap panjang.
+ * Membangun teks lirik dengan sorotan kata-per-kata & suku-kata nyata (TTML / YouLyPlus / YRC / Enhanced LRC)
+ * atau aliran kata halus saat sumber hanya line-synced.
  */
 private fun buildProgressiveLyricText(
     line: LyricsLine,
@@ -454,6 +668,7 @@ private fun buildProgressiveLyricText(
     val words = line.wordTimings
     if (words.isNotEmpty()) {
         words.forEachIndexed { idx, w ->
+            if (idx > 0 && !w.attachToPrevious) append(" ")
             val wordProgress = when {
                 effectivePosMs >= w.endMs -> 1f
                 effectivePosMs <= w.startMs -> 0f
@@ -463,7 +678,6 @@ private fun buildProgressiveLyricText(
             val color = androidx.compose.ui.graphics.lerp(unlitColor, litColor, wordProgress)
             withStyle(SpanStyle(color = color)) {
                 append(w.text)
-                if (idx < words.lastIndex) append(" ")
             }
         }
         return@buildAnnotatedString
@@ -479,7 +693,6 @@ private fun buildProgressiveLyricText(
     }
 
     val totalWeight = tokens.sumOf { (it.length + 1) }.coerceAtLeast(1).toFloat()
-    // Sedikit percepat progres efektif (1.12x) agar kata terakhir selesai menyala sebelum baris ganti
     val boostedProgress = (lineProgress * 1.12f).coerceIn(0f, 1f)
     var cumulative = 0f
 
@@ -518,19 +731,20 @@ private fun InstrumentalPulseDots(
     ) {
         repeat(3) { i ->
             val alpha by infinite.animateFloat(
-                initialValue = 0.28f,
+                initialValue = 0.25f,
                 targetValue = 0.95f,
                 animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 750, delayMillis = i * 200),
+                    animation = tween(durationMillis = 650, delayMillis = i * 160),
                     repeatMode = RepeatMode.Reverse,
                 ),
-                label = "dot_$i",
+                label = "dotAlpha_$i",
             )
             Box(
                 modifier = Modifier
                     .size(8.dp)
+                    .graphicsLayer { this.alpha = alpha }
                     .clip(CircleShape)
-                    .background(tint.copy(alpha = alpha)),
+                    .background(tint),
             )
         }
     }

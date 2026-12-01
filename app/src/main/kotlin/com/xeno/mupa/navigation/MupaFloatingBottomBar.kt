@@ -2,9 +2,11 @@ package com.xeno.mupa.navigation
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,14 +26,27 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,36 +62,67 @@ import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaTheme
 import com.xeno.mupa.core.model.GlassStyle
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
- * Floating Bottom Navigation 4 Tab (Beranda, Cari, Pustaka, Akun) bergaya Mupa Calm:
- * - Tinggi 64dp, permukaan SOLID secara default (+ hairline), indikator aktif koral alpha 14%
- *   + ikon/label koral; non-aktif krem sekunder.
- * - Transisi pil Emphasized Decelerate 200ms tanpa spring overshoot.
+ * Floating Bottom Navigation 4 Tab (Beranda, Cari, Pustaka, Akun) bergaya Mupa v1.8:
+ * - Ketuk tab berbeda -> pindah tab; ketuk tab aktif -> smooth scroll kembali ke atas.
+ * - Tahan ~180ms atau tahan + geser -> muncul Liquid Glass Lens (loupe) kecil yang bisa
+ *   digeser bebas melintasi tab dengan pembesaran optik & getaran haptik halus.
+ * - Tanpa spring overshoot (memakai Emphasized Decelerate) & 0% beban GPU saat diam.
  */
 @Composable
 fun MupaFloatingBottomBar(
     currentDestination: MupaTopLevelDestination,
     onSelectDestination: (MupaTopLevelDestination) -> Unit,
+    onReselectDestination: (MupaTopLevelDestination) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val destinations = remember { MupaTopLevelDestination.entries }
     val selectedIndex = destinations.indexOf(currentDestination).coerceAtLeast(0)
     val appearance = LocalMupaAppearance.current
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
 
+    val latestCurrent by rememberUpdatedState(currentDestination)
+    val latestOnSelect by rememberUpdatedState(onSelectDestination)
+    val latestOnReselect by rememberUpdatedState(onReselectDestination)
+
+    val primaryAccent = MaterialTheme.colorScheme.primary
     val indicatorColor = if (appearance.isOledMode) {
         Color.White.copy(alpha = 0.12f)
     } else {
-        MupaPalette.CoralTint14
+        primaryAccent.copy(alpha = 0.18f)
     }
     val activeContentColor = if (appearance.isOledMode) {
         MupaPalette.OledOnSurface
     } else {
-        MupaPalette.CoralPrimary
+        primaryAccent
     }
     val inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant
 
     val navContentDescription = stringResource(R.string.cd_bottom_nav)
+
+    // State Liquid Lens saat pengguna menahan & menggeser di atas nav bar
+    var isLensActive by remember { mutableStateOf(false) }
+    var lensCenterXPx by remember { mutableFloatStateOf(0f) }
+    var lensHoverIndex by remember { mutableIntStateOf(selectedIndex) }
+
+    val lensScale by animateFloatAsState(
+        targetValue = if (isLensActive) 1.04f else 1f,
+        animationSpec = MupaMotion.emphasizedTween(160),
+        label = "bottomNavLensScale",
+    )
+    val lensAlpha by animateFloatAsState(
+        targetValue = if (isLensActive) 1f else 0f,
+        animationSpec = MupaMotion.standardTween(150),
+        label = "bottomNavLensAlpha",
+    )
 
     MupaGlassSurface(
         shape = MupaRadii.FloatingNavBar,
@@ -92,35 +138,201 @@ fun MupaFloatingBottomBar(
                 .padding(horizontal = 6.dp, vertical = 6.dp),
         ) {
             val slotWidth = maxWidth / destinations.size
+            val slotWidthPx = with(density) { slotWidth.toPx() }.coerceAtLeast(1f)
+            val totalWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+            val dragActivateSlopPx = with(density) { 10.dp.toPx() }
+            val lensExtraWidthDp = 6.dp
+            val lensWidthDp = slotWidth + lensExtraWidthDp
+            val lensWidthPx = with(density) { lensWidthDp.toPx() }
+
             val indicatorOffsetX by animateDpAsState(
                 targetValue = slotWidth * selectedIndex,
                 animationSpec = MupaMotion.emphasizedTween(MupaMotion.DurationShortMs),
                 label = "bottomNavIndicatorOffset",
             )
 
+            // Indikator pil normal (memudar halus ketika Liquid Lens aktif)
+            val isLiquidPill = !appearance.isOledMode && appearance.glassStyle == GlassStyle.LIQUID_PLUS
             Box(
                 modifier = Modifier
                     .offset { IntOffset(x = indicatorOffsetX.roundToPx(), y = 0) }
                     .width(slotWidth)
                     .fillMaxHeight()
+                    .graphicsLayer { alpha = 1f - lensAlpha * 0.85f }
                     .clip(MupaRadii.Pill)
-                    .background(indicatorColor),
+                    .then(
+                        if (isLiquidPill) {
+                            Modifier
+                                .background(
+                                    Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to Color.White.copy(alpha = 0.22f),
+                                            0.45f to primaryAccent.copy(alpha = 0.16f),
+                                            1.0f to Color.White.copy(alpha = 0.08f),
+                                        ),
+                                    ),
+                                )
+                                .border(
+                                    width = 0.9.dp,
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.White.copy(alpha = 0.48f),
+                                            Color.White.copy(alpha = 0.10f),
+                                            Color.White.copy(alpha = 0.22f),
+                                        ),
+                                    ),
+                                    shape = MupaRadii.Pill,
+                                )
+                        } else {
+                            Modifier.background(indicatorColor)
+                        },
+                    ),
             )
 
+            // Liquid Glass Lens (loupe) halus yang meluncur mengikuti jari tanpa terpotong tepi bar
+            if (lensAlpha > 0.01f) {
+                val halfLens = lensWidthPx / 2f
+                val clampedCenter = lensCenterXPx.coerceIn(halfLens, (totalWidthPx - halfLens).coerceAtLeast(halfLens))
+                val lensLeftPx = (clampedCenter - halfLens).roundToInt()
+
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(x = lensLeftPx, y = 0) }
+                        .width(lensWidthDp)
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            alpha = lensAlpha
+                            scaleX = lensScale
+                            scaleY = lensScale
+                            shape = MupaRadii.Pill
+                        }
+                        .clip(MupaRadii.Pill)
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.White.copy(alpha = if (appearance.isOledMode) 0.16f else 0.18f),
+                                    0.45f to primaryAccent.copy(alpha = if (appearance.isOledMode) 0.12f else 0.20f),
+                                    1.0f to Color.White.copy(alpha = 0.05f),
+                                ),
+                            ),
+                        )
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.48f),
+                                    primaryAccent.copy(alpha = 0.28f),
+                                    Color.White.copy(alpha = 0.10f),
+                                ),
+                            ),
+                            shape = MupaRadii.Pill,
+                        ),
+                )
+            }
+
             Row(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(destinations.size, totalWidthPx) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val startX = down.position.x
+                            val startIndex = (startX / slotWidthPx)
+                                .toInt()
+                                .coerceIn(0, destinations.lastIndex)
+
+                            var lensTriggered = false
+                            var currentHover = startIndex
+                            var activePointerId = down.id
+
+                            val holdJob: Job = scope.launch {
+                                delay(180L)
+                                if (!lensTriggered) {
+                                    lensTriggered = true
+                                    lensCenterXPx = startX.coerceIn(0f, totalWidthPx)
+                                    lensHoverIndex = startIndex
+                                    isLensActive = true
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                            }
+
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == activePointerId }
+                                        ?: event.changes.firstOrNull()
+                                        ?: break
+                                    activePointerId = change.id
+
+                                    if (!change.pressed) {
+                                        holdJob.cancel()
+                                        val finalIndex = if (lensTriggered) {
+                                            currentHover
+                                        } else {
+                                            (change.position.x / slotWidthPx)
+                                                .toInt()
+                                                .coerceIn(0, destinations.lastIndex)
+                                        }
+                                        isLensActive = false
+                                        val targetDest = destinations[finalIndex]
+                                        if (targetDest == latestCurrent) {
+                                            latestOnReselect(targetDest)
+                                        } else {
+                                            latestOnSelect(targetDest)
+                                        }
+                                        break
+                                    }
+
+                                    val curX = change.position.x.coerceIn(0f, totalWidthPx)
+                                    if (!lensTriggered && abs(curX - startX) >= dragActivateSlopPx) {
+                                        holdJob.cancel()
+                                        lensTriggered = true
+                                        isLensActive = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
+
+                                    if (lensTriggered) {
+                                        change.consume()
+                                        lensCenterXPx = curX
+                                        val newHover = (curX / slotWidthPx)
+                                            .toInt()
+                                            .coerceIn(0, destinations.lastIndex)
+                                        if (newHover != currentHover) {
+                                            currentHover = newHover
+                                            lensHoverIndex = newHover
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    }
+                                }
+                            } finally {
+                                holdJob.cancel()
+                                isLensActive = false
+                            }
+                        }
+                    },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                destinations.forEach { destination ->
+                destinations.forEachIndexed { index, destination ->
                     val isSelected = destination == currentDestination
+                    val isUnderLens = isLensActive && lensHoverIndex == index
+                    val isHighlighted = if (isLensActive) isUnderLens else isSelected
+
                     val label = stringResource(destination.labelRes)
                     val selectedDescription = stringResource(R.string.cd_tab_selected, label)
                     val itemColor by animateColorAsState(
-                        targetValue = if (isSelected) activeContentColor else inactiveContentColor,
+                        targetValue = when {
+                            isUnderLens -> Color.White
+                            isHighlighted -> activeContentColor
+                            else -> inactiveContentColor
+                        },
                         animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs),
                         label = "bottomNavColor_${destination.route}",
                     )
-                    val interactionSource = remember { MutableInteractionSource() }
+                    val itemScale by animateFloatAsState(
+                        targetValue = if (isUnderLens) 1.08f else 1f,
+                        animationSpec = MupaMotion.emphasizedTween(130),
+                        label = "bottomNavMagnify_${destination.route}",
+                    )
 
                     Box(
                         modifier = Modifier
@@ -128,23 +340,22 @@ fun MupaFloatingBottomBar(
                             .fillMaxHeight()
                             .clip(MupaRadii.Pill)
                             .semantics {
+                                role = Role.Tab
                                 selected = isSelected
                                 contentDescription = if (isSelected) selectedDescription else label
-                            }
-                            .clickable(
-                                interactionSource = interactionSource,
-                                indication = null,
-                                role = Role.Tab,
-                                onClick = { onSelectDestination(destination) },
-                            ),
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         Column(
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = itemScale
+                                scaleY = itemScale
+                            },
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Icon(
-                                imageVector = if (isSelected) destination.selectedIcon else destination.unselectedIcon,
+                                imageVector = if (isHighlighted) destination.selectedIcon else destination.unselectedIcon,
                                 contentDescription = null,
                                 tint = itemColor,
                                 modifier = Modifier.size(22.dp),

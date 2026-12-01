@@ -12,6 +12,8 @@ import com.xeno.mupa.R
 import com.xeno.mupa.core.domain.ArtistRepository
 import com.xeno.mupa.core.domain.MusicSource
 import com.xeno.mupa.core.domain.PreferencesRepository
+import com.xeno.mupa.core.model.MupaHyperEngineConfig
+import com.xeno.mupa.performance.SmartCachedIpv4Dns
 import com.xeno.mupa.data.local.db.LocalFolderDao
 import com.xeno.mupa.data.local.db.LocalTrackDao
 import com.xeno.mupa.data.local.db.LyricsCacheDao
@@ -23,6 +25,7 @@ import com.xeno.mupa.data.streaming.StreamingArtistRepository
 import com.xeno.mupa.data.streaming.StreamingMusicSource
 import com.xeno.mupa.engine.local.ScopedStorageAudioScanner
 import com.xeno.mupa.playback.MupaAudioCache
+import com.xeno.mupa.playback.MupaMixDspProcessor
 import com.xeno.mupa.playback.PlaybackServiceConfig
 import com.xeno.mupa.playback.QueuePersistenceStore
 import com.xeno.mupa.playback.eq.FiveBandEqualizerProcessor
@@ -34,10 +37,14 @@ import com.xeno.mupa.streaming.aggregator.providers.ItunesCatalogProvider
 import com.xeno.mupa.streaming.api.StreamingLyricsProvider
 import com.xeno.mupa.streaming.api.StreamingRadioProvider
 import com.xeno.mupa.streaming.innertube.InnerTubeProvider
+import com.xeno.mupa.streaming.jiosaavn.JioSaavnProvider
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import java.net.Inet4Address
+import java.net.InetAddress
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -87,18 +94,23 @@ object AppInfrastructureModule {
     @Provides
     @Singleton
     fun provideOkHttpClient(): OkHttpClient {
+        val flagship = MupaHyperEngineConfig.isEnabled
         val dispatcher = Dispatcher().apply {
-            maxRequests = 64
-            maxRequestsPerHost = 12
+            maxRequests = MupaHyperEngineConfig.okHttpMaxRequests
+            maxRequestsPerHost = MupaHyperEngineConfig.okHttpMaxPerHost
         }
         return OkHttpClient.Builder()
+            .dns(SmartCachedIpv4Dns())
             .dispatcher(dispatcher)
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .writeTimeout(8, TimeUnit.SECONDS)
+            .connectTimeout(if (flagship) 6 else 8, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
-            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+            .connectionPool(
+                if (flagship) ConnectionPool(48, 10, TimeUnit.MINUTES)
+                else ConnectionPool(16, 5, TimeUnit.MINUTES),
+            )
             .build()
     }
 
@@ -129,8 +141,11 @@ object AppInfrastructureModule {
         itunes: ItunesCatalogProvider,
         innerTube: InnerTubeProvider,
         audius: AudiusCatalogProvider,
+        okHttpClient: OkHttpClient,
     ): MultiProviderCatalogAggregator = MultiProviderCatalogAggregator(
         providers = listOf(deezer, itunes, innerTube, audius),
+        maxConcurrentRequests = MupaHyperEngineConfig.searchConcurrency,
+        suggestHttpClient = okHttpClient,
     )
 
     @Provides
@@ -140,10 +155,17 @@ object AppInfrastructureModule {
 
     @Provides
     @Singleton
+    fun provideJioSaavnProvider(client: OkHttpClient): JioSaavnProvider =
+        JioSaavnProvider(client)
+
+    @Provides
+    @Singleton
     fun provideProviderRegistry(
         innerTubeProvider: InnerTubeProvider,
+        jioSaavnProvider: JioSaavnProvider,
     ): ProviderRegistry = ProviderRegistry(
-        providers = listOf(innerTubeProvider),
+        providers = listOf(innerTubeProvider, jioSaavnProvider),
+        hedgeDelayMs = MupaHyperEngineConfig.providerHedgeDelayMs,
     )
 
     @Provides
@@ -154,7 +176,7 @@ object AppInfrastructureModule {
         favoriteOnIconRes = R.drawable.ic_notif_favorite_filled,
         shuffleOffIconRes = R.drawable.ic_notif_shuffle_off,
         shuffleOnIconRes = R.drawable.ic_notif_shuffle_on,
-        audioCacheMaxBytes = PlaybackServiceConfig.DEFAULT_AUDIO_CACHE_BYTES,
+        audioCacheMaxBytes = MupaHyperEngineConfig.audioDiskCacheBytes,
     )
 
     @Provides
@@ -195,7 +217,10 @@ object AppInfrastructureModule {
     @OptIn(UnstableApi::class)
     fun provideCustomAudioProcessors(
         equalizerProcessor: FiveBandEqualizerProcessor,
-    ): List<@JvmSuppressWildcards AudioProcessor> = listOf(equalizerProcessor)
+    ): List<@JvmSuppressWildcards AudioProcessor> = listOf(
+        equalizerProcessor,
+        MupaMixDspProcessor(),
+    )
 }
 
 @Module

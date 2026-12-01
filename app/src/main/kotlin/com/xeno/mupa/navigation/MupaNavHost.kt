@@ -10,7 +10,9 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -19,8 +21,10 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
+import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.GlassStyle
+import com.xeno.mupa.core.model.MupaThemePreset
 import com.xeno.mupa.core.model.QueueSource
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.data.local.LocalImportRules
@@ -36,6 +40,7 @@ import com.xeno.mupa.ui.screens.LibraryViewModel
 import com.xeno.mupa.ui.screens.SearchScreen
 import com.xeno.mupa.ui.screens.SearchViewModel
 import com.xeno.mupa.ui.screens.SettingsScreen
+import kotlinx.coroutines.flow.MutableStateFlow
 
 fun NavHostController.navigateToTopLevel(destination: MupaTopLevelDestination) {
     navigate(destination.route) {
@@ -60,16 +65,40 @@ fun MupaNavHost(
     onImportLocalFiles: (List<android.net.Uri>) -> Unit,
     onImportLocalFolder: (android.net.Uri) -> Unit,
     onGlassStyleChange: (GlassStyle) -> Unit,
+    onThemePresetChange: (MupaThemePreset) -> Unit = {},
     onOledModeChange: (Boolean) -> Unit,
     onAuroraEnabledChange: (Boolean) -> Unit,
     onPerformanceModeChange: (Boolean) -> Unit,
     onStripArtistNameChange: (Boolean) -> Unit,
     onCrossfadeSecondsChange: (Int) -> Unit = {},
+    onSuperCrossfadeEnabledChange: (Boolean) -> Unit = {},
     onPlayerSwipeSensitivityChange: (Int) -> Unit = {},
+    onSplashScreenEnabledChange: (Boolean) -> Unit = {},
+    onFlagshipHyperEngineChange: (Boolean) -> Unit = {},
+    onDataSaverEnabledChange: (Boolean) -> Unit = {},
+    onLarpModeEnabledChange: (Boolean) -> Unit = {},
+    onMupaEngineHiddenChange: (Boolean) -> Unit = {},
+    onUnlockSecretFlagship: (String) -> Boolean = { false },
+    onSecretFlagshipActiveChange: (Boolean) -> Unit = {},
+    onRemoveSecretFlagship: () -> Unit = {},
+    onOverdriveFlagsChange: (Boolean, Boolean, Boolean, Boolean) -> Unit = { _, _, _, _ -> },
+    onOptimizeHyperEngineNow: () -> Unit = {},
+    homeScrollToTopSignal: Int = 0,
+    searchScrollToTopSignal: Int = 0,
+    libraryScrollToTopSignal: Int = 0,
+    accountScrollToTopSignal: Int = 0,
+    onUpdateProfileIdentity: (String, Int) -> Unit = { _, _ -> },
+    onPickProfileAvatarUri: (android.net.Uri) -> Unit = {},
+    onClearProfileAvatar: () -> Unit = {},
+    onToggleFollowArtist: (Artist) -> Unit = {},
+    onPlayNext: (Track) -> Unit = {},
+    onAddToQueue: (Track) -> Unit = {},
     onEditFavoriteArtists: () -> Unit,
     continueTrack: Track? = null,
     continueQueue: List<Track> = emptyList(),
     continueIndex: Int = 0,
+    onSkipNext: () -> Unit = {},
+    onSkipPrevious: () -> Unit = {},
     eqPreset: EqPreset = EqPreset.FLAT,
     eqGainsDb: List<Float> = EqPreset.FLAT.gainsDb,
     onSelectEqPreset: (EqPreset) -> Unit = {},
@@ -80,10 +109,19 @@ fun MupaNavHost(
     onClearImageAndLyricsCache: () -> Unit = {},
     onExportBackupUri: (android.net.Uri) -> Unit = {},
     onImportBackupUri: (android.net.Uri) -> Unit = {},
+    externalArtistToOpen: Artist? = null,
+    onExternalArtistConsumed: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val tabOrder = MupaTopLevelDestination.entries.associate { it.route to it.ordinal }
     val stripArtist = uiState.preferences.stripArtistName
+    val pendingArtistToOpen = remember { MutableStateFlow<Artist?>(null) }
+    LaunchedEffect(externalArtistToOpen) {
+        if (externalArtistToOpen != null) {
+            pendingArtistToOpen.value = externalArtistToOpen
+            onExternalArtistConsumed()
+        }
+    }
 
     val pickFilesLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
@@ -221,17 +259,33 @@ fun MupaNavHost(
                 onPlayTrack = onPlayTracks,
                 onReshuffleMix = vm::reshuffleMix,
                 onRetry = vm::retry,
+                onSelectMood = vm::selectMood,
+                onRefreshRecommendations = vm::refreshRecommendations,
+                onOpenArtist = { artist ->
+                    pendingArtistToOpen.value = artist
+                    navController.navigateToTopLevel(MupaTopLevelDestination.SEARCH)
+                },
                 onImportLocalFiles = launchFileImport,
                 onImportLocalFolder = launchFolderImport,
                 onToggleSource = onActiveSourceChange,
                 continueTrack = continueTrack,
                 continueQueue = continueQueue,
                 continueIndex = continueIndex,
+                onSkipNext = onSkipNext,
+                onSkipPrevious = onSkipPrevious,
+                isDeviceOffline = uiState.isDeviceOffline,
+                scrollToTopSignal = homeScrollToTopSignal,
             )
         }
         composable(MupaTopLevelDestination.SEARCH.route) {
             val vm: SearchViewModel = hiltViewModel()
             val searchState by vm.uiState.collectAsStateWithLifecycle()
+            val pendingArtist by pendingArtistToOpen.collectAsStateWithLifecycle()
+            LaunchedEffect(pendingArtist) {
+                val target = pendingArtist ?: return@LaunchedEffect
+                pendingArtistToOpen.value = null
+                vm.openArtist(target)
+            }
             SearchScreen(
                 uiState = searchState,
                 stripArtistName = stripArtist,
@@ -239,10 +293,13 @@ fun MupaNavHost(
                 contentPadding = contentPadding,
                 onQueryChange = vm::onQueryChange,
                 onSelectScope = vm::onSelectScope,
+                onSelectSmartFilter = vm::onSelectSmartFilter,
                 onToggleSource = vm::onToggleSource,
                 onSwitchSource = vm::onSwitchSource,
                 onSubmitQuery = vm::onSubmitQuery,
+                onTriggerMaxSearch = vm::triggerMaxSearch,
                 onRemoveRecent = vm::onRemoveRecent,
+                onClearAllRecent = vm::onClearAllRecent,
                 onPlayTrack = onPlayTracks,
                 onPlayFromSearch = onPlayFromSearch,
                 onPlayShuffled = onPlayShuffled,
@@ -252,6 +309,16 @@ fun MupaNavHost(
                 onRetry = vm::retry,
                 onImportLocalFiles = launchFileImport,
                 favoriteArtists = uiState.favoriteArtists,
+                followedArtistIds = uiState.preferences.favoriteArtistIds,
+                onToggleFollowArtist = onToggleFollowArtist,
+                onToggleFavoriteTrack = vm::toggleFavoriteTrack,
+                onAddTrackToPlaylist = vm::addTrackToPlaylist,
+                onCreatePlaylistWithTrack = vm::createPlaylistWithTrack,
+                onToggleDownloadTrack = vm::toggleDownloadTrack,
+                onDownloadTracks = vm::downloadTracks,
+                onPlayNext = onPlayNext,
+                onAddToQueue = onAddToQueue,
+                scrollToTopSignal = searchScrollToTopSignal,
             )
         }
         composable(MupaTopLevelDestination.LIBRARY.route) {
@@ -273,9 +340,31 @@ fun MupaNavHost(
                 onRemoveLocalTrack = vm::removeLocalTrack,
                 onToggleFavoriteTrack = vm::toggleLocalFavorite,
                 onCreatePlaylist = vm::createPlaylist,
+                onDeletePlaylist = vm::deletePlaylist,
+                onAddTrackToPlaylist = vm::addTrackToPlaylist,
+                onRemoveTrackFromPlaylist = vm::removeTrackFromPlaylist,
+                onCreatePlaylistWithTrack = vm::createPlaylistWithTrack,
+                onToggleDownloadTrack = vm::toggleDownloadTrack,
+                onDownloadTracks = vm::downloadTracks,
+                onClearAllDownloads = vm::clearAllDownloads,
+                onCancelDownload = vm::cancelDownload,
+                onRetryFailedDownloads = vm::retryFailedDownloads,
+                onDismissFailedDownloads = vm::dismissFailedDownloads,
+                onBatchArtistQueryChange = vm::onBatchArtistQueryChange,
+                onSelectBatchArtist = vm::selectBatchArtist,
+                onClearBatchArtistSelection = vm::clearBatchArtistSelection,
+                onSelectFilterChip = vm::selectFilterChip,
+                onToggleGridView = vm::toggleGridView,
                 onPlayTrack = onPlayTracks,
                 onPlayShuffled = onPlayShuffled,
+                onPlayNext = onPlayNext,
+                onAddToQueue = onAddToQueue,
+                onOpenArtist = { artist ->
+                    pendingArtistToOpen.value = artist
+                    navController.navigateToTopLevel(MupaTopLevelDestination.SEARCH)
+                },
                 onRetry = vm::retry,
+                scrollToTopSignal = libraryScrollToTopSignal,
             )
         }
         composable(MupaTopLevelDestination.ACCOUNT.route) {
@@ -287,23 +376,48 @@ fun MupaNavHost(
                 contentPadding = contentPadding,
                 onEditFavoriteArtists = onEditFavoriteArtists,
                 onOpenSettings = { navController.navigate(MupaRoutes.SETTINGS) },
+                listeningStats = uiState.listeningStats,
+                onUpdateProfileIdentity = onUpdateProfileIdentity,
+                onPickProfileAvatarUri = onPickProfileAvatarUri,
+                onClearProfileAvatar = onClearProfileAvatar,
+                onOpenEqualizer = { navController.navigate(MupaRoutes.EQUALIZER) },
+                onOpenAttribution = { navController.navigate(MupaRoutes.ATTRIBUTION) },
+                onPlayTrack = onPlayTracks,
+                onOpenArtist = { artist ->
+                    pendingArtistToOpen.value = artist
+                    navController.navigateToTopLevel(MupaTopLevelDestination.SEARCH)
+                },
+                scrollToTopSignal = accountScrollToTopSignal,
             )
         }
         composable(MupaRoutes.SETTINGS) {
             SettingsScreen(
                 preferences = uiState.preferences,
+                hardwareProfile = uiState.hardwareProfile,
                 connectedFoldersCount = uiState.connectedFoldersCount,
                 audioCacheBytes = uiState.audioCacheBytes,
                 statusMessage = uiState.settingsStatusMessage,
                 onBack = { navController.popBackStack() },
                 onGlassStyleChange = onGlassStyleChange,
+                onThemePresetChange = onThemePresetChange,
                 onOledModeChange = onOledModeChange,
                 onUltraDynamicChange = onAuroraEnabledChange,
                 onPerformanceModeChange = onPerformanceModeChange,
                 onStripArtistNameChange = onStripArtistNameChange,
                 onOpenEqualizer = { navController.navigate(MupaRoutes.EQUALIZER) },
                 onCrossfadeSecondsChange = onCrossfadeSecondsChange,
+                onSuperCrossfadeEnabledChange = onSuperCrossfadeEnabledChange,
                 onPlayerSwipeSensitivityChange = onPlayerSwipeSensitivityChange,
+                onSplashScreenEnabledChange = onSplashScreenEnabledChange,
+                onFlagshipHyperEngineChange = onFlagshipHyperEngineChange,
+                onDataSaverEnabledChange = onDataSaverEnabledChange,
+                onLarpModeEnabledChange = onLarpModeEnabledChange,
+                onMupaEngineHiddenChange = onMupaEngineHiddenChange,
+                onUnlockSecretFlagship = onUnlockSecretFlagship,
+                onSecretFlagshipActiveChange = onSecretFlagshipActiveChange,
+                onRemoveSecretFlagship = onRemoveSecretFlagship,
+                onOverdriveFlagsChange = onOverdriveFlagsChange,
+                onOptimizeHyperEngineNow = onOptimizeHyperEngineNow,
                 onClearAudioCache = onClearAudioCache,
                 onImportLocalFolder = launchFolderImport,
                 onRescanLocalFolders = onRescanLocalFolders,

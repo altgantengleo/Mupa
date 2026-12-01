@@ -1,6 +1,8 @@
 package com.xeno.mupa.ui
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
@@ -15,19 +17,30 @@ import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.GlassStyle
+import com.xeno.mupa.core.model.MupaThemePreset
 import com.xeno.mupa.core.model.UserPreferences
 import com.xeno.mupa.data.backup.MupaBackupCodec
+import com.xeno.mupa.data.favorites.FavoritesRepository
 import com.xeno.mupa.data.local.LocalLibraryRepository
 import com.xeno.mupa.data.local.db.LyricsCacheDao
+import com.xeno.mupa.data.stats.ListeningStatsRepository
+import com.xeno.mupa.data.stats.ListeningStatsSnapshot
+import com.xeno.mupa.performance.FlagshipHardwareProfile
+import com.xeno.mupa.performance.FlagshipHyperEngine
+import com.xeno.mupa.performance.NetworkConnectivityMonitor
 import com.xeno.mupa.playback.MupaCrossfadeConfig
 import com.xeno.mupa.playback.eq.EqPreset
+import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
 import com.xeno.mupa.streaming.aggregator.ProviderPrewarmer
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -47,10 +60,15 @@ data class MupaAppUiState(
     val audioCacheBytes: Long = 0L,
     val settingsStatusMessage: String? = null,
     val isEditingFavoriteArtists: Boolean = false,
+    val listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot(),
+    val hardwareProfile: FlagshipHardwareProfile = FlagshipHyperEngine.currentProfile(),
+    val isDeviceOffline: Boolean = false,
+    val connectivityNotice: String? = null,
 ) {
     val appearance: MupaAppearance
         get() = MupaAppearance(
             glassStyle = preferences.glassStyle,
+            themePreset = preferences.themePreset,
             isOledMode = preferences.isOledMode,
             isUltraDynamicEnabled = preferences.isAuroraEnabled,
             isPerformanceMode = preferences.isPerformanceMode,
@@ -65,44 +83,125 @@ class MupaAppViewModel @Inject constructor(
     private val artistRepository: ArtistRepository,
     private val musicSource: MusicSource,
     private val localLibraryRepository: LocalLibraryRepository,
+    private val favoritesRepository: FavoritesRepository,
+    private val listeningStatsRepository: ListeningStatsRepository,
     private val lyricsCacheDao: LyricsCacheDao,
     private val okHttpClient: OkHttpClient,
+    private val catalogAggregator: MultiProviderCatalogAggregator,
+    private val networkMonitor: NetworkConnectivityMonitor,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MupaAppUiState())
     val uiState: StateFlow<MupaAppUiState> = _uiState.asStateFlow()
+    private var statusAutoClearJob: Job? = null
+    private var connectivityNoticeJob: Job? = null
+    private var offlineSwitchDebounceJob: Job? = null
+    @Volatile
+    private var autoSwitchedToLocalByOffline: Boolean = false
+
+    private fun postConnectivityNotice(message: String, durationMs: Long = 3_800L) {
+        _uiState.update { it.copy(connectivityNotice = message) }
+        connectivityNoticeJob?.cancel()
+        connectivityNoticeJob = viewModelScope.launch {
+            delay(durationMs)
+            _uiState.update {
+                if (it.connectivityNotice == message) it.copy(connectivityNotice = null) else it
+            }
+        }
+    }
+
+    private fun postTransientSettingsStatus(message: String) {
+        _uiState.update { it.copy(settingsStatusMessage = message) }
+        statusAutoClearJob?.cancel()
+        statusAutoClearJob = viewModelScope.launch {
+            delay(3_200L)
+            _uiState.update {
+                if (it.settingsStatusMessage == message) it.copy(settingsStatusMessage = null) else it
+            }
+        }
+    }
 
     init {
         // Pra-panas DNS + TLS + HTTP/2 pool semua provider di latar belakang saat aplikasi dibuka
         viewModelScope.launch(Dispatchers.IO) {
-            ProviderPrewarmer.prewarm(okHttpClient)
+            if (networkMonitor.checkCurrentlyOnline()) {
+                ProviderPrewarmer.prewarm(okHttpClient)
+            }
+        }
+        // Deteksi otomatis koneksi mati -> alihkan nyaman ke Lokal (dan kembali ke Streaming saat sinyal pulih)
+        viewModelScope.launch {
+            networkMonitor.isOnline.collect { online ->
+                _uiState.update { it.copy(isDeviceOffline = !online) }
+                offlineSwitchDebounceJob?.cancel()
+                if (!online) {
+                    offlineSwitchDebounceJob = viewModelScope.launch {
+                        // Tunggu 1,6 dtk agar perpindahan Wi-Fi <-> 5G sesaat tidak salah dianggap mati
+                        delay(1_600L)
+                        if (networkMonitor.checkCurrentlyOnline()) {
+                            _uiState.update { it.copy(isDeviceOffline = false) }
+                            return@launch
+                        }
+                        if (_uiState.value.preferences.activeSource == AudioSourceType.STREAMING) {
+                            autoSwitchedToLocalByOffline = true
+                            preferencesRepository.setActiveSource(AudioSourceType.LOCAL)
+                            postConnectivityNotice("Koneksi terputus · Dialihkan otomatis ke Lokal & Unduhan")
+                        }
+                    }
+                } else if (autoSwitchedToLocalByOffline && _uiState.value.preferences.activeSource == AudioSourceType.LOCAL) {
+                    autoSwitchedToLocalByOffline = false
+                    preferencesRepository.setActiveSource(AudioSourceType.STREAMING)
+                    postConnectivityNotice("Koneksi kembali · Beralih ke Streaming", durationMs = 3_000L)
+                    launch(Dispatchers.IO) { ProviderPrewarmer.prewarm(okHttpClient) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            listeningStatsRepository.stats.collect { snapshot ->
+                _uiState.update { it.copy(listeningStats = snapshot) }
+            }
         }
         viewModelScope.launch {
             combine(
                 preferencesRepository.userPreferences,
                 localLibraryRepository.localTracksFlow,
                 localLibraryRepository.localFoldersFlow,
-            ) { prefs, localTracks, folders ->
-                Triple(prefs, localTracks, folders)
-            }.collect { (prefs, localTracks, folders) ->
+                favoritesRepository.favorites,
+            ) { prefs, localTracks, folders, allFavs ->
+                Quad4(prefs, localTracks, folders, allFavs)
+            }.collectLatest { (prefs, localTracks, folders, allFavs) ->
                 MupaCrossfadeConfig.setDurationSeconds(prefs.crossfadeSeconds)
-                val artists = artistRepository.getArtistsByIds(prefs.favoriteArtistIds).getOrDefault(emptyList())
-                // Konsistensi angka N6: total & favorit mengikuti activeSource yang sama dengan Pustaka
-                val activeTracks = if (prefs.activeSource == AudioSourceType.LOCAL) {
-                    localTracks
-                } else {
-                    musicSource.getLibraryTracks(AudioSourceType.STREAMING).getOrDefault(emptyList())
-                }
-                val cacheBytes = withContext(Dispatchers.IO) { computeAudioCacheBytes() }
+                MupaCrossfadeConfig.setSuperCrossfadeEnabled(prefs.superCrossfadeEnabled)
+                // Segera pancarkan preferensi terbaru tanpa tertahan I/O disk agar tombol Hapus/Sembunyikan/Toggle instan 0ms!
                 _uiState.update {
                     it.copy(
                         isReady = true,
                         preferences = prefs,
+                        connectedFoldersCount = folders.size,
+                        hardwareProfile = FlagshipHyperEngine.currentProfile(),
+                    )
+                }
+                val artists = artistRepository.getArtistsByIds(prefs.favoriteArtistIds).getOrDefault(emptyList())
+                val sourceFavs = allFavs.filter { it.sourceType == prefs.activeSource }
+                val favIdSet = sourceFavs.mapTo(HashSet()) { it.id }
+                val activeTracks = if (prefs.activeSource == AudioSourceType.LOCAL) {
+                    localTracks.map { if (it.id in favIdSet) it.copy(isFavorite = true) else it }
+                } else {
+                    val base = musicSource.getLibraryTracks(AudioSourceType.STREAMING).getOrDefault(emptyList())
+                    val merged = LinkedHashMap<String, com.xeno.mupa.core.model.Track>()
+                    sourceFavs.forEach { merged[it.id] = it.copy(isFavorite = true) }
+                    base.forEach { t ->
+                        merged.putIfAbsent(t.id, t.copy(isFavorite = t.id in favIdSet))
+                    }
+                    merged.values.toList()
+                }
+                val cacheBytes = withContext(Dispatchers.IO) { computeAudioCacheBytes() }
+                _uiState.update {
+                    it.copy(
                         favoriteArtists = artists,
                         totalTracksCount = activeTracks.size,
                         favoriteTracksCount = activeTracks.count { t -> t.isFavorite },
-                        connectedFoldersCount = folders.size,
                         audioCacheBytes = cacheBytes,
+                        hardwareProfile = FlagshipHyperEngine.currentProfile(),
                     )
                 }
             }
@@ -110,7 +209,21 @@ class MupaAppViewModel @Inject constructor(
     }
 
     fun setGlassStyle(style: GlassStyle) {
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(glassStyle = style),
+            )
+        }
         viewModelScope.launch { preferencesRepository.setGlassStyle(style) }
+    }
+
+    fun setThemePreset(preset: MupaThemePreset) {
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(themePreset = preset),
+            )
+        }
+        viewModelScope.launch { preferencesRepository.setThemePreset(preset) }
     }
 
     fun setOledMode(enabled: Boolean) {
@@ -130,6 +243,12 @@ class MupaAppViewModel @Inject constructor(
     }
 
     fun setActiveSource(source: AudioSourceType) {
+        // Pilihan manual pengguna selalu dihormati (batalkan auto-return sebelumnya)
+        autoSwitchedToLocalByOffline = false
+        if (source == AudioSourceType.STREAMING && !networkMonitor.checkCurrentlyOnline()) {
+            _uiState.update { it.copy(isDeviceOffline = true) }
+            postConnectivityNotice("Tidak ada internet · Mode Awan dipaksa aktif", durationMs = 2_800L)
+        }
         viewModelScope.launch { preferencesRepository.setActiveSource(source) }
     }
 
@@ -139,8 +258,293 @@ class MupaAppViewModel @Inject constructor(
         viewModelScope.launch { preferencesRepository.setCrossfadeSeconds(clamped) }
     }
 
+    fun setSuperCrossfadeEnabled(enabled: Boolean) {
+        MupaCrossfadeConfig.setSuperCrossfadeEnabled(enabled)
+        viewModelScope.launch {
+            preferencesRepository.setSuperCrossfadeEnabled(enabled)
+            if (enabled && _uiState.value.preferences.crossfadeSeconds <= 0) {
+                MupaCrossfadeConfig.setDurationSeconds(6)
+                preferencesRepository.setCrossfadeSeconds(6)
+            }
+        }
+    }
+
     fun setPlayerSwipeSensitivity(level: Int) {
         viewModelScope.launch { preferencesRepository.setPlayerSwipeSensitivity(level.coerceIn(0, 2)) }
+    }
+
+    fun setSplashScreenEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setSplashScreenEnabled(enabled) }
+    }
+
+    private fun syncOkHttpDispatcherLimits() {
+        runCatching {
+            okHttpClient.dispatcher.maxRequests = com.xeno.mupa.core.model.MupaHyperEngineConfig.okHttpMaxRequests
+            okHttpClient.dispatcher.maxRequestsPerHost = com.xeno.mupa.core.model.MupaHyperEngineConfig.okHttpMaxPerHost
+        }
+    }
+
+    fun setFlagshipHyperEngineEnabled(enabled: Boolean) {
+        FlagshipHyperEngine.setEnabled(appContext, enabled)
+        syncOkHttpDispatcherLimits()
+        val profile = FlagshipHyperEngine.currentProfile()
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(flagshipHyperEngineEnabled = enabled),
+                hardwareProfile = profile,
+            )
+        }
+        postTransientSettingsStatus(
+            if (enabled) {
+                "MupaEngine AKTIF (${profile.peakRefreshRateHz} Hz · DNS 0ms · 5× Prefetch · Cache 1.5 GB)."
+            } else {
+                "MupaEngine dimatikan — kembali ke profil standar."
+            },
+        )
+        viewModelScope.launch {
+            preferencesRepository.setFlagshipHyperEngineEnabled(enabled)
+        }
+    }
+
+    fun setDataSaverEnabled(enabled: Boolean) {
+        FlagshipHyperEngine.setDataSaverEnabled(appContext, enabled)
+        syncOkHttpDispatcherLimits()
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(dataSaverEnabled = enabled),
+                hardwareProfile = FlagshipHyperEngine.currentProfile(),
+            )
+        }
+        postTransientSettingsStatus(
+            if (enabled) {
+                "Mode Hemat Kuota AKTIF (~60% lebih irit: audio 64–80 kbps, 0 prefetch, sampul ringan, 120 Hz tetap jalan)."
+            } else {
+                "Mode Hemat Kuota dimatikan — kualitas audio penuh & prefetch aktif kembali."
+            },
+        )
+        viewModelScope.launch {
+            preferencesRepository.setDataSaverEnabled(enabled)
+        }
+    }
+
+    fun setLarpModeEnabled(enabled: Boolean) {
+        _uiState.update {
+            it.copy(preferences = it.preferences.copy(larpModeEnabled = enabled))
+        }
+        viewModelScope.launch {
+            preferencesRepository.setLarpModeEnabled(enabled)
+        }
+    }
+
+    fun setMupaEngineHidden(hidden: Boolean) {
+        FlagshipHyperEngine.setHiddenInSettings(appContext, hidden)
+        _uiState.update {
+            it.copy(preferences = it.preferences.copy(mupaEngineHiddenInSettings = hidden))
+        }
+        viewModelScope.launch {
+            preferencesRepository.setMupaEngineHidden(hidden)
+        }
+    }
+
+    fun unlockSecretFlagshipWithCode(rawCode: String): Boolean {
+        val valid = rawCode.trim().equals(com.xeno.mupa.core.model.MupaHyperEngineConfig.SECRET_UNLOCK_CODE, ignoreCase = true)
+        if (!valid) return false
+        FlagshipHyperEngine.unlockSecretFlagship(appContext)
+        syncOkHttpDispatcherLimits()
+        val profile = FlagshipHyperEngine.currentProfile()
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(
+                    flagshipHyperEngineEnabled = true,
+                    mupaEngineHiddenInSettings = false,
+                    secretFlagshipUnlocked = true,
+                    secretFlagshipActive = true,
+                ),
+                hardwareProfile = profile,
+            )
+        }
+        postTransientSettingsStatus("Kode FLAGSHIPMUPA diterima! Pengaturan Flagship Overdrive aktif.")
+        viewModelScope.launch {
+            preferencesRepository.setMupaEngineHidden(false)
+            preferencesRepository.setSecretFlagshipUnlocked(unlocked = true, active = true)
+        }
+        return true
+    }
+
+    fun setSecretFlagshipActive(active: Boolean) {
+        FlagshipHyperEngine.setSecretFlagshipActive(appContext, active)
+        syncOkHttpDispatcherLimits()
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(secretFlagshipActive = active),
+                hardwareProfile = FlagshipHyperEngine.currentProfile(),
+            )
+        }
+        postTransientSettingsStatus(
+            if (active) {
+                "Flagship Overdrive AKTIF (6× Prefetch · 0ms Snap · Cache 2 GB · Network WakeLock)."
+            } else {
+                "Flagship Overdrive dijeda (MupaEngine standar tetap berjalan)."
+            },
+        )
+        viewModelScope.launch {
+            preferencesRepository.setSecretFlagshipActive(active)
+        }
+    }
+
+    fun removeSecretFlagship() {
+        FlagshipHyperEngine.removeSecretFlagship(appContext)
+        syncOkHttpDispatcherLimits()
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(
+                    secretFlagshipUnlocked = false,
+                    secretFlagshipActive = false,
+                ),
+                hardwareProfile = FlagshipHyperEngine.currentProfile(),
+            )
+        }
+        postTransientSettingsStatus("Panel Flagship Overdrive berhasil dihapus.")
+        viewModelScope.launch {
+            preferencesRepository.setSecretFlagshipUnlocked(unlocked = false, active = false)
+        }
+    }
+
+    fun setOverdriveFlags(
+        audioPrefetch: Boolean,
+        zeroCrossfade: Boolean,
+        searchBoost: Boolean,
+        networkLock: Boolean,
+    ) {
+        FlagshipHyperEngine.setOverdriveFlags(
+            context = appContext,
+            audioPrefetch = audioPrefetch,
+            zeroCrossfade = zeroCrossfade,
+            searchBoost = searchBoost,
+            networkLock = networkLock,
+        )
+        syncOkHttpDispatcherLimits()
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(
+                    overdriveAudioPrefetch = audioPrefetch,
+                    overdriveZeroCrossfade = zeroCrossfade,
+                    overdriveSearchBoost = searchBoost,
+                    overdriveNetworkLock = networkLock,
+                ),
+                hardwareProfile = FlagshipHyperEngine.currentProfile(),
+            )
+        }
+        viewModelScope.launch {
+            preferencesRepository.setOverdriveFlags(audioPrefetch, zeroCrossfade, searchBoost, networkLock)
+        }
+    }
+
+    fun optimizeHyperEngineNow() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(settingsStatusMessage = "MupaEngine sedang menghangatkan DNS, HTTP/2 pool & jalur stream...") }
+            val elapsedMs = withContext(Dispatchers.IO) {
+                val t0 = android.os.SystemClock.elapsedRealtime()
+                runCatching { okHttpClient.connectionPool.evictAll() }
+                catalogAggregator.resetCircuitBreakers()
+                ProviderPrewarmer.prewarm(okHttpClient)
+                (android.os.SystemClock.elapsedRealtime() - t0).coerceAtLeast(1L)
+            }
+            com.xeno.mupa.core.model.MupaHyperEngineConfig.lastWarmupMs = elapsedMs
+            val profile = FlagshipHyperEngine.currentProfile()
+            _uiState.update { it.copy(hardwareProfile = profile) }
+            postTransientSettingsStatus(
+                "MupaEngine optimal · 5 host hangat ${elapsedMs} ms · ${profile.peakRefreshRateHz} Hz · ${profile.dnsCacheHits} DNS hit.",
+            )
+        }
+    }
+
+    fun setProfileIdentity(displayName: String, accentIndex: Int) {
+        viewModelScope.launch { preferencesRepository.setProfileIdentity(displayName, accentIndex) }
+    }
+
+    fun setProfileAvatarUri(uri: Uri) {
+        viewModelScope.launch {
+            val savedPath = withContext(Dispatchers.IO) {
+                runCatching {
+                    val rawBytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: return@runCatching null
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+                    val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+                    var sample = 1
+                    while (maxDim / sample > 768) {
+                        sample *= 2
+                    }
+                    val decoded = BitmapFactory.decodeByteArray(
+                        rawBytes,
+                        0,
+                        rawBytes.size,
+                        BitmapFactory.Options().apply { inSampleSize = sample },
+                    ) ?: return@runCatching null
+
+                    // Crop persegi di tengah dan perkecil maks 512px agar ringan & tajam
+                    val side = minOf(decoded.width, decoded.height)
+                    val left = (decoded.width - side) / 2
+                    val top = (decoded.height - side) / 2
+                    val square = Bitmap.createBitmap(decoded, left, top, side, side)
+                    val targetSide = side.coerceAtMost(512)
+                    val finalBmp = if (side > targetSide) {
+                        Bitmap.createScaledBitmap(square, targetSide, targetSide, true)
+                    } else {
+                        square
+                    }
+                    // Hapus avatar lama agar tidak menumpuk
+                    appContext.filesDir.listFiles { f -> f.name.startsWith("mupa_profile_avatar_") }
+                        ?.forEach { runCatching { it.delete() } }
+                    val outFile = File(appContext.filesDir, "mupa_profile_avatar_${System.currentTimeMillis()}.jpg")
+                    outFile.outputStream().use { out ->
+                        finalBmp.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                    }
+                    if (finalBmp !== square) finalBmp.recycle()
+                    if (square !== decoded) square.recycle()
+                    decoded.recycle()
+                    outFile.absolutePath
+                }.getOrNull()
+            }
+            if (savedPath != null) {
+                preferencesRepository.setProfileAvatarPath(savedPath)
+            }
+        }
+    }
+
+    fun clearProfileAvatar() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                appContext.filesDir.listFiles { f -> f.name.startsWith("mupa_profile_avatar_") }
+                    ?.forEach { runCatching { it.delete() } }
+            }
+            preferencesRepository.setProfileAvatarPath(null)
+        }
+    }
+
+    fun toggleFollowArtist(artist: Artist) {
+        viewModelScope.launch {
+            val currentIds = _uiState.value.preferences.favoriteArtistIds
+            val currentArtists = _uiState.value.favoriteArtists
+            val normTarget = artist.name.trim().lowercase()
+            // Cocokkan berdasarkan ID maupun nama lintas provider (mis. Deezer dz_artist_* vs YouTube/Search ID)
+            val matchingIds = buildSet {
+                if (artist.id in currentIds) add(artist.id)
+                currentArtists
+                    .filter { it.name.trim().equals(normTarget, ignoreCase = true) }
+                    .forEach { add(it.id) }
+            }
+            val isCurrentlyFollowed = matchingIds.isNotEmpty()
+            val updated = if (isCurrentlyFollowed) {
+                currentIds - matchingIds
+            } else {
+                // Simpan metadata lengkap artis (nama + foto HD) ke cache disk SEBELUM menambah ID ke DataStore!
+                artistRepository.rememberArtist(artist)
+                currentIds + artist.id
+            }
+            preferencesRepository.updateFavoriteArtists(updated)
+        }
     }
 
     fun importLocalFiles(uris: List<Uri>) {
@@ -291,6 +695,8 @@ class MupaAppViewModel @Inject constructor(
             }
         }
     }
+
+    private data class Quad4<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
     private fun computeAudioCacheBytes(): Long {
         val dir = File(appContext.cacheDir, "mupa_audio_cache")
