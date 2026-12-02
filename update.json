@@ -4,12 +4,12 @@
   "latestVersion": "2.6.0",
   "versionCode": 20,
   "tag": "v2.6.0",
-  "title": "Mupa v2.6.0 — 1:1 Android↔iOS Parity, Smooth Scroll & Spotify Search History",
-  "publishedAt": "2026-12-02T07:35:00Z",
+  "title": "Mupa v2.6.0 — 1:1 Android↔iOS Liquid Glass Parity & Unified OTA Signing",
+  "publishedAt": "2026-12-02T08:15:00Z",
   "changelog": [
-    "Smooth & Slow Scroll-to-Top (~550ms ease-out halus) saat mengetuk ulang tab aktif di Android & iOS",
-    "Riwayat Lagu Pencarian ala Spotify (lagu yang diketuk setelah mencari otomatis muncul dengan sampul + tombol hapus)",
-    "Penyatuan visual 1:1 iOS Compose Multiplatform: Full Bleed 2-lapis BlendMode.DstOut zero-seam, Tab Akun + Hub Pengaturan 2-Kolom, Beranda Quick Picks + Artis Bulat, & Bottom Bar tipis"
+    "Perbaikan permanen kunci tanda tangan APK terpadu agar pembaruan langsung dari GitHub bebas konflik paket",
+    "UI iOS Compose Multiplatform dirombak 1:1 persis Android: Liquid Glass, Hero Full-Bleed Beranda, Pustaka kolase 2×2, grafik 7-hari Akun, Hub Pengaturan 2×3, & Full Player 4-ikon",
+    "Smooth & Slow Scroll-to-Top (~550ms ease-out halus) saat mengetuk ulang tab aktif + Riwayat Lagu Pencarian ala Spotify"
   ],
   "android": {
     "arm64Url": "https://github.com/altgantengleo/Mupa/releases/download/v2.6.0/Mupa-arm64-v2.6.0.apk",

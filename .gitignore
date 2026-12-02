@@ -13,12 +13,14 @@ captures/
 .externalNativeBuild/
 .cxx/
 
-# Secrets & signing keystores (never commit)
+# Secrets & signing keystores (never commit private keys)
 *.keystore
+!app/mupa-community.keystore
 *.jks
 *.p12
 *.pem
 secrets.properties
+keystore.properties
 
 # OS / Editor junk
 .DS_Store

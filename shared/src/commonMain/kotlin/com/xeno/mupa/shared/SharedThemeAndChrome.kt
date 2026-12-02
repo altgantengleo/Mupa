@@ -17,15 +17,21 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
@@ -34,6 +40,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -67,11 +74,14 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 object SharedMupaColors {
-    val LogoCream = Color(0xFFF6F4EF)
-    val LogoCharcoal = Color(0xFF16161A)
+    val LogoCream = Color(0xFFF6F6F8)
+    val LogoCharcoal = Color(0xFF121318)
     val LogoCoral = Color(0xFFFF5A3C)
-    val TextSecondary = Color(0x9EF6F4EF)
-    val Hairline = Color(0x17FFFFFF)
+    val TextSecondary = Color(0x9EF4F4F7)
+    val TextTertiary = Color(0x66F4F4F7)
+    val Hairline = Color(0x1CFFFFFF)
+    val CardDark = Color(0xFF10131A)
+    val CardElevated = Color(0xFF161A23)
 }
 
 @Composable
@@ -94,18 +104,18 @@ fun SharedMupaTheme(
         surfaceContainer = preset.surface1,
         surfaceContainerHigh = preset.surface2,
         surfaceContainerHighest = preset.surface3,
-        outline = Color(0x26FFFFFF),
+        outline = Color(0x28FFFFFF),
         outlineVariant = SharedMupaColors.Hairline,
     )
     MaterialTheme(colorScheme = scheme, content = content)
 }
 
 /**
- * Glyph "m" Mupa identik dengan Android (badan krem #F6F4EF + kaki koral aksen #FF5A3C).
+ * Glyph "m" Mupa identik dengan Android (putih bersih + kaki kanan aksen halus).
  */
 @Composable
 fun SharedMupaBrandMark(
-    accentColor: Color = SharedMupaColors.LogoCoral,
+    accentColor: Color = SharedMupaColors.LogoCream,
     size: Dp = 28.dp,
     modifier: Modifier = Modifier,
 ) {
@@ -123,10 +133,9 @@ fun SharedMupaBrandMark(
         }
         drawPath(
             path = bodyPath,
-            color = SharedMupaColors.LogoCream,
+            color = Color.White,
             style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
-        // Kaki kanan koral khas Mupa
         drawLine(
             color = accentColor,
             start = Offset(w * 0.82f, h * 0.38f),
@@ -138,7 +147,8 @@ fun SharedMupaBrandMark(
 }
 
 /**
- * Latar Ultra Dynamic 3-orb khas Mupa yang berubah harmonis sesuai tema & lagu aktif.
+ * Latar Ultra Dynamic khas Mupa Android: kanvas hitam pekat OLED dengan pendar ambient halus
+ * di bagian atas layar sesuai warna sampul lagu aktif (tidak mencolok / tidak keruh).
  */
 @Composable
 fun SharedUltraDynamicBackdrop(
@@ -146,51 +156,112 @@ fun SharedUltraDynamicBackdrop(
     seedKey: String?,
     modifier: Modifier = Modifier,
 ) {
-    val dynamicOrb = deriveOrbAccent(seedKey, preset.primary)
+    val dynamicOrb = deriveAmbientTint(seedKey, preset)
     val animatedOrb by animateColorAsState(
         targetValue = dynamicOrb,
-        animationSpec = tween(durationMillis = 520, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)),
+        animationSpec = tween(durationMillis = 560, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)),
         label = "udOrb",
     )
     Canvas(modifier = modifier.fillMaxSize()) {
         drawRect(color = preset.background)
         val w = size.width
         val h = size.height
+        // Pendar ambient lembut di bagian atas (identik Android Liquid Glass!)
         drawRect(
             brush = Brush.radialGradient(
                 colors = listOf(animatedOrb.copy(alpha = 0.24f), Color.Transparent),
-                center = Offset(w * 0.18f, h * 0.12f),
-                radius = w * 0.88f,
+                center = Offset(w * 0.32f, h * 0.06f),
+                radius = w * 1.15f,
             ),
         )
         drawRect(
             brush = Brush.radialGradient(
-                colors = listOf(preset.secondary.copy(alpha = 0.14f), Color.Transparent),
-                center = Offset(w * 0.86f, h * 0.34f),
-                radius = w * 0.74f,
-            ),
-        )
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(preset.previewMid.copy(alpha = 0.22f), Color.Transparent),
-                center = Offset(w * 0.48f, h * 0.88f),
-                radius = w * 0.92f,
+                colors = listOf(animatedOrb.copy(alpha = 0.12f), Color.Transparent),
+                center = Offset(w * 0.82f, h * 0.16f),
+                radius = w * 0.82f,
             ),
         )
     }
 }
 
+fun deriveAmbientTint(seedKey: String?, preset: SharedThemePreset): Color {
+    if (preset == SharedThemePreset.AMBER) return Color(0xFF7B3E2B)
+    if (preset == SharedThemePreset.FROSTED) return Color(0xFF3E6385)
+    if (seedKey.isNullOrBlank()) return Color(0xFF56583A)
+    val palette = listOf(
+        Color(0xFF5E5A3B), // Warm olive charcoal (seperti screenshot Android)
+        Color(0xFF425468), // Deep slate blue
+        Color(0xFF5B434E), // Muted plum
+        Color(0xFF3B574C), // Deep forest sage
+        Color(0xFF5D4C38), // Warm bronze
+    )
+    return palette[abs(seedKey.hashCode()) % palette.size]
+}
+
 fun deriveOrbAccent(seedKey: String?, fallback: Color): Color {
     if (seedKey.isNullOrBlank()) return fallback
     val palette = listOf(
-        Color(0xFFFF5A3C),
-        Color(0xFF56B4FF),
-        Color(0xFF34D399),
-        Color(0xFFA78BFA),
-        Color(0xFFF472B6),
-        Color(0xFFF59E0B),
+        Color(0xFF6B6548),
+        Color(0xFF4D6278),
+        Color(0xFF466B5D),
+        Color(0xFF6A5068),
+        Color(0xFF705842),
     )
     return palette[abs(seedKey.hashCode()) % palette.size]
+}
+
+/**
+ * Tombol switch sumber [ (☁️) | 📱 ] identik 1:1 dengan Mupa Android!
+ */
+@Composable
+fun SharedSourceSwitch(
+    isStreaming: Boolean = true,
+    onToggle: (Boolean) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .height(38.dp)
+            .clip(CircleShape)
+            .background(Color(0xB8161922))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+            .padding(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(44.dp)
+                .fillMaxHeight()
+                .clip(CircleShape)
+                .background(if (isStreaming) Color.White else Color.Transparent)
+                .clickable { onToggle(true) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Cloud,
+                contentDescription = "Mode Streaming (Awan)",
+                tint = if (isStreaming) Color(0xFF111318) else Color.White.copy(alpha = 0.66f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .width(40.dp)
+                .fillMaxHeight()
+                .clip(CircleShape)
+                .background(if (!isStreaming) Color.White else Color.Transparent)
+                .clickable { onToggle(false) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Smartphone,
+                contentDescription = "Mode Lokal (Ponsel)",
+                tint = if (!isStreaming) Color(0xFF111318) else Color.White.copy(alpha = 0.66f),
+                modifier = Modifier.size(17.dp),
+            )
+        }
+    }
 }
 
 @Composable
@@ -202,14 +273,14 @@ fun SharedArtworkBox(
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
-    val seedColor = deriveOrbAccent(title, SharedMupaColors.LogoCoral)
+    val seedColor = deriveOrbAccent(title, Color(0xFF3E4452))
     Box(
         modifier = modifier
             .size(size)
             .clip(shape)
             .background(
                 Brush.linearGradient(
-                    listOf(seedColor.copy(alpha = 0.42f), Color(0xFF1F2028)),
+                    listOf(seedColor.copy(alpha = 0.72f), Color(0xFF181B22)),
                 ),
             ),
         contentAlignment = Alignment.Center,
@@ -217,8 +288,8 @@ fun SharedArtworkBox(
         Icon(
             imageVector = Icons.Rounded.MusicNote,
             contentDescription = null,
-            tint = SharedMupaColors.LogoCream.copy(alpha = 0.55f),
-            modifier = Modifier.size(size * 0.38f),
+            tint = SharedMupaColors.LogoCream.copy(alpha = 0.45f),
+            modifier = Modifier.size(size * 0.36f),
         )
         if (!artworkUrl.isNullOrBlank()) {
             AsyncImage(
@@ -227,6 +298,45 @@ fun SharedArtworkBox(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
+        }
+    }
+}
+
+/**
+ * Kolase sampul 2×2 identik dengan kartu Pustaka & Playlist Mupa Android!
+ */
+@Composable
+fun SharedCollageCover(
+    artworkUrls: List<String?>,
+    size: Dp,
+    cornerRadius: Dp = 12.dp,
+    modifier: Modifier = Modifier,
+) {
+    val urls = artworkUrls.filterNotNull().take(4)
+    val shape = RoundedCornerShape(cornerRadius)
+    if (urls.size < 4) {
+        SharedArtworkBox(
+            artworkUrl = urls.firstOrNull(),
+            title = "Kolase",
+            size = size,
+            cornerRadius = cornerRadius,
+            modifier = modifier,
+        )
+        return
+    }
+    Column(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(Color(0xFF161922)),
+    ) {
+        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            AsyncImage(model = urls[0], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
+            AsyncImage(model = urls[1], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
+        }
+        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            AsyncImage(model = urls[2], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
+            AsyncImage(model = urls[3], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
         }
     }
 }
@@ -267,7 +377,8 @@ suspend fun LazyListState.sharedSmoothScrollToTop() {
 }
 
 /**
- * Floating Liquid-Glass Bottom Navigation 4 Tab (proporsi tipis & halus 1:1 Mupa Android v2.6!).
+ * Floating Liquid-Glass Bottom Navigation 4 Tab — IDENTIK 1:1 dengan Mupa Android!
+ * Kapsul penuh CircleShape dengan rim kaca putih tipis + cincin pill kaca aktif melingkari tab terpilih.
  */
 @Composable
 fun SharedFloatingBottomBar(
@@ -278,26 +389,29 @@ fun SharedFloatingBottomBar(
     onReselectTab: (SharedTab) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val pillShape = RoundedCornerShape(30.dp)
+    val activeAccent = if (preset == SharedThemePreset.LIQUID) Color.White else preset.primary
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(58.dp)
-            .clip(pillShape)
+            .height(64.dp)
+            .clip(CircleShape)
             .hazeEffect(
                 state = hazeState,
                 style = HazeStyle(
-                    backgroundColor = preset.surface1,
-                    tints = listOf(HazeTint(preset.surface1.copy(alpha = 0.76f))),
+                    backgroundColor = Color(0xFF14161D),
+                    tints = listOf(
+                        HazeTint(Color(0x9912151C)),
+                        HazeTint(Color.White.copy(alpha = 0.04f)),
+                    ),
                     blurRadius = 26.dp,
                 ),
             )
             .border(
-                width = 0.8.dp,
+                width = 1.dp,
                 brush = Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.03f)),
+                    listOf(Color.White.copy(alpha = 0.32f), Color.White.copy(alpha = 0.12f)),
                 ),
-                shape = pillShape,
+                shape = CircleShape,
             )
             .padding(horizontal = 6.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -306,21 +420,38 @@ fun SharedFloatingBottomBar(
         SharedTab.entries.forEach { tab ->
             val selected = tab == currentTab
             val icon = when (tab) {
-                SharedTab.HOME -> Icons.Rounded.Home
+                SharedTab.HOME -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home
                 SharedTab.SEARCH -> Icons.Rounded.Search
-                SharedTab.LIBRARY -> Icons.Rounded.LibraryMusic
-                SharedTab.ACCOUNT -> Icons.Rounded.Person
+                SharedTab.LIBRARY -> if (selected) Icons.Rounded.LibraryMusic else Icons.Outlined.LibraryMusic
+                SharedTab.ACCOUNT -> if (selected) Icons.Rounded.Person else Icons.Outlined.Person
             }
-            val contentColor = if (selected) preset.primary else SharedMupaColors.TextSecondary
+            val contentColor = if (selected) activeAccent else Color.White.copy(alpha = 0.62f)
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(if (selected) preset.primary.copy(alpha = 0.16f) else Color.Transparent)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .then(
+                        if (selected) {
+                            Modifier
+                                .background(Color.White.copy(alpha = 0.11f))
+                                .border(
+                                    width = 0.9.dp,
+                                    brush = Brush.verticalGradient(
+                                        listOf(
+                                            activeAccent.copy(alpha = 0.42f),
+                                            activeAccent.copy(alpha = 0.16f),
+                                        ),
+                                    ),
+                                    shape = CircleShape,
+                                )
+                        } else {
+                            Modifier
+                        },
+                    )
                     .clickable {
                         if (selected) onReselectTab(tab) else onSelectTab(tab)
-                    }
-                    .padding(vertical = 4.dp),
+                    },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
@@ -328,7 +459,7 @@ fun SharedFloatingBottomBar(
                     imageVector = icon,
                     contentDescription = tab.label,
                     tint = contentColor,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(22.dp),
                 )
                 Text(
                     text = tab.label,
@@ -343,7 +474,8 @@ fun SharedFloatingBottomBar(
 }
 
 /**
- * Floating Mini Player Glass Pill 60dp mengambang tepat di atas Floating Bottom Bar (1:1 Mupa Android!).
+ * Floating Liquid-Glass Mini Player Pill — IDENTIK 1:1 dengan Mupa Android!
+ * Kaca buram Haze + rim kaca putih tipis + tombol Play/Pause bulat putih bersih + garis progres bawah.
  */
 @Composable
 fun SharedMiniPlayerPill(
@@ -357,28 +489,28 @@ fun SharedMiniPlayerPill(
     onSkipNext: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(20.dp)
-    val trackTint = deriveOrbAccent(track.id, preset.primary)
+    val shape = RoundedCornerShape(24.dp)
+    val trackTint = deriveAmbientTint(track.id, preset)
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(60.dp)
+            .height(66.dp)
             .clip(shape)
             .hazeEffect(
                 state = hazeState,
                 style = HazeStyle(
-                    backgroundColor = preset.surface1,
+                    backgroundColor = Color(0xFF15171F),
                     tints = listOf(
-                        HazeTint(preset.surface1.copy(alpha = 0.80f)),
-                        HazeTint(trackTint.copy(alpha = 0.16f)),
+                        HazeTint(Color(0x9E14161D)),
+                        HazeTint(trackTint.copy(alpha = 0.34f)),
                     ),
                     blurRadius = 26.dp,
                 ),
             )
             .border(
-                width = 0.8.dp,
-                brush = Brush.horizontalGradient(
-                    listOf(trackTint.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f)),
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.12f)),
                 ),
                 shape = shape,
             )
@@ -387,14 +519,14 @@ fun SharedMiniPlayerPill(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 10.dp),
+                .padding(start = 10.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(11.dp),
         ) {
             SharedArtworkBox(
                 artworkUrl = track.artworkUrl,
                 title = track.title,
-                size = 44.dp,
+                size = 46.dp,
                 cornerRadius = 12.dp,
             )
             Column(
@@ -403,58 +535,67 @@ fun SharedMiniPlayerPill(
             ) {
                 Text(
                     text = track.title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = SharedMupaColors.LogoCream,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = track.artistName,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SharedMupaColors.TextSecondary,
+                    fontSize = 12.sp,
+                    color = Color.White.copy(alpha = 0.65f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(38.dp)) {
+            // Tombol Play/Pause bulat putih bersih khas Mupa Android!
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFF3F3F5))
+                    .clickable(onClick = onTogglePlayPause),
+                contentAlignment = Alignment.Center,
+            ) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = if (isPlaying) "Jeda" else "Putar",
-                    tint = SharedMupaColors.LogoCream,
-                    modifier = Modifier.size(24.dp),
+                    tint = Color(0xFF111318),
+                    modifier = Modifier.size(22.dp),
                 )
             }
             IconButton(onClick = onSkipNext, modifier = Modifier.size(36.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.SkipNext,
                     contentDescription = "Berikutnya",
-                    tint = SharedMupaColors.LogoCream.copy(alpha = 0.86f),
+                    tint = Color.White.copy(alpha = 0.88f),
                     modifier = Modifier.size(22.dp),
                 )
             }
         }
-        // Garis progres tipis di tepi bawah pill
+        // Garis progres putih bersih tepat di tepi bawah pill
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 20.dp)
                 .fillMaxWidth()
                 .height(2.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.10f)),
+                .background(Color.White.copy(alpha = 0.14f)),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
                     .height(2.dp)
-                    .background(preset.primary),
+                    .background(Color.White),
             )
         }
     }
 }
 
 /**
- * Visual gelombang reaktif LARP Mode lintas platform (Snowman Wave emerald hijau di Full Player!).
+ * LARP Mode Reactive Wave Overlay (Snowman Wave hijau emerald + 3 preset lainnya) — 1:1 Android!
  */
 @Composable
 fun SharedLarpWaveOverlay(
@@ -462,56 +603,46 @@ fun SharedLarpWaveOverlay(
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val phase = if (isPlaying) {
-        val transition = rememberInfiniteTransition(label = "sharedLarpWave")
-        val p by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(if (preset == SharedLarpPreset.NIGHTCORE) 2400 else 3800, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "sharedLarpPhase",
-        )
-        p
-    } else {
-        0.8f
-    }
-
+    val infinite = rememberInfiniteTransition(label = "sharedLarpWave")
+    val phase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isPlaying) 3200 else 6500, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "larpPhase",
+    )
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
+        val baseY = h * 0.72f
+        val waveColor = preset.waveColor
         drawRect(
             brush = Brush.verticalGradient(
-                0.0f to Color.Transparent,
-                0.58f to Color.Transparent,
-                0.85f to preset.waveColor.copy(alpha = 0.09f),
-                1.0f to preset.waveColor.copy(alpha = 0.20f),
+                0f to Color.Transparent,
+                0.55f to waveColor.copy(alpha = 0.08f),
+                1f to waveColor.copy(alpha = 0.22f),
             ),
         )
-        val layers = listOf(
-            Triple(0.75f, 18f, 0.34f),
-            Triple(0.80f, 24f, 0.22f),
-            Triple(0.85f, 14f, 0.14f),
-        )
-        layers.forEachIndexed { idx, (yFrac, ampPx, layerAlpha) ->
+        listOf(
+            Triple(0.32f, 16f, 1.0f),
+            Triple(0.20f, 24f, 1.45f),
+            Triple(0.14f, 11f, 0.72f),
+        ).forEachIndexed { idx, (alpha, amp, freq) ->
             val path = Path()
-            val baseY = h * yFrac
-            val freq = 1.6f + idx * 0.45f
-            val layerPhase = phase * (if (idx % 2 == 0) 1f else -0.85f) + idx * 1.4f
-            val steps = 40
+            val yCenter = baseY + idx * 24f
+            val steps = 48
             for (s in 0..steps) {
-                val t = s.toFloat() / steps.toFloat()
-                val x = w * t
-                val env = sin(t * PI).toFloat()
-                val y = baseY + sin(t * freq * 2.0 * PI + layerPhase).toFloat() * ampPx * env
+                val x = (s.toFloat() / steps) * w
+                val rad = (s.toFloat() / steps) * (2f * PI.toFloat() * freq) + phase * (if (idx % 2 == 0) 1f else -1.15f)
+                val y = yCenter + sin(rad.toDouble()).toFloat() * amp
                 if (s == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             drawPath(
                 path = path,
-                color = preset.waveColor.copy(alpha = layerAlpha),
-                style = Stroke(width = 3.2f - idx * 0.7f, cap = StrokeCap.Round),
+                color = waveColor.copy(alpha = alpha),
+                style = Stroke(width = 3.2f, cap = StrokeCap.Round),
             )
         }
     }

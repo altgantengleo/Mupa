@@ -2437,11 +2437,12 @@ private fun MupaGitHubUpdateBlock(
                                         isDownloading = false
                                         dl.onSuccess { apk ->
                                             downloadedApk = apk
+                                            val conflict = com.xeno.mupa.data.update.MupaGitHubUpdater.hasSignatureConflict(context, apk)
                                             val started = com.xeno.mupa.data.update.MupaGitHubUpdater.launchApkInstaller(context, apk)
-                                            downloadStatusText = if (started) {
-                                                "Installer dibuka · Ketuk Pasang untuk memperbarui."
-                                            } else {
-                                                "Izinkan sumber tidak dikenal, lalu ketuk Pasang APK."
+                                            downloadStatusText = when {
+                                                conflict -> "Kunci tanda tangan diperbarui. Jika gagal pasang, copot Mupa lama dulu sekali — update berikutnya otomatis tanpa konflik."
+                                                started -> "Installer dibuka · Ketuk Pasang untuk memperbarui."
+                                                else -> "Izinkan sumber tidak dikenal, lalu ketuk Pasang APK."
                                             }
                                         }.onFailure { err ->
                                             downloadStatusText = err.message ?: "Gagal mengunduh APK."

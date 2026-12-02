@@ -31,6 +31,7 @@ data class GitHubReleaseInfo(
     val htmlUrl: String,
     val publishedAt: String,
     val apkDownloadUrl: String?,
+    val fallbackApkDownloadUrl: String? = null,
     val apkFileName: String?,
     val apkSizeBytes: Long,
     val isPrerelease: Boolean,
@@ -84,8 +85,8 @@ object MupaGitHubUpdater {
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
@@ -210,7 +211,10 @@ object MupaGitHubUpdater {
     }
 
     private fun fetchStaticUpdateManifest(): ManifestFetchOutcome? {
-        val urls = listOf(UPDATE_JSON_CDN_URL, UPDATE_JSON_RAW_URL)
+        // Prioritaskan raw.githubusercontent.com terlebih dahulu dengan cache-buster 5 menit agar
+        // pembaruan rilis langsung terbaca (tidak tertahan cache CDN jsDelivr 12-24 jam).
+        val bucket = System.currentTimeMillis() / (5L * 60L * 1000L)
+        val urls = listOf("$UPDATE_JSON_RAW_URL?t=$bucket", UPDATE_JSON_CDN_URL)
         for (url in urls) {
             val obj = runCatching { fetchJsonObject(url) }.getOrNull() ?: continue
             if (!obj.optBoolean("enabled", true)) {
@@ -240,6 +244,7 @@ object MupaGitHubUpdater {
             val arm64Url = androidObj?.optString("arm64Url")?.takeIf { it.isNotBlank() }
             val universalUrl = androidObj?.optString("universalUrl")?.takeIf { it.isNotBlank() }
             val apkUrl = if (preferredArm64) (arm64Url ?: universalUrl) else (universalUrl ?: arm64Url)
+            val fallbackUrl = if (apkUrl == arm64Url) universalUrl else arm64Url
             val apkName = if (preferredArm64 && arm64Url != null) {
                 androidObj?.optString("arm64FileName")?.takeIf { it.isNotBlank() } ?: "Mupa-arm64-$tag.apk"
             } else {
@@ -256,6 +261,7 @@ object MupaGitHubUpdater {
                     htmlUrl = releasePage,
                     publishedAt = publishedAt,
                     apkDownloadUrl = apkUrl,
+                    fallbackApkDownloadUrl = fallbackUrl,
                     apkFileName = apkName,
                     apkSizeBytes = apkSize,
                     isPrerelease = false,
@@ -273,52 +279,88 @@ object MupaGitHubUpdater {
         release: GitHubReleaseInfo,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ): Result<File> = withContext(Dispatchers.IO) {
-        val url = release.apkDownloadUrl
-            ?: return@withContext Result.failure(IllegalStateException("APK tidak ditemukan pada rilis ini."))
-        try {
-            val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-            updatesDir.listFiles()?.forEach { old ->
-                if (old.isFile && old.name.endsWith(".apk")) runCatching { old.delete() }
-            }
-            val safeName = (release.apkFileName ?: "Mupa-${release.tagName}.apk")
-                .replace(Regex("[^A-Za-z0-9._-]"), "_")
-            val targetFile = File(updatesDir, safeName)
-
-            val request = Request.Builder()
-                .url(url)
-                .header("Accept", "application/octet-stream")
-                .header("User-Agent", "Mupa-Android/${BuildConfig.VERSION_NAME}")
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@withContext Result.failure(
-                        IllegalStateException("Unduhan gagal (HTTP ${response.code})"),
-                    )
+        val candidateUrls = listOfNotNull(release.apkDownloadUrl, release.fallbackApkDownloadUrl).distinct()
+        if (candidateUrls.isEmpty()) {
+            return@withContext Result.failure(IllegalStateException("APK tidak ditemukan pada rilis ini."))
+        }
+        var lastError: Throwable? = null
+        for (url in candidateUrls) {
+            try {
+                val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+                updatesDir.listFiles()?.forEach { old ->
+                    if (old.isFile && old.name.endsWith(".apk")) runCatching { old.delete() }
                 }
-                val body = response.body
-                    ?: return@withContext Result.failure(IllegalStateException("Respon APK kosong"))
-                val total = body.contentLength().takeIf { it > 0L } ?: release.apkSizeBytes
-                var downloaded = 0L
-                val buffer = ByteArray(16 * 1024)
-                body.byteStream().use { input ->
-                    FileOutputStream(targetFile).use { output ->
-                        while (true) {
-                            coroutineContext.ensureActive()
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            output.write(buffer, 0, read)
-                            downloaded += read
-                            onProgress(downloaded, total)
+                val safeName = (release.apkFileName ?: "Mupa-${release.tagName}.apk")
+                    .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val targetFile = File(updatesDir, safeName)
+
+                val request = Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/octet-stream")
+                    .header("User-Agent", "Mupa-Android/${BuildConfig.VERSION_NAME}")
+                    .build()
+
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw IllegalStateException("Unduhan gagal (HTTP ${response.code})")
+                    }
+                    val body = response.body
+                        ?: throw IllegalStateException("Respon APK kosong")
+                    val total = body.contentLength().takeIf { it > 0L } ?: release.apkSizeBytes
+                    var downloaded = 0L
+                    val buffer = ByteArray(16 * 1024)
+                    body.byteStream().use { input ->
+                        FileOutputStream(targetFile).use { output ->
+                            while (true) {
+                                coroutineContext.ensureActive()
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                output.write(buffer, 0, read)
+                                downloaded += read
+                                onProgress(downloaded, total)
+                            }
+                            output.flush()
                         }
-                        output.flush()
                     }
                 }
+                return@withContext Result.success(targetFile)
+            } catch (t: Throwable) {
+                lastError = t
             }
-            Result.success(targetFile)
-        } catch (t: Throwable) {
-            Result.failure(t)
         }
+        Result.failure(lastError ?: IllegalStateException("Gagal mengunduh APK pembaruan."))
+    }
+
+    /**
+     * Cek apakah APK yang diunduh memiliki tanda tangan (signing certificate) berbeda dengan
+     * aplikasi Mupa yang sedang terpasang. Berguna saat transisi dari build lama ke kunci rilis terpadu.
+     */
+    @Suppress("DEPRECATION")
+    fun hasSignatureConflict(context: Context, apkFile: File): Boolean {
+        return runCatching {
+            val pm = context.packageManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val installed = pm.getPackageInfo(
+                    context.packageName,
+                    android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES,
+                ).signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet().orEmpty()
+                val archive = pm.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES,
+                )?.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet().orEmpty()
+                installed.isNotEmpty() && archive.isNotEmpty() && installed.intersect(archive).isEmpty()
+            } else {
+                val installed = pm.getPackageInfo(
+                    context.packageName,
+                    android.content.pm.PackageManager.GET_SIGNATURES,
+                ).signatures?.map { it.toCharsString() }?.toSet().orEmpty()
+                val archive = pm.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    android.content.pm.PackageManager.GET_SIGNATURES,
+                )?.signatures?.map { it.toCharsString() }?.toSet().orEmpty()
+                installed.isNotEmpty() && archive.isNotEmpty() && installed.intersect(archive).isEmpty()
+            }
+        }.getOrDefault(false)
     }
 
     fun launchApkInstaller(context: Context, apkFile: File): Boolean {

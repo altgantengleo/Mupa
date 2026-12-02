@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -5,6 +7,13 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+}
+
+val localKeystoreProps = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
 }
 
 android {
@@ -21,6 +30,30 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("release") {
+            val envPath = System.getenv("MUPA_KEYSTORE_PATH")
+                ?: localKeystoreProps.getProperty("storeFile")
+            val customFile = envPath?.let { file(it) }?.takeIf { it.exists() }
+            if (customFile != null) {
+                storeFile = customFile
+                storePassword = System.getenv("MUPA_KEYSTORE_PASSWORD")
+                    ?: localKeystoreProps.getProperty("storePassword")
+                keyAlias = System.getenv("MUPA_KEY_ALIAS")
+                    ?: localKeystoreProps.getProperty("keyAlias")
+                keyPassword = System.getenv("MUPA_KEY_PASSWORD")
+                    ?: localKeystoreProps.getProperty("keyPassword")
+            } else {
+                // Kunci rilis terpadu Mupa agar build lokal & setiap rilis GitHub Actions
+                // selalu memiliki tanda tangan SHA-256 yang identik (bebas konflik paket saat OTA).
+                storeFile = file("mupa-community.keystore")
+                storePassword = "mupa-community-key"
+                keyAlias = "mupa-release"
+                keyPassword = "mupa-community-key"
+            }
+        }
+    }
+
     splits {
         abi {
             isEnable = true
@@ -34,7 +67,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

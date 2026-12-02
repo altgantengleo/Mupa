@@ -63,7 +63,19 @@ jobs:
             :app:testDebugUnitTest \
             --max-workers=2 --console=plain --stacktrace
 
+      - name: Configure Optional Private Release Keystore
+        if: ${{ secrets.MUPA_KEYSTORE_BASE64 != '' }}
+        env:
+          MUPA_KEYSTORE_BASE64: ${{ secrets.MUPA_KEYSTORE_BASE64 }}
+        run: |
+          echo "$MUPA_KEYSTORE_BASE64" | base64 --decode > app/mupa-private.keystore
+          echo "MUPA_KEYSTORE_PATH=$PWD/app/mupa-private.keystore" >> "$GITHUB_ENV"
+
       - name: Assemble Release APKs (arm64-v8a & universal)
+        env:
+          MUPA_KEYSTORE_PASSWORD: ${{ secrets.MUPA_KEYSTORE_PASSWORD }}
+          MUPA_KEY_ALIAS: ${{ secrets.MUPA_KEY_ALIAS }}
+          MUPA_KEY_PASSWORD: ${{ secrets.MUPA_KEY_PASSWORD }}
         run: ./gradlew :app:assembleRelease --max-workers=2 --console=plain --stacktrace
 
       - name: Prepare Release APK filenames
@@ -181,7 +193,7 @@ jobs:
           xcrun simctl install "$SIM_UDID" "$APP_PATH"
           mkdir -p ios-screenshots
 
-          for TAB in home search player account settings; do
+          for TAB in home search library player account settings; do
             xcrun simctl terminate "$SIM_UDID" com.xeno.mupa.ios || true
             xcrun simctl launch "$SIM_UDID" com.xeno.mupa.ios "--screenshot-tab=${TAB}"
             sleep 8
@@ -224,6 +236,15 @@ jobs:
           name: mupa-ios-screenshots-v${{ needs.ios_build_and_screenshots.outputs.version }}
           path: release-assets
 
+      - name: Clean Previous Release Assets for Replaced Tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', needs.android_build.outputs.version) }}
+        run: |
+          for OLD_TAG in "$TAG_NAME" "v2.5.1" "v2.5.0"; do
+            gh release delete "$OLD_TAG" --yes 2>/dev/null || true
+          done
+
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
@@ -232,15 +253,16 @@ jobs:
           prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
           generate_release_notes: true
           body: |
-            Rilis multi-platform **Mupa v${{ needs.android_build.outputs.version }}** — **100% Kotlin (Android Native + iOS Compose Multiplatform)**!
+            Rilis multi-platform **Mupa v${{ needs.android_build.outputs.version }}** — **100% Kotlin (Android Native + iOS Compose Multiplatform 1:1)**!
 
-            ### Android
+            ### Android (Kunci Tanda Tangan Terpadu — Bebas Konflik Update!)
             - **HP Android modern 64-bit (disarankan):** unduh `Mupa-arm64-v${{ needs.android_build.outputs.version }}.apk`
             - **Perangkat lain / universal:** unduh `Mupa-universal-v${{ needs.android_build.outputs.version }}.apk`
+            - *Catatan satu kali:* jika sebelumnya memasang APK rilis lama sebelum kunci terpadu, copot versi lama sekali lalu pasang `v${{ needs.android_build.outputs.version }}` — semua pembaruan GitHub berikutnya otomatis tanpa konflik paket.
 
             ### iOS (Compose Multiplatform 1:1 — Sideload)
             - Unduh `Mupa-iOS-v${{ needs.android_build.outputs.version }}.ipa` (unsigned) atau gunakan `altstore-source.json` di AltStore/SideStore.
-            - 4 screenshot hasil render asli iPhone Simulator (`mupa-ios-*.png`) juga terlampir langsung di bawah agar bisa dilihat langsung tanpa login Actions!
+            - Seluruh 6 screenshot hasil render asli iPhone Simulator (`mupa-ios-*.png`) terlampir langsung di bawah!
           files: |
             release-assets/*.apk
             release-assets/*.ipa

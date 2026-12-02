@@ -24,8 +24,8 @@ class SharedStreamingClient(
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     private val updateUrls = listOf(
-        "https://cdn.jsdelivr.net/gh/altgantengleo/Mupa@main/update.json",
         "https://raw.githubusercontent.com/altgantengleo/Mupa/main/update.json",
+        "https://cdn.jsdelivr.net/gh/altgantengleo/Mupa@main/update.json",
     )
 
     suspend fun searchTracks(query: String, region: SharedSearchRegion): List<SharedTrack> = coroutineScope {

@@ -223,11 +223,12 @@ fun MupaUpdatePromptSheet(
                                 isDownloading = false
                                 dl.onSuccess { apk ->
                                     downloadedApk = apk
+                                    val conflict = MupaGitHubUpdater.hasSignatureConflict(context, apk)
                                     val started = MupaGitHubUpdater.launchApkInstaller(context, apk)
-                                    statusText = if (started) {
-                                        "Installer dibuka · Ketuk Pasang untuk memperbarui."
-                                    } else {
-                                        "Izinkan sumber tidak dikenal, lalu ketuk Pasang APK."
+                                    statusText = when {
+                                        conflict -> "Kunci tanda tangan diperbarui. Jika gagal pasang, copot Mupa lama dulu sekali — update selanjutnya otomatis tanpa konflik."
+                                        started -> "Installer dibuka · Ketuk Pasang untuk memperbarui."
+                                        else -> "Izinkan sumber tidak dikenal, lalu ketuk Pasang APK."
                                     }
                                 }.onFailure { err ->
                                     statusText = err.message ?: "Unduhan gagal. Coba buka halaman GitHub."
