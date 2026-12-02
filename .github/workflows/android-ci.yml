@@ -14,6 +14,9 @@ on:
 permissions:
   contents: write
 
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
 concurrency:
   group: mupa-ci-${{ github.ref }}
   cancel-in-progress: true
@@ -27,16 +30,16 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           java-version: "21"
           distribution: "temurin"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -48,12 +51,21 @@ jobs:
           echo "version=${APP_VERSION:-2.5.0}" >> "$GITHUB_OUTPUT"
           echo "Resolved Mupa version: ${APP_VERSION:-2.5.0}"
 
-      - name: Run All Unit Tests
+      - name: Run All Unit Tests (Google Maven Mirror for Robolectric)
         run: |
-          ./gradlew :streaming:innertube:test :streaming:jiosaavn:test :streaming:aggregator:test :playback:testDebugUnitTest :engine:local:testDebugUnitTest :app:testDebugUnitTest --console=plain --stacktrace
+          ./gradlew \
+            :streaming:innertube:test \
+            :streaming:jiosaavn:test \
+            :streaming:aggregator:test \
+            :playback:testDebugUnitTest \
+            :engine:local:testDebugUnitTest \
+            :app:testDebugUnitTest \
+            -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2/ \
+            -Drobolectric.dependency.repo.id=google-mirror \
+            --max-workers=2 --console=plain --stacktrace
 
       - name: Assemble Release APKs (arm64-v8a & universal)
-        run: ./gradlew :app:assembleRelease --console=plain --stacktrace
+        run: ./gradlew :app:assembleRelease --max-workers=2 --console=plain --stacktrace
 
       - name: Prepare Release APK filenames
         run: |
@@ -66,7 +78,7 @@ jobs:
           ls -lh dist-android/
 
       - name: Upload Android Release APKs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mupa-android-v${{ steps.version.outputs.version }}
           path: dist-android/*.apk
@@ -75,11 +87,18 @@ jobs:
   ios_build_and_screenshots:
     name: iOS Build (.ipa) & Simulator UI Screenshots
     runs-on: macos-latest
-    needs: [android_build]
+    outputs:
+      version: ${{ steps.version.outputs.version }}
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - name: Resolve Mupa version name
+        id: version
+        run: |
+          APP_VERSION=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "version=${APP_VERSION:-2.5.0}" >> "$GITHUB_OUTPUT"
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -91,7 +110,7 @@ jobs:
       - name: Build Unsigned iOS Device App & Package .ipa
         working-directory: iosApp
         run: |
-          VER="${{ needs.android_build.outputs.version }}"
+          VER="${{ steps.version.outputs.version }}"
           xcodebuild \
             -project Mupa.xcodeproj \
             -scheme Mupa \
@@ -109,9 +128,9 @@ jobs:
           ls -lh dist-ios/
 
       - name: Upload Unsigned iOS IPA
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: mupa-ios-v${{ needs.android_build.outputs.version }}
+          name: mupa-ios-v${{ steps.version.outputs.version }}
           path: iosApp/dist-ios/*.ipa
           retention-days: 14
 
@@ -152,9 +171,9 @@ jobs:
 
       - name: Upload iOS Simulator Screenshots (Preview UI from Windows)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: mupa-ios-screenshots-v${{ needs.android_build.outputs.version }}
+          name: mupa-ios-screenshots-v${{ steps.version.outputs.version }}
           path: iosApp/ios-screenshots/*.png
           if-no-files-found: ignore
           retention-days: 14
@@ -167,15 +186,15 @@ jobs:
 
     steps:
       - name: Download Android APKs
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: mupa-android-v${{ needs.android_build.outputs.version }}
           path: release-assets
 
       - name: Download iOS IPA
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
-          name: mupa-ios-v${{ needs.android_build.outputs.version }}
+          name: mupa-ios-v${{ needs.ios_build_and_screenshots.outputs.version }}
           path: release-assets
 
       - name: Publish to GitHub Releases
