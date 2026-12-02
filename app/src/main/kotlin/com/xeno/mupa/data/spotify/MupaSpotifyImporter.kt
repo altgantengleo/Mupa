@@ -224,13 +224,21 @@ class MupaSpotifyImporter @Inject constructor(
             }
         }
 
-        // 2. Jalur cadangan: Spotify Web API v1 (setelah menunggu Pathfinder minimal 14 detik agar tidak kena rate limit dini)
+        // 2. Jalur cadangan: Spotify Web API v1 (dengan header browser lengkap agar tidak ditolak 403)
         val tokens = session.bearerTokens()
         if (tokens.isNotEmpty() && session.newestBearerAgeMs() >= WEB_API_FALLBACK_DELAY_MS) {
+            val captured = session.snapshotHeaders()
             for (token in tokens) {
                 val triedKey = "api|$token"
                 if (session.isTried(triedKey)) continue
-                val me = getSpotifyJson("$SPOTIFY_API/me", mapOf("Authorization" to "Bearer $token"))
+                val reqHeaders = buildMap {
+                    put("Authorization", "Bearer $token")
+                    put("Origin", SPOTIFY_PLAYER_ORIGIN)
+                    put("Referer", "$SPOTIFY_PLAYER_ORIGIN/")
+                    captured["client-token"]?.let { put("client-token", it) }
+                    captured["app-platform"]?.let { put("app-platform", it) }
+                }
+                val me = getSpotifyJson("$SPOTIFY_API/me", reqHeaders)
                 val userId = me?.str("id")
                 if (userId != null) {
                     return@withContext SpotifyWebApiLibrary(
@@ -246,25 +254,36 @@ class MupaSpotifyImporter @Inject constructor(
     }
 
     /**
-     * Impor playlist atau album Spotify publik langsung dari tautan (`open.spotify.com/playlist/...` atau `album/...`).
+     * Impor playlist, album, atau lagu Spotify publik langsung dari tautan
+     * (`open.spotify.com/playlist/...`, `album/...`, `track/...`, `spotify.link/...`, `spoti.fi/...`, atau URI `spotify:...`).
      */
     suspend fun parsePublicSpotifyLink(rawUrl: String): Pair<SpotifyRemotePlaylist, List<SpotifyRemoteTrack>> =
         withContext(Dispatchers.IO) {
             var resolvedUrl = rawUrl.trim()
+            val extractedHttp = HTTP_URL_REGEX.find(resolvedUrl)?.value
+            if (extractedHttp != null) {
+                resolvedUrl = extractedHttp
+            }
             if (resolvedUrl.contains("spotify.link", ignoreCase = true) ||
-                resolvedUrl.contains("spoti.fi", ignoreCase = true)
+                resolvedUrl.contains("spoti.fi", ignoreCase = true) ||
+                resolvedUrl.contains("spotify.app.link", ignoreCase = true)
             ) {
                 resolvedUrl = resolveShortLink(resolvedUrl) ?: resolvedUrl
             }
             val match = SPOTIFY_LINK_REGEX.find(resolvedUrl)
-                ?: throw IllegalArgumentException("Tempel tautan playlist atau album Spotify yang valid (open.spotify.com/playlist/... atau album/...).")
+                ?: SPOTIFY_URI_REGEX.find(resolvedUrl)
+                ?: throw IllegalArgumentException(
+                    "Tautan Spotify tidak valid. Tempel link playlist, album, atau lagu dari Spotify (open.spotify.com/... atau spotify.link/...).",
+                )
             val type = match.groupValues[1].lowercase()
             val id = match.groupValues[2]
             val embedUrl = "https://open.spotify.com/embed/$type/$id"
             val req = Request.Builder()
                 .url(embedUrl)
                 .header("User-Agent", DESKTOP_UA)
-                .header("Accept", "text/html,application/xhtml+xml")
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .header("Accept-Language", "en-US,en;q=0.9,id;q=0.8")
+                .header("Referer", "https://open.spotify.com/")
                 .build()
             val html = okHttpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
@@ -285,7 +304,12 @@ class MupaSpotifyImporter @Inject constructor(
                 .mapNotNull { it as? JsonObject }
                 .maxByOrNull { it.lng("width") ?: 0L }
                 ?.str("url")
-            val tracks = (entity["trackList"] as? JsonArray).orEmpty().mapNotNull { el ->
+                ?: (entity.path("visualIdentity", "image") as? JsonArray).orEmpty()
+                    .mapNotNull { it as? JsonObject }
+                    .maxByOrNull { it.lng("maxWidth") ?: 0L }
+                    ?.str("url")
+
+            val parsedTracks = (entity["trackList"] as? JsonArray).orEmpty().mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null
                 val title = obj.str("title")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
                 val artist = obj.str("subtitle").orEmpty().replace('\u00A0', ' ').trim()
@@ -297,12 +321,34 @@ class MupaSpotifyImporter @Inject constructor(
                     sourceId = obj.str("uri")?.takeIf { it.startsWith("spotify:track:") },
                 )
             }
+
+            // Dukungan tautan lagu tunggal (`open.spotify.com/track/...`) yang tidak memiliki array `trackList`
+            val tracks = if (parsedTracks.isNotEmpty()) {
+                parsedTracks
+            } else if (type == "track") {
+                val artists = (entity["artists"] as? JsonArray).orEmpty()
+                    .mapNotNull { (it as? JsonObject)?.str("name") }
+                    .joinToString(", ")
+                    .ifBlank { owner.orEmpty() }
+                listOf(
+                    SpotifyRemoteTrack(
+                        title = name,
+                        artist = artists,
+                        album = null,
+                        durationMs = entity.lng("duration"),
+                        sourceId = "spotify:track:$id",
+                    ),
+                )
+            } else {
+                emptyList()
+            }
+
             if (tracks.isEmpty()) {
                 throw IllegalStateException("Tidak ada lagu yang bisa dibaca dari tautan Spotify ini.")
             }
             val playlist = SpotifyRemotePlaylist(
                 id = id,
-                name = name,
+                name = if (type == "track") "Spotify · $name" else name,
                 trackCount = tracks.size,
                 subtitle = owner,
                 coverUrl = cover,
@@ -322,7 +368,8 @@ class MupaSpotifyImporter @Inject constructor(
     ): SpotifyImportSummary = withContext(Dispatchers.IO) {
         val totalSource = playlistsWithTracks.sumOf { it.second.size }
         val doneCounter = AtomicInteger(0)
-        val concurrency = if (MupaHyperEngineConfig.isEnabled) 14 else 10
+        // v2.7 Fix: batasi concurrency ke 5 agar tidak membanjiri provider (56 request paralel memicu 429 & timeout!)
+        val concurrency = 5
         val semaphore = Semaphore(concurrency)
         val matchCache = ConcurrentHashMap<String, Track?>()
         val savedPlaylists = mutableListOf<MupaUserPlaylist>()
@@ -392,11 +439,10 @@ class MupaSpotifyImporter @Inject constructor(
         val wantsRemixOrLive = containsVariantKeyword(remote.title)
         val sourceDurMs = remote.durationMs?.takeIf { it > 15_000L }
 
-        // Fast-path progresif: begitu provider pertama mengembalikan kecocokan tinggi (score >= 7.2), langsung berhenti
-        // tanpa menunggu provider lambat lain, dengan batas waktu ketat 3.8 detik per lagu -> 4-6× lebih cepat!
+        // v2.7 Fix: batas waktu lebih lega (6 detik) + fallback judul saja jika query gabungan gagal cocok
         var bestTrack: Track? = null
         var bestScore = Double.NEGATIVE_INFINITY
-        withTimeoutOrNull(3_800L) {
+        withTimeoutOrNull(6_000L) {
             aggregator.searchTracksProgressive(query = query, limit = 6)
                 .firstOrNull { batch ->
                     if (batch.isEmpty()) return@firstOrNull false
@@ -407,8 +453,24 @@ class MupaSpotifyImporter @Inject constructor(
                             bestTrack = cand
                         }
                     }
-                    bestScore >= 7.2
+                    bestScore >= 7.0
                 }
+        }
+        if (bestTrack == null && cleanTitle.isNotBlank() && cleanTitle != query) {
+            withTimeoutOrNull(4_500L) {
+                aggregator.searchTracksProgressive(query = cleanTitle, limit = 5)
+                    .firstOrNull { batch ->
+                        if (batch.isEmpty()) return@firstOrNull false
+                        for (cand in batch) {
+                            val s = scoreCandidate(cand, targetTitleNorm, targetArtistNorm, wantsRemixOrLive, sourceDurMs)
+                            if (s > bestScore) {
+                                bestScore = s
+                                bestTrack = cand
+                            }
+                        }
+                        bestScore >= 5.5
+                    }
+            }
         }
         return bestTrack
     }
@@ -668,12 +730,17 @@ class MupaSpotifyImporter @Inject constructor(
     }
 
     private fun resolveShortLink(url: String): String? = runCatching {
-        val req = Request.Builder().url(url).header("User-Agent", DESKTOP_UA).build()
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", DESKTOP_UA)
+            .header("Accept", "text/html,application/xhtml+xml")
+            .build()
         okHttpClient.newCall(req).execute().use { resp ->
             val finalUrl = resp.request.url.toString()
             if (SPOTIFY_LINK_REGEX.containsMatchIn(finalUrl)) return finalUrl
             val body = resp.body?.string().orEmpty()
-            SPOTIFY_LINK_REGEX.find(body)?.let { "https://open.spotify.com/${it.groupValues[1]}/${it.groupValues[2]}" }
+            SPOTIFY_LINK_REGEX.find(body)?.let { "https://open.spotify.com/${it.groupValues[1].lowercase()}/${it.groupValues[2]}" }
+                ?: SPOTIFY_URI_REGEX.find(body)?.let { "https://open.spotify.com/${it.groupValues[1].lowercase()}/${it.groupValues[2]}" }
         }
     }.getOrNull()
 
@@ -841,10 +908,21 @@ class MupaSpotifyImporter @Inject constructor(
 
         private const val SPOTIFY_API = "https://api.spotify.com/v1"
         private const val LIKED_PLAYLIST_ID = "spotify:liked"
-        private const val WEB_API_FALLBACK_DELAY_MS = 6_000L
+        private const val WEB_API_FALLBACK_DELAY_MS = 3_000L
         private val LIBRARY_QUERY_REGEX = Regex("""^libraryV(\d+)$""")
-        private val SPOTIFY_LINK_REGEX = Regex("""open\.spotify\.com/(?:intl-[a-z-]+/)?(playlist|album)/([A-Za-z0-9]+)""")
-        private val NEXT_DATA_REGEX = Regex("""<script id="__NEXT_DATA__" type="application/json">(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
+        private val HTTP_URL_REGEX = Regex("""https?://[^\s"'<>]+""", RegexOption.IGNORE_CASE)
+        private val SPOTIFY_LINK_REGEX = Regex(
+            """open\.spotify\.com/(?:intl-[a-z-]+/)?(?:embed/)?(?:user/[^/]+/)?(playlist|album|track)/([A-Za-z0-9]+)""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val SPOTIFY_URI_REGEX = Regex(
+            """spotify:(playlist|album|track):([A-Za-z0-9]+)""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val NEXT_DATA_REGEX = Regex(
+            """<script[^>]*id=["']__NEXT_DATA__["'][^>]*>(.*?)</script>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
         private val VARIANT_KEYWORD_REGEX = Regex("""\b(slowed|sped\s*up|nightcore|karaoke|instrumental|8d|live\s+at|cover)\b""", RegexOption.IGNORE_CASE)
     }
 }

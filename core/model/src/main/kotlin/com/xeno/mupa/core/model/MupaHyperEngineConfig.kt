@@ -83,29 +83,29 @@ object MupaHyperEngineConfig {
     val isOverdriveNetworkLockOn: Boolean
         get() = !isDataSaverEnabled && isEnabled && secretFlagshipUnlocked && secretFlagshipActive && overdriveNetworkLock
 
-    /** Jumlah lagu berikutnya yang di-preresolusi stream URL-nya secara paralel (0 saat Hemat Kuota!). */
+    /** Jumlah lagu berikutnya yang di-preresolusi stream URL-nya secara berurutan (0 saat Hemat Kuota!). */
     val queuePrefetchCount: Int
         get() = when {
             isDataSaverEnabled -> 0
-            isOverdriveAudioOn -> 6
-            isEnabled -> 5
-            else -> 2
+            isOverdriveAudioOn -> 3
+            isEnabled -> 2
+            else -> 1
         }
 
     /** Jumlah lagu berikutnya yang liriknya dipra-muat ke Room DB (0 saat Hemat Kuota!). */
     val lyricsPrefetchCount: Int
         get() = when {
             isDataSaverEnabled -> 0
-            isOverdriveAudioOn -> 4
-            isEnabled -> 3
+            isOverdriveAudioOn -> 2
+            isEnabled -> 1
             else -> 0
         }
 
-    /** Jumlah lagu berikutnya yang 256 KB awal audio-nya dihangatkan (0 saat Hemat Kuota!). */
+    /** Jumlah lagu berikutnya yang 192 KB awal audio-nya dihangatkan langsung ke SimpleCache disk (0 saat Hemat Kuota!). */
     val audioHeadWarmCount: Int
         get() = when {
             isDataSaverEnabled -> 0
-            isOverdriveAudioOn -> 2
+            isOverdriveAudioOn -> 1
             isEnabled -> 1
             else -> 0
         }
@@ -114,9 +114,9 @@ object MupaHyperEngineConfig {
     val coverPrewarmCount: Int
         get() = when {
             isDataSaverEnabled -> 0
-            isOverdriveRenderOn -> 8
-            isEnabled -> 6
-            else -> 3
+            isOverdriveRenderOn -> 4
+            isEnabled -> 3
+            else -> 2
         }
 
     /** Batas resolusi decode artwork (256px saat Hemat Kuota untuk menghemat kuota gambar ~75%). */
@@ -164,38 +164,38 @@ object MupaHyperEngineConfig {
             else -> 8
         }
 
-    /** Jeda hedging fallback provider streaming. */
+    /** Jeda hedging fallback provider streaming (cukup agar tidak memicu JioSaavn ganda di jaringan 4G normal). */
     val providerHedgeDelayMs: Long
         get() = when {
-            isDataSaverEnabled -> 1_600L
-            isOverdriveSearchOn -> 450L
-            isEnabled -> 600L
-            else -> 1_200L
+            isDataSaverEnabled -> 1_800L
+            isOverdriveSearchOn -> 1_100L
+            isEnabled -> 1_250L
+            else -> 1_500L
         }
 
     /** Batas koneksi OkHttp Dispatcher. */
     val okHttpMaxRequests: Int
         get() = when {
             isDataSaverEnabled -> 48
-            isOverdriveAudioOn || isOverdriveSearchOn -> 200
-            isEnabled -> 160
+            isOverdriveAudioOn || isOverdriveSearchOn -> 128
+            isEnabled -> 96
             else -> 64
         }
 
     val okHttpMaxPerHost: Int
         get() = when {
             isDataSaverEnabled -> 8
-            isOverdriveAudioOn || isOverdriveSearchOn -> 40
-            isEnabled -> 32
+            isOverdriveAudioOn || isOverdriveSearchOn -> 24
+            isEnabled -> 20
             else -> 12
         }
 
-    /** TTL cache DNS RAM (tetap aktif saat Hemat Kuota agar lookup cepat tanpa buang data). */
+    /** TTL cache DNS RAM (3 menit: selaras TTL GGC googlevideo.com agar tidak memakai IP edge ISP lama!). */
     val dnsCacheTtlMs: Long
         get() = when {
-            isOverdriveAudioOn || isOverdriveSearchOn -> 15 * 60_000L
-            isEnabled -> 10 * 60_000L
-            else -> 5 * 60_000L
+            isOverdriveAudioOn || isOverdriveSearchOn -> 3 * 60_000L
+            isEnabled -> 3 * 60_000L
+            else -> 2 * 60_000L
         }
 
     /** Parameter ExoPlayer DefaultLoadControl: Hemat Kuota membatasi buffer 10–22 dtk (4 MB) agar skip tidak buang data. */

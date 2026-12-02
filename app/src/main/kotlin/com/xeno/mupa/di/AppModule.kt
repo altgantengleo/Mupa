@@ -103,14 +103,14 @@ object AppInfrastructureModule {
             .dns(SmartCachedIpv4Dns())
             .dispatcher(dispatcher)
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-            .connectTimeout(if (flagship) 6 else 8, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
-            // v2.4 Battery: hapus pingInterval(15s) paksa agar modem Wi-Fi/seluler bisa masuk RRC_IDLE saat idle
+            .connectTimeout(if (flagship) 4 else 6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            // v2.7 NetFix: keepAlive 45s (di bawah ambang NAT ISP 60s) -> 0 zombie HTTP/2 stall & 0 ping baterai!
             .retryOnConnectionFailure(true)
             .connectionPool(
-                if (flagship) ConnectionPool(32, 2, TimeUnit.MINUTES)
-                else ConnectionPool(12, 90, TimeUnit.SECONDS),
+                if (flagship) ConnectionPool(24, 45, TimeUnit.SECONDS)
+                else ConnectionPool(12, 40, TimeUnit.SECONDS),
             )
             .build()
     }

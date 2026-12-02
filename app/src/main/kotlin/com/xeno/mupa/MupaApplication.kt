@@ -40,6 +40,9 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
     @Inject
     lateinit var catalogAggregator: MultiProviderCatalogAggregator
 
+    @Inject
+    lateinit var innerTubeProvider: com.xeno.mupa.streaming.innertube.InnerTubeProvider
+
     val isLowRamDevice: Boolean
         get() {
             val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
@@ -57,6 +60,9 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         FlagshipHyperEngine.initialize(this)
+        com.xeno.mupa.playback.MupaMediaSessionBridge.onClearDnsCache = {
+            com.xeno.mupa.performance.SmartCachedIpv4Dns.clearAll()
+        }
         MupaStreamingDiagnostics.isDebugLoggingEnabled = BuildConfig.DEBUG
         if (BuildConfig.DEBUG) {
             MupaStreamingDiagnostics.logger = { msg -> Log.d("MupaPerf", msg) }
@@ -67,6 +73,9 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
             appScope.launch {
                 val t0 = android.os.SystemClock.elapsedRealtime()
                 ProviderPrewarmer.prewarm(okHttpClient)
+                if (::innerTubeProvider.isInitialized) {
+                    innerTubeProvider.warmVisitorData()
+                }
                 MupaHyperEngineConfig.lastWarmupMs = (android.os.SystemClock.elapsedRealtime() - t0).coerceAtLeast(1L)
             }
             registerNetworkRecoveryCallback()
@@ -87,6 +96,7 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                     override fun onAvailable(network: Network) {
                         val handle = network.networkHandle
                         if (lastNetHandle != -1L && lastNetHandle != handle) {
+                            com.xeno.mupa.performance.SmartCachedIpv4Dns.clearAll()
                             appScope.launch {
                                 runCatching { okHttpClient.connectionPool.evictAll() }
                                 if (::catalogAggregator.isInitialized) {
@@ -96,6 +106,10 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                             }
                         }
                         lastNetHandle = handle
+                    }
+
+                    override fun onLost(network: Network) {
+                        com.xeno.mupa.performance.SmartCachedIpv4Dns.clearAll()
                     }
 
                     override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
@@ -137,9 +151,10 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+        // v2.7 NetFix: JANGAN buang connectionPool saat hanya pindah app singkat (TRIM_MEMORY_UI_HIDDEN),
+        // karena itu memaksa handshake TLS ulang dan bikin jaringan terasa lag! Hanya bersihkan saat RAM benar-benar kritis.
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
             if (::okHttpClient.isInitialized) {
-                // v2.4 Battery & RAM: wajib di Dispatchers.IO karena menutup TLS socket memicu close_notify (hindari NetworkOnMainThreadException)
                 appScope.launch {
                     runCatching { okHttpClient.connectionPool.evictAll() }
                 }

@@ -5,6 +5,7 @@ import com.xeno.mupa.streaming.api.MupaStreamingDiagnostics
 import com.xeno.mupa.streaming.api.StreamLookupRequest
 import com.xeno.mupa.streaming.api.StreamingAudioProvider
 import com.xeno.mupa.streaming.api.StreamingError
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
@@ -105,6 +106,7 @@ class ProviderRegistry(
     private val hedgeDelayMs: Long = 800L,
 ) {
     private val orderedProviders: List<StreamingAudioProvider> = providers.sortedBy { it.priority }
+    private val inFlightResolutions = ConcurrentHashMap<String, CompletableDeferred<Result<ResolutionOutcome>>>()
 
     data class ResolutionOutcome(
         val providerId: String,
@@ -116,6 +118,11 @@ class ProviderRegistry(
 
     fun invalidateCachedStream(trackId: String) {
         urlCache.invalidate(trackId)
+    }
+
+    /** Hapus seluruh URL stream tersimpan (wajib saat ganti Wi-Fi <-> 4G karena URL googlevideo terikat IP!). */
+    fun clearCachedStreams() {
+        urlCache.clear()
     }
 
     suspend fun resolve(request: StreamLookupRequest, forceRefresh: Boolean = false): Result<ResolutionOutcome> {
@@ -131,10 +138,46 @@ class ProviderRegistry(
                     ),
                 )
             }
+            // Single-flight dedup: bila prefetch/caller lain sedang me-resolve trackId ini, ikut tunggu hasilnya (0 request ganda!)
+            val newDeferred = CompletableDeferred<Result<ResolutionOutcome>>()
+            val existing = inFlightResolutions.putIfAbsent(request.trackId, newDeferred)
+            if (existing != null) {
+                val joined = try {
+                    existing.await()
+                } catch (_: kotlinx.coroutines.CancellationException) {
+                    // Pemilik prefetch dibatalkan (mis. user baru saja tap Next) -> lanjut resolve sendiri!
+                    null
+                }
+                if (joined != null) return joined
+                // Pastikan jika sudah masuk cache, langsung kembalikan
+                urlCache.get(request.trackId)?.let { cached ->
+                    return Result.success(ResolutionOutcome("cache", cached, fromCache = true))
+                }
+                return resolveUncached(request, startMs)
+            }
+            return try {
+                val resolved = resolveUncached(request, startMs)
+                newDeferred.complete(resolved)
+                resolved
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                newDeferred.cancel(ce)
+                throw ce
+            } catch (t: Throwable) {
+                newDeferred.complete(Result.failure(t))
+                throw t
+            } finally {
+                inFlightResolutions.remove(request.trackId, newDeferred)
+            }
         } else {
             urlCache.invalidate(request.trackId)
+            return resolveUncached(request, startMs)
         }
+    }
 
+    private suspend fun resolveUncached(
+        request: StreamLookupRequest,
+        startMs: Long,
+    ): Result<ResolutionOutcome> {
         val activeProviders = orderedProviders.filterNot { circuitBreaker.isOpen(it.providerId) }
         if (activeProviders.isEmpty()) {
             val firstId = orderedProviders.firstOrNull()?.providerId ?: "none"

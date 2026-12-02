@@ -64,8 +64,10 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 /**
- * Kebijakan retry ExoPlayer tangguh: menyerap putus-sambung jaringan singkat (hingga ~18 detik / 8x)
- * tanpa langsung jatuh ke STATE_IDLE, sehingga audio, HyperIsland, Now Bar & Fluid Cloud tidak mati.
+ * Kebijakan retry ExoPlayer cerdas:
+ * - HTTP 401/403/404/410 (URL kadaluwarsa / ganti IP): LANGSUNG berhenti (0 ms!) agar onPlayerError
+ *   segera mengambil URL stream baru — BUKAN membeku 18 detik mengulang URL 403 yang sama!
+ * - Gangguan jaringan singkat: serap 3x retry cepat (~2.1 detik) sebelum rescue URL baru.
  */
 @OptIn(UnstableApi::class)
 internal class MupaResilientLoadErrorPolicy : DefaultLoadErrorHandlingPolicy(MIN_RETRY_COUNT) {
@@ -74,12 +76,19 @@ internal class MupaResilientLoadErrorPolicy : DefaultLoadErrorHandlingPolicy(MIN
         if (ex is ParserException || ex is FileNotFoundException) {
             return C.TIME_UNSET
         }
+        val httpErr = generateSequence<Throwable>(ex) { it.cause }
+            .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+            .firstOrNull()
+        if (httpErr != null && httpErr.responseCode in NON_RETRYABLE_HTTP_CODES) {
+            return C.TIME_UNSET
+        }
         val attempt = loadErrorInfo.errorCount.coerceAtLeast(1)
-        return (attempt * 500L).coerceAtMost(4_000L)
+        return (attempt * 350L).coerceAtMost(1_500L)
     }
 
     companion object {
-        private const val MIN_RETRY_COUNT = 8
+        private const val MIN_RETRY_COUNT = 3
+        private val NON_RETRYABLE_HTTP_CODES = setOf(401, 403, 404, 410)
     }
 }
 
@@ -154,6 +163,7 @@ class MupaPlaybackService : MediaLibraryService() {
     lateinit var customAudioProcessors: List<@JvmSuppressWildcards AudioProcessor>
 
     private var player: ExoPlayer? = null
+    private var streamingHttpClient: OkHttpClient? = null
     private var crossfadeEngine: MupaCrossfadeEngine? = null
     private var mediaLibrarySession: MediaLibrarySession? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -220,6 +230,8 @@ class MupaPlaybackService : MediaLibraryService() {
                 val resumePos = maxOf(curPos, lastKnownPositionMs)
                 forceRefreshTrackId = mediaId
                 serviceScope.launch {
+                    runCatching { MupaMediaSessionBridge.onClearDnsCache?.invoke() }
+                    runCatching { streamingHttpClient?.connectionPool?.evictAll() }
                     runCatching { okHttpClient.connectionPool.evictAll() }
                     if (!mediaId.isNullOrBlank()) {
                         runCatching { providerRegistry.invalidateCachedStream(mediaId) }
@@ -321,13 +333,24 @@ class MupaPlaybackService : MediaLibraryService() {
             recoveryPositionMs = maxOf(currentPos, lastKnownPositionMs)
             awaitingNetworkRecovery = true
 
+            // Bila server CDN menolak HTTP 403/410, paksa InnerTube verifikasi ulang profil & buang URL lama
+            val httpErr = generateSequence(error.cause) { it.cause }
+                .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                .firstOrNull()
+            val isForbiddenOrExpired = httpErr != null && (httpErr.responseCode == 403 || httpErr.responseCode == 410)
+            if (isForbiddenOrExpired) {
+                MupaMediaSessionBridge.onStreamForbidden?.invoke()
+                forceRefreshTrackId = currentItem.mediaId
+                runCatching { providerRegistry.invalidateCachedStream(currentItem.mediaId) }
+            }
+
             // Pertahankan foreground service & HyperIsland tetap tampil selama menyambung ulang
             mediaLibrarySession?.let { session ->
                 runCatching { onUpdateNotification(session, /* startInForegroundRequired = */ true) }
             }
 
             if (isDeviceNetworkAvailable()) {
-                scheduleServiceRetryIfEligible()
+                scheduleServiceRetryIfEligible(fastFirstRetry = isForbiddenOrExpired)
             }
         }
     }
@@ -352,16 +375,16 @@ class MupaPlaybackService : MediaLibraryService() {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    private fun scheduleServiceRetryIfEligible() {
+    private fun scheduleServiceRetryIfEligible(fastFirstRetry: Boolean = false) {
         if (!awaitingNetworkRecovery) return
         if (serviceRetryAttempts >= MAX_SERVICE_RETRY_ATTEMPTS) return
         serviceRetryAttempts += 1
         val delayMs = when (serviceRetryAttempts) {
-            1 -> 1_000L
-            2 -> 2_200L
-            3 -> 4_000L
-            4 -> 6_500L
-            else -> 10_000L
+            1 -> if (fastFirstRetry) 300L else 800L
+            2 -> 1_600L
+            3 -> 3_200L
+            4 -> 5_500L
+            else -> 8_500L
         }
         mainHandler.removeCallbacks(pendingRecoveryRunnable)
         mainHandler.postDelayed(pendingRecoveryRunnable, delayMs)
@@ -377,8 +400,9 @@ class MupaPlaybackService : MediaLibraryService() {
             ?: return
         val targetPos = recoveryPositionMs.coerceAtLeast(0L)
 
-        // Invalidate URL stream lama yang kemungkinan basi/terputus sebelum prepare ulang
+        // Invalidate URL stream lama + bersihkan pool soket streaming sebelum prepare ulang
         serviceScope.launch {
+            runCatching { streamingHttpClient?.connectionPool?.evictAll() }
             if (!targetMediaId.isNullOrBlank()) {
                 runCatching { providerRegistry.invalidateCachedStream(targetMediaId) }
             }
@@ -404,7 +428,18 @@ class MupaPlaybackService : MediaLibraryService() {
     private fun registerServiceNetworkCallback() {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         val callback = object : ConnectivityManager.NetworkCallback() {
+            private var lastNetHandle: Long = -1L
+
             override fun onAvailable(network: Network) {
+                val handle = network.networkHandle
+                if (lastNetHandle != -1L && lastNetHandle != handle) {
+                    serviceScope.launch {
+                        runCatching { MupaMediaSessionBridge.onClearDnsCache?.invoke() }
+                        runCatching { providerRegistry.clearCachedStreams() }
+                        runCatching { streamingHttpClient?.connectionPool?.evictAll() }
+                    }
+                }
+                lastNetHandle = handle
                 notifyNetworkRestored()
             }
 
@@ -577,13 +612,15 @@ class MupaPlaybackService : MediaLibraryService() {
             .build()
 
         val streamingOkHttp = okHttpClient.newBuilder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(9, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(8, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS)
-            // v2.4 Battery: hapus pingInterval(15s) agar radio seluler/Wi-Fi bisa istirahat saat buffer penuh/pause
+            // v2.7 NetFix: pool terpisah khusus streaming (keepAlive 35s) agar tidak rebutan dengan artwork/pencarian & anti zombie socket
+            .connectionPool(okhttp3.ConnectionPool(8, 35, TimeUnit.SECONDS))
             .retryOnConnectionFailure(true)
             .build()
+        streamingHttpClient = streamingOkHttp
         val upstreamFactory = OkHttpDataSource.Factory(streamingOkHttp)
         val cacheFactory = CacheDataSource.Factory()
             .setCache(audioCache.simpleCache)
@@ -829,7 +866,7 @@ class MupaPlaybackService : MediaLibraryService() {
 
         return dataSpec.buildUpon()
             .setUri(Uri.parse(outcome.stream.url))
-            .setKey("mupa_stream_$trackId")
+            .setKey(audioCache.buildCacheKey(trackId, outcome.stream.mimeType))
             .setHttpRequestHeaders(outcome.stream.headers)
             .build()
     }

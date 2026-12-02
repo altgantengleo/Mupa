@@ -55,6 +55,14 @@ object MupaMediaSessionBridge {
     @Volatile
     var resolveOfflineFilePath: ((String) -> String?)? = null
 
+    /** Callback pembersih cache DNS RAM saat stall rescue / ganti jaringan di Service. */
+    @Volatile
+    var onClearDnsCache: (() -> Unit)? = null
+
+    /** Callback saat ExoPlayer menemui HTTP 403/410 agar InnerTube memverifikasi ulang profil klien. */
+    @Volatile
+    var onStreamForbidden: (() -> Unit)? = null
+
     @Volatile
     private var onSessionLayoutRefresh: (() -> Unit)? = null
 

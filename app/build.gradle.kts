@@ -16,6 +16,18 @@ val localKeystoreProps = Properties().apply {
     }
 }
 
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
+}
+val mupaPulseBaseUrl: String = (
+    System.getenv("MUPA_PULSE_URL")
+        ?: localProps.getProperty("mupa.pulse.url")
+        ?: ""
+).trim().trimEnd('/')
+
 android {
     namespace = "com.xeno.mupa"
     compileSdk = 35
@@ -24,8 +36,9 @@ android {
         applicationId = "com.xeno.mupa"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20
-        versionName = "2.6.0"
+        versionCode = 22
+        versionName = "2.7.0"
+        buildConfigField("String", "MUPA_PULSE_BASE_URL", "\"$mupaPulseBaseUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

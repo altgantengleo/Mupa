@@ -1,15 +1,21 @@
 package com.xeno.mupa.playback
 
 import android.content.Context
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import okhttp3.OkHttpClient
 import java.io.File
 
 /**
- * Pengelola SimpleCache Media3 untuk cache audio (default 500 MB).
+ * Pengelola SimpleCache Media3 untuk cache audio (default 500 MB) + real disk audio-head prewarm.
  */
 @OptIn(UnstableApi::class)
 class MupaAudioCache(
@@ -24,6 +30,56 @@ class MupaAudioCache(
         LeastRecentlyUsedCacheEvictor(maxBytes.coerceAtLeast(50L * 1024L * 1024L)),
         databaseProvider,
     )
+
+    fun buildCacheKey(trackId: String, mimeType: String?): String {
+        val tag = when {
+            mimeType.orEmpty().contains("mp4", ignoreCase = true) ||
+                mimeType.orEmpty().contains("aac", ignoreCase = true) -> "m4a"
+            mimeType.orEmpty().contains("webm", ignoreCase = true) ||
+                mimeType.orEmpty().contains("opus", ignoreCase = true) -> "opus"
+            else -> "aud"
+        }
+        return "mupa_stream_${tag}_$trackId"
+    }
+
+    /**
+     * Menghangatkan `maxBytes` awal (default 192 KB ≈ 10-12 dtk audio) langsung ke SimpleCache disk
+     * dengan cache key persis sama (`mupa_stream_${tag}_$trackId`) yang dibaca ExoPlayer, sehingga tombol Next
+     * berbunyi 0 ms dari disk lokal (BUKAN dibuang ke RAM!).
+     */
+    fun warmAudioHead(
+        trackId: String,
+        streamUrl: String,
+        headers: Map<String, String>,
+        httpClient: OkHttpClient,
+        mimeType: String? = null,
+        maxBytes: Long = 196_608L,
+    ): Boolean {
+        if (trackId.isBlank() || streamUrl.isBlank()) return false
+        val cacheKey = buildCacheKey(trackId, mimeType)
+        val alreadyCached = runCatching {
+            simpleCache.getCachedBytes(cacheKey, 0L, maxBytes)
+        }.getOrDefault(0L)
+        if (alreadyCached >= 65_536L) return false
+
+        return runCatching {
+            val upstreamFactory = OkHttpDataSource.Factory(httpClient)
+            val cacheDataSource = CacheDataSource.Factory()
+                .setCache(simpleCache)
+                .setUpstreamDataSourceFactory(upstreamFactory)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                .createDataSourceForDownloading()
+            val dataSpec = DataSpec.Builder()
+                .setUri(Uri.parse(streamUrl))
+                .setKey(cacheKey)
+                .setPosition(0L)
+                .setLength(maxBytes)
+                .setHttpRequestHeaders(headers)
+                .build()
+            CacheWriter(cacheDataSource, dataSpec, ByteArray(32_768), null).cache()
+            true
+        }.getOrDefault(false)
+    }
 
     fun release() {
         runCatching { simpleCache.release() }

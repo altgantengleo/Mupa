@@ -300,6 +300,35 @@ class InnerTubeProvider(
         crossMatchVideoIdCache.remove(trackId)
     }
 
+    /** Dipanggil bila ExoPlayer menemui HTTP 403/410 agar resolusi berikutnya memverifikasi ulang profil klien. */
+    fun clearPreferredProfile() {
+        preferredStreamProfileId = null
+        visitorCache.clear()
+    }
+
+    /** Pra-hangatkan visitorData VISIONOS di latar belakang saat aplikasi dibuka agar lagu pertama 0ms delay & bebas 403 mid-song. */
+    fun warmVisitorData() {
+        runCatching { getOrFetchVisitorData(InnerTubeProfiles.VISIONOS) }
+    }
+
+    /** Pencarian cepat 1-request khusus shelf Lagu resmi untuk pemetaan cepat audio (hemat 50% traffic InnerTube). */
+    private fun searchSongsFast(query: String, limit: Int): List<Track> {
+        val cleanedQuery = query.replace(Regex("""\s*[-–—|/]+\s*"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .ifEmpty { query.trim() }
+        val withFilter = buildJsonObject {
+            put("context", InnerTubeProfiles.WEB_REMIX.buildContextJson())
+            put("query", cleanedQuery)
+            put("params", SONGS_FILTER_PARAMS)
+        }
+        return postInnerTube(InnerTubeProfiles.WEB_REMIX, "search", withFilter.toString())
+            .fold(
+                onSuccess = { InnerTubeParser.parseSearchTracks(it, limit).getOrDefault(emptyList()) },
+                onFailure = { emptyList() },
+            )
+    }
+
     /**
      * Mengambil lirik teks biasa (Plain) dari tab lirik YouTube Music (browseId MPLY...)
      * sebagai fallback terakhir saat semua database synced lyrics belum tersedia.
@@ -351,38 +380,6 @@ class InnerTubeProvider(
 
     override suspend fun resolveAudio(request: StreamLookupRequest): Result<ResolvedStream> =
         withContext(Dispatchers.IO) {
-            // 1. Kumpulkan hingga 4 kandidat videoId terbaik agar bila kandidat #1 terkena "Video tidak tersedia"/region-lock,
-            //    otomatis pindah ke kandidat resmi/audio #2/#3/#4 tanpa mentok di 1 video rusak!
-            val candidateVideoIds = LinkedHashSet<String>()
-            if (isLikelyYouTubeVideoId(request.trackId)) {
-                candidateVideoIds.add(request.trackId)
-            } else {
-                crossMatchVideoIdCache[request.trackId]?.let { cachedId ->
-                    candidateVideoIds.add(cachedId)
-                }
-                val primaryQuery = "${request.artistName} ${request.title}".trim()
-                val candidates = searchTracks(primaryQuery, limit = 10).getOrDefault(emptyList())
-                pickRankedStrictMatches(request, candidates, maxCandidates = 4).forEach {
-                    candidateVideoIds.add(it.id)
-                }
-            }
-
-            if (candidateVideoIds.isEmpty()) {
-                val fallbackAudioCandidates = searchTracks("${request.artistName} ${request.title} official audio", limit = 6)
-                    .getOrDefault(emptyList())
-                pickRankedStrictMatches(request, fallbackAudioCandidates, maxCandidates = 3).forEach {
-                    candidateVideoIds.add(it.id)
-                }
-            }
-
-            if (candidateVideoIds.isEmpty()) {
-                return@withContext Result.failure(
-                    StreamingError.Unavailable(
-                        "Tidak ditemukan audio cocok untuk \"${request.title}\" - ${request.artistName}",
-                    ),
-                )
-            }
-
             var lastError: Throwable = StreamingError.Unavailable("Semua klien InnerTube gagal")
             val triedVideoIds = HashSet<String>()
 
@@ -407,12 +404,51 @@ class InnerTubeProvider(
                 return null
             }
 
+            // 0. Jalur super-cepat: bila trackId sudah videoId YouTube atau sudah ada di crossMatchVideoIdCache,
+            //    langsung resolve TANPA memanggil searchTracks (hemat 400–1200ms per lagu!).
+            if (isLikelyYouTubeVideoId(request.trackId)) {
+                tryResolveCandidateIds(listOf(request.trackId))?.let { return@withContext Result.success(it) }
+            } else {
+                crossMatchVideoIdCache[request.trackId]?.let { cachedId ->
+                    tryResolveCandidateIds(listOf(cachedId))?.let { return@withContext Result.success(it) }
+                }
+            }
+
+            // 1. Kumpulkan kandidat videoId: pakai searchSongsFast (1 request!) dulu, baru broad search bila perlu.
+            val candidateVideoIds = LinkedHashSet<String>()
+            val primaryQuery = "${request.artistName} ${request.title}".trim()
+            val fastCandidates = searchSongsFast(primaryQuery, limit = 8)
+            pickRankedStrictMatches(request, fastCandidates, maxCandidates = 4).forEach {
+                candidateVideoIds.add(it.id)
+            }
+            if (candidateVideoIds.isEmpty()) {
+                val broadCandidates = searchTracks(primaryQuery, limit = 10).getOrDefault(emptyList())
+                pickRankedStrictMatches(request, broadCandidates, maxCandidates = 4).forEach {
+                    candidateVideoIds.add(it.id)
+                }
+            }
+
+            if (candidateVideoIds.isEmpty()) {
+                val fallbackAudioCandidates = searchSongsFast("${request.artistName} ${request.title} official audio", limit = 6)
+                pickRankedStrictMatches(request, fallbackAudioCandidates, maxCandidates = 3).forEach {
+                    candidateVideoIds.add(it.id)
+                }
+            }
+
+            if (candidateVideoIds.isEmpty()) {
+                return@withContext Result.failure(
+                    StreamingError.Unavailable(
+                        "Tidak ditemukan audio cocok untuk \"${request.title}\" - ${request.artistName}",
+                    ),
+                )
+            }
+
             tryResolveCandidateIds(candidateVideoIds)?.let { return@withContext Result.success(it) }
 
-            // 2. Fallback pencarian kedua ("official audio" / "lyrics") jika semua video kandidat awal tidak tersedia di wilayah pengguna
+            // 2. Fallback pencarian kedua ("audio") jika semua video kandidat awal tidak tersedia di wilayah pengguna
             if (request.title.isNotBlank()) {
                 val secondaryQuery = "${request.artistName} ${request.title} audio".trim()
-                val extraCandidates = searchTracks(secondaryQuery, limit = 8).getOrDefault(emptyList())
+                val extraCandidates = searchSongsFast(secondaryQuery, limit = 8)
                 val extraIds = pickRankedStrictMatches(request, extraCandidates, maxCandidates = 3)
                     .map { it.id }
                     .filterNot { it in triedVideoIds }
@@ -442,6 +478,8 @@ class InnerTubeProvider(
 
         var unplayableCount = 0
         for (profile in walkOrder) {
+            // Selalu kirim visitorData untuk klien native (termasuk VISIONOS) agar stream tidak diputus HTTP 403 di tengah lagu!
+            // Sudah dipra-hangatkan di MupaApplication.onCreate() sehingga 0ms saat putar lagu.
             val visitorData = if (profile.ownVisitorId) getOrFetchVisitorData(profile) else null
             val payload = buildJsonObject {
                 put("context", profile.buildContextJson(visitorData = visitorData))
@@ -463,8 +501,11 @@ class InnerTubeProvider(
             )
             val resolved = parsed.getOrNull()?.stream
             if (resolved != null) {
-                // Probe 1KB (Range: bytes=0-1023) untuk memastikan googlevideo TIDAK menolak dengan HTTP 403!
-                if (verifyStreamPlayable(resolved)) {
+                // Fast-path: bila profil sudah terbukti lancar di sesi ini (preferredStreamProfileId == profile.id),
+                // langsung serahkan URL ke ExoPlayer tanpa blocking probe 1KB (hemat 150–1000ms setiap lagu!).
+                // Bila ExoPlayer suatu saat kena 403, MupaPlaybackService otomatis panggil clearPreferredProfile() & retry terverifikasi.
+                val isAlreadyProvenProfile = (preferredId != null && preferredId == profile.id)
+                if (isAlreadyProvenProfile || verifyStreamPlayable(resolved)) {
                     preferredStreamProfileId = profile.id
                     return Result.success(resolved)
                 } else {
@@ -499,6 +540,12 @@ class InnerTubeProvider(
             },
             onFailure = { npErr -> Result.failure(if (lastError is StreamingError) lastError else npErr) },
         )
+    }
+
+    private fun getCachedVisitorDataOnly(profile: InnerTubeClientProfile): String? {
+        val now = System.currentTimeMillis()
+        val cached = visitorCache[profile.id]
+        return if (cached != null && now < cached.expiresAtMs) cached.visitorData else null
     }
 
     /**

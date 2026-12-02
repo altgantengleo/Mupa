@@ -38,8 +38,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
@@ -1706,8 +1708,45 @@ internal fun FullNowPlayingContent(
                         }
                     }
 
+                    val headerContext = LocalContext.current
+                    val headerHaptic = LocalHapticFeedback.current
+                    val (audioOutput, refreshAudioOutput) = rememberMupaAudioOutputState()
+                    var showFallbackOutputSheet by remember { mutableStateOf(false) }
+
                     Column(
-                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp)
+                            .clip(CircleShape)
+                            .pointerInput(headerContext) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    var triggeredLongPress = false
+                                    val releasedBeforeHold = withTimeoutOrNull(950L) {
+                                        while (true) {
+                                            val ev = awaitPointerEvent()
+                                            if (ev.changes.all { !it.pressed }) break
+                                        }
+                                        true
+                                    } ?: false
+                                    if (!releasedBeforeHold) {
+                                        triggeredLongPress = true
+                                        headerHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        openBluetoothSettings(headerContext)
+                                        // Tunggu jari dilepas agar tidak memicu tap
+                                        while (true) {
+                                            val ev = awaitPointerEvent()
+                                            if (ev.changes.all { !it.pressed }) break
+                                        }
+                                    }
+                                    if (!triggeredLongPress) {
+                                        refreshAudioOutput()
+                                        val shown = openSystemAudioOutputSwitcher(headerContext)
+                                        if (!shown) showFallbackOutputSheet = true
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
@@ -1717,11 +1756,41 @@ internal fun FullNowPlayingContent(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            text = disp.sourceLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (audioOutput.isExternalConnected) {
+                                Icon(
+                                    imageVector = audioOutput.icon,
+                                    contentDescription = "Output Audio",
+                                    tint = Color(0xFF34D399),
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                            Text(
+                                text = if (audioOutput.isExternalConnected) {
+                                    audioOutput.activeDevice.name
+                                } else {
+                                    disp.sourceLabel
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (audioOutput.isExternalConnected) {
+                                    Color(0xFF34D399)
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    if (showFallbackOutputSheet) {
+                        MupaAudioOutputSheet(
+                            snapshot = audioOutput,
+                            onRefresh = refreshAudioOutput,
+                            onDismiss = { showFallbackOutputSheet = false },
                         )
                     }
 
@@ -2081,7 +2150,7 @@ internal fun FullNowPlayingContent(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Baris Aksi Bawah dengan Ikon + Label 11sp + Badge Antrean rapi di pojok ikon (perbaikan N9)
+            // Baris Aksi Bawah tetap 4 ikon bersih (Lirik · Antrean · EQ · Cinema)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,

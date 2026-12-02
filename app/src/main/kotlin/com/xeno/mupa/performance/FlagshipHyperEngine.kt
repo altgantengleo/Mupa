@@ -271,14 +271,18 @@ object FlagshipHyperEngine {
 }
 
 /**
- * Smart DNS Resolver IPv4-first dengan cache memori adaptif (TTL 10–15 menit saat MupaEngine/Overdrive aktif):
- * memangkas latensi lookup DNS berulang dari ~20–80ms menjadi <0.1ms.
+ * Smart DNS Resolver IPv4-first dengan cache memori adaptif (TTL 2–3 menit, otomatis dibersihkan saat ganti jaringan):
+ * memangkas latensi lookup DNS berulang dari ~20–80ms menjadi <0.1ms tanpa menyimpan IP edge googlevideo.com basi!
  */
 class SmartCachedIpv4Dns : Dns {
     private data class Entry(val addresses: List<InetAddress>, val expiresAtMs: Long)
 
     private val cache = ConcurrentHashMap<String, Entry>()
     private val hits = AtomicLong(0L)
+
+    init {
+        instances.add(this)
+    }
 
     override fun lookup(hostname: String): List<InetAddress> {
         val now = System.currentTimeMillis()
@@ -296,7 +300,7 @@ class SmartCachedIpv4Dns : Dns {
         val ordered = if (v4.isEmpty()) all else v4 + all.filterNot { it is Inet4Address }
 
         if (MupaHyperEngineConfig.isEnabled && ordered.isNotEmpty()) {
-            if (cache.size > 384) cache.clear()
+            if (cache.size > 256) cache.clear()
             cache[hostname] = Entry(ordered, now + MupaHyperEngineConfig.dnsCacheTtlMs)
         }
         return ordered
@@ -304,5 +308,13 @@ class SmartCachedIpv4Dns : Dns {
 
     fun clear() {
         cache.clear()
+    }
+
+    companion object {
+        private val instances = java.util.concurrent.CopyOnWriteArrayList<SmartCachedIpv4Dns>()
+
+        fun clearAll() {
+            instances.forEach { it.clear() }
+        }
     }
 }

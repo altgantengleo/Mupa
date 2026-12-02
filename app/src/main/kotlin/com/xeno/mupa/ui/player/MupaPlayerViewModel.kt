@@ -86,6 +86,7 @@ class MupaPlayerViewModel @Inject constructor(
     private val trackBpmResolver: TrackBpmResolver,
     private val preferencesRepository: PreferencesRepository,
     private val okHttpClient: okhttp3.OkHttpClient,
+    private val audioCache: com.xeno.mupa.playback.MupaAudioCache,
     private val networkConnectivityMonitor: NetworkConnectivityMonitor,
 ) : ViewModel() {
 
@@ -230,41 +231,26 @@ class MupaPlayerViewModel @Inject constructor(
                     lastAutoRetriedTrackId = current.id
                     autoRetryCountForTrack = 0
                 }
-                // Pemulihan otomatis hingga 4x (backoff 400ms -> 1.2s -> 2.8s -> 5.5s) saat 403 / jaringan goyah
-                if (autoRetryCountForTrack < 4) {
+                // Single Recovery Owner: MupaPlaybackService.serviceRecoveryListener sudah menangani auto-resume
+                // seekTo/prepare/play secara eksklusif agar TIDAK terjadi double prepare/flush race pada MediaCodec!
+                val isRecoverable = when (error.errorCode) {
+                    PlaybackException.ERROR_CODE_DECODING_FAILED,
+                    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                    PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+                    PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+                    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+                    PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+                    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> false
+                    else -> true
+                }
+                if (isRecoverable && autoRetryCountForTrack < 5) {
                     autoRetryCountForTrack += 1
-                    val attempt = autoRetryCountForTrack
                     awaitingNetworkResumeTrackId = current.id
                     awaitingNetworkResumePosMs = resumePos
-                    providerRegistry.invalidateCachedStream(current.id)
-                    innerTubeProvider.invalidateVideoMatch(current.id)
-                    _uiState.update { it.copy(isBuffering = true, errorMessage = null) }
-                    viewModelScope.launch {
-                        val backoffMs = when (attempt) {
-                            1 -> 400L
-                            2 -> 1_200L
-                            3 -> 2_800L
-                            else -> 5_500L
-                        }
-                        delay(backoffMs)
-                        if (_uiState.value.currentTrack?.id != current.id) return@launch
-                        if (!networkConnectivityMonitor.checkCurrentlyOnline()) {
-                            _uiState.update {
-                                it.copy(
-                                    isBuffering = true,
-                                    errorMessage = "Menunggu koneksi internet kembali...",
-                                )
-                            }
-                            return@launch
-                        }
-                        withController { ctrl ->
-                            val curIdx = ctrl.currentMediaItemIndex.takeIf { it >= 0 } ?: _uiState.value.currentIndex
-                            val targetPos = maxOf(ctrl.currentPosition.coerceAtLeast(0L), awaitingNetworkResumePosMs)
-                            ctrl.seekTo(curIdx, targetPos)
-                            ctrl.prepare()
-                            ctrl.play()
-                        }
+                    if (autoRetryCountForTrack >= 3) {
+                        innerTubeProvider.invalidateVideoMatch(current.id)
                     }
+                    _uiState.update { it.copy(isBuffering = true, errorMessage = null) }
                     return
                 }
                 // Tetap tandai siap dipulihkan otomatis bila jaringan sempat berubah/pulih setelahnya
@@ -290,6 +276,7 @@ class MupaPlayerViewModel @Inject constructor(
         MupaMediaSessionBridge.onPlayPauseCommand = { togglePlayPause() }
         MupaMediaSessionBridge.onSkipNextCommand = { skipNext() }
         MupaMediaSessionBridge.onSkipPreviousCommand = { skipPrevious() }
+        MupaMediaSessionBridge.onStreamForbidden = { innerTubeProvider.clearPreferredProfile() }
         viewModelScope.launch {
             _uiState
                 .map { st ->
@@ -748,10 +735,39 @@ class MupaPlayerViewModel @Inject constructor(
     }
 
     /**
-     * Pra-resolusi agresif lagu berikutnya di antrean via MupaEngine:
-     * - Standar: 2 lagu berurutan.
-     * - MupaEngine: 5 lagu paralel + 3 lirik + 256 KB audio head pre-warm (1 lagu).
-     * - Overdrive FLAGSHIPMUPA: 6 lagu paralel + 4 lirik + 256 KB audio head pre-warm (2 lagu) agar Next 0ms stall!
+     * Gerbang Active-Track-First: menahan seluruh tugas latar belakang (prefetch stream, pre-warm 192KB disk,
+     * pre-decode cover, radio, & BPM MediaCodec) sampai lagu aktif benar-benar mulai berbunyi dan punya
+     * buffer aman — sehingga 100% bandwidth jaringan difokuskan ke lagu yang baru ditekan pengguna!
+     */
+    private suspend fun awaitActiveTrackReady(
+        expectedTrackId: String?,
+        minBufferedMs: Long = 3_000L,
+        maxWaitMs: Long = 6_000L,
+    ): Boolean {
+        if (expectedTrackId.isNullOrBlank()) return true
+        val deadline = android.os.SystemClock.elapsedRealtime() + maxWaitMs
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            val st = _uiState.value
+            val cur = st.currentTrack ?: return false
+            if (cur.id != expectedTrackId) return false
+            if (cur.sourceType == AudioSourceType.LOCAL) {
+                delay(150L)
+                return _uiState.value.currentTrack?.id == expectedTrackId
+            }
+            if (st.isPlaying && !st.isBuffering && st.bufferedPositionMs >= minBufferedMs) {
+                return true
+            }
+            delay(200L)
+        }
+        val finalState = _uiState.value
+        return finalState.currentTrack?.id == expectedTrackId && !finalState.isBuffering
+    }
+
+    /**
+     * Pra-resolusi cerdas lagu berikutnya (Active-Track-First & berurutan agar 0 rebutan bandwidth):
+     * - Menunggu lagu aktif bunyi + buffer >= 3.5 detik lebih dulu.
+     * - Resolve URL lagu berikutnya 1-per-1 (hemat kuota & anti-throttle YouTube).
+     * - Setelah buffer lagu aktif >= 9 detik, hangatkan 192 KB awal lagu berikutnya langsung ke SimpleCache disk!
      */
     private fun preResolveNextTrack() {
         if (MupaHyperEngineConfig.isDataSaverEnabled) {
@@ -759,6 +775,7 @@ class MupaPlayerViewModel @Inject constructor(
             return
         }
         val state = _uiState.value
+        val activeTrackId = state.currentTrack?.id
         val prefetchCount = MupaHyperEngineConfig.queuePrefetchCount
         if (prefetchCount <= 0) return
         val lyricsCount = MupaHyperEngineConfig.lyricsPrefetchCount
@@ -770,65 +787,65 @@ class MupaPlayerViewModel @Inject constructor(
         if (upcoming.isEmpty()) return
         preResolveJob?.cancel()
         preResolveJob = viewModelScope.launch(Dispatchers.IO) {
-            if (MupaHyperEngineConfig.isEnabled) {
-                upcoming.forEachIndexed { idx, nextTrack ->
-                    launch {
-                        runCatching {
-                            val outcome = providerRegistry.resolve(
-                                StreamLookupRequest(
-                                    trackId = nextTrack.id,
-                                    title = nextTrack.title,
-                                    artistName = nextTrack.artistName,
-                                    durationMs = nextTrack.durationMs,
-                                ),
-                            ).getOrNull()
-                            // Pra-hangatkan koneksi CDN & 256 KB pertama audio lagu berikutnya agar langsung bunyi!
-                            if (outcome != null && idx < headWarmCount) {
-                                val reqBuilder = okhttp3.Request.Builder()
-                                    .url(outcome.stream.url)
-                                    .header("Range", "bytes=0-262143")
-                                outcome.stream.headers.forEach { (k, v) ->
-                                    if (!k.equals("Range", ignoreCase = true)) reqBuilder.header(k, v)
-                                }
-                                okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                                    if (resp.isSuccessful || resp.code == 206) {
-                                        resp.body?.source()?.readByteArray(minOf(65_536L, resp.body?.contentLength()?.coerceAtLeast(1L) ?: 65_536L))
-                                        MupaHyperEngineConfig.audioHeadPrefetchHits += 1L
-                                    }
-                                }
-                            }
-                        }
+            // Prioritas penuh untuk lagu aktif dulu sampai bunyi & aman di buffer!
+            if (!awaitActiveTrackReady(activeTrackId, minBufferedMs = 3_500L, maxWaitMs = 7_000L)) {
+                return@launch
+            }
+            for ((idx, nextTrack) in upcoming.withIndex()) {
+                if (_uiState.value.currentTrack?.id != activeTrackId) return@launch
+                if (_uiState.value.isBuffering) {
+                    if (!awaitActiveTrackReady(activeTrackId, minBufferedMs = 3_500L, maxWaitMs = 5_000L)) {
+                        return@launch
                     }
-                    if (idx < lyricsCount) {
-                        launch {
-                            runCatching {
-                                lyricsRepository.getLyrics(
-                                    LyricsRequest(
-                                        trackId = nextTrack.id,
-                                        title = nextTrack.title,
-                                        artistName = nextTrack.artistName,
-                                        albumTitle = nextTrack.albumTitle,
-                                        durationMs = nextTrack.durationMs,
-                                        sourceType = nextTrack.sourceType,
-                                    ),
-                                    forceRefresh = false,
-                                )
-                            }
+                }
+                val outcome = runCatching {
+                    providerRegistry.resolve(
+                        StreamLookupRequest(
+                            trackId = nextTrack.id,
+                            title = nextTrack.title,
+                            artistName = nextTrack.artistName,
+                            durationMs = nextTrack.durationMs,
+                        ),
+                    ).getOrNull()
+                }.getOrNull()
+
+                // Pra-hangatkan 192 KB awal audio LANGSUNG ke SimpleCache disk hanya saat buffer lagu aktif >= 9 detik!
+                if (outcome != null && idx < headWarmCount) {
+                    if (awaitActiveTrackReady(activeTrackId, minBufferedMs = 9_000L, maxWaitMs = 8_000L)) {
+                        val warmed = runCatching {
+                            audioCache.warmAudioHead(
+                                trackId = nextTrack.id,
+                                streamUrl = outcome.stream.url,
+                                headers = outcome.stream.headers,
+                                httpClient = okHttpClient,
+                                mimeType = outcome.stream.mimeType,
+                                maxBytes = 196_608L,
+                            )
+                        }.getOrDefault(false)
+                        if (warmed) {
+                            MupaHyperEngineConfig.audioHeadPrefetchHits += 1L
                         }
                     }
                 }
-            } else {
-                for (nextTrack in upcoming) {
+
+                if (idx < lyricsCount && _uiState.value.currentTrack?.id == activeTrackId && !_uiState.value.isBuffering) {
                     runCatching {
-                        providerRegistry.resolve(
-                            StreamLookupRequest(
+                        lyricsRepository.getLyrics(
+                            LyricsRequest(
                                 trackId = nextTrack.id,
                                 title = nextTrack.title,
                                 artistName = nextTrack.artistName,
+                                albumTitle = nextTrack.albumTitle,
                                 durationMs = nextTrack.durationMs,
+                                sourceType = nextTrack.sourceType,
                             ),
+                            forceRefresh = false,
                         )
                     }
+                }
+
+                if (idx < upcoming.lastIndex) {
+                    delay(220L)
                 }
             }
         }
@@ -860,6 +877,10 @@ class MupaPlayerViewModel @Inject constructor(
         radioLoadJob?.cancel()
         radioLoadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMoreQueue = true) }
+            // Beri prioritas penuh pada lagu aktif yang baru ditekan agar mulai berbunyi duluan sebelum menarik daftar radio!
+            if (continuation == null && expectedSource is QueueSource.Radio) {
+                awaitActiveTrackReady(seedTrack.id, minBufferedMs = 2_000L, maxWaitMs = 3_500L)
+            }
 
             // Untuk halaman pertama Radio (mis. putar "Super Shy" dari Pencarian):
             // utamakan lagu artis terkait resmi Deezer (K-Pop tetap K-Pop!) sebelum fallback ke YT Radio agar tidak melenceng ke pop lokal/artis onboarding.
@@ -1291,6 +1312,11 @@ class MupaPlayerViewModel @Inject constructor(
                     lyricsProviderAttempts = emptyList(),
                 )
             }
+            if (!forceRefresh && track.sourceType == AudioSourceType.STREAMING) {
+                // Beri jalur penuh ke audio lagu aktif dulu (~1-2 detik) sebelum memicu multi-provider lirik
+                awaitActiveTrackReady(track.id, minBufferedMs = 1_500L, maxWaitMs = 2_200L)
+                if (_uiState.value.currentTrack?.id != track.id) return@launch
+            }
             val request = LyricsRequest(
                 trackId = track.id,
                 title = track.title,
@@ -1425,14 +1451,28 @@ class MupaPlayerViewModel @Inject constructor(
     private fun analyzeQueueBpm(autoReorder: Boolean) {
         val snapshot = _uiState.value
         val startIdx = snapshot.currentIndex
+        val activeTrackId = snapshot.currentTrack?.id
         if (snapshot.queue.isEmpty() || startIdx !in snapshot.queue.indices) return
-        val slice = snapshot.queue.drop(startIdx).take(15)
+        // Analisis cukup 4 lagu terdekat (aktif + 3 berikutnya), BUKAN 14 lagu paralel yang bikin jaringan & MediaCodec lag!
+        val slice = snapshot.queue.drop(startIdx).take(4)
         if (slice.isEmpty()) return
 
         bpmAnalyzeJob?.cancel()
         bpmAnalyzeJob = viewModelScope.launch {
+            // Tunggu lagu aktif benar-benar lancar & buffer >= 8 dtk sebelum mengunduh preview MP3 BPM!
+            if (!awaitActiveTrackReady(activeTrackId, minBufferedMs = 8_000L, maxWaitMs = 10_000L)) {
+                return@launch
+            }
+            delay(1_200L)
+            if (_uiState.value.currentTrack?.id != activeTrackId || _uiState.value.isBuffering) return@launch
             _uiState.update { it.copy(isOptimizingQueueBpm = autoReorder) }
-            runCatching { trackBpmResolver.resolveFeaturesBatch(slice, maxTracks = 14) }
+            runCatching {
+                trackBpmResolver.resolveFeaturesBatch(
+                    tracks = slice,
+                    maxTracks = 4,
+                    shouldAbort = { _uiState.value.currentTrack?.id != activeTrackId || _uiState.value.isBuffering },
+                )
+            }
             val allBpms = MupaCrossfadeConfig.snapshotTrackBpms()
             val allFeatures = MupaCrossfadeConfig.snapshotTrackFeatures()
             _uiState.update { it.copy(trackBpms = allBpms) }
@@ -1706,9 +1746,13 @@ class MupaPlayerViewModel @Inject constructor(
         }
         if (toWarm.isEmpty()) return
 
+        val activeTrackId = state.currentTrack?.id
         udPrewarmJob?.cancel()
         udPrewarmJob = viewModelScope.launch(Dispatchers.IO) {
-            delay(160L) // Beri prioritas penuh pada audio & cover lagu aktif terlebih dahulu
+            // Tunggu lagu aktif mulai lancar dulu sebelum pra-unduh sampul 768px antrean berikutnya
+            if (!awaitActiveTrackReady(activeTrackId, minBufferedMs = 2_000L, maxWaitMs = 4_500L)) {
+                return@launch
+            }
             val loader = SingletonImageLoader.get(appContext)
             for (next in toWarm) {
                 val art = next.artworkUrl ?: continue

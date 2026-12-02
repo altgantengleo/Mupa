@@ -9,7 +9,27 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -18,8 +38,11 @@ import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.xeno.mupa.core.designsystem.theme.MupaTheme
+import com.xeno.mupa.data.pulse.MupaPulseReporter
 import com.xeno.mupa.data.stats.MupaDataUsageTracker
 import com.xeno.mupa.data.update.GitHubReleaseInfo
 import com.xeno.mupa.data.update.MupaGitHubUpdater
@@ -100,6 +123,24 @@ class MainActivity : ComponentActivity() {
                     activity = this@MainActivity,
                     enabled = uiState.preferences.flagshipHyperEngineEnabled,
                 )
+            }
+
+            // v2.6 Mupa Pulse (Secure & 100x KV-Optimized): Write /ping tiap 3m/ganti lagu, Read /inbox tiap 15d (0 background wakeup)
+            val nowPlayingLabel = playerState.currentTrack?.let { tr ->
+                if (playerState.isPlaying) "${tr.title} · ${tr.artistName}" else "Jeda: ${tr.title}"
+            }.orEmpty()
+            LaunchedEffect(uiState.preferences.profileDisplayName, uiState.preferences.profileAvatarPath, nowPlayingLabel) {
+                lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    while (true) {
+                        MupaPulseReporter.syncForeground(
+                            context = applicationContext,
+                            profileName = uiState.preferences.profileDisplayName,
+                            avatarPath = uiState.preferences.profileAvatarPath,
+                            nowPlayingLabel = nowPlayingLabel,
+                        )
+                        delay(15_000L)
+                    }
+                }
             }
 
             // v2.5 Launch-Time Auto-Update Check (0 server 24/7, cache 15 mnt, Smart 3x Notifikasi)
@@ -223,6 +264,46 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                 )
+
+                val pulseBanner by MupaPulseReporter.activeBanner.collectAsStateWithLifecycle()
+                LaunchedEffect(pulseBanner?.id) {
+                    if (pulseBanner != null) {
+                        delay(6_500L)
+                        MupaPulseReporter.dismissBanner()
+                    }
+                }
+                pulseBanner?.let { msg ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(ComposeColor(0xEE141822))
+                                .border(1.dp, ComposeColor(0xFF34D399).copy(alpha = 0.50f), RoundedCornerShape(20.dp))
+                                .clickable { MupaPulseReporter.dismissBanner() }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = msg.title,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ComposeColor.White,
+                            )
+                            Text(
+                                text = msg.body,
+                                fontSize = 13.sp,
+                                color = ComposeColor(0xD9F4F4F7),
+                            )
+                        }
+                    }
+                }
 
                 pendingUpdateRelease?.let { release ->
                     MupaUpdatePromptSheet(

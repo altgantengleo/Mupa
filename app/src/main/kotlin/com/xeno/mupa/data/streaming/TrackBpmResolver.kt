@@ -11,9 +11,7 @@ import com.xeno.mupa.playback.MupaCrossfadeConfig
 import com.xeno.mupa.playback.TrackAudioFeatures
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -49,7 +47,7 @@ class TrackBpmResolver @Inject constructor(
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val analyzedIds = ConcurrentHashMap<String, Boolean>()
-    private val decodeSemaphore = Semaphore(permits = 2)
+    private val decodeSemaphore = Semaphore(permits = 1)
 
     suspend fun resolveFeaturesForTrack(track: Track): TrackAudioFeatures? {
         MupaCrossfadeConfig.getTrackFeatures(track.id)?.takeIf { it.bpm != null }?.let { return it }
@@ -106,21 +104,27 @@ class TrackBpmResolver @Inject constructor(
         }
     }
 
-    suspend fun resolveFeaturesBatch(tracks: List<Track>, maxTracks: Int = 14): Map<String, TrackAudioFeatures> =
-        coroutineScope {
-            val targets = tracks.take(maxTracks)
-            val results = targets.map { track ->
-                async(Dispatchers.IO) {
-                    val feat = runCatching { resolveFeaturesForTrack(track) }.getOrNull()
-                    if (feat != null) track.id to feat else null
-                }
-            }.awaitAll()
-            val out = LinkedHashMap<String, TrackAudioFeatures>()
-            results.forEach { pair ->
-                if (pair != null) out[pair.first] = pair.second
+    /**
+     * Analisis BPM berurutan (1 per 1, jeda 350ms) agar TIDAK pernah membanjiri jaringan/MediaCodec
+     * saat lagu aktif sedang streaming atau buffering.
+     */
+    suspend fun resolveFeaturesBatch(
+        tracks: List<Track>,
+        maxTracks: Int = 4,
+        shouldAbort: () -> Boolean = { false },
+    ): Map<String, TrackAudioFeatures> {
+        val out = LinkedHashMap<String, TrackAudioFeatures>()
+        val targets = tracks.take(maxTracks)
+        for ((idx, track) in targets.withIndex()) {
+            if (shouldAbort()) break
+            val feat = runCatching { resolveFeaturesForTrack(track) }.getOrNull()
+            if (feat != null) out[track.id] = feat
+            if (idx < targets.lastIndex) {
+                delay(350L)
             }
-            out
         }
+        return out
+    }
 
     private data class DeezerMeta(
         val bpm: Float?,

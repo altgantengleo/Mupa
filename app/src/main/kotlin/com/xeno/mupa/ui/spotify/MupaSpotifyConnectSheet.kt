@@ -1038,13 +1038,26 @@ private val MUPA_HOOK_JS = """
 private val SPOTIFY_FIND_QUERIES_JS = """
 (function() {
   try {
+    // 1. Tangkap accessToken langsung dari tag <script id="session"> milik open.spotify.com (instan setelah login!)
+    if (!window.__mupaSessionExtracted) {
+      var sessEl = document.getElementById('session');
+      if (sessEl && sessEl.textContent) {
+        try {
+          var sJson = JSON.parse(sessEl.textContent);
+          if (sJson && sJson.accessToken) {
+            window.__mupaSessionExtracted = true;
+            window.$MUPA_BRIDGE.onHeader('authorization', 'Bearer ' + sJson.accessToken);
+          }
+        } catch (e) {}
+      }
+    }
     if (window.__mupaQueriesDone || window.__mupaQueriesBusy) return;
     var scanned = window.__mupaScanned = window.__mupaScanned || {};
     var sources = [];
     [].forEach.call(document.scripts, function(s) { if (s.src) sources.push(s.src); });
     (performance.getEntriesByType('resource') || []).forEach(function(e) { sources.push(e.name); });
     sources = sources.filter(function(src, i) {
-      return /spotifycdn\.com\/cdn\/build\/web-player\/.*\.js/.test(src) && !scanned[src] && sources.indexOf(src) === i;
+      return /(?:open\.)?spotifycdn\.com\/cdn\/build\/.*\.js/i.test(src) && !scanned[src] && sources.indexOf(src) === i;
     });
     if (!sources.length) return;
     window.__mupaQueriesBusy = true;
