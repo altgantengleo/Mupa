@@ -3,7 +3,7 @@ name: Mupa Multi-Platform CI & Releases (Android + iOS, No Rust)
 on:
   workflow_dispatch:
   push:
-    branches: ["main", "fase-*", "stage-*"]
+    branches: ["main"]
     tags: ["v*"]
     paths-ignore:
       - "docs/**"
