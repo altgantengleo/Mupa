@@ -97,6 +97,7 @@ import coil3.request.allowHardware
 import coil3.request.crossfade
 import coil3.toBitmap
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
 import com.xeno.mupa.core.designsystem.component.MupaChipRow
 import com.xeno.mupa.core.designsystem.component.MupaCoverCard
 import com.xeno.mupa.core.designsystem.component.MupaCoverCardSkeleton
@@ -803,7 +804,7 @@ fun HomeScreen(
     }
     LaunchedEffect(scrollToTopSignal) {
         if (scrollToTopSignal > 0 && (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)) {
-            listState.animateScrollToItem(0)
+            listState.mupaSmoothScrollToTop()
         }
     }
     val bgColor = MaterialTheme.colorScheme.background

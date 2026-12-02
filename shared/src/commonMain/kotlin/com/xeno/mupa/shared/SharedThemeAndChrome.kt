@@ -12,6 +12,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -230,7 +232,42 @@ fun SharedArtworkBox(
 }
 
 /**
- * Floating Liquid-Glass Bottom Navigation 4 Tab (identik dengan MupaFloatingBottomBar Android!).
+ * v2.6 Silky Slow Scroll-to-Top lintas platform (Android & iOS) saat mengetuk ulang tab bottom bar aktif.
+ */
+suspend fun LazyListState.sharedSmoothScrollToTop() {
+    if (firstVisibleItemIndex == 0 && firstVisibleItemScrollOffset == 0) return
+    val visible = layoutInfo.visibleItemsInfo
+    val avgItemPx = if (visible.isNotEmpty()) {
+        (visible.sumOf { it.size }.toFloat() / visible.size.toFloat()).coerceAtLeast(96f)
+    } else {
+        180f
+    }
+    if (firstVisibleItemIndex > 14) {
+        scrollToItem(index = 10, scrollOffset = 0)
+    }
+    val distancePx = (firstVisibleItemIndex * avgItemPx + firstVisibleItemScrollOffset).coerceAtLeast(1f)
+    val durationMs = (460 + (distancePx / 16f).toInt()).coerceIn(520, 760)
+    animateScrollBy(
+        value = -(distancePx * 1.12f),
+        animationSpec = tween(
+            durationMillis = durationMs,
+            easing = CubicBezierEasing(0.18f, 0.90f, 0.26f, 1f),
+        ),
+    )
+    if (firstVisibleItemIndex != 0 || firstVisibleItemScrollOffset != 0) {
+        val remPx = (firstVisibleItemIndex * avgItemPx + firstVisibleItemScrollOffset).coerceAtLeast(1f)
+        animateScrollBy(
+            value = -remPx * 1.05f,
+            animationSpec = tween(
+                durationMillis = 220,
+                easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
+            ),
+        )
+    }
+}
+
+/**
+ * Floating Liquid-Glass Bottom Navigation 4 Tab (proporsi tipis & halus 1:1 Mupa Android v2.6!).
  */
 @Composable
 fun SharedFloatingBottomBar(
@@ -238,30 +275,31 @@ fun SharedFloatingBottomBar(
     preset: SharedThemePreset,
     hazeState: HazeState,
     onSelectTab: (SharedTab) -> Unit,
+    onReselectTab: (SharedTab) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val pillShape = RoundedCornerShape(32.dp)
+    val pillShape = RoundedCornerShape(30.dp)
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(64.dp)
+            .height(58.dp)
             .clip(pillShape)
             .hazeEffect(
                 state = hazeState,
                 style = HazeStyle(
                     backgroundColor = preset.surface1,
-                    tints = listOf(HazeTint(preset.surface1.copy(alpha = 0.72f))),
-                    blurRadius = 24.dp,
+                    tints = listOf(HazeTint(preset.surface1.copy(alpha = 0.76f))),
+                    blurRadius = 26.dp,
                 ),
             )
             .border(
-                width = 1.dp,
+                width = 0.8.dp,
                 brush = Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.04f)),
+                    listOf(Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.03f)),
                 ),
                 shape = pillShape,
             )
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 6.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -279,8 +317,10 @@ fun SharedFloatingBottomBar(
                     .weight(1f)
                     .clip(RoundedCornerShape(24.dp))
                     .background(if (selected) preset.primary.copy(alpha = 0.16f) else Color.Transparent)
-                    .clickable { onSelectTab(tab) }
-                    .padding(vertical = 6.dp),
+                    .clickable {
+                        if (selected) onReselectTab(tab) else onSelectTab(tab)
+                    }
+                    .padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
@@ -288,7 +328,7 @@ fun SharedFloatingBottomBar(
                     imageVector = icon,
                     contentDescription = tab.label,
                     tint = contentColor,
-                    modifier = Modifier.size(21.dp),
+                    modifier = Modifier.size(20.dp),
                 )
                 Text(
                     text = tab.label,
@@ -303,7 +343,7 @@ fun SharedFloatingBottomBar(
 }
 
 /**
- * Floating Mini Player Glass Pill mengambang tepat di atas Floating Bottom Bar (identik Mupa Android!).
+ * Floating Mini Player Glass Pill 60dp mengambang tepat di atas Floating Bottom Bar (1:1 Mupa Android!).
  */
 @Composable
 fun SharedMiniPlayerPill(
@@ -317,28 +357,28 @@ fun SharedMiniPlayerPill(
     onSkipNext: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(20.dp)
     val trackTint = deriveOrbAccent(track.id, preset.primary)
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(64.dp)
+            .height(60.dp)
             .clip(shape)
             .hazeEffect(
                 state = hazeState,
                 style = HazeStyle(
                     backgroundColor = preset.surface1,
                     tints = listOf(
-                        HazeTint(preset.surface1.copy(alpha = 0.78f)),
-                        HazeTint(trackTint.copy(alpha = 0.14f)),
+                        HazeTint(preset.surface1.copy(alpha = 0.80f)),
+                        HazeTint(trackTint.copy(alpha = 0.16f)),
                     ),
-                    blurRadius = 24.dp,
+                    blurRadius = 26.dp,
                 ),
             )
             .border(
-                width = 1.dp,
+                width = 0.8.dp,
                 brush = Brush.horizontalGradient(
-                    listOf(trackTint.copy(alpha = 0.36f), Color.White.copy(alpha = 0.12f)),
+                    listOf(trackTint.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f)),
                 ),
                 shape = shape,
             )

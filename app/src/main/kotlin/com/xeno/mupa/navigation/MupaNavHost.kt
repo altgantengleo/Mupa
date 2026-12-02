@@ -304,9 +304,16 @@ fun MupaNavHost(
                 onSubmitQuery = vm::onSubmitQuery,
                 onTriggerMaxSearch = vm::triggerMaxSearch,
                 onRemoveRecent = vm::onRemoveRecent,
+                onRemoveRecentTrack = vm::onRemoveRecentTrack,
                 onClearAllRecent = vm::onClearAllRecent,
-                onPlayTrack = onPlayTracks,
-                onPlayFromSearch = onPlayFromSearch,
+                onPlayTrack = { tracks, idx ->
+                    tracks.getOrNull(idx)?.let { vm.recordRecentTrack(it) }
+                    onPlayTracks(tracks, idx)
+                },
+                onPlayFromSearch = { track ->
+                    vm.recordRecentTrack(track)
+                    onPlayFromSearch(track)
+                },
                 onPlayShuffled = onPlayShuffled,
                 onOpenArtist = vm::openArtist,
                 onOpenRelease = vm::openRelease,

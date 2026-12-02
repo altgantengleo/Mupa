@@ -181,10 +181,10 @@ jobs:
           xcrun simctl install "$SIM_UDID" "$APP_PATH"
           mkdir -p ios-screenshots
 
-          for TAB in home search player settings; do
+          for TAB in home search player account settings; do
             xcrun simctl terminate "$SIM_UDID" com.xeno.mupa.ios || true
             xcrun simctl launch "$SIM_UDID" com.xeno.mupa.ios "--screenshot-tab=${TAB}"
-            sleep 5
+            sleep 8
             xcrun simctl io "$SIM_UDID" screenshot "ios-screenshots/mupa-ios-${TAB}.png"
           done
           ls -lh ios-screenshots/

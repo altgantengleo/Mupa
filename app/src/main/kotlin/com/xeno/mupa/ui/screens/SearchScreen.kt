@@ -100,6 +100,7 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
 import com.xeno.mupa.core.designsystem.component.MupaChipRow
 import com.xeno.mupa.core.designsystem.component.MupaEmptyState
 import com.xeno.mupa.core.designsystem.component.MupaErrorState
@@ -186,6 +187,7 @@ data class SearchUiState(
     val releaseTracks: List<Track> = emptyList(),
     val isReleaseLoading: Boolean = false,
     val recentQueries: List<String> = emptyList(),
+    val recentTracks: List<Track> = emptyList(),
     val trendingTracks: List<Track> = emptyList(),
     val trendingArtists: List<Artist> = emptyList(),
     val favoriteTrackIds: Set<String> = emptySet(),
@@ -236,6 +238,7 @@ class SearchViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val recentStoreFile = File(appContext.filesDir, "mupa_recent_searches.json")
+    private val recentTracksStoreFile = File(appContext.filesDir, "mupa_recent_search_tracks.json")
     private val recentJson = Json { ignoreUnknownKeys = true; isLenient = true }
     private val _uiState = MutableStateFlow(SearchUiState())
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
@@ -252,8 +255,9 @@ class SearchViewModel @Inject constructor(
                     emptyList()
                 }
             }.getOrDefault(emptyList())
-            if (saved.isNotEmpty()) {
-                _uiState.update { it.copy(recentQueries = saved) }
+            val savedTracks = loadRecentTracksFromDisk()
+            if (saved.isNotEmpty() || savedTracks.isNotEmpty()) {
+                _uiState.update { it.copy(recentQueries = saved, recentTracks = savedTracks) }
             }
         }
         viewModelScope.launch {
@@ -455,6 +459,67 @@ class SearchViewModel @Inject constructor(
         }
     }
 
+    private fun loadRecentTracksFromDisk(): List<Track> = runCatching {
+        if (!recentTracksStoreFile.exists()) return emptyList()
+        val arr = org.json.JSONArray(recentTracksStoreFile.readText())
+        buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val title = obj.optString("title").takeIf { it.isNotBlank() } ?: continue
+                val artist = obj.optString("artistName").ifBlank { "Mupa" }
+                val sourceRaw = obj.optString("sourceType")
+                val source = AudioSourceType.entries.firstOrNull { it.name == sourceRaw } ?: AudioSourceType.STREAMING
+                add(
+                    Track(
+                        id = id,
+                        title = title,
+                        artistName = artist,
+                        albumTitle = obj.optString("albumTitle").takeIf { it.isNotBlank() },
+                        durationMs = obj.optLong("durationMs", 0L),
+                        artworkUrl = obj.optString("artworkUrl").takeIf { it.isNotBlank() },
+                        sourceType = source,
+                    ),
+                )
+            }
+        }.take(12)
+    }.getOrDefault(emptyList())
+
+    private fun persistRecentTracks(list: List<Track>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val arr = org.json.JSONArray()
+                list.take(12).forEach { t ->
+                    arr.put(
+                        org.json.JSONObject().apply {
+                            put("id", t.id)
+                            put("title", t.title)
+                            put("artistName", t.artistName)
+                            put("albumTitle", t.albumTitle.orEmpty())
+                            put("durationMs", t.durationMs)
+                            put("artworkUrl", t.artworkUrl.orEmpty())
+                            put("sourceType", t.sourceType.name)
+                        },
+                    )
+                }
+                recentTracksStoreFile.writeText(arr.toString())
+            }
+        }
+    }
+
+    /** v2.6 Spotify-style Search Track History: simpan lagu yang diketuk setelah mencari! */
+    fun recordRecentTrack(track: Track) {
+        val updated = (listOf(track) + _uiState.value.recentTracks.filterNot { it.id == track.id }).take(12)
+        _uiState.update { it.copy(recentTracks = updated) }
+        persistRecentTracks(updated)
+    }
+
+    fun onRemoveRecentTrack(trackId: String) {
+        val updated = _uiState.value.recentTracks.filterNot { it.id == trackId }
+        _uiState.update { it.copy(recentTracks = updated) }
+        persistRecentTracks(updated)
+    }
+
     fun onSubmitQuery(query: String) {
         val trimmed = query.trim()
         if (trimmed.isNotEmpty()) {
@@ -495,8 +560,9 @@ class SearchViewModel @Inject constructor(
     }
 
     fun onClearAllRecent() {
-        _uiState.update { it.copy(recentQueries = emptyList()) }
+        _uiState.update { it.copy(recentQueries = emptyList(), recentTracks = emptyList()) }
         persistRecentQueries(emptyList())
+        persistRecentTracks(emptyList())
     }
 
     fun toggleFavoriteTrack(track: Track) {
@@ -745,6 +811,7 @@ fun SearchScreen(
     onSubmitQuery: (String) -> Unit,
     onTriggerMaxSearch: () -> Unit = {},
     onRemoveRecent: (String) -> Unit,
+    onRemoveRecentTrack: (String) -> Unit = {},
     onPlayTrack: (List<Track>, Int) -> Unit,
     onRetry: () -> Unit,
     onClearAllRecent: () -> Unit = {},
@@ -957,6 +1024,7 @@ fun SearchScreen(
                     onSubmitQuery = onSubmitQuery,
                     onTriggerMaxSearch = onTriggerMaxSearch,
                     onRemoveRecent = onRemoveRecent,
+                    onRemoveRecentTrack = onRemoveRecentTrack,
                     onClearAllRecent = onClearAllRecent,
                     onPlayTrack = onPlayTrack,
                     onRetry = onRetry,
@@ -991,6 +1059,7 @@ private fun SearchMainResultsView(
     onSubmitQuery: (String) -> Unit,
     onTriggerMaxSearch: () -> Unit = {},
     onRemoveRecent: (String) -> Unit,
+    onRemoveRecentTrack: (String) -> Unit = {},
     onClearAllRecent: () -> Unit,
     onPlayTrack: (List<Track>, Int) -> Unit,
     onRetry: () -> Unit,
@@ -1008,7 +1077,7 @@ private fun SearchMainResultsView(
     val listState = rememberLazyListState()
     LaunchedEffect(scrollToTopSignal) {
         if (scrollToTopSignal > 0 && (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)) {
-            listState.animateScrollToItem(0)
+            listState.mupaSmoothScrollToTop()
         }
     }
     val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
@@ -1141,16 +1210,82 @@ private fun SearchMainResultsView(
                 }
 
                 uiState.query.isBlank() && uiState.source == AudioSourceType.STREAMING -> {
-                    // 1. Riwayat pencarian ringkas (baris chip horizontal + Hapus semua)
-                    if (uiState.recentQueries.isNotEmpty()) {
+                    // 1. Riwayat Pencarian ala Spotify: Lagu yang baru dicari & diputar + chip kata kunci
+                    if (uiState.recentTracks.isNotEmpty() || uiState.recentQueries.isNotEmpty()) {
                         item(key = "recent_header") {
                             MupaSectionHeader(
-                                title = "Terakhir dicari",
+                                title = "Pencarian terakhir",
                                 actionText = "Hapus",
                                 onActionClick = onClearAllRecent,
                                 modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
                             )
                         }
+                    }
+                    if (uiState.recentTracks.isNotEmpty()) {
+                        items(
+                            items = uiState.recentTracks.take(6),
+                            key = { "recent_track_${it.id}" },
+                        ) { recentTrack ->
+                            val disp = TrackDisplayRules.formatTrack(recentTrack, stripArtistName)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MupaRadii.ArtworkMedium)
+                                    .clickable {
+                                        if (onPlayFromSearch != null) {
+                                            onPlayFromSearch(recentTrack)
+                                        } else {
+                                            onPlayTrack(listOf(recentTrack), 0)
+                                        }
+                                    }
+                                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                MupaArtworkBox(
+                                    artworkUrl = recentTrack.artworkUrl,
+                                    contentDescription = disp.title,
+                                    size = 46.dp,
+                                    shape = MupaRadii.ArtworkSmall,
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = disp.title,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (recentTrack.id == currentPlayingTrackId) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "Lagu · ${disp.subtitle}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onRemoveRecentTrack(recentTrack.id) },
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Hapus ${disp.title}",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (uiState.recentQueries.isNotEmpty()) {
                         item(key = "recent_chips_row") {
                             LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),

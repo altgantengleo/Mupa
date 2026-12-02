@@ -168,6 +168,6 @@ actual fun platformLaunchArgs(): List<String> =
     NSProcessInfo.processInfo.arguments.mapNotNull { it as? String }
 
 actual fun platformAppVersion(): String =
-    (NSBundle.mainBundle.infoDictionary?.get("CFBundleShortVersionString") as? String) ?: "2.5.1"
+    (NSBundle.mainBundle.infoDictionary?.get("CFBundleShortVersionString") as? String) ?: "2.6.0"
 
 actual fun isIosPlatform(): Boolean = true

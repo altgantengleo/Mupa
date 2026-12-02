@@ -30,5 +30,5 @@ actual class PlatformAudioEngine actual constructor() {
 actual fun createPlatformHttpClient(): HttpClient = HttpClient(OkHttp)
 actual fun openExternalUrl(url: String) = Unit
 actual fun platformLaunchArgs(): List<String> = emptyList()
-actual fun platformAppVersion(): String = "2.5.1"
+actual fun platformAppVersion(): String = "2.6.0"
 actual fun isIosPlatform(): Boolean = false

@@ -1,25 +1,25 @@
 {
   "enabled": true,
   "forceUpdate": false,
-  "latestVersion": "2.5.1",
-  "versionCode": 19,
-  "tag": "v2.5.1",
-  "title": "Mupa v2.5.1 — 100% Kotlin Compose Multiplatform (Android + iOS 1:1)",
-  "publishedAt": "2026-12-02T07:00:00Z",
+  "latestVersion": "2.6.0",
+  "versionCode": 20,
+  "tag": "v2.6.0",
+  "title": "Mupa v2.6.0 — 1:1 Android↔iOS Parity, Smooth Scroll & Spotify Search History",
+  "publishedAt": "2026-12-02T07:35:00Z",
   "changelog": [
-    "Mupa iOS kini 100% Kotlin Compose Multiplatform (:shared) — UI/UX identik 1:1 dengan Mupa Android!",
-    "Floating Glass Bottom Bar (Haze blur), 3 Tema Mupa (Frosted/Liquid/Amber), Ultra Dynamic & Full Bleed di iOS",
-    "LARP Mode Snowman Wave + Kotlin/Native AVPlayer + Lirik Sinkron + Auto-Update zero-server di iOS"
+    "Smooth & Slow Scroll-to-Top (~550ms ease-out halus) saat mengetuk ulang tab aktif di Android & iOS",
+    "Riwayat Lagu Pencarian ala Spotify (lagu yang diketuk setelah mencari otomatis muncul dengan sampul + tombol hapus)",
+    "Penyatuan visual 1:1 iOS Compose Multiplatform: Full Bleed 2-lapis BlendMode.DstOut zero-seam, Tab Akun + Hub Pengaturan 2-Kolom, Beranda Quick Picks + Artis Bulat, & Bottom Bar tipis"
   ],
   "android": {
-    "arm64Url": "https://github.com/altgantengleo/Mupa/releases/download/v2.5.1/Mupa-arm64-v2.5.1.apk",
-    "universalUrl": "https://github.com/altgantengleo/Mupa/releases/download/v2.5.1/Mupa-universal-v2.5.1.apk",
-    "arm64FileName": "Mupa-arm64-v2.5.1.apk",
-    "universalFileName": "Mupa-universal-v2.5.1.apk"
+    "arm64Url": "https://github.com/altgantengleo/Mupa/releases/download/v2.6.0/Mupa-arm64-v2.6.0.apk",
+    "universalUrl": "https://github.com/altgantengleo/Mupa/releases/download/v2.6.0/Mupa-universal-v2.6.0.apk",
+    "arm64FileName": "Mupa-arm64-v2.6.0.apk",
+    "universalFileName": "Mupa-universal-v2.6.0.apk"
   },
   "ios": {
-    "ipaUrl": "https://github.com/altgantengleo/Mupa/releases/download/v2.5.1/Mupa-iOS-v2.5.1.ipa",
+    "ipaUrl": "https://github.com/altgantengleo/Mupa/releases/download/v2.6.0/Mupa-iOS-v2.6.0.ipa",
     "altStoreSourceUrl": "https://raw.githubusercontent.com/altgantengleo/Mupa/main/altstore-source.json"
   },
-  "releasePageUrl": "https://github.com/altgantengleo/Mupa/releases/tag/v2.5.1"
+  "releasePageUrl": "https://github.com/altgantengleo/Mupa/releases/tag/v2.6.0"
 }

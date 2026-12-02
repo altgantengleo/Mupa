@@ -2,6 +2,7 @@ package com.xeno.mupa.core.designsystem.component
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -12,7 +13,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -101,6 +104,43 @@ import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaTheme
 import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
 import java.io.File
+
+/**
+ * v2.6 Silky Slow Scroll-to-Top saat mengetuk ulang tab bottom bar aktif.
+ * Menggantikan `animateScrollToItem(0)` bawaan Compose yang terlalu cepat/mendadak dengan
+ * luncuran ease-out tenang (~520..760ms, nol overshoot).
+ */
+suspend fun LazyListState.mupaSmoothScrollToTop() {
+    if (firstVisibleItemIndex == 0 && firstVisibleItemScrollOffset == 0) return
+    val visible = layoutInfo.visibleItemsInfo
+    val avgItemPx = if (visible.isNotEmpty()) {
+        (visible.sumOf { it.size }.toFloat() / visible.size.toFloat()).coerceAtLeast(96f)
+    } else {
+        180f
+    }
+    if (firstVisibleItemIndex > 14) {
+        scrollToItem(index = 10, scrollOffset = 0)
+    }
+    val distancePx = (firstVisibleItemIndex * avgItemPx + firstVisibleItemScrollOffset).coerceAtLeast(1f)
+    val durationMs = (460 + (distancePx / 16f).toInt()).coerceIn(520, 760)
+    animateScrollBy(
+        value = -(distancePx * 1.12f),
+        animationSpec = tween(
+            durationMillis = durationMs,
+            easing = CubicBezierEasing(0.18f, 0.90f, 0.26f, 1f),
+        ),
+    )
+    if (firstVisibleItemIndex != 0 || firstVisibleItemScrollOffset != 0) {
+        val remPx = (firstVisibleItemIndex * avgItemPx + firstVisibleItemScrollOffset).coerceAtLeast(1f)
+        animateScrollBy(
+            value = -remPx * 1.05f,
+            animationSpec = tween(
+                durationMillis = 220,
+                easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
+            ),
+        )
+    }
+}
 
 /**
  * Thumbnail cover art reusable dengan decode Coil terukur (tidak pernah decode bitmap penuh)

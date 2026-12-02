@@ -99,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
 import com.xeno.mupa.core.designsystem.component.MupaChipRow
 import com.xeno.mupa.core.designsystem.component.MupaCollageCover
 import com.xeno.mupa.core.designsystem.component.MupaEmptyState
@@ -790,7 +791,7 @@ fun LibraryScreen(
             if (openPlaylistId != null) openPlaylistId = null
             if (uiState.openCategory != null) onCloseCategory()
             if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
-                listState.animateScrollToItem(0)
+                listState.mupaSmoothScrollToTop()
             }
         }
     }

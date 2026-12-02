@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "2.5.1"
-    CURRENT_PROJECT_VERSION: "19"
+    MARKETING_VERSION: "2.6.0"
+    CURRENT_PROJECT_VERSION: "20"
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     TARGETED_DEVICE_FAMILY: "1,2"
     GENERATE_INFOPLIST_FILE: YES
@@ -31,8 +31,8 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: Mupa
-        CFBundleShortVersionString: "2.5.1"
-        CFBundleVersion: "19"
+        CFBundleShortVersionString: "2.6.0"
+        CFBundleVersion: "20"
         LSRequiresIPhoneOS: true
         UIBackgroundModes:
           - audio

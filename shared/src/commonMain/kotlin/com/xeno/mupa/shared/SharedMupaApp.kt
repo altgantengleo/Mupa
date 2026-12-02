@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,34 +28,45 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Nightlight
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,20 +88,33 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.launch
+
+private enum class SharedSettingsCategory(val title: String, val icon: ImageVector) {
+    APPEARANCE("Tampilan & Tema", Icons.Rounded.Palette),
+    AUDIO("Audio & LARP", Icons.Rounded.GraphicEq),
+    LIBRARY("Pustaka & Wilayah", Icons.Rounded.LibraryMusic),
+    ABOUT("Tentang & Lainnya", Icons.Rounded.Info),
+}
 
 @Composable
 fun SharedMupaApp() {
@@ -103,8 +128,14 @@ fun SharedMupaApp() {
     var fullPlayerStyle by remember { mutableStateOf(SharedFullPlayerStyle.FULL_BLEED) }
     var searchRegion by remember { mutableStateOf(SharedSearchRegion.INDONESIA) }
     var currentTab by remember { mutableStateOf(SharedTab.HOME) }
+    var isSettingsOpen by remember { mutableStateOf(false) }
     var larpEnabled by remember { mutableStateOf(false) }
     var larpPreset by remember { mutableStateOf(SharedLarpPreset.SNOWMAN_WAVE) }
+
+    var homeScrollSignal by remember { mutableIntStateOf(0) }
+    var searchScrollSignal by remember { mutableIntStateOf(0) }
+    var libraryScrollSignal by remember { mutableIntStateOf(0) }
+    var accountScrollSignal by remember { mutableIntStateOf(0) }
 
     var homeTracks by remember { mutableStateOf<List<SharedTrack>>(emptyList()) }
     var isHomeLoading by remember { mutableStateOf(true) }
@@ -113,6 +144,7 @@ fun SharedMupaApp() {
     var currentQueueIndex by remember { mutableIntStateOf(0) }
     val favorites = remember { mutableStateListOf<SharedTrack>() }
     val recentTracks = remember { mutableStateListOf<SharedTrack>() }
+    val recentSearchedTracks = remember { mutableStateListOf<SharedTrack>() }
     var currentLyrics by remember { mutableStateOf<List<SharedLyricsLine>>(emptyList()) }
 
     var isFullPlayerOpen by remember { mutableStateOf(false) }
@@ -125,12 +157,19 @@ fun SharedMupaApp() {
 
     val currentTrack = queue.getOrNull(currentQueueIndex)
 
-    fun playFromList(tracks: List<SharedTrack>, index: Int) {
+    fun recordRecentSearchedTrack(track: SharedTrack) {
+        recentSearchedTracks.removeAll { it.id == track.id }
+        recentSearchedTracks.add(0, track)
+        if (recentSearchedTracks.size > 12) recentSearchedTracks.removeAt(recentSearchedTracks.lastIndex)
+    }
+
+    fun playFromList(tracks: List<SharedTrack>, index: Int, fromSearch: Boolean = false) {
         if (index !in tracks.indices) return
         queue.clear()
         queue.addAll(tracks)
         currentQueueIndex = index
         val selected = tracks[index]
+        if (fromSearch) recordRecentSearchedTrack(selected)
         recentTracks.removeAll { it.id == selected.id }
         recentTracks.add(0, selected)
         if (recentTracks.size > 25) recentTracks.removeAt(recentTracks.lastIndex)
@@ -186,12 +225,23 @@ fun SharedMupaApp() {
         homeTracks = tracks
         isHomeLoading = false
 
-        // Terapkan launch args otomatis untuk screenshot CI iPhone Simulator!
         val args = platformLaunchArgs()
         when {
-            args.contains("--screenshot-tab=search") -> currentTab = SharedTab.SEARCH
+            args.contains("--screenshot-tab=search") -> {
+                currentTab = SharedTab.SEARCH
+                if (recentSearchedTracks.isEmpty() && tracks.size >= 2) {
+                    recentSearchedTracks.addAll(tracks.take(2))
+                }
+            }
             args.contains("--screenshot-tab=library") -> currentTab = SharedTab.LIBRARY
-            args.contains("--screenshot-tab=settings") -> currentTab = SharedTab.ACCOUNT
+            args.contains("--screenshot-tab=account") -> {
+                currentTab = SharedTab.ACCOUNT
+                isSettingsOpen = false
+            }
+            args.contains("--screenshot-tab=settings") -> {
+                currentTab = SharedTab.ACCOUNT
+                isSettingsOpen = true
+            }
             args.contains("--screenshot-tab=player") -> {
                 if (queue.isEmpty() && tracks.isNotEmpty()) {
                     queue.addAll(tracks)
@@ -224,11 +274,10 @@ fun SharedMupaApp() {
     SharedMupaTheme(preset = themePreset) {
         val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val hasMini = currentTrack != null
-        val contentBottomPad = navBottom + 84.dp + if (hasMini) 74.dp else 0.dp
+        val hasMini = currentTrack != null && !isSettingsOpen
+        val contentBottomPad = navBottom + (if (isSettingsOpen) 28.dp else 78.dp) + if (hasMini) 68.dp else 0.dp
 
         Box(modifier = Modifier.fillMaxSize()) {
-            // Latar Ultra Dynamic + konten utama sebagai sumber Haze blur!
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -239,46 +288,17 @@ fun SharedMupaApp() {
                     seedKey = currentTrack?.id,
                 )
 
-                when (currentTab) {
-                    SharedTab.HOME -> SharedHomeScreen(
-                        tracks = homeTracks,
-                        currentTrack = currentTrack,
-                        isLoading = isHomeLoading,
-                        preset = themePreset,
-                        topPad = statusTop,
-                        bottomPad = contentBottomPad,
-                        onPlay = ::playFromList,
-                        onOpenFullPlayer = { isFullPlayerOpen = true },
-                    )
-                    SharedTab.SEARCH -> SharedSearchScreen(
-                        client = client,
-                        region = searchRegion,
-                        preset = themePreset,
-                        topPad = statusTop,
-                        bottomPad = contentBottomPad,
-                        onSelectRegion = { searchRegion = it },
-                        onPlay = ::playFromList,
-                    )
-                    SharedTab.LIBRARY -> SharedLibraryScreen(
-                        favorites = favorites,
-                        recentTracks = recentTracks,
-                        homeTracks = homeTracks,
-                        preset = themePreset,
-                        topPad = statusTop,
-                        bottomPad = contentBottomPad,
-                        onPlay = ::playFromList,
-                    )
-                    SharedTab.ACCOUNT -> SharedAccountAndSettingsScreen(
+                if (isSettingsOpen) {
+                    SharedSettingsHubScreen(
                         preset = themePreset,
                         fullPlayerStyle = fullPlayerStyle,
                         region = searchRegion,
                         larpEnabled = larpEnabled,
                         larpPreset = larpPreset,
-                        favoritesCount = favorites.size,
-                        recentCount = recentTracks.size,
                         updateStatus = updateStatusText,
                         topPad = statusTop,
                         bottomPad = contentBottomPad,
+                        onBack = { isSettingsOpen = false },
                         onSelectTheme = { themePreset = it },
                         onSelectPlayerStyle = { fullPlayerStyle = it },
                         onSelectRegion = { searchRegion = it },
@@ -302,11 +322,63 @@ fun SharedMupaApp() {
                             }
                         },
                     )
+                } else {
+                    when (currentTab) {
+                        SharedTab.HOME -> SharedHomeScreen(
+                            tracks = homeTracks,
+                            currentTrack = currentTrack,
+                            isLoading = isHomeLoading,
+                            preset = themePreset,
+                            topPad = statusTop,
+                            bottomPad = contentBottomPad,
+                            scrollToTopSignal = homeScrollSignal,
+                            onPlay = { list, idx -> playFromList(list, idx, fromSearch = false) },
+                            onOpenFullPlayer = { isFullPlayerOpen = true },
+                        )
+                        SharedTab.SEARCH -> SharedSearchScreen(
+                            client = client,
+                            region = searchRegion,
+                            preset = themePreset,
+                            homeTracks = homeTracks,
+                            recentSearchedTracks = recentSearchedTracks,
+                            topPad = statusTop,
+                            bottomPad = contentBottomPad,
+                            scrollToTopSignal = searchScrollSignal,
+                            onSelectRegion = { searchRegion = it },
+                            onRemoveRecentTrack = { id -> recentSearchedTracks.removeAll { it.id == id } },
+                            onClearAllRecentTracks = { recentSearchedTracks.clear() },
+                            onPlay = { list, idx -> playFromList(list, idx, fromSearch = true) },
+                        )
+                        SharedTab.LIBRARY -> SharedLibraryScreen(
+                            favorites = favorites,
+                            recentTracks = recentTracks,
+                            homeTracks = homeTracks,
+                            preset = themePreset,
+                            topPad = statusTop,
+                            bottomPad = contentBottomPad,
+                            scrollToTopSignal = libraryScrollSignal,
+                            onPlay = { list, idx -> playFromList(list, idx, fromSearch = false) },
+                        )
+                        SharedTab.ACCOUNT -> SharedAccountScreen(
+                            preset = themePreset,
+                            larpEnabled = larpEnabled,
+                            larpPreset = larpPreset,
+                            favoritesCount = favorites.size,
+                            recentCount = recentTracks.size,
+                            artistsCount = homeTracks.map { it.artistName }.distinct().size,
+                            updateStatus = updateStatusText,
+                            topPad = statusTop,
+                            bottomPad = contentBottomPad,
+                            scrollToTopSignal = accountScrollSignal,
+                            onOpenSettings = { isSettingsOpen = true },
+                            onToggleLarp = { larpEnabled = !larpEnabled },
+                        )
+                    }
                 }
             }
 
             // Floating Mini Player Pill tepat di atas Floating Glass Bottom Bar
-            if (currentTrack != null && !isFullPlayerOpen) {
+            if (currentTrack != null && !isFullPlayerOpen && !isSettingsOpen) {
                 val frac = if (playback.durationMs > 0L) {
                     playback.positionMs.toFloat() / playback.durationMs.toFloat()
                 } else 0f
@@ -321,24 +393,32 @@ fun SharedMupaApp() {
                     onSkipNext = ::skipNext,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(start = 14.dp, end = 14.dp, bottom = navBottom + 80.dp),
+                        .padding(start = 14.dp, end = 14.dp, bottom = navBottom + 74.dp),
                 )
             }
 
-            // Floating Liquid-Glass Bottom Bar 4 Tab (identik Mupa Android!)
-            if (!isFullPlayerOpen) {
+            // Floating Liquid-Glass Bottom Bar 4 Tab (tipis & elegan, dengan smooth slow scroll-to-top saat re-tap!)
+            if (!isFullPlayerOpen && !isSettingsOpen) {
                 SharedFloatingBottomBar(
                     currentTab = currentTab,
                     preset = themePreset,
                     hazeState = hazeState,
                     onSelectTab = { currentTab = it },
+                    onReselectTab = { tab ->
+                        when (tab) {
+                            SharedTab.HOME -> homeScrollSignal += 1
+                            SharedTab.SEARCH -> searchScrollSignal += 1
+                            SharedTab.LIBRARY -> libraryScrollSignal += 1
+                            SharedTab.ACCOUNT -> accountScrollSignal += 1
+                        }
+                    },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(start = 16.dp, end = 16.dp, bottom = navBottom + 10.dp),
                 )
             }
 
-            // Full Now Playing Overlay (Mupa Aura & Full Bleed + LARP Snowman Wave + Lirik Sinkron)
+            // Full Now Playing Overlay (Zero-Seam 2-Layer BlendMode.DstOut Full Bleed + Mupa Aura + LARP Wave)
             AnimatedVisibility(
                 visible = isFullPlayerOpen && currentTrack != null,
                 enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
@@ -384,7 +464,6 @@ fun SharedMupaApp() {
                 }
             }
 
-            // Zero-Server Auto-Update Modal Dialog (Android APK / iOS AltStore + IPA)
             if (showUpdateDialog && updateManifest != null) {
                 SharedUpdateModal(
                     manifest = updateManifest!!,
@@ -402,12 +481,23 @@ private fun SharedHomeScreen(
     currentTrack: SharedTrack?,
     isLoading: Boolean,
     preset: SharedThemePreset,
-    topPad: androidx.compose.ui.unit.Dp,
-    bottomPad: androidx.compose.ui.unit.Dp,
+    topPad: Dp,
+    bottomPad: Dp,
+    scrollToTopSignal: Int,
     onPlay: (List<SharedTrack>, Int) -> Unit,
     onOpenFullPlayer: () -> Unit,
 ) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(scrollToTopSignal) {
+        if (scrollToTopSignal > 0) listState.sharedSmoothScrollToTop()
+    }
+
+    val distinctArtists = remember(tracks) {
+        tracks.distinctBy { it.artistName.lowercase() }.take(8)
+    }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = topPad + 12.dp, bottom = bottomPad),
         verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -422,15 +512,15 @@ private fun SharedHomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    SharedMupaBrandMark(accentColor = preset.primary, size = 30.dp)
+                    SharedMupaBrandMark(accentColor = preset.primary, size = 28.dp)
                     Column {
                         Text(
-                            text = "Mupa",
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            text = "Selamat Mendengarkan",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                             color = SharedMupaColors.LogoCream,
                         )
                         Text(
-                            text = "v${platformAppVersion()} · Pure Kotlin KMP",
+                            text = "Mupa v${platformAppVersion()} · Pure Kotlin",
                             style = MaterialTheme.typography.labelSmall,
                             color = SharedMupaColors.TextSecondary,
                         )
@@ -440,8 +530,8 @@ private fun SharedHomeScreen(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(preset.primary.copy(alpha = 0.16f))
-                        .border(1.dp, preset.primary.copy(alpha = 0.34f), CircleShape)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .border(1.dp, preset.primary.copy(alpha = 0.30f), CircleShape)
+                        .padding(horizontal = 11.dp, vertical = 5.dp),
                 ) {
                     Text(
                         text = "Streaming",
@@ -463,15 +553,15 @@ private fun SharedHomeScreen(
                         .clip(RoundedCornerShape(24.dp))
                         .background(
                             Brush.linearGradient(
-                                listOf(heroAccent.copy(alpha = 0.28f), preset.surface1),
+                                listOf(heroAccent.copy(alpha = 0.26f), preset.surface1),
                             ),
                         )
-                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(24.dp))
                         .clickable {
                             if (currentTrack != null) onOpenFullPlayer()
                             else onPlay(tracks, 0)
                         }
-                        .padding(16.dp),
+                        .padding(14.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -480,30 +570,30 @@ private fun SharedHomeScreen(
                         SharedArtworkBox(
                             artworkUrl = heroTrack.artworkUrl,
                             title = heroTrack.title,
-                            size = 86.dp,
-                            cornerRadius = 18.dp,
+                            size = 82.dp,
+                            cornerRadius = 16.dp,
                         )
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Text(
                                 text = "LANJUTKAN MENDENGARKAN",
                                 fontSize = 10.sp,
-                                letterSpacing = 1.2.sp,
+                                letterSpacing = 1.1.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = preset.primary,
                             )
                             Text(
                                 text = heroTrack.title,
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = SharedMupaColors.LogoCream,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = heroTrack.artistName,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = SharedMupaColors.TextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -511,7 +601,7 @@ private fun SharedHomeScreen(
                         }
                         Box(
                             modifier = Modifier
-                                .size(46.dp)
+                                .size(44.dp)
                                 .clip(CircleShape)
                                 .background(preset.primary),
                             contentAlignment = Alignment.Center,
@@ -530,51 +620,92 @@ private fun SharedHomeScreen(
 
         if (isLoading) {
             item(key = "home_loading") {
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(160.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
+                Box(modifier = Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = preset.primary)
                 }
             }
         } else {
-            item(key = "home_quick_header") {
-                Text(
-                    text = "Pilihan Cepat",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = SharedMupaColors.LogoCream,
-                )
+            // 2-Column Quick Picks Compact Tiles (identik Mupa Android!)
+            if (tracks.size >= 4) {
+                item(key = "home_quick_grid") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        tracks.take(4).chunked(2).forEachIndexed { rowIdx, pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                pair.forEachIndexed { colIdx, tr ->
+                                    val idx = rowIdx * 2 + colIdx
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(preset.surface1.copy(alpha = 0.88f))
+                                            .border(0.8.dp, SharedMupaColors.Hairline, RoundedCornerShape(14.dp))
+                                            .clickable { onPlay(tracks, idx) }
+                                            .padding(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                    ) {
+                                        SharedArtworkBox(
+                                            artworkUrl = tr.artworkUrl,
+                                            title = tr.title,
+                                            size = 44.dp,
+                                            cornerRadius = 10.dp,
+                                        )
+                                        Text(
+                                            text = tr.title,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = SharedMupaColors.LogoCream,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
-            item(key = "home_quick_row") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    itemsIndexed(tracks.take(10), key = { _, t -> "card_${t.id}" }) { idx, track ->
-                        Column(
-                            modifier = Modifier
-                                .width(142.dp)
-                                .clickable { onPlay(tracks, idx) },
-                            verticalArrangement = Arrangement.spacedBy(7.dp),
-                        ) {
-                            SharedArtworkBox(
-                                artworkUrl = track.artworkUrl,
-                                title = track.title,
-                                size = 142.dp,
-                                cornerRadius = 18.dp,
-                            )
-                            Text(
-                                text = track.title,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = SharedMupaColors.LogoCream,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = track.artistName,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SharedMupaColors.TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+            // Artis Favorit Bulat (identik Mupa Android!)
+            if (distinctArtists.isNotEmpty()) {
+                item(key = "home_artists_header") {
+                    Text(
+                        text = "Artis Pilihan",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = SharedMupaColors.LogoCream,
+                    )
+                }
+                item(key = "home_artists_row") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(distinctArtists, key = { "home_art_${it.id}" }) { tr ->
+                            Column(
+                                modifier = Modifier
+                                    .width(74.dp)
+                                    .clickable {
+                                        val idx = tracks.indexOfFirst { it.id == tr.id }.coerceAtLeast(0)
+                                        onPlay(tracks, idx)
+                                    },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                SharedArtworkBox(
+                                    artworkUrl = tr.artworkUrl,
+                                    title = tr.artistName,
+                                    size = 68.dp,
+                                    cornerRadius = 34.dp,
+                                )
+                                Text(
+                                    text = tr.artistName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SharedMupaColors.LogoCream,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
                         }
                     }
                 }
@@ -605,11 +736,21 @@ private fun SharedSearchScreen(
     client: SharedStreamingClient,
     region: SharedSearchRegion,
     preset: SharedThemePreset,
-    topPad: androidx.compose.ui.unit.Dp,
-    bottomPad: androidx.compose.ui.unit.Dp,
+    homeTracks: List<SharedTrack>,
+    recentSearchedTracks: List<SharedTrack>,
+    topPad: Dp,
+    bottomPad: Dp,
+    scrollToTopSignal: Int,
     onSelectRegion: (SharedSearchRegion) -> Unit,
+    onRemoveRecentTrack: (String) -> Unit,
+    onClearAllRecentTracks: () -> Unit,
     onPlay: (List<SharedTrack>, Int) -> Unit,
 ) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(scrollToTopSignal) {
+        if (scrollToTopSignal > 0) listState.sharedSmoothScrollToTop()
+    }
+
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<SharedTrack>>(emptyList()) }
@@ -629,15 +770,16 @@ private fun SharedSearchScreen(
     }
 
     val moods = listOf(
-        Triple("Santai & Lo-Fi", "chill lofi beats", Color(0xFF38BDF8)),
-        Triple("Pop Indonesia", "pop indonesia hits", Color(0xFFFF5A3C)),
-        Triple("Fokus & Belajar", "instrumental focus piano", Color(0xFF34D399)),
-        Triple("K-Pop & J-Pop", "kpop jpop top hits", Color(0xFFF472B6)),
-        Triple("Indie Malam", "indie dreamy night", Color(0xFFA78BFA)),
-        Triple("Energi Olahraga", "workout hype electronic", Color(0xFFFBBF24)),
+        Triple("Santai", "chill acoustic lofi", Color(0xFF225B58) to Icons.Rounded.Headphones),
+        Triple("Galau", "lagu pop galau indonesia", Color(0xFF6B2D4A) to Icons.Rounded.Nightlight),
+        Triple("Phonk & Drift", "phonk drift funk", Color(0xFF8C3123) to Icons.Rounded.Whatshot),
+        Triple("Indie Lokal", "indie indonesia terbaik", Color(0xFF7B4C1D) to Icons.Rounded.MusicNote),
+        Triple("Energi", "electronic workout hype hits", Color(0xFF3F3578) to Icons.Rounded.Bolt),
+        Triple("K-Pop & Hits", "kpop global hits", Color(0xFF2A4D7C) to Icons.Rounded.AutoAwesome),
     )
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = topPad + 12.dp, bottom = bottomPad),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -657,7 +799,7 @@ private fun SharedSearchScreen(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(preset.primary.copy(alpha = 0.16f))
-                        .border(1.dp, preset.primary.copy(alpha = 0.34f), CircleShape)
+                        .border(1.dp, preset.primary.copy(alpha = 0.30f), CircleShape)
                         .clickable {
                             val all = SharedSearchRegion.entries
                             onSelectRegion(all[(all.indexOf(region) + 1) % all.size])
@@ -682,7 +824,7 @@ private fun SharedSearchScreen(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
                     .background(preset.surface2)
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
+                    .border(0.8.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -729,6 +871,62 @@ private fun SharedSearchScreen(
                 }
             }
         } else {
+            // 1. Riwayat Lagu Pencarian ala Spotify (v2.6!)
+            if (recentSearchedTracks.isNotEmpty()) {
+                item(key = "search_recent_header") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Pencarian terakhir",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = SharedMupaColors.LogoCream,
+                        )
+                        Text(
+                            text = "Hapus",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = preset.primary,
+                            modifier = Modifier.clickable(onClick = onClearAllRecentTracks),
+                        )
+                    }
+                }
+                items(recentSearchedTracks.take(5), key = { "rec_${it.id}" }) { tr ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onPlay(listOf(tr), 0) }
+                            .padding(vertical = 4.dp, horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        SharedArtworkBox(artworkUrl = tr.artworkUrl, title = tr.title, size = 46.dp, cornerRadius = 10.dp)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = tr.title,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = SharedMupaColors.LogoCream,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "Lagu · ${tr.artistName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SharedMupaColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(onClick = { onRemoveRecentTrack(tr.id) }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Hapus", tint = SharedMupaColors.TextSecondary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+
+            // 2. Grid 2-Kolom Jelajahi Mood & Genre (identik Mupa Android!)
             item(key = "mood_header") {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
@@ -750,7 +948,8 @@ private fun SharedSearchScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            pair.forEach { (title, hint, accent) ->
+                            pair.forEach { (title, hint, stylePair) ->
+                                val (accent, icon) = stylePair
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
@@ -758,18 +957,24 @@ private fun SharedSearchScreen(
                                         .clip(RoundedCornerShape(18.dp))
                                         .background(
                                             Brush.linearGradient(
-                                                listOf(accent.copy(alpha = 0.34f), preset.surface1),
+                                                listOf(accent.copy(alpha = 0.72f), preset.surface1),
                                             ),
                                         )
-                                        .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(18.dp))
+                                        .border(0.8.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
                                         .clickable { submitSearch(hint) }
                                         .padding(14.dp),
-                                    contentAlignment = Alignment.BottomStart,
                                 ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = Color.White.copy(alpha = 0.28f),
+                                        modifier = Modifier.align(Alignment.TopEnd).size(24.dp),
+                                    )
                                     Text(
                                         text = title,
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                         color = SharedMupaColors.LogoCream,
+                                        modifier = Modifier.align(Alignment.BottomStart),
                                     )
                                 }
                             }
@@ -787,11 +992,18 @@ private fun SharedLibraryScreen(
     recentTracks: List<SharedTrack>,
     homeTracks: List<SharedTrack>,
     preset: SharedThemePreset,
-    topPad: androidx.compose.ui.unit.Dp,
-    bottomPad: androidx.compose.ui.unit.Dp,
+    topPad: Dp,
+    bottomPad: Dp,
+    scrollToTopSignal: Int,
     onPlay: (List<SharedTrack>, Int) -> Unit,
 ) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(scrollToTopSignal) {
+        if (scrollToTopSignal > 0) listState.sharedSmoothScrollToTop()
+    }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = topPad + 12.dp, bottom = bottomPad),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -841,18 +1053,174 @@ private fun SharedLibraryScreen(
     }
 }
 
+/**
+ * Tab Akun 1:1 Mupa Android (Kartu Profil + 3 Kartu Statistik + Pintasan Pengaturan 2-Kolom!).
+ */
 @Composable
-private fun SharedAccountAndSettingsScreen(
+private fun SharedAccountScreen(
+    preset: SharedThemePreset,
+    larpEnabled: Boolean,
+    larpPreset: SharedLarpPreset,
+    favoritesCount: Int,
+    recentCount: Int,
+    artistsCount: Int,
+    updateStatus: String,
+    topPad: Dp,
+    bottomPad: Dp,
+    scrollToTopSignal: Int,
+    onOpenSettings: () -> Unit,
+    onToggleLarp: () -> Unit,
+) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(scrollToTopSignal) {
+        if (scrollToTopSignal > 0) listState.sharedSmoothScrollToTop()
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = topPad + 12.dp, bottom = bottomPad),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        item(key = "account_top") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Akun",
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                    color = SharedMupaColors.LogoCream,
+                )
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(preset.surface1)
+                        .border(0.8.dp, SharedMupaColors.Hairline, CircleShape),
+                ) {
+                    Icon(Icons.Rounded.Settings, contentDescription = "Pengaturan", tint = SharedMupaColors.LogoCream, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+
+        // Kartu Profil Mupa
+        item(key = "account_profile") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(
+                        Brush.linearGradient(listOf(preset.primary.copy(alpha = 0.20f), preset.surface1)),
+                    )
+                    .border(0.8.dp, SharedMupaColors.Hairline, RoundedCornerShape(22.dp))
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(58.dp)
+                        .clip(CircleShape)
+                        .background(preset.primary.copy(alpha = 0.18f))
+                        .border(1.5.dp, preset.primary.copy(alpha = 0.50f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SharedMupaBrandMark(accentColor = preset.primary, size = 30.dp)
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "Pendengar Mupa",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = SharedMupaColors.LogoCream,
+                    )
+                    Text(
+                        text = "Tema ${preset.displayName} · v${platformAppVersion()}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SharedMupaColors.TextSecondary,
+                    )
+                }
+            }
+        }
+
+        // 3 Kartu Statistik Ringkas
+        item(key = "account_stats") {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf(
+                    Triple("$recentCount", "Diputar", preset.primary),
+                    Triple("$favoritesCount", "Favorit", preset.secondary),
+                    Triple("$artistsCount", "Artis", Color(0xFF34D399)),
+                ).forEach { (num, label, color) ->
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(preset.surface1.copy(alpha = 0.88f))
+                            .border(0.8.dp, SharedMupaColors.Hairline, RoundedCornerShape(18.dp))
+                            .padding(vertical = 14.dp, horizontal = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(
+                            text = num,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = color,
+                        )
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SharedMupaColors.TextSecondary,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Pintasan Cepat (identik Akun Mupa Android!)
+        item(key = "account_shortcuts") {
+            SharedSettingsCard(title = "Pintasan Cepat", surface = preset.surface1) {
+                SharedActionRow(
+                    icon = Icons.Rounded.Settings,
+                    title = "Pengaturan",
+                    subtitle = "Tema ${preset.displayName}, Full Bleed, Wilayah & GitHub Update",
+                    accent = preset.primary,
+                    onClick = onOpenSettings,
+                )
+                SharedActionRow(
+                    icon = Icons.Rounded.AutoAwesome,
+                    title = "LARP Mode",
+                    subtitle = if (larpEnabled) "Aktif · ${larpPreset.label}" else "Nonaktif · Ketuk untuk mengaktifkan",
+                    accent = larpPreset.waveColor,
+                    onClick = onToggleLarp,
+                )
+                SharedActionRow(
+                    icon = Icons.Rounded.CloudSync,
+                    title = "Pembaruan GitHub",
+                    subtitle = updateStatus,
+                    accent = preset.secondary,
+                    onClick = onOpenSettings,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Hub Pengaturan 2-Kolom Kategori + Sub-Halaman (1:1 identik dengan SettingsScreen Mupa Android!).
+ */
+@Composable
+private fun SharedSettingsHubScreen(
     preset: SharedThemePreset,
     fullPlayerStyle: SharedFullPlayerStyle,
     region: SharedSearchRegion,
     larpEnabled: Boolean,
     larpPreset: SharedLarpPreset,
-    favoritesCount: Int,
-    recentCount: Int,
     updateStatus: String,
-    topPad: androidx.compose.ui.unit.Dp,
-    bottomPad: androidx.compose.ui.unit.Dp,
+    topPad: Dp,
+    bottomPad: Dp,
+    onBack: () -> Unit,
     onSelectTheme: (SharedThemePreset) -> Unit,
     onSelectPlayerStyle: (SharedFullPlayerStyle) -> Unit,
     onSelectRegion: (SharedSearchRegion) -> Unit,
@@ -860,151 +1228,195 @@ private fun SharedAccountAndSettingsScreen(
     onSelectLarpPreset: (SharedLarpPreset) -> Unit,
     onCheckUpdateNow: () -> Unit,
 ) {
+    var activeCategory by remember { mutableStateOf<SharedSettingsCategory?>(null) }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = topPad + 12.dp, bottom = bottomPad),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item(key = "acc_header") {
+        item(key = "settings_topbar") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = "Pengaturan",
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                    color = SharedMupaColors.LogoCream,
-                )
-                Text(
-                    text = if (isIosPlatform()) "iOS · KMP" else "Android · KMP",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = preset.primary,
-                )
-            }
-        }
-
-        // 3 Tema Kurasi Mupa (Frosted, Liquid, Amber — identik Android!)
-        item(key = "settings_themes") {
-            SharedSettingsCard(title = "Tampilan & 3 Tema Mupa", surface = preset.surface1) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SharedThemePreset.entries.forEach { tp ->
-                        val selected = tp == preset
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(
-                                    Brush.linearGradient(listOf(tp.previewStart, tp.previewMid, tp.previewEnd)),
-                                )
-                                .border(
-                                    width = if (selected) 1.6.dp else 1.dp,
-                                    color = if (selected) tp.primary else Color.White.copy(alpha = 0.14f),
-                                    shape = RoundedCornerShape(16.dp),
-                                )
-                                .clickable { onSelectTheme(tp) }
-                                .padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(tp.primary))
-                                if (selected) {
-                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = tp.primary, modifier = Modifier.size(14.dp))
-                                }
-                            }
-                            Text(
-                                text = tp.displayName,
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = SharedMupaColors.LogoCream,
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SharedFullPlayerStyle.entries.forEach { st ->
-                        val active = st == fullPlayerStyle
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(CircleShape)
-                                .background(if (active) preset.primary.copy(alpha = 0.18f) else preset.surface2)
-                                .border(1.dp, if (active) preset.primary.copy(alpha = 0.48f) else SharedMupaColors.Hairline, CircleShape)
-                                .clickable { onSelectPlayerStyle(st) }
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = st.displayName,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (active) preset.primary else SharedMupaColors.TextSecondary,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // LARP Mode (Eksperimental — Terbuka!)
-        item(key = "settings_larp") {
-            SharedSettingsCard(title = "Eksperimental · LARP Mode", surface = preset.surface1) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                IconButton(
+                    onClick = {
+                        if (activeCategory != null) activeCategory = null else onBack()
+                    },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(preset.surface1),
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                        Text(
-                            text = "LARP Mode",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = SharedMupaColors.LogoCream,
-                        )
-                        Text(
-                            text = if (larpEnabled) "${larpPreset.label} · ${larpPreset.subtitle}"
-                            else "Ubah tempo & tampilkan gelombang visual di Full Player",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SharedMupaColors.TextSecondary,
-                        )
-                    }
-                    Switch(
-                        checked = larpEnabled,
-                        onCheckedChange = onToggleLarp,
-                        colors = SwitchDefaults.colors(checkedTrackColor = preset.primary),
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Kembali", tint = SharedMupaColors.LogoCream)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = activeCategory?.title ?: "Pengaturan",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = SharedMupaColors.LogoCream,
+                    )
+                    Text(
+                        text = if (activeCategory == null) "Mupa v${platformAppVersion()} · ${if (isIosPlatform()) "iOS KMP" else "Android KMP"}"
+                        else "Pengaturan",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SharedMupaColors.TextSecondary,
                     )
                 }
-                if (larpEnabled) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SharedLarpPreset.entries.chunked(2).forEach { pair ->
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                pair.forEach { lp ->
-                                    val selected = lp == larpPreset
-                                    Row(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(if (selected) lp.waveColor.copy(alpha = 0.16f) else preset.surface2)
-                                            .border(
-                                                1.dp,
-                                                if (selected) lp.waveColor.copy(alpha = 0.72f) else SharedMupaColors.Hairline,
-                                                RoundedCornerShape(14.dp),
+            }
+        }
+
+        if (activeCategory == null) {
+            // Grid 2-Kolom Kategori Pengaturan persis Mupa Android!
+            item(key = "settings_hub_grid") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SharedSettingsCategory.entries.chunked(2).forEach { pair ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            pair.forEach { cat ->
+                                val summary = when (cat) {
+                                    SharedSettingsCategory.APPEARANCE -> "${preset.displayName} · ${fullPlayerStyle.displayName}"
+                                    SharedSettingsCategory.AUDIO -> if (larpEnabled) "LARP · ${larpPreset.label}" else "LARP Mode & Audio"
+                                    SharedSettingsCategory.LIBRARY -> "Wilayah ${region.label}"
+                                    SharedSettingsCategory.ABOUT -> "v${platformAppVersion()} · GitHub Update"
+                                }
+                                SharedCategoryTile(
+                                    icon = cat.icon,
+                                    title = cat.title,
+                                    subtitle = summary,
+                                    accent = preset.primary,
+                                    surface = preset.surface1,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { activeCategory = cat },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (activeCategory == null || activeCategory == SharedSettingsCategory.APPEARANCE) {
+            item(key = "settings_themes") {
+                SharedSettingsCard(title = "3 Tema Kurasi & Gaya Full Player", surface = preset.surface1) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SharedThemePreset.entries.forEach { tp ->
+                            val selected = tp == preset
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Brush.linearGradient(listOf(tp.previewStart, tp.previewMid, tp.previewEnd)))
+                                    .border(
+                                        width = if (selected) 1.6.dp else 0.8.dp,
+                                        color = if (selected) tp.primary else Color.White.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(16.dp),
+                                    )
+                                    .clickable { onSelectTheme(tp) }
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(tp.primary))
+                                    if (selected) {
+                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = tp.primary, modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                                Text(
+                                    text = tp.displayName,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = SharedMupaColors.LogoCream,
+                                )
+                            }
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SharedFullPlayerStyle.entries.forEach { st ->
+                            val active = st == fullPlayerStyle
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(CircleShape)
+                                    .background(if (active) preset.primary.copy(alpha = 0.18f) else preset.surface2)
+                                    .border(0.8.dp, if (active) preset.primary.copy(alpha = 0.45f) else SharedMupaColors.Hairline, CircleShape)
+                                    .clickable { onSelectPlayerStyle(st) }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = st.displayName,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (active) preset.primary else SharedMupaColors.TextSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (activeCategory == SharedSettingsCategory.AUDIO) {
+            item(key = "settings_larp") {
+                SharedSettingsCard(title = "Eksperimental · LARP Mode", surface = preset.surface1) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(
+                                text = "LARP Mode",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = SharedMupaColors.LogoCream,
+                            )
+                            Text(
+                                text = if (larpEnabled) "${larpPreset.label} · ${larpPreset.subtitle}"
+                                else "Ubah tempo & tampilkan gelombang visual di Full Player",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SharedMupaColors.TextSecondary,
+                            )
+                        }
+                        Switch(
+                            checked = larpEnabled,
+                            onCheckedChange = onToggleLarp,
+                            colors = SwitchDefaults.colors(checkedTrackColor = preset.primary),
+                        )
+                    }
+                    if (larpEnabled) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SharedLarpPreset.entries.chunked(2).forEach { pair ->
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    pair.forEach { lp ->
+                                        val selected = lp == larpPreset
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(if (selected) lp.waveColor.copy(alpha = 0.16f) else preset.surface2)
+                                                .border(
+                                                    1.dp,
+                                                    if (selected) lp.waveColor.copy(alpha = 0.72f) else SharedMupaColors.Hairline,
+                                                    RoundedCornerShape(14.dp),
+                                                )
+                                                .clickable { onSelectLarpPreset(lp) }
+                                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(lp.waveColor))
+                                            Text(
+                                                text = lp.label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (selected) lp.waveColor else SharedMupaColors.LogoCream,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
-                                            .clickable { onSelectLarpPreset(lp) }
-                                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(lp.waveColor))
-                                        Text(
-                                            text = lp.label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (selected) lp.waveColor else SharedMupaColors.LogoCream,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                        }
                                     }
                                 }
                             }
@@ -1014,74 +1426,76 @@ private fun SharedAccountAndSettingsScreen(
             }
         }
 
-        // Wilayah & Statistik Singkat
-        item(key = "settings_region") {
-            SharedSettingsCard(title = "Wilayah Pencarian ($favoritesCount Favorit · $recentCount Diputar)", surface = preset.surface1) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    SharedSearchRegion.entries.forEach { reg ->
-                        val active = reg == region
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (active) preset.primary.copy(alpha = 0.18f) else preset.surface2)
-                                .border(1.dp, if (active) preset.primary.copy(alpha = 0.45f) else SharedMupaColors.Hairline, CircleShape)
-                                .clickable { onSelectRegion(reg) }
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                        ) {
-                            Text(
-                                text = reg.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (active) preset.primary else SharedMupaColors.TextSecondary,
-                            )
+        if (activeCategory == SharedSettingsCategory.LIBRARY) {
+            item(key = "settings_region") {
+                SharedSettingsCard(title = "Wilayah Pencarian", surface = preset.surface1) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SharedSearchRegion.entries.forEach { reg ->
+                            val active = reg == region
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (active) preset.primary.copy(alpha = 0.18f) else preset.surface2)
+                                    .border(0.8.dp, if (active) preset.primary.copy(alpha = 0.45f) else SharedMupaColors.Hairline, CircleShape)
+                                    .clickable { onSelectRegion(reg) }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                            ) {
+                                Text(
+                                    text = reg.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (active) preset.primary else SharedMupaColors.TextSecondary,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Tentang & Pembaruan GitHub Zero-Server
-        item(key = "settings_about") {
-            SharedSettingsCard(title = "Tentang & Pembaruan GitHub", surface = preset.surface1) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+        if (activeCategory == null || activeCategory == SharedSettingsCategory.ABOUT) {
+            item(key = "settings_about") {
+                SharedSettingsCard(title = "Tentang & Pembaruan GitHub", surface = preset.surface1) {
                     Row(
-                        modifier = Modifier.weight(1f).padding(end = 10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(Icons.Rounded.CloudSync, contentDescription = null, tint = preset.primary, modifier = Modifier.size(22.dp))
-                        Column {
+                        Row(
+                            modifier = Modifier.weight(1f).padding(end = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Rounded.CloudSync, contentDescription = null, tint = preset.primary, modifier = Modifier.size(22.dp))
+                            Column {
+                                Text(
+                                    text = "Mupa v${platformAppVersion()}",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = SharedMupaColors.LogoCream,
+                                )
+                                Text(
+                                    text = updateStatus,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SharedMupaColors.TextSecondary,
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(preset.primary.copy(alpha = 0.18f))
+                                .border(0.8.dp, preset.primary.copy(alpha = 0.4f), CircleShape)
+                                .clickable(onClick = onCheckUpdateNow)
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        ) {
                             Text(
-                                text = "Mupa v${platformAppVersion()}",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = SharedMupaColors.LogoCream,
-                            )
-                            Text(
-                                text = updateStatus,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SharedMupaColors.TextSecondary,
+                                text = "Cek",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = preset.primary,
                             )
                         }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(preset.primary.copy(alpha = 0.18f))
-                            .border(1.dp, preset.primary.copy(alpha = 0.4f), CircleShape)
-                            .clickable(onClick = onCheckUpdateNow)
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                    ) {
-                        Text(
-                            text = "Cek",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = preset.primary,
-                        )
                     }
                 }
             }
@@ -1101,8 +1515,8 @@ private fun SharedFullPlayerOverlay(
     isFavorite: Boolean,
     isShuffle: Boolean,
     repeatOne: Boolean,
-    topPad: androidx.compose.ui.unit.Dp,
-    bottomPad: androidx.compose.ui.unit.Dp,
+    topPad: Dp,
+    bottomPad: Dp,
     onCollapse: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
@@ -1119,32 +1533,54 @@ private fun SharedFullPlayerOverlay(
     val isFullBleed = style == SharedFullPlayerStyle.FULL_BLEED
 
     Box(modifier = Modifier.fillMaxSize().background(preset.background)) {
-        // Latar Full Bleed atau Ultra Dynamic Ambient
+        // Lapis 1: Latar Ultra Dynamic penuh (0..100%)
+        SharedUltraDynamicBackdrop(preset = preset, seedKey = track.id)
+
+        // Lapis 2: Zero-Seam Full Bleed menggunakan BlendMode.DstOut quintic mask (identik Android v2.2+!)
         if (isFullBleed && !showLyrics && !track.artworkUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = track.artworkUrl,
-                contentDescription = track.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxWidth().height(490.dp),
-            )
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.72f)
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        drawContent()
+                        // Meleleh mulus ke 100% transparan pada 86% tinggi kontainer -> 0 garis potong!
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.00f to Color.Transparent,
+                                0.34f to Color.Transparent,
+                                0.50f to Color.Black.copy(alpha = 0.14f),
+                                0.66f to Color.Black.copy(alpha = 0.56f),
+                                0.78f to Color.Black.copy(alpha = 0.90f),
+                                0.86f to Color.Black,
+                                1.00f to Color.Black,
+                            ),
+                            blendMode = BlendMode.DstOut,
+                        )
+                    },
+            ) {
+                AsyncImage(
+                    model = track.artworkUrl,
+                    contentDescription = track.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            // Scrim halus bagian atas agar status bar & top controls selalu terbaca
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(topPad + 96.dp)
                     .background(
                         Brush.verticalGradient(
-                            0.0f to Color.Black.copy(alpha = 0.34f),
-                            0.42f to Color.Transparent,
-                            0.62f to preset.background.copy(alpha = 0.88f),
-                            0.74f to preset.background,
-                            1.0f to preset.background,
+                            listOf(Color.Black.copy(alpha = 0.42f), Color.Transparent),
                         ),
                     ),
             )
-        } else {
-            SharedUltraDynamicBackdrop(preset = preset, seedKey = track.id)
         }
 
-        // LARP Mode Snowman Wave (Gelombang hijau emerald halus!)
+        // Lapis 3: LARP Mode Snowman Wave (Gelombang hijau emerald halus!)
         if (larpEnabled) {
             SharedLarpWaveOverlay(preset = larpPreset, isPlaying = playback.isPlaying)
         }
@@ -1155,7 +1591,6 @@ private fun SharedFullPlayerOverlay(
                 .padding(top = topPad + 8.dp, bottom = bottomPad + 16.dp, start = 22.dp, end = 22.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1170,7 +1605,7 @@ private fun SharedFullPlayerOverlay(
                         fontSize = 10.sp,
                         letterSpacing = 1.4.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (larpEnabled) larpPreset.waveColor else SharedMupaColors.LogoCream.copy(alpha = 0.72f),
+                        color = if (larpEnabled) larpPreset.waveColor else SharedMupaColors.LogoCream.copy(alpha = 0.78f),
                     )
                     Text(
                         text = style.displayName,
@@ -1183,7 +1618,6 @@ private fun SharedFullPlayerOverlay(
                 }
             }
 
-            // Cover / Lyrics Tengah
             Box(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentAlignment = Alignment.Center,
@@ -1229,7 +1663,6 @@ private fun SharedFullPlayerOverlay(
                 }
             }
 
-            // Metadata + Scrubber + Transport + Utility Row
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1262,7 +1695,6 @@ private fun SharedFullPlayerOverlay(
                     }
                 }
 
-                // Custom Sleek Mupa Scrubber Bar (bukan Slider bawaan kaku!)
                 val dur = playback.durationMs.coerceAtLeast(1_000L)
                 val prog = (playback.positionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1287,7 +1719,6 @@ private fun SharedFullPlayerOverlay(
                     }
                 }
 
-                // Transport Controls (identik tombol Play krem-arang Mupa Android!)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1330,7 +1761,6 @@ private fun SharedFullPlayerOverlay(
                     }
                 }
 
-                // Baris Aksi Bawah (Lirik, LARP, Gaya)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1446,6 +1876,37 @@ private fun SharedUpdateModal(
 }
 
 @Composable
+private fun SharedActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier.size(36.dp).clip(CircleShape).background(accent.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = SharedMupaColors.LogoCream)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = SharedMupaColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = SharedMupaColors.TextSecondary, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
 private fun SharedTrackRow(
     track: SharedTrack,
     isActive: Boolean,
@@ -1458,7 +1919,7 @@ private fun SharedTrackRow(
             .clip(RoundedCornerShape(16.dp))
             .background(if (isActive) preset.primary.copy(alpha = 0.14f) else preset.surface1.copy(alpha = 0.72f))
             .border(
-                1.dp,
+                0.8.dp,
                 if (isActive) preset.primary.copy(alpha = 0.35f) else SharedMupaColors.Hairline,
                 RoundedCornerShape(16.dp),
             )
@@ -1507,7 +1968,7 @@ private fun SharedCategoryTile(
         modifier = modifier
             .clip(RoundedCornerShape(20.dp))
             .background(surface.copy(alpha = 0.85f))
-            .border(1.dp, SharedMupaColors.Hairline, RoundedCornerShape(20.dp))
+            .border(0.8.dp, SharedMupaColors.Hairline, RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1518,8 +1979,8 @@ private fun SharedCategoryTile(
         ) {
             Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(19.dp))
         }
-        Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = SharedMupaColors.LogoCream)
-        Text(subtitle, style = MaterialTheme.typography.labelSmall, color = SharedMupaColors.TextSecondary)
+        Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = SharedMupaColors.LogoCream, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(subtitle, style = MaterialTheme.typography.labelSmall, color = SharedMupaColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1534,7 +1995,7 @@ private fun SharedSettingsCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .background(surface.copy(alpha = 0.86f))
-            .border(1.dp, SharedMupaColors.Hairline, RoundedCornerShape(20.dp))
+            .border(0.8.dp, SharedMupaColors.Hairline, RoundedCornerShape(20.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1559,7 +2020,7 @@ private fun SharedPlayerChip(
         modifier = Modifier
             .clip(CircleShape)
             .background(if (active) activeColor.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f))
-            .border(1.dp, if (active) activeColor.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.10f), CircleShape)
+            .border(0.8.dp, if (active) activeColor.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.10f), CircleShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
