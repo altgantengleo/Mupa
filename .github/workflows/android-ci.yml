@@ -64,12 +64,16 @@ jobs:
             --max-workers=2 --console=plain --stacktrace
 
       - name: Configure Optional Private Release Keystore
-        if: ${{ secrets.MUPA_KEYSTORE_BASE64 != '' }}
         env:
           MUPA_KEYSTORE_BASE64: ${{ secrets.MUPA_KEYSTORE_BASE64 }}
         run: |
-          echo "$MUPA_KEYSTORE_BASE64" | base64 --decode > app/mupa-private.keystore
-          echo "MUPA_KEYSTORE_PATH=$PWD/app/mupa-private.keystore" >> "$GITHUB_ENV"
+          if [ -n "$MUPA_KEYSTORE_BASE64" ]; then
+            echo "$MUPA_KEYSTORE_BASE64" | base64 --decode > app/mupa-private.keystore
+            echo "MUPA_KEYSTORE_PATH=$PWD/app/mupa-private.keystore" >> "$GITHUB_ENV"
+            echo "Using private GitHub Secret release keystore."
+          else
+            echo "Using unified Mupa community release keystore (app/mupa-community.keystore)."
+          fi
 
       - name: Assemble Release APKs (arm64-v8a & universal)
         env:
