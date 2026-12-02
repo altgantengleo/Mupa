@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "2.5.0"
-    CURRENT_PROJECT_VERSION: "18"
+    MARKETING_VERSION: "2.5.1"
+    CURRENT_PROJECT_VERSION: "19"
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     TARGETED_DEVICE_FAMILY: "1,2"
     GENERATE_INFOPLIST_FILE: YES
@@ -24,12 +24,15 @@ targets:
     platform: iOS
     sources:
       - path: Sources
+    dependencies:
+      - framework: Frameworks/MupaShared.framework
+        embed: false
     info:
       path: Info.plist
       properties:
         CFBundleDisplayName: Mupa
-        CFBundleShortVersionString: "2.5.0"
-        CFBundleVersion: "18"
+        CFBundleShortVersionString: "2.5.1"
+        CFBundleVersion: "19"
         LSRequiresIPhoneOS: true
         UIBackgroundModes:
           - audio
@@ -43,4 +46,9 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.xeno.mupa.ios
         PRODUCT_NAME: Mupa
-        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: ""
+        FRAMEWORK_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/Frameworks"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-ObjC"

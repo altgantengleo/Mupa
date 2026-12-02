@@ -1,4 +1,4 @@
-name: Mupa Multi-Platform CI & Releases (Android + iOS, No Rust)
+name: Mupa Multi-Platform CI & Releases (100% Kotlin KMP + Compose)
 
 on:
   workflow_dispatch:
@@ -48,20 +48,19 @@ jobs:
         id: version
         run: |
           APP_VERSION=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
-          echo "version=${APP_VERSION:-2.5.0}" >> "$GITHUB_OUTPUT"
-          echo "Resolved Mupa version: ${APP_VERSION:-2.5.0}"
+          echo "version=${APP_VERSION:-2.5.1}" >> "$GITHUB_OUTPUT"
+          echo "Resolved Mupa version: ${APP_VERSION:-2.5.1}"
 
-      - name: Run All Unit Tests (Google Maven Mirror for Robolectric)
+      - name: Run All Unit Tests & Shared Kotlin Compile
         run: |
           ./gradlew \
+            :shared:compileDebugKotlinAndroid \
             :streaming:innertube:test \
             :streaming:jiosaavn:test \
             :streaming:aggregator:test \
             :playback:testDebugUnitTest \
             :engine:local:testDebugUnitTest \
             :app:testDebugUnitTest \
-            -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2/ \
-            -Drobolectric.dependency.repo.id=google-mirror \
             --max-workers=2 --console=plain --stacktrace
 
       - name: Assemble Release APKs (arm64-v8a & universal)
@@ -85,7 +84,7 @@ jobs:
           retention-days: 14
 
   ios_build_and_screenshots:
-    name: iOS Build (.ipa) & Simulator UI Screenshots
+    name: iOS Compose Multiplatform (.ipa) & Simulator Screenshots
     runs-on: macos-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -94,23 +93,39 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          java-version: "21"
+          distribution: "temurin"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
       - name: Resolve Mupa version name
         id: version
         run: |
           APP_VERSION=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
-          echo "version=${APP_VERSION:-2.5.0}" >> "$GITHUB_OUTPUT"
+          echo "version=${APP_VERSION:-2.5.1}" >> "$GITHUB_OUTPUT"
+
+      - name: Compile MupaShared.framework (Kotlin/Native iosArm64 + iosSimulatorArm64)
+        run: |
+          ./gradlew :shared:linkReleaseFrameworkIosArm64 :shared:linkDebugFrameworkIosSimulatorArm64 --max-workers=2 --console=plain --stacktrace
 
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      - name: Generate Mupa Xcode Project
-        working-directory: iosApp
-        run: xcodegen generate
-
-      - name: Build Unsigned iOS Device App & Package .ipa
+      - name: Build Unsigned iOS Device App (Compose Multiplatform) & Package .ipa
         working-directory: iosApp
         run: |
           VER="${{ steps.version.outputs.version }}"
+          rm -rf Frameworks
+          mkdir -p Frameworks
+          cp -R ../shared/build/bin/iosArm64/releaseFramework/MupaShared.framework Frameworks/
+          xcodegen generate
           xcodebuild \
             -project Mupa.xcodeproj \
             -scheme Mupa \
@@ -119,7 +134,7 @@ jobs:
             -derivedDataPath build-device \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_IDENTITY="" \
             build
           mkdir -p dist-ios/Payload
           cp -R build-device/Build/Products/Release-iphoneos/Mupa.app dist-ios/Payload/
@@ -134,7 +149,7 @@ jobs:
           path: iosApp/dist-ios/*.ipa
           retention-days: 14
 
-      - name: Build for iOS Simulator & Capture UI Screenshots
+      - name: Build for iOS Simulator (Compose Multiplatform) & Capture UI Screenshots
         working-directory: iosApp
         continue-on-error: true
         run: |
@@ -144,6 +159,11 @@ jobs:
             echo "No iPhone simulator found; skipping screenshot capture."
             exit 0
           fi
+          rm -rf Frameworks
+          mkdir -p Frameworks
+          cp -R ../shared/build/bin/iosSimulatorArm64/debugFramework/MupaShared.framework Frameworks/
+          xcodegen generate
+
           xcrun simctl boot "$SIM_UDID" || true
           xcrun simctl bootstatus "$SIM_UDID" -b
 
@@ -164,7 +184,7 @@ jobs:
           for TAB in home search player settings; do
             xcrun simctl terminate "$SIM_UDID" com.xeno.mupa.ios || true
             xcrun simctl launch "$SIM_UDID" com.xeno.mupa.ios "--screenshot-tab=${TAB}"
-            sleep 4
+            sleep 5
             xcrun simctl io "$SIM_UDID" screenshot "ios-screenshots/mupa-ios-${TAB}.png"
           done
           ls -lh ios-screenshots/
@@ -197,6 +217,13 @@ jobs:
           name: mupa-ios-v${{ needs.ios_build_and_screenshots.outputs.version }}
           path: release-assets
 
+      - name: Download iOS Preview Screenshots (Public Preview!)
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: mupa-ios-screenshots-v${{ needs.ios_build_and_screenshots.outputs.version }}
+          path: release-assets
+
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
@@ -205,14 +232,16 @@ jobs:
           prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
           generate_release_notes: true
           body: |
-            Rilis multi-platform **Mupa v${{ needs.android_build.outputs.version }}** — 100% Pure Kotlin (Android, tanpa Rust) & SwiftUI (iOS).
+            Rilis multi-platform **Mupa v${{ needs.android_build.outputs.version }}** — **100% Kotlin (Android Native + iOS Compose Multiplatform)**!
 
             ### Android
             - **HP Android modern 64-bit (disarankan):** unduh `Mupa-arm64-v${{ needs.android_build.outputs.version }}.apk`
             - **Perangkat lain / universal:** unduh `Mupa-universal-v${{ needs.android_build.outputs.version }}.apk`
 
-            ### iOS (Sideload: AltStore / SideStore / Sideloadly / TrollStore)
-            - Unduh `Mupa-iOS-v${{ needs.android_build.outputs.version }}.ipa` (unsigned) atau tambahkan `altstore-source.json` di AltStore/SideStore.
+            ### iOS (Compose Multiplatform 1:1 — Sideload)
+            - Unduh `Mupa-iOS-v${{ needs.android_build.outputs.version }}.ipa` (unsigned) atau gunakan `altstore-source.json` di AltStore/SideStore.
+            - 4 screenshot hasil render asli iPhone Simulator (`mupa-ios-*.png`) juga terlampir langsung di bawah agar bisa dilihat langsung tanpa login Actions!
           files: |
             release-assets/*.apk
             release-assets/*.ipa
+            release-assets/*.png

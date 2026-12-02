@@ -31,3 +31,11 @@ Thumbs.db
 *.apk
 hs_err_pid*.log
 replay_pid*.log
+
+# Generated iOS Xcode project & frameworks
+iosApp/Mupa.xcodeproj/
+iosApp/Frameworks/
+iosApp/build-device/
+iosApp/build-sim/
+iosApp/dist-ios/
+iosApp/ios-screenshots/

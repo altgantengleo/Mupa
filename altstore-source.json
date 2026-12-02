@@ -1,7 +1,7 @@
 {
   "name": "Mupa Official Source",
-  "subtitle": "Pemutar musik modern open-source (Android & iOS)",
-  "description": "Sumber resmi AltStore / SideStore untuk Mupa iOS — di-build otomatis melalui GitHub Actions.",
+  "subtitle": "Pemutar musik modern open-source (100% Kotlin KMP — Android & iOS)",
+  "description": "Sumber resmi AltStore / SideStore untuk Mupa iOS (Compose Multiplatform 1:1) — di-build otomatis melalui GitHub Actions.",
   "iconURL": "https://raw.githubusercontent.com/altgantengleo/Mupa/main/app/src/main/ic_launcher-playstore.png",
   "website": "https://github.com/altgantengleo/Mupa",
   "tintColor": "#FF5A3C",
@@ -13,18 +13,18 @@
       "name": "Mupa",
       "bundleIdentifier": "com.xeno.mupa.ios",
       "developerName": "Mupa Open Source",
-      "subtitle": "Musik streaming & lirik sinkron ultra-halus",
-      "localizedDescription": "Mupa adalah pemutar musik modern dengan latar Ultra Dynamic, lirik sinkron, pencarian multi-wilayah, dan kontrol Lock Screen native iOS.",
+      "subtitle": "Musik streaming & lirik sinkron ultra-halus (Compose Multiplatform)",
+      "localizedDescription": "Mupa adalah pemutar musik modern dengan Floating Glass Bottom Bar, 3 Tema (Frosted, Liquid, Amber), Ultra Dynamic Full Bleed, LARP Mode, dan lirik sinkron.",
       "iconURL": "https://raw.githubusercontent.com/altgantengleo/Mupa/main/app/src/main/ic_launcher-playstore.png",
       "tintColor": "#FF5A3C",
       "category": "entertainment",
       "versions": [
         {
-          "version": "2.5.0",
+          "version": "2.5.1",
           "date": "2026-12-02",
-          "localizedDescription": "Rilis perdana Mupa for iOS (SwiftUI + AVPlayer + Lirik Sinkron + Auto-Update zero-server).",
-          "downloadURL": "https://github.com/altgantengleo/Mupa/releases/download/v2.5.0/Mupa-iOS-v2.5.0.ipa",
-          "size": 8500000,
+          "localizedDescription": "Mupa iOS 100% Kotlin Compose Multiplatform — UI/UX identik 1:1 dengan Mupa Android (Floating Glass Bar, 3 Tema, Full Bleed, LARP Snowman Wave).",
+          "downloadURL": "https://github.com/altgantengleo/Mupa/releases/download/v2.5.1/Mupa-iOS-v2.5.1.ipa",
+          "size": 22000000,
           "minOSVersion": "16.0"
         }
       ]
