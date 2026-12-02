@@ -20,6 +20,39 @@ enum class MupaThemePreset(
     AMBER("Amber", "Warna utama Mupa 2.1 — koral khas & arang hangat"),
 }
 
+enum class FullPlayerStyle(
+    val displayName: String,
+    val description: String,
+) {
+    MUPA_AURA("Mupa Aura", "Gaya khas Mupa — sampul berbingkai presisi dengan aura Ultra Dynamic"),
+    FULL_BLEED("Full Bleed", "Sampul penuh tepi-ke-tepi meleleh mulus ke panel kontrol"),
+}
+
+enum class SearchRegion(
+    val code: String,
+    val displayName: String,
+    val shortBadge: String,
+    val hl: String,
+    val gl: String,
+    val itunesCountry: String,
+    val chartQueryHint: String,
+) {
+    INDONESIA("ID", "Indonesia", "ID", "id", "ID", "ID", "lagu hits indonesia populer"),
+    GLOBAL("GLOBAL", "Global", "Global", "en", "US", "US", "global top hits"),
+    CHINA("CN", "China", "CN", "zh-CN", "TW", "CN", "mandopop chinese top hits"),
+    JAPAN("JP", "Jepang", "JP", "ja", "JP", "JP", "jpop japan top hits"),
+    KOREA("KR", "Korea", "KR", "ko", "KR", "KR", "kpop korea top hits"),
+    UNITED_STATES("US", "Amerika Serikat", "US", "en", "US", "US", "us pop billboard hits"),
+    UNITED_KINGDOM("GB", "Inggris", "UK", "en", "GB", "GB", "uk top chart hits"),
+    MALAYSIA("MY", "Malaysia", "MY", "ms", "MY", "MY", "lagu malaysia populer"),
+    INDIA("IN", "India", "IN", "hi", "IN", "IN", "bollywood hindi top hits"),
+}
+
+object MupaSearchRegionConfig {
+    @Volatile
+    var activeRegion: SearchRegion = SearchRegion.INDONESIA
+}
+
 data class Artist(
     val id: String,
     val name: String,
@@ -77,8 +110,11 @@ data class LyricsWord(
 data class UserPreferences(
     val onboardingCompleted: Boolean = false,
     val favoriteArtistIds: Set<String> = emptySet(),
+    val followedArtistIds: Set<String> = emptySet(),
     val glassStyle: GlassStyle = GlassStyle.SOLID,
     val themePreset: MupaThemePreset = MupaThemePreset.AMBER,
+    val fullPlayerStyle: FullPlayerStyle = FullPlayerStyle.MUPA_AURA,
+    val searchRegion: SearchRegion = SearchRegion.INDONESIA,
     val isOledMode: Boolean = false,
     val isAuroraEnabled: Boolean = true,
     val isPerformanceMode: Boolean = false,

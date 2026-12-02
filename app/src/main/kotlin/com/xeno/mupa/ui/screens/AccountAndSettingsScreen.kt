@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -54,8 +55,10 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Settings
@@ -77,8 +80,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,6 +98,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
@@ -101,6 +107,7 @@ import java.io.File
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaBrandMark
 import com.xeno.mupa.core.designsystem.component.MupaFilterChip
+import com.xeno.mupa.core.designsystem.component.MupaFilterSheet
 import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
 import com.xeno.mupa.core.designsystem.component.MupaRankedTrackRow
 import com.xeno.mupa.core.designsystem.component.MupaSecondaryButton
@@ -119,8 +126,10 @@ import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
 import com.xeno.mupa.core.designsystem.theme.paletteSpec
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.MupaThemePreset
+import com.xeno.mupa.core.model.SearchRegion
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.UserPreferences
 import com.xeno.mupa.data.stats.ListeningStatsSnapshot
@@ -152,6 +161,7 @@ fun AccountScreen(
     favoriteTracksCount: Int,
     contentPadding: PaddingValues,
     onEditFavoriteArtists: () -> Unit,
+    followedArtists: List<Artist> = emptyList(),
     onOpenSettings: () -> Unit = {},
     listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot(),
     onUpdateProfileIdentity: (String, Int) -> Unit = { _, _ -> },
@@ -458,8 +468,8 @@ fun AccountScreen(
                     modifier = Modifier.weight(1f),
                 )
                 MupaStatTile(
-                    label = "Artis Pilihan",
-                    value = "${favoriteArtists.size}",
+                    label = "Artis Diikuti",
+                    value = "${followedArtists.size}",
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -573,14 +583,14 @@ fun AccountScreen(
         item(key = "acc_artists") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 MupaSectionHeader(
-                    title = "Artis Favorit",
-                    subtitle = "Memengaruhi racikan Beranda & radio",
+                    title = "Artis Disukai",
+                    subtitle = "Pilihan utama (maks. 8) · Memengaruhi racikan Beranda & radio",
                     actionText = "Atur",
                     onActionClick = onEditFavoriteArtists,
                 )
                 if (favoriteArtists.isEmpty()) {
                     Text(
-                        text = "Belum ada artis favorit terpilih.",
+                        text = "Belum ada artis disukai terpilih.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -591,6 +601,63 @@ fun AccountScreen(
                         items(
                             items = favoriteArtists,
                             key = { "acc_fav_art_${it.id}" },
+                        ) { artist ->
+                            Column(
+                                modifier = Modifier
+                                    .width(78.dp)
+                                    .clip(MupaRadii.ArtworkSmall)
+                                    .clickable { onOpenArtist(artist) }
+                                    .padding(vertical = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                MupaArtworkBox(
+                                    artworkUrl = artist.artworkUrl,
+                                    contentDescription = artist.name,
+                                    size = 68.dp,
+                                    shape = CircleShape,
+                                    iconSize = 24.dp,
+                                )
+                                Text(
+                                    text = artist.name,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7B. Artis Diikuti (terpisah dari Artis Disukai — TANPA BATAS!)
+        item(key = "acc_followed_artists") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                MupaSectionHeader(
+                    title = "Artis Diikuti",
+                    subtitle = if (followedArtists.isEmpty()) {
+                        "Ketuk Ikuti di halaman Artis · Tanpa batas jumlah"
+                    } else {
+                        "${followedArtists.size} artis diikuti · Tanpa batas jumlah"
+                    },
+                )
+                if (followedArtists.isEmpty()) {
+                    Text(
+                        text = "Belum ada artis yang kamu ikuti. Buka halaman artis di Pencarian lalu ketuk Ikuti.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(
+                            items = followedArtists,
+                            key = { "acc_fol_art_${it.id}" },
                         ) { artist ->
                             Column(
                                 modifier = Modifier
@@ -743,6 +810,8 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onGlassStyleChange: (GlassStyle) -> Unit,
     onThemePresetChange: (MupaThemePreset) -> Unit = {},
+    onFullPlayerStyleChange: (FullPlayerStyle) -> Unit = {},
+    onSearchRegionChange: (SearchRegion) -> Unit = {},
     onOledModeChange: (Boolean) -> Unit,
     onUltraDynamicChange: (Boolean) -> Unit,
     onPerformanceModeChange: (Boolean) -> Unit,
@@ -780,6 +849,27 @@ fun SettingsScreen(
     var secretCodeInput by remember { mutableStateOf("") }
     var secretCodeError by remember { mutableStateOf<String?>(null) }
     var activeCategory by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
+    var showSearchRegionSheet by remember { mutableStateOf(false) }
+    var showSpotifyConnect by remember { mutableStateOf(false) }
+    @Suppress("UNUSED_EXPRESSION")
+    onLarpModeEnabledChange
+
+    if (showSpotifyConnect) {
+        com.xeno.mupa.ui.spotify.MupaSpotifyConnectDialog(
+            onDismiss = { showSpotifyConnect = false },
+        )
+    }
+
+    MupaFilterSheet(
+        visible = showSearchRegionSheet,
+        title = "Wilayah Pencarian",
+        options = SearchRegion.entries.map { "${it.displayName} (${it.shortBadge})" },
+        selectedIndex = SearchRegion.entries.indexOf(preferences.searchRegion).coerceAtLeast(0),
+        onSelect = { idx ->
+            SearchRegion.entries.getOrNull(idx)?.let(onSearchRegionChange)
+        },
+        onDismiss = { showSearchRegionSheet = false },
+    )
 
     BackHandler(enabled = activeCategory != null) {
         activeCategory = null
@@ -985,11 +1075,7 @@ fun SettingsScreen(
                                 val summary = when (cat) {
                                     SettingsCategory.APPEARANCE -> "${preferences.themePreset.displayName} · $glassLabel"
                                     SettingsCategory.AUDIO -> "Crossfade $crossfadeLabel · EQ"
-                                    SettingsCategory.LIBRARY -> if (connectedFoldersCount > 0) {
-                                        "$connectedFoldersCount folder · Judul"
-                                    } else {
-                                        "Folder lokal & judul"
-                                    }
+                                    SettingsCategory.LIBRARY -> "Spotify · ${preferences.searchRegion.displayName}"
                                     SettingsCategory.DATA -> if (preferences.dataSaverEnabled) {
                                         "Hemat Kuota · Backup"
                                     } else {
@@ -1000,7 +1086,7 @@ fun SettingsScreen(
                                     } else {
                                         "Performa perangkat"
                                     }
-                                    SettingsCategory.ABOUT -> "v${BuildConfig.VERSION_NAME} · LARP & Lisensi"
+                                    SettingsCategory.ABOUT -> "v${BuildConfig.VERSION_NAME} · Pembaruan GitHub & LARP"
                                 }
                                 SettingsCategoryBox(
                                     title = cat.title,
@@ -1173,6 +1259,14 @@ fun SettingsScreen(
                                             if (hardwareProfile.lastWarmupMs > 0L) {
                                                 add("Warmup ${hardwareProfile.lastWarmupMs}ms")
                                             }
+                                            add(
+                                                if (hardwareProfile.stallRescueCount > 0L) {
+                                                    "Anti-Hang ${hardwareProfile.stallRescueCount}× Pulih"
+                                                } else {
+                                                    "Anti-Hang Watchdog"
+                                                },
+                                            )
+                                            add("HTTP/2 Ping 15s")
                                         }
                                         chips.forEach { badge ->
                                             Text(
@@ -1496,6 +1590,33 @@ fun SettingsScreen(
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                            // Gaya Pemutar Penuh: Mupa Aura (gaya khas Mupa) vs Full Bleed (sampul penuh tepi-ke-tepi)
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Mode Pemutar Penuh",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = "${preferences.fullPlayerStyle.displayName} · ${preferences.fullPlayerStyle.description}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+
+                                MupaSegmentedTabs(
+                                    items = FullPlayerStyle.entries.map { it.displayName },
+                                    selectedIndex = FullPlayerStyle.entries.indexOf(preferences.fullPlayerStyle).coerceIn(0, 1),
+                                    onSelect = { idx ->
+                                        FullPlayerStyle.entries.getOrNull(idx)?.let(onFullPlayerStyleChange)
+                                    },
+                                )
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                             MupaSettingRow(
                                 title = "Ultra Dynamic",
                                 subtitle = "Latar & kilau warna mengikuti palet sampul lagu secara halus",
@@ -1527,6 +1648,59 @@ fun SettingsScreen(
                                 checked = preferences.splashScreenEnabled,
                                 onCheckedChange = onSplashScreenEnabledChange,
                             )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            val widgetCtx = LocalContext.current
+                            var widgetPinFeedback by remember { mutableStateOf<String?>(null) }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "Widget Layar Utama",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = widgetPinFeedback
+                                        ?: "Pasang widget ambient Mupa yang ikut warna sampul album langsung ke beranda HP.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    com.xeno.mupa.widget.MupaWidgetUpdater.WidgetSize.entries.forEach { size ->
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(MupaRadii.Pill)
+                                                .background(themePrimaryTint)
+                                                .border(1.dp, themePrimary.copy(alpha = 0.30f), MupaRadii.Pill)
+                                                .clickable {
+                                                    val ok = com.xeno.mupa.widget.MupaWidgetUpdater.requestPinWidget(widgetCtx, size)
+                                                    widgetPinFeedback = if (ok) {
+                                                        "Konfirmasi pemasangan widget ${size.label} di launcher."
+                                                    } else {
+                                                        "Launcher belum mendukung pin otomatis — tambahkan lewat menu Widget HP."
+                                                    }
+                                                }
+                                                .padding(vertical = 8.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = size.label,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = themePrimary,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1586,10 +1760,49 @@ fun SettingsScreen(
 
                             MupaSettingRow(
                                 title = "Super Crossfade",
-                                subtitle = "Transisi DJ otomatis dengan bass-swap, analisis BPM audio nyata, dan pengurutan tempo antrean",
+                                subtitle = "Transisi DJ otomatis: Bass-Swap 185 Hz, Soft Limiter, Auto-Trim Outro hening, & Tempo-Glide halus",
                                 checked = preferences.superCrossfadeEnabled,
                                 onCheckedChange = onSuperCrossfadeEnabledChange,
                             )
+                            if (preferences.superCrossfadeEnabled) {
+                                val audioCtx = LocalContext.current
+                                val audioPrefs = remember(audioCtx) {
+                                    audioCtx.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
+                                }
+                                var clubDjMode by remember {
+                                    mutableStateOf(
+                                        audioPrefs.getBoolean("super_crossfade_club_dj", false).also {
+                                            com.xeno.mupa.playback.MupaCrossfadeConfig.setClubDjMode(it)
+                                        },
+                                    )
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Karakter Mix",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = if (clubDjMode) {
+                                            "Club DJ: sapuan filter ekspresif (HPF 780 Hz / LPF 360 Hz) + bass-swap tegas."
+                                        } else {
+                                            "Smooth: vokal & mid tetap jernih + tukar bass halus, ideal untuk pop & akustik."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    MupaSegmentedTabs(
+                                        items = listOf("Smooth", "Club DJ"),
+                                        selectedIndex = if (clubDjMode) 1 else 0,
+                                        onSelect = { idx ->
+                                            val nextClub = idx == 1
+                                            clubDjMode = nextClub
+                                            audioPrefs.edit().putBoolean("super_crossfade_club_dj", nextClub).apply()
+                                            com.xeno.mupa.playback.MupaCrossfadeConfig.setClubDjMode(nextClub)
+                                        },
+                                    )
+                                }
+                            }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                             // Sensitivitas seret turun pemutar penuh ke Mini Player (0 = Rendah/Aman, 1 = Sedang, 2 = Cepat)
@@ -1649,10 +1862,64 @@ fun SettingsScreen(
                     }
                 }
 
-                // Sub-halaman: Pustaka & Lokal (isi lengkap tetap sama)
+                // Sub-halaman: Pustaka & Lokal (isi lengkap tetap sama + Hubungkan Spotify + Wilayah Pencarian)
                 if (currentCategory == SettingsCategory.LIBRARY) {
                     item(key = "group_library") {
-                        SettingsGroupCard(title = "Pustaka") {
+                        SettingsGroupCard(title = "Pustaka & Pencarian") {
+                            SettingsActionRow(
+                                icon = Icons.Rounded.CloudSync,
+                                title = "Hubungkan Spotify",
+                                subtitle = "Impor playlist publik/privat, Lagu Disukai, atau lewat tautan publik",
+                                onClick = { showSpotifyConnect = true },
+                                trailing = {
+                                    Text(
+                                        text = "Impor",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = Color(0xFF34D399),
+                                        modifier = Modifier
+                                            .clip(MupaRadii.Pill)
+                                            .background(Color(0xFF1DB954).copy(alpha = 0.14f))
+                                            .border(1.dp, Color(0xFF34D399).copy(alpha = 0.38f), MupaRadii.Pill)
+                                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                                    )
+                                },
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            val spCtx = LocalContext.current
+                            androidx.compose.runtime.LaunchedEffect(spCtx) {
+                                com.xeno.mupa.ui.spotify.MupaSpotifyUiPrefs.ensureLoaded(spCtx)
+                            }
+                            val showSpotifyHeaderBtn by com.xeno.mupa.ui.spotify.MupaSpotifyUiPrefs.showHeaderButton.collectAsStateWithLifecycle()
+                            MupaSettingRow(
+                                title = "Tombol Spotify di Header Pustaka",
+                                subtitle = "Matikan untuk menyembunyikan pintasan Spotify di atas Pustaka (tetap bisa diakses di sini)",
+                                checked = showSpotifyHeaderBtn,
+                                onCheckedChange = { visible ->
+                                    com.xeno.mupa.ui.spotify.MupaSpotifyUiPrefs.setShowHeaderButton(spCtx, visible)
+                                },
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            SettingsActionRow(
+                                icon = Icons.Rounded.Public,
+                                title = "Wilayah Pencarian",
+                                subtitle = "Saat ini: ${preferences.searchRegion.displayName} · Menyesuaikan hasil, saran ketik & chart negara",
+                                onClick = { showSearchRegionSheet = true },
+                                trailing = {
+                                    Text(
+                                        text = preferences.searchRegion.shortBadge,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = themePrimary,
+                                        modifier = Modifier
+                                            .clip(MupaRadii.Pill)
+                                            .background(themePrimaryTint)
+                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                },
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                             MupaSettingRow(
                                 title = "Hapus Nama Artis dari Judul",
                                 subtitle = "Rapikan format \"Artis - Judul\" tanpa menghilangkan nama artis",
@@ -1690,10 +1957,14 @@ fun SettingsScreen(
                     }
                 }
 
-                // Sub-halaman: Data & Cadangan (isi lengkap tetap sama)
+                // Sub-halaman: Data & Cadangan (Grafik Pemakaian Data minimalis + Hemat Kuota + Cadangkan & Pulihkan lengkap)
                 if (currentCategory == SettingsCategory.DATA) {
+                    item(key = "group_data_usage_chart") {
+                        MupaDataUsageChartCard(themePrimary = themePrimary)
+                    }
+
                     item(key = "group_data") {
-                        SettingsGroupCard(title = "Data") {
+                        SettingsGroupCard(title = "Data & Cadangan") {
                             MupaSettingRow(
                                 title = "Mode Hemat Kuota (Data Saver)",
                                 subtitle = "Hemat hingga ~60% data: audio Opus 64–80 kbps, hentikan prefetch latar, buffer hemat 22 dtk & sampul 256px (120 Hz tetap aktif)",
@@ -1710,7 +1981,7 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = "Ekspor atau impor preferensi, artis favorit, dan preset EQ dalam format JSON.",
+                                    text = "Ekspor atau pulihkan playlist, lagu favorit, artis disukai & diikuti, tema, audio, dan preset EQ dalam format JSON.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 2,
@@ -1757,13 +2028,95 @@ fun SettingsScreen(
                 // Sub-halaman: Eksperimental & Tentang (isi lengkap tetap sama)
                 if (currentCategory == SettingsCategory.ABOUT) {
                     item(key = "group_experimental") {
+                        val larpCtx = LocalContext.current
+                        LaunchedEffect(Unit) {
+                            com.xeno.mupa.playback.MupaLarpConfig.initialize(larpCtx)
+                        }
+                        val larpEnabled by com.xeno.mupa.playback.MupaLarpConfig.isEnabled.collectAsStateWithLifecycle()
+                        val larpPreset by com.xeno.mupa.playback.MupaLarpConfig.activePreset.collectAsStateWithLifecycle()
                         SettingsGroupCard(title = "Eksperimental") {
                             MupaSettingRow(
                                 title = "LARP Mode",
-                                subtitle = "Disiapkan di pengaturan (belum ada fungsi aktif)",
-                                checked = preferences.larpModeEnabled,
-                                onCheckedChange = onLarpModeEnabledChange,
+                                subtitle = if (larpEnabled) {
+                                    "Aktif · ${larpPreset.label} (${larpPreset.subtitle})"
+                                } else {
+                                    "Ubah pitch, speed & tampilkan gelombang visual adaptif di Full Player"
+                                },
+                                checked = larpEnabled,
+                                onCheckedChange = { enabled ->
+                                    com.xeno.mupa.playback.MupaLarpConfig.setEnabled(larpCtx, enabled)
+                                    onLarpModeEnabledChange(enabled)
+                                },
                             )
+                            if (larpEnabled) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp, bottom = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    com.xeno.mupa.playback.LarpPreset.entries.chunked(2).forEach { rowPresets ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            rowPresets.forEach { preset ->
+                                                val selected = preset == larpPreset
+                                                val waveColor = Color(preset.waveColorArgb)
+                                                Column(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clip(MupaRadii.Card)
+                                                        .background(
+                                                            if (selected) waveColor.copy(alpha = 0.16f)
+                                                            else MaterialTheme.colorScheme.surface.copy(alpha = 0.45f),
+                                                        )
+                                                        .border(
+                                                            width = if (selected) 1.2.dp else 1.dp,
+                                                            color = if (selected) waveColor.copy(alpha = 0.72f)
+                                                            else MaterialTheme.colorScheme.outlineVariant,
+                                                            shape = MupaRadii.Card,
+                                                        )
+                                                        .clickable {
+                                                            com.xeno.mupa.playback.MupaLarpConfig.setPreset(larpCtx, preset)
+                                                        }
+                                                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(8.dp)
+                                                                .clip(CircleShape)
+                                                                .background(waveColor),
+                                                        )
+                                                        Text(
+                                                            text = preset.label,
+                                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                            ),
+                                                            color = if (selected) waveColor else MaterialTheme.colorScheme.onSurface,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = preset.subtitle,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -1783,13 +2136,19 @@ fun SettingsScreen(
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
                                     Text(
-                                        text = "Lisensi GNU GPL-3.0 · Clean-room Open Source",
+                                        text = "Lisensi GNU GPL-3.0 · 100% Pure Kotlin Open Source",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 2,
                                     )
                                 }
                             }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            MupaGitHubUpdateBlock(
+                                themePrimary = themePrimary,
+                                themePrimaryTint = themePrimaryTint,
+                            )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                             SettingsActionRow(
@@ -1829,6 +2188,295 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MupaGitHubUpdateBlock(
+    themePrimary: Color,
+    themePrimaryTint: Color,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var selectedChannel by remember { mutableStateOf(com.xeno.mupa.data.update.MupaGitHubUpdater.getChannel(context)) }
+    var isChecking by remember { mutableStateOf(false) }
+    var checkResult by remember { mutableStateOf<com.xeno.mupa.data.update.MupaUpdateCheckResult?>(null) }
+    var isDownloading by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf(0f) }
+    var downloadStatusText by remember { mutableStateOf<String?>(null) }
+    var downloadedApk by remember { mutableStateOf<java.io.File?>(null) }
+
+    fun triggerCheck(channelOverride: com.xeno.mupa.data.update.MupaUpdateChannel = selectedChannel) {
+        if (isChecking || isDownloading) return
+        isChecking = true
+        downloadStatusText = null
+        scope.launch {
+            checkResult = com.xeno.mupa.data.update.MupaGitHubUpdater.checkLatestRelease(
+                channel = channelOverride,
+                forceNetwork = true,
+            )
+            isChecking = false
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f).padding(end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(themePrimaryTint)
+                        .border(1.dp, themePrimary.copy(alpha = 0.28f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isChecking) {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = themePrimary,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudSync,
+                            contentDescription = "Pembaruan GitHub",
+                            tint = themePrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Pembaruan GitHub",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    val subtitle = when (val res = checkResult) {
+                        null -> "${com.xeno.mupa.data.update.MupaGitHubUpdater.REPO_OWNER}/${com.xeno.mupa.data.update.MupaGitHubUpdater.REPO_NAME} · Cek rilis APK langsung"
+                        is com.xeno.mupa.data.update.MupaUpdateCheckResult.UpToDate -> {
+                            val tagSuffix = res.latestTag?.let { " (GitHub: $it)" }.orEmpty()
+                            "Mupa v${res.currentVersion} sudah paling baru$tagSuffix"
+                        }
+                        is com.xeno.mupa.data.update.MupaUpdateCheckResult.UpdateAvailable ->
+                            "${res.release.tagName} tersedia · Siap diunduh"
+                        is com.xeno.mupa.data.update.MupaUpdateCheckResult.Error ->
+                            "Gagal memeriksa: ${res.message}"
+                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (checkResult is com.xeno.mupa.data.update.MupaUpdateCheckResult.UpdateAvailable) {
+                            themePrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 2,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .clip(MupaRadii.Pill)
+                    .background(themePrimaryTint)
+                    .border(1.dp, themePrimary.copy(alpha = 0.34f), MupaRadii.Pill)
+                    .clickable(enabled = !isChecking && !isDownloading) { triggerCheck() }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (isChecking) "Mengecek..." else "Cek",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = themePrimary,
+                )
+            }
+        }
+
+        // Pemilih kanal rilis: Stabil (update.json CDN) vs Beta (Prerelease GitHub)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            com.xeno.mupa.data.update.MupaUpdateChannel.entries.forEach { channel ->
+                val isSelected = channel == selectedChannel
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(MupaRadii.Pill)
+                        .background(
+                            if (isSelected) themePrimaryTint
+                            else MaterialTheme.colorScheme.surface.copy(alpha = 0.45f),
+                        )
+                        .border(
+                            1.dp,
+                            if (isSelected) themePrimary.copy(alpha = 0.42f)
+                            else MaterialTheme.colorScheme.outlineVariant,
+                            MupaRadii.Pill,
+                        )
+                        .clickable(enabled = !isChecking && !isDownloading) {
+                            selectedChannel = channel
+                            com.xeno.mupa.data.update.MupaGitHubUpdater.setChannel(context, channel)
+                            triggerCheck(channel)
+                        }
+                        .padding(vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = channel.label,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                        color = if (isSelected) themePrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        val available = checkResult as? com.xeno.mupa.data.update.MupaUpdateCheckResult.UpdateAvailable
+        if (available != null) {
+            val rel = available.release
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MupaRadii.Card)
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.48f))
+                    .border(1.dp, themePrimary.copy(alpha = 0.28f), MupaRadii.Card)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = rel.title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (rel.body.isNotBlank()) {
+                    Text(
+                        text = rel.body.lines().take(5).joinToString("\n"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 5,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (isDownloading) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { downloadProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(MupaRadii.Pill),
+                        color = themePrimary,
+                        trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                    )
+                }
+                downloadStatusText?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (rel.apkDownloadUrl != null) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(MupaRadii.Pill)
+                                .background(themePrimary)
+                                .clickable(enabled = !isDownloading) {
+                                    val cached = downloadedApk
+                                    if (cached != null && cached.exists()) {
+                                        val started = com.xeno.mupa.data.update.MupaGitHubUpdater.launchApkInstaller(context, cached)
+                                        if (!started) {
+                                            downloadStatusText = "Aktifkan izin pasang aplikasi lalu ketuk Pasang lagi."
+                                        }
+                                        return@clickable
+                                    }
+                                    isDownloading = true
+                                    downloadProgress = 0f
+                                    downloadStatusText = "Mengunduh ${rel.apkFileName ?: "APK"}..."
+                                    scope.launch {
+                                        val dl = com.xeno.mupa.data.update.MupaGitHubUpdater.downloadReleaseApk(
+                                            context = context,
+                                            release = rel,
+                                        ) { done, total ->
+                                            if (total > 0L) {
+                                                downloadProgress = (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                                val doneMb = done / (1024f * 1024f)
+                                                val totalMb = total / (1024f * 1024f)
+                                                downloadStatusText = String.format(
+                                                    java.util.Locale.US,
+                                                    "Mengunduh %.1f / %.1f MB",
+                                                    doneMb,
+                                                    totalMb,
+                                                )
+                                            }
+                                        }
+                                        isDownloading = false
+                                        dl.onSuccess { apk ->
+                                            downloadedApk = apk
+                                            val started = com.xeno.mupa.data.update.MupaGitHubUpdater.launchApkInstaller(context, apk)
+                                            downloadStatusText = if (started) {
+                                                "Installer dibuka · Ketuk Pasang untuk memperbarui."
+                                            } else {
+                                                "Izinkan sumber tidak dikenal, lalu ketuk Pasang APK."
+                                            }
+                                        }.onFailure { err ->
+                                            downloadStatusText = err.message ?: "Gagal mengunduh APK."
+                                        }
+                                    }
+                                }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = when {
+                                    isDownloading -> "Mengunduh..."
+                                    downloadedApk?.exists() == true -> "Pasang APK"
+                                    else -> "Unduh & Pasang"
+                                },
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.Black,
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(MupaRadii.Pill)
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
+                            .clickable {
+                                com.xeno.mupa.data.update.MupaGitHubUpdater.openReleasesPage(context, rel.htmlUrl)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "GitHub",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
                     }
                 }
             }
@@ -2168,6 +2816,293 @@ private fun SurfaceStylePreviewStrip(
                     .clip(CircleShape)
                     .background(spec.secondary.copy(alpha = 0.85f)),
             )
+        }
+    }
+}
+
+@Composable
+private fun MupaDataUsageChartCard(
+    themePrimary: Color,
+) {
+    val context = LocalContext.current
+    val trackerVersion by com.xeno.mupa.data.stats.MupaDataUsageTracker.version.collectAsStateWithLifecycle()
+    var selectedRangeIndex by rememberSaveable { mutableIntStateOf(0) }
+    var selectedBarIndex by remember(selectedRangeIndex) { mutableStateOf<Int?>(null) }
+    val ranges = com.xeno.mupa.data.stats.DataUsageRange.entries
+    val selectedRange = ranges.getOrElse(selectedRangeIndex) { com.xeno.mupa.data.stats.DataUsageRange.TODAY }
+    val dataSaverBlue = Color(0xFF38BDF8)
+
+    // Auto-refresh akurat setiap 3 detik selama kartu Pemakaian Data tampil di layar (tanpa notifikasi)
+    androidx.compose.runtime.LaunchedEffect(context) {
+        while (true) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.xeno.mupa.data.stats.MupaDataUsageTracker.sampleNow(context)
+            }
+            kotlinx.coroutines.delay(3_000L)
+        }
+    }
+
+    val snapshot = remember(trackerVersion, selectedRange) {
+        com.xeno.mupa.data.stats.MupaDataUsageTracker.getSnapshot(context, selectedRange)
+    }
+    val inspectedBar = selectedBarIndex?.let { snapshot.bars.getOrNull(it) }
+
+    SettingsGroupCard(title = "Pemakaian Data") {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.totalBytes),
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    val subtitleText = if (inspectedBar != null) {
+                        buildString {
+                            append(inspectedBar.detailLabel)
+                            append(" · ")
+                            append(com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(inspectedBar.totalBytes))
+                            if (inspectedBar.saverBytes > 0L) {
+                                append(" (hemat ~")
+                                append(com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(inspectedBar.estimatedSavedBytes))
+                                append(")")
+                            }
+                        }
+                    } else {
+                        "Auto-refresh 3 dtk · ${selectedRange.label}"
+                    }
+                    Text(
+                        text = subtitleText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (inspectedBar != null) {
+                            if (inspectedBar.saverBytes > inspectedBar.normalBytes) dataSaverBlue else themePrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                // Pill estimasi kuota yang berhasil dihemat saat Data Saver aktif (warna biru minimalis)
+                if (snapshot.estimatedSavedBytes > 0L) {
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Hemat ~${com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.estimatedSavedBytes)}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                            ),
+                            color = dataSaverBlue,
+                            modifier = Modifier
+                                .clip(MupaRadii.Pill)
+                                .background(dataSaverBlue.copy(alpha = 0.14f))
+                                .border(1.dp, dataSaverBlue.copy(alpha = 0.34f), MupaRadii.Pill)
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                    }
+                } else if (snapshot.peakBytes > 0L) {
+                    Text(
+                        text = "Puncak ${com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.peakBytes)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_NUMS_FEATURE),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            // Pemilih rentang minimalis (Hari Ini · Kemarin · 1 Minggu · 1 Bulan maks)
+            MupaSegmentedTabs(
+                items = ranges.map { it.label },
+                selectedIndex = selectedRangeIndex.coerceIn(0, ranges.lastIndex),
+                onSelect = { selectedRangeIndex = it },
+            )
+
+            // Grafik batang bertumpuk (Stacked): Normal (warna tema) + Hemat Kuota (biru) bisa tercampur di jam/hari apa pun!
+            val isMonth = selectedRange == com.xeno.mupa.data.stats.DataUsageRange.MONTH
+            val maxBytes = snapshot.peakBytes.coerceAtLeast(1L)
+            val barSpacing = if (isMonth) 2.5.dp else 8.dp
+            val chartHeight = 96.dp
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(chartHeight),
+                    horizontalArrangement = Arrangement.spacedBy(barSpacing),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    snapshot.bars.forEachIndexed { idx, bar ->
+                        val rawFraction = if (snapshot.peakBytes > 0L) {
+                            (bar.totalBytes.toFloat() / maxBytes.toFloat()).coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                        val targetFraction = if (bar.totalBytes > 0L) rawFraction.coerceAtLeast(0.08f) else 0.04f
+                        val animFraction by androidx.compose.animation.core.animateFloatAsState(
+                            targetValue = targetFraction,
+                            animationSpec = MupaMotion.emphasizedTween(280),
+                            label = "dataUsageBar_$idx",
+                        )
+                        val isSelected = selectedBarIndex == idx
+                        val isPeak = snapshot.peakBytes > 0L && bar.totalBytes == snapshot.peakBytes
+                        val emphasize = isSelected || bar.isCurrent || isPeak
+                        val normalColor = when {
+                            bar.totalBytes <= 0L -> MaterialTheme.colorScheme.surfaceContainerHigh
+                            emphasize -> themePrimary.copy(alpha = 0.90f)
+                            else -> themePrimary.copy(alpha = 0.40f)
+                        }
+                        val saverColor = when {
+                            emphasize -> dataSaverBlue
+                            else -> dataSaverBlue.copy(alpha = 0.68f)
+                        }
+                        val barShape = RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp, bottomStart = 2.dp, bottomEnd = 2.dp)
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clickable {
+                                    selectedBarIndex = if (selectedBarIndex == idx) null else idx
+                                },
+                            contentAlignment = Alignment.BottomCenter,
+                        ) {
+                            if (bar.totalBytes <= 0L) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .fillMaxHeight(animFraction)
+                                        .clip(barShape)
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                )
+                            } else {
+                                val saverWeight = (bar.saverBytes.toFloat() / bar.totalBytes.toFloat()).coerceIn(0f, 1f)
+                                val normalWeight = (1f - saverWeight).coerceIn(0f, 1f)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .fillMaxHeight(animFraction)
+                                        .clip(barShape),
+                                ) {
+                                    if (saverWeight > 0.001f) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .weight(saverWeight)
+                                                .background(saverColor),
+                                        )
+                                    }
+                                    if (normalWeight > 0.001f) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .weight(normalWeight)
+                                                .background(normalColor),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Label sumbu X minimalis
+                if (isMonth) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        val firstLbl = snapshot.bars.firstOrNull()?.label.orEmpty()
+                        val midLbl = snapshot.bars.getOrNull(snapshot.bars.size / 2)?.label.orEmpty()
+                        val lastLbl = snapshot.bars.lastOrNull()?.label.orEmpty()
+                        Text(
+                            text = firstLbl,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = midLbl,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = lastLbl,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = themePrimary,
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(barSpacing),
+                    ) {
+                        snapshot.bars.forEachIndexed { idx, bar ->
+                            val highlight = selectedBarIndex == idx || (selectedBarIndex == null && bar.isCurrent)
+                            Text(
+                                text = bar.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (highlight) themePrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+
+                // Legenda ringkas Normal vs Hemat Kuota (biru)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(themePrimary),
+                        )
+                        Text(
+                            text = "Normal · ${com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.totalNormalBytes)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_NUMS_FEATURE),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(dataSaverBlue),
+                        )
+                        Text(
+                            text = "Hemat Kuota · ${com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.totalSaverBytes)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_NUMS_FEATURE),
+                            color = if (snapshot.totalSaverBytes > 0L) dataSaverBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
         }
     }
 }

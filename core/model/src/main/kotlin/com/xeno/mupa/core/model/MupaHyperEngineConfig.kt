@@ -41,6 +41,13 @@ object MupaHyperEngineConfig {
     @Volatile
     var lastWarmupMs: Long = 0L
 
+    @Volatile
+    var stallRescueCount: Long = 0L
+
+    fun recordStallRescue() {
+        stallRescueCount += 1L
+    }
+
     // --- Pengaturan Flagship Tambahan (terbuka dengan ketuk Logo Petir 3x -> kode FLAGSHIPMUPA) ---
     @Volatile
     var secretFlagshipUnlocked: Boolean = false
@@ -208,17 +215,17 @@ object MupaHyperEngineConfig {
         }
     val exoPlaybackBufferMs: Int
         get() = when {
-            isDataSaverEnabled -> 600
-            isOverdriveAudioOn -> 180
-            isEnabled -> 250
-            else -> 500
+            isDataSaverEnabled -> 750
+            isOverdriveAudioOn -> 350
+            isEnabled -> 500
+            else -> 700
         }
     val exoRebufferMs: Int
         get() = when {
-            isDataSaverEnabled -> 1_400
-            isOverdriveAudioOn -> 450
-            isEnabled -> 600
-            else -> 1_200
+            isDataSaverEnabled -> 1_800
+            isOverdriveAudioOn -> 1_000
+            isEnabled -> 1_200
+            else -> 1_600
         }
     val exoTargetBufferBytes: Int
         get() = when {

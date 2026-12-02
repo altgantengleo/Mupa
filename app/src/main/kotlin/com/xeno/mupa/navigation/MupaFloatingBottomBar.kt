@@ -166,19 +166,21 @@ fun MupaFloatingBottomBar(
                                 .background(
                                     Brush.verticalGradient(
                                         colorStops = arrayOf(
-                                            0.0f to Color.White.copy(alpha = 0.22f),
-                                            0.45f to primaryAccent.copy(alpha = 0.16f),
-                                            1.0f to Color.White.copy(alpha = 0.08f),
+                                            0.0f to Color.White.copy(alpha = 0.14f),
+                                            0.22f to Color.White.copy(alpha = 0.04f),
+                                            0.78f to primaryAccent.copy(alpha = 0.10f),
+                                            1.0f to Color.White.copy(alpha = 0.12f),
                                         ),
                                     ),
                                 )
                                 .border(
                                     width = 0.9.dp,
-                                    brush = Brush.verticalGradient(
+                                    brush = Brush.linearGradient(
                                         colors = listOf(
-                                            Color.White.copy(alpha = 0.48f),
-                                            Color.White.copy(alpha = 0.10f),
-                                            Color.White.copy(alpha = 0.22f),
+                                            Color.White.copy(alpha = 0.70f),
+                                            Color.White.copy(alpha = 0.08f),
+                                            Color(0xFFC8EEFF).copy(alpha = 0.26f),
+                                            Color.White.copy(alpha = 0.45f),
                                         ),
                                     ),
                                     shape = MupaRadii.Pill,

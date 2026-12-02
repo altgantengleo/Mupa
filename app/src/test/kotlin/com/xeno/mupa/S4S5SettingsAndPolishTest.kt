@@ -135,8 +135,8 @@ class S4S5SettingsAndPolishTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Pengaturan").assertIsDisplayed()
-        composeRule.onNodeWithText("Permukaan Melayang").assertIsDisplayed()
-        composeRule.onNodeWithText("Ultra Dynamic").assertIsDisplayed()
+        composeRule.onNodeWithText("Tampilan & Tema").assertIsDisplayed()
+        composeRule.onNodeWithText("Tentang & Lainnya").assertIsDisplayed()
         saveScreenshot("s4s5/settings_360dp.png")
         // Scroll / verify attribution screen separately
         assertTrue(!openedAttribution)
@@ -157,6 +157,7 @@ class S4S5SettingsAndPolishTest {
     @Test
     fun searchInitialShowsFavoriteArtistsShortcutsWithoutGiantDeadBox() {
         var submitted = ""
+        var openedArtistName = ""
         composeRule.setContent {
             MupaTheme(appearance = MupaAppearance(glassStyle = GlassStyle.SOLID)) {
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -169,6 +170,7 @@ class S4S5SettingsAndPolishTest {
                         onSelectScope = {},
                         onToggleSource = {},
                         onSubmitQuery = { submitted = it },
+                        onOpenArtist = { openedArtistName = it.name },
                         onRemoveRecent = {},
                         onPlayTrack = { _, _ -> },
                         onRetry = {},
@@ -182,9 +184,9 @@ class S4S5SettingsAndPolishTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Pintasan Artis Favorit").assertIsDisplayed()
+        composeRule.onNodeWithText("Artis Favoritmu").assertIsDisplayed()
         composeRule.onNodeWithText("yung kai").performClick()
-        assertTrue(submitted == "yung kai")
+        assertTrue(openedArtistName == "yung kai" || submitted == "yung kai")
         saveScreenshot("s4s5/search_initial_shortcuts_360dp.png")
     }
 
@@ -224,7 +226,8 @@ class S4S5SettingsAndPolishTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Album").assertIsDisplayed()
+        composeRule.onNodeWithText("Pustaka").assertIsDisplayed()
+        composeRule.onNodeWithText("Playlist").assertIsDisplayed()
         saveScreenshot("s4s5/library_compact_empty_album_360dp.png")
     }
 

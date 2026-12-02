@@ -1,5 +1,6 @@
 package com.xeno.mupa.core.designsystem.component
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,8 +22,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import com.xeno.mupa.core.designsystem.theme.MupaMotion
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.DownloadForOffline
@@ -415,37 +422,56 @@ fun MupaTrackContextSheet(
 ) {
     if (!visible) return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val contentReveal = remember { Animatable(0f) }
+    val density = LocalDensity.current
+    val slideStartPx = with(density) { 16.dp.toPx() }
+    LaunchedEffect(Unit) {
+        contentReveal.animateTo(
+            targetValue = 1f,
+            animationSpec = MupaMotion.emphasizedTween(260),
+        )
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
+        val accent = MaterialTheme.colorScheme.primary
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .graphicsLayer {
+                    val p = contentReveal.value
+                    alpha = p
+                    translationY = slideStartPx * (1f - p)
+                }
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            // Kartu Header Lagu ringkas adaptif tema (Liquid Glass / Frosted / Amber)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 10.dp),
+                    .mupaThemeCardSurface(shape = RoundedCornerShape(16.dp))
+                    .padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 MupaArtworkBox(
                     artworkUrl = artworkUrl,
                     contentDescription = title,
-                    size = 50.dp,
-                    shape = MupaRadii.ArtworkSmall,
-                    iconSize = 20.dp,
+                    size = 44.dp,
+                    shape = RoundedCornerShape(11.dp),
+                    iconSize = 18.dp,
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -459,103 +485,171 @@ fun MupaTrackContextSheet(
                     )
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Spacer(modifier = Modifier.height(4.dp))
 
-            if (onAddToPlaylist != null) {
-                ContextActionItem(
-                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                    label = "Tambahkan ke Playlist",
+            // Baris Aksi Cepat 1-Jempol (Favorit · Putar Berikutnya · Simpan Offline)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ContextQuickTile(
+                    icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    label = if (isFavorite) "Favorit" else "Suka",
+                    active = isFavorite,
                     onClick = {
-                        onAddToPlaylist()
+                        onToggleFavorite()
                         onDismiss()
                     },
+                    modifier = Modifier.weight(1f),
                 )
-            }
-            if (onToggleDownload != null) {
-                val dlLabel = when {
-                    downloadProgress != null -> "Mengunduh ${(downloadProgress * 100).toInt().coerceIn(1, 99)}%..."
-                    isDownloaded -> "Tersimpan Offline (Hapus Unduhan)"
-                    isAlreadyInLocal -> "Sudah Ada di Perangkat (Impor Lokal)"
-                    else -> "Simpan Offline (Unduh)"
-                }
-                val dlIcon = if (isDownloaded || isAlreadyInLocal) {
-                    Icons.Rounded.DownloadDone
-                } else {
-                    Icons.Rounded.DownloadForOffline
-                }
-                val dlTint = when {
-                    isDownloaded -> MaterialTheme.colorScheme.primary
-                    isAlreadyInLocal -> MupaPalette.WarmAmber
-                    else -> MaterialTheme.colorScheme.onSurface
-                }
-                ContextActionItem(
-                    icon = dlIcon,
-                    label = dlLabel,
-                    tint = dlTint,
-                    onClick = {
-                        if (downloadProgress == null) {
-                            onToggleDownload()
+                if (onPlayNext != null) {
+                    ContextQuickTile(
+                        icon = Icons.Rounded.QueuePlayNext,
+                        label = "Berikutnya",
+                        active = false,
+                        onClick = {
+                            onPlayNext()
                             onDismiss()
-                        }
-                    },
-                )
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (onToggleDownload != null) {
+                    val quickDlLabel = when {
+                        downloadProgress != null -> "${(downloadProgress * 100).toInt().coerceIn(1, 99)}%"
+                        isDownloaded -> "Offline"
+                        isAlreadyInLocal -> "Lokal"
+                        else -> "Unduh"
+                    }
+                    ContextQuickTile(
+                        icon = if (isDownloaded || isAlreadyInLocal) {
+                            Icons.Rounded.DownloadDone
+                        } else {
+                            Icons.Rounded.DownloadForOffline
+                        },
+                        label = quickDlLabel,
+                        active = isDownloaded || isAlreadyInLocal,
+                        onClick = {
+                            if (downloadProgress == null) {
+                                onToggleDownload()
+                                onDismiss()
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
-            if (onPlayNext != null) {
-                ContextActionItem(
-                    icon = Icons.Rounded.QueuePlayNext,
-                    label = "Putar berikutnya",
-                    onClick = {
-                        onPlayNext()
-                        onDismiss()
-                    },
-                )
-            }
-            if (onAddToQueue != null) {
-                ContextActionItem(
-                    icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                    label = "Tambahkan ke antrean",
-                    onClick = {
-                        onAddToQueue()
-                        onDismiss()
-                    },
-                )
-            }
-            ContextActionItem(
-                icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                label = if (isFavorite) "Hapus dari Favorit" else "Simpan ke Favorit",
-                tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                onClick = {
-                    onToggleFavorite()
-                    onDismiss()
-                },
-            )
-            if (onOpenArtist != null) {
-                ContextActionItem(
-                    icon = Icons.Rounded.Person,
-                    label = "Lihat profil artis",
-                    onClick = {
-                        onOpenArtist()
-                        onDismiss()
-                    },
-                )
-            }
-            if (onRemoveLocal != null) {
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                    modifier = Modifier.padding(vertical = 4.dp),
-                )
-                ContextActionItem(
-                    icon = Icons.Rounded.DeleteOutline,
-                    label = removeLabel,
-                    tint = MaterialTheme.colorScheme.primary,
-                    onClick = {
-                        onRemoveLocal()
-                        onDismiss()
-                    },
-                )
+
+            // Daftar Aksi Lengkap dalam kartu terbungkus rapi
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .mupaThemeCardSurface(shape = RoundedCornerShape(20.dp))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                if (onAddToPlaylist != null) {
+                    ContextActionItem(
+                        icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                        label = "Tambahkan ke Playlist",
+                        onClick = {
+                            onAddToPlaylist()
+                            onDismiss()
+                        },
+                    )
+                }
+                if (onAddToQueue != null) {
+                    ContextActionItem(
+                        icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                        label = "Tambahkan ke antrean",
+                        onClick = {
+                            onAddToQueue()
+                            onDismiss()
+                        },
+                    )
+                }
+                if (onOpenArtist != null) {
+                    ContextActionItem(
+                        icon = Icons.Rounded.Person,
+                        label = "Lihat profil artis",
+                        onClick = {
+                            onOpenArtist()
+                            onDismiss()
+                        },
+                    )
+                }
+                if (onToggleDownload != null && (isDownloaded || isAlreadyInLocal)) {
+                    ContextActionItem(
+                        icon = Icons.Rounded.DownloadDone,
+                        label = if (isDownloaded) "Tersimpan Offline (Hapus Unduhan)" else "Sudah Ada di Perangkat (Impor Lokal)",
+                        tint = if (isDownloaded) accent else MupaPalette.WarmAmber,
+                        onClick = {
+                            if (downloadProgress == null) {
+                                onToggleDownload()
+                                onDismiss()
+                            }
+                        },
+                    )
+                }
+                if (onRemoveLocal != null) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                    ContextActionItem(
+                        icon = Icons.Rounded.DeleteOutline,
+                        label = removeLabel,
+                        tint = accent,
+                        onClick = {
+                            onRemoveLocal()
+                            onDismiss()
+                        },
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun ContextQuickTile(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Column(
+        modifier = modifier
+            .heightIn(min = 52.dp)
+            .mupaThemeCardSurface(shape = RoundedCornerShape(14.dp))
+            .then(
+                if (active) {
+                    Modifier.background(accent.copy(alpha = 0.14f))
+                } else {
+                    Modifier
+                },
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (active) accent else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+            ),
+            color = if (active) accent else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -566,28 +660,46 @@ private fun ContextActionItem(
     onClick: () -> Unit,
     tint: Color = MaterialTheme.colorScheme.onSurface,
 ) {
+    val isTinted = tint != MaterialTheme.colorScheme.onSurface
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 50.dp)
-            .clip(MupaRadii.ArtworkSmall)
+            .heightIn(min = 43.dp)
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(22.dp),
-        )
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(
+                    if (isTinted) tint.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(17.dp),
+            )
+        }
         Text(
             text = label,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
             color = tint,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier.size(16.dp),
         )
     }
 }

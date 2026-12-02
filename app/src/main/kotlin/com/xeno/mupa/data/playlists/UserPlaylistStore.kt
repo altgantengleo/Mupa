@@ -121,6 +121,43 @@ class UserPlaylistStore @Inject constructor(
         }
     }
 
+    /**
+     * Simpan atau perbarui playlist hasil impor (mis. dari Spotify) secara atomik tanpa duplikasi lagu.
+     */
+    fun upsertImportedPlaylist(
+        name: String,
+        tracks: List<Track>,
+        source: AudioSourceType = AudioSourceType.STREAMING,
+    ): MupaUserPlaylist {
+        val trimmed = name.trim().ifEmpty { "Playlist Impor" }
+        val uniqueIncoming = tracks.distinctBy { it.id }
+        synchronized(lock) {
+            val existing = _playlists.value.firstOrNull {
+                it.sourceType == source && it.name.equals(trimmed, ignoreCase = true)
+            }
+            val result = if (existing != null) {
+                val mergedTracks = (existing.tracks + uniqueIncoming).distinctBy { it.id }
+                existing.copy(tracks = mergedTracks)
+            } else {
+                MupaUserPlaylist(
+                    id = "pl_sp_${UUID.randomUUID().toString().take(8)}",
+                    name = trimmed,
+                    sourceType = source,
+                    createdAtEpochMs = System.currentTimeMillis(),
+                    tracks = uniqueIncoming,
+                )
+            }
+            val updated = if (existing != null) {
+                _playlists.value.map { if (it.id == existing.id) result else it }
+            } else {
+                listOf(result) + _playlists.value
+            }
+            _playlists.value = updated
+            persistLocked(updated)
+            return result
+        }
+    }
+
     fun ensureLegacyPlaylistsImported(legacyNamesAndIds: List<Triple<String, String, AudioSourceType>>) {
         if (legacyNamesAndIds.isEmpty()) return
         synchronized(lock) {

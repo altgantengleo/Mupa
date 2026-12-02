@@ -212,9 +212,15 @@ class R4LyricsParserAndRepositoryTest {
         assertTrue(matched!!.isSynced)
         assertEquals("Within 2s synced", matched.lines.first().text)
 
-        // Target 100s -> semua kandidat di luar toleransi +-2s -> null
-        val noMatch = LrcLibLyricsProvider.selectBestCandidate(candidates, targetDurationMs = 100_000L)
+        // Kandidat dengan judul/artis berbeda total atau daftar kosong -> null
+        val noMatch = LrcLibLyricsProvider.selectBestCandidate(
+            candidates = candidates,
+            targetDurationMs = 100_000L,
+            expectedTitle = "Completely Unrelated Song",
+            expectedArtist = "Unknown Artist",
+        )
         assertNull(noMatch)
+        assertNull(LrcLibLyricsProvider.selectBestCandidate(emptyList(), targetDurationMs = 214_000L))
     }
 
     // ---- Embedded ID3v2 USLT & FLAC Vorbis Comment ----

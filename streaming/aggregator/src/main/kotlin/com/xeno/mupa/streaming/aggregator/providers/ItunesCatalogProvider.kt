@@ -2,6 +2,7 @@ package com.xeno.mupa.streaming.aggregator.providers
 
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.MupaSearchRegionConfig
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.api.CatalogProvider
 import com.xeno.mupa.streaming.api.StreamingError
@@ -31,8 +32,11 @@ import java.net.URLEncoder
 class ItunesCatalogProvider(
     private val httpClient: OkHttpClient,
     private val baseUrl: String = "https://itunes.apple.com",
-    private val countryCode: String = "ID",
+    private val defaultCountryCode: String = "ID",
 ) : CatalogProvider {
+
+    private val countryCode: String
+        get() = MupaSearchRegionConfig.activeRegion.itunesCountry.ifBlank { defaultCountryCode }
 
     override val providerId: String = PROVIDER_ID
     override val catalogPriority: Int = 20
@@ -51,8 +55,8 @@ class ItunesCatalogProvider(
                     onFailure = { Result.failure(it) },
                 )
             val idList = idRes.getOrNull().orEmpty()
-            // Bila hasil katalog regional ID sedikit (< 5), lengkapi otomatis dari katalog global US
-            if (idList.size >= 5) {
+            // Bila hasil katalog regional sedikit (< 5) dan wilayah aktif bukan US, lengkapi dari katalog global US
+            if (idList.size >= 5 || countryCode.equals("US", ignoreCase = true)) {
                 return@withContext Result.success(idList)
             }
             val usRes = fetchJson("$baseUrl/search?term=$encoded&country=US&media=music&entity=song&limit=$reqLimit")
@@ -77,12 +81,16 @@ class ItunesCatalogProvider(
                     fetchJson("$baseUrl/search?term=$encoded&country=$countryCode&media=music&entity=song&limit=50")
                         .fold(onSuccess = { parseTracksResponse(it, 50) }, onFailure = { Result.failure(it) })
                 }
-                val usJob = async {
-                    fetchJson("$baseUrl/search?term=$encoded&country=US&media=music&entity=song&limit=50")
-                        .fold(onSuccess = { parseTracksResponse(it, 50) }, onFailure = { Result.failure(it) })
+                val usJob = if (!countryCode.equals("US", ignoreCase = true)) {
+                    async<Result<List<Track>>> {
+                        fetchJson("$baseUrl/search?term=$encoded&country=US&media=music&entity=song&limit=50")
+                            .fold(onSuccess = { parseTracksResponse(it, 50) }, onFailure = { Result.failure(it) })
+                    }
+                } else {
+                    null
                 }
                 val idRes = idJob.await()
-                val usRes = usJob.await()
+                val usRes = usJob?.await() ?: Result.success(emptyList())
                 val merged = (idRes.getOrDefault(emptyList()) + usRes.getOrDefault(emptyList()))
                     .distinctBy { it.id }
                     .take(limit)

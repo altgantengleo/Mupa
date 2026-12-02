@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -89,6 +90,8 @@ fun MupaApp(
     onImportLocalFolder: (android.net.Uri) -> Unit = {},
     onGlassStyleChange: (GlassStyle) -> Unit,
     onThemePresetChange: (com.xeno.mupa.core.model.MupaThemePreset) -> Unit = {},
+    onFullPlayerStyleChange: (com.xeno.mupa.core.model.FullPlayerStyle) -> Unit = {},
+    onSearchRegionChange: (com.xeno.mupa.core.model.SearchRegion) -> Unit = {},
     onOledModeChange: (Boolean) -> Unit,
     onAuroraEnabledChange: (Boolean) -> Unit,
     onPerformanceModeChange: (Boolean) -> Unit,
@@ -238,10 +241,13 @@ fun MupaApp(
                 .background(bgColor),
         ) {
             val useHazeSource = LocalMupaAppearance.current.shouldUseBlurEffect
+            val isPlayerSheetDraggingOrOpen by remember { derivedStateOf { playerSheetState.progress > 0.001f } }
+            val isPlayerSheetMostlyCollapsed by remember { derivedStateOf { playerSheetState.progress < 0.2f } }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (useHazeSource) Modifier.hazeSource(state = hazeState) else Modifier),
+                    .then(if (useHazeSource) Modifier.hazeSource(state = hazeState) else Modifier)
+                    .background(bgColor),
             ) {
                 UltraDynamicBackground(
                     palette = LocalMupaAppearance.current.effectiveUltraDynamicPalette,
@@ -261,6 +267,8 @@ fun MupaApp(
                     onImportLocalFolder = onImportLocalFolder,
                     onGlassStyleChange = onGlassStyleChange,
                     onThemePresetChange = onThemePresetChange,
+                    onFullPlayerStyleChange = onFullPlayerStyleChange,
+                    onSearchRegionChange = onSearchRegionChange,
                     onOledModeChange = onOledModeChange,
                     onAuroraEnabledChange = onAuroraEnabledChange,
                     onPerformanceModeChange = onPerformanceModeChange,
@@ -308,12 +316,18 @@ fun MupaApp(
                     onExternalArtistConsumed = { pendingPlayerArtistToOpen = null },
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer {
-                            val p = playerSheetState.progress
-                            val scale = 1f - 0.03f * p
-                            scaleX = scale
-                            scaleY = scale
-                        },
+                        .then(
+                            if (isPlayerSheetDraggingOrOpen) {
+                                Modifier.graphicsLayer {
+                                    val p = playerSheetState.progress
+                                    val scale = 1f - 0.03f * p
+                                    scaleX = scale
+                                    scaleY = scale
+                                }
+                            } else {
+                                Modifier
+                            },
+                        ),
                 )
 
                 // Scrim status bar global agar konten scroll di Cari/Pustaka/Akun/Pengaturan tidak terpotong di bawah jam (N3)
@@ -344,7 +358,7 @@ fun MupaApp(
                     uiState.isDeviceOffline &&
                     uiState.preferences.activeSource == com.xeno.mupa.core.model.AudioSourceType.STREAMING &&
                     currentDestination != MupaTopLevelDestination.HOME &&
-                    playerSheetState.progress < 0.2f
+                    isPlayerSheetMostlyCollapsed
 
                 AnimatedVisibility(
                     visible = showTransientNotice,
@@ -479,11 +493,11 @@ fun MupaApp(
                                 1.0f to bgColor.copy(alpha = 0.64f),
                             )
                         else ->
-                            // iOS Liquid Glass: biarkan konten/sampul mengalir bening di belakang Mini Player & Nav Bar
+                            // iOS 26 Crystal Liquid Glass: biarkan sampul & konten tembus jernih penuh warna di belakang kaca
                             Brush.verticalGradient(
                                 0.0f to Color.Transparent,
-                                0.62f to bgColor.copy(alpha = 0.14f),
-                                1.0f to bgColor.copy(alpha = 0.38f),
+                                0.80f to bgColor.copy(alpha = 0.05f),
+                                1.0f to bgColor.copy(alpha = 0.18f),
                             )
                     }
                     Box(
@@ -535,6 +549,15 @@ fun MupaApp(
                             navController.navigateToTopLevel(MupaTopLevelDestination.SEARCH)
                         },
                         swipeSensitivity = uiState.preferences.playerSwipeSensitivity,
+                        fullPlayerStyle = uiState.preferences.fullPlayerStyle,
+                        onToggleFullPlayerStyle = {
+                            val next = if (uiState.preferences.fullPlayerStyle == com.xeno.mupa.core.model.FullPlayerStyle.MUPA_AURA) {
+                                com.xeno.mupa.core.model.FullPlayerStyle.FULL_BLEED
+                            } else {
+                                com.xeno.mupa.core.model.FullPlayerStyle.MUPA_AURA
+                            }
+                            onFullPlayerStyleChange(next)
+                        },
                     )
 
                     val navSlidePx = with(density) { (navBarBottom + 88.dp).toPx() }

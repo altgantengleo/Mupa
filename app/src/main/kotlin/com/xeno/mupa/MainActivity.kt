@@ -12,27 +12,54 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xeno.mupa.core.designsystem.theme.MupaTheme
+import com.xeno.mupa.data.stats.MupaDataUsageTracker
+import com.xeno.mupa.data.update.GitHubReleaseInfo
+import com.xeno.mupa.data.update.MupaGitHubUpdater
+import com.xeno.mupa.data.update.MupaUpdateCheckResult
+import com.xeno.mupa.data.update.MupaUpdateNotifier
 import com.xeno.mupa.performance.FlagshipHyperEngine
+import com.xeno.mupa.performance.MupaAppLifecycle
 import com.xeno.mupa.playback.MupaPlaybackService
 import com.xeno.mupa.ui.MupaApp
 import com.xeno.mupa.ui.MupaAppViewModel
 import com.xeno.mupa.ui.player.MupaPlayerViewModel
+import com.xeno.mupa.ui.update.MupaUpdatePromptSheet
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.delay
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val openNowPlayingSignal = mutableIntStateOf(0)
+    private val openUpdateSheetSignal = mutableIntStateOf(0)
+
+    override fun onStart() {
+        super.onStart()
+        MupaAppLifecycle.onForeground()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        MupaAppLifecycle.onBackground()
+        // Catat satu snapshot kuota terakhir sebelum UI tidur agar statistik tetap akurat dengan 0 wakeup background
+        runCatching { MupaDataUsageTracker.sampleNow(applicationContext) }
+    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.getBooleanExtra(MupaPlaybackService.EXTRA_OPEN_NOW_PLAYING, false)) {
             openNowPlayingSignal.intValue += 1
+        }
+        if (intent.getBooleanExtra(MupaUpdateNotifier.EXTRA_OPEN_UPDATE_SHEET, false)) {
+            openUpdateSheetSignal.intValue += 1
         }
     }
 
@@ -41,6 +68,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (intent?.getBooleanExtra(MupaPlaybackService.EXTRA_OPEN_NOW_PLAYING, false) == true) {
             openNowPlayingSignal.intValue += 1
+        }
+        if (intent?.getBooleanExtra(MupaUpdateNotifier.EXTRA_OPEN_UPDATE_SHEET, false) == true) {
+            openUpdateSheetSignal.intValue += 1
         }
 
         var keepSplash = true
@@ -72,6 +102,29 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
+            // v2.5 Launch-Time Auto-Update Check (0 server 24/7, cache 15 mnt, Smart 3x Notifikasi)
+            var pendingUpdateRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
+            LaunchedEffect(uiState.isReady) {
+                if (!uiState.isReady) return@LaunchedEffect
+                delay(1_800L)
+                val channel = MupaGitHubUpdater.getChannel(applicationContext)
+                val result = MupaGitHubUpdater.checkLatestRelease(channel = channel)
+                if (result is MupaUpdateCheckResult.UpdateAvailable) {
+                    MupaUpdateNotifier.maybeNotifyForRelease(applicationContext, result.release)
+                    if (MupaGitHubUpdater.shouldShowStartupPrompt(applicationContext, result.release)) {
+                        pendingUpdateRelease = result.release
+                    }
+                }
+            }
+            LaunchedEffect(openUpdateSheetSignal.intValue) {
+                if (openUpdateSheetSignal.intValue <= 0) return@LaunchedEffect
+                val channel = MupaGitHubUpdater.getChannel(applicationContext)
+                val result = MupaGitHubUpdater.checkLatestRelease(channel = channel, forceNetwork = false)
+                if (result is MupaUpdateCheckResult.UpdateAvailable) {
+                    pendingUpdateRelease = result.release
+                }
+            }
+
             val resolvedAppearance = uiState.appearance.copy(
                 dynamicCoverAccent = if (playerState.currentTrack != null) {
                     playerState.ultraDynamicPalette.toDynamicCoverAccent()
@@ -99,6 +152,8 @@ class MainActivity : ComponentActivity() {
                     onImportLocalFolder = appViewModel::importLocalFolder,
                     onGlassStyleChange = appViewModel::setGlassStyle,
                     onThemePresetChange = appViewModel::setThemePreset,
+                    onFullPlayerStyleChange = appViewModel::setFullPlayerStyle,
+                    onSearchRegionChange = appViewModel::setSearchRegion,
                     onOledModeChange = appViewModel::setOledMode,
                     onAuroraEnabledChange = appViewModel::setAuroraEnabled,
                     onPerformanceModeChange = appViewModel::setPerformanceMode,
@@ -168,6 +223,14 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                 )
+
+                pendingUpdateRelease?.let { release ->
+                    MupaUpdatePromptSheet(
+                        release = release,
+                        onSnooze = { pendingUpdateRelease = null },
+                        onDismiss = { pendingUpdateRelease = null },
+                    )
+                }
             }
         }
     }

@@ -137,6 +137,37 @@ class FavoritesRepository @Inject constructor(
         return false
     }
 
+    /**
+     * Tambahkan banyak lagu sekaligus ke daftar Favorit Mupa tanpa duplikasi (mis. dari Lagu Disukai Spotify).
+     */
+    fun addFavoritesBatch(tracks: List<Track>): Int {
+        if (tracks.isEmpty()) return 0
+        var added = 0
+        synchronized(lock) {
+            val current = _favorites.value.toMutableList()
+            val existingIds = current.mapTo(HashSet()) { it.id }
+            val now = System.currentTimeMillis()
+            // Pertahankan urutan asli dengan menyisipkan lagu baru di atas secara terurut
+            val fresh = mutableListOf<Track>()
+            for (t in tracks) {
+                if (t.id !in existingIds) {
+                    existingIds.add(t.id)
+                    fresh += t.copy(
+                        isFavorite = true,
+                        dateAddedEpochMs = t.dateAddedEpochMs.takeIf { it > 0L } ?: now,
+                    )
+                    added++
+                }
+            }
+            if (fresh.isNotEmpty()) {
+                val updated = fresh + current
+                _favorites.value = updated
+                persistLocked(updated)
+            }
+        }
+        return added
+    }
+
     private fun loadFromDisk() {
         runCatching {
             if (!storeFile.exists()) return

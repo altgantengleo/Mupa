@@ -2,9 +2,11 @@ package com.xeno.mupa.core.domain
 
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.MupaThemePreset
 import com.xeno.mupa.core.model.Playlist
+import com.xeno.mupa.core.model.SearchRegion
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.UserPreferences
 import kotlinx.coroutines.flow.Flow
@@ -49,8 +51,11 @@ interface PreferencesRepository {
     val userPreferences: Flow<UserPreferences>
     suspend fun setOnboardingCompleted(artistIds: Set<String>)
     suspend fun updateFavoriteArtists(artistIds: Set<String>)
+    suspend fun updateFollowedArtists(artistIds: Set<String>) = Unit
     suspend fun setGlassStyle(style: GlassStyle)
     suspend fun setThemePreset(preset: MupaThemePreset) = Unit
+    suspend fun setFullPlayerStyle(style: FullPlayerStyle) = Unit
+    suspend fun setSearchRegion(region: SearchRegion) = Unit
     suspend fun setOledMode(enabled: Boolean)
     suspend fun setAuroraEnabled(enabled: Boolean)
     suspend fun setPerformanceMode(enabled: Boolean)

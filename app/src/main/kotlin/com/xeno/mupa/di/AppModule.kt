@@ -104,12 +104,13 @@ object AppInfrastructureModule {
             .dispatcher(dispatcher)
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .connectTimeout(if (flagship) 6 else 8, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .writeTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            // v2.4 Battery: hapus pingInterval(15s) paksa agar modem Wi-Fi/seluler bisa masuk RRC_IDLE saat idle
             .retryOnConnectionFailure(true)
             .connectionPool(
-                if (flagship) ConnectionPool(48, 10, TimeUnit.MINUTES)
-                else ConnectionPool(16, 5, TimeUnit.MINUTES),
+                if (flagship) ConnectionPool(32, 2, TimeUnit.MINUTES)
+                else ConnectionPool(12, 90, TimeUnit.SECONDS),
             )
             .build()
     }

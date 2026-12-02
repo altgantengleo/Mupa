@@ -179,8 +179,9 @@ class MultiProviderCatalogAggregator(
         limit: Int = 20,
         maxMode: Boolean = false,
     ): Flow<List<Track>> = channelFlow {
+        val region = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion
         val normQuery = query.trim().lowercase()
-        val cacheKey = if (maxMode) "max|$limit|$normQuery" else "$limit|$normQuery"
+        val cacheKey = if (maxMode) "${region.code}|max|$limit|$normQuery" else "${region.code}|$limit|$normQuery"
         val startMs = System.currentTimeMillis()
         var recordedFirst = false
 
@@ -396,6 +397,18 @@ class MultiProviderCatalogAggregator(
     }
 
     suspend fun getLiveChartTracks(limit: Int = 25): List<Track> = withContext(Dispatchers.IO) {
+        val region = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion
+        if (region != com.xeno.mupa.core.model.SearchRegion.GLOBAL) {
+            val itunes = orderedProviders.filterIsInstance<ItunesCatalogProvider>().firstOrNull()
+            if (itunes != null) {
+                val regional = withTimeoutOrNull(perProviderTimeoutMs) {
+                    itunes.searchTracks(region.chartQueryHint, limit = limit).getOrDefault(emptyList())
+                }.orEmpty()
+                if (regional.size >= 4) {
+                    return@withContext regional.take(limit)
+                }
+            }
+        }
         val deezer = orderedProviders.filterIsInstance<DeezerCatalogProvider>().firstOrNull()
             ?: return@withContext emptyList()
         withTimeoutOrNull(perProviderTimeoutMs) {
@@ -454,8 +467,9 @@ class MultiProviderCatalogAggregator(
         val client = suggestHttpClient ?: return@withContext emptyList()
         if (trimmed.length < 2) return@withContext emptyList()
         runCatching {
+            val region = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion
             val encoded = java.net.URLEncoder.encode(trimmed, "UTF-8")
-            val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=id&q=$encoded"
+            val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=${region.hl}&gl=${region.gl}&q=$encoded"
             val req = Request.Builder()
                 .url(url)
                 .header("Accept", "application/json")
@@ -502,8 +516,9 @@ class MultiProviderCatalogAggregator(
         if (compactOrig.length < 4) return@withContext null
 
         runCatching {
+            val region = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion
             val encoded = java.net.URLEncoder.encode(trimmed, "UTF-8")
-            val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=id&q=$encoded"
+            val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=${region.hl}&gl=${region.gl}&q=$encoded"
             val req = Request.Builder().url(url).header("Accept", "application/json").get().build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@runCatching null
@@ -582,10 +597,9 @@ class MultiProviderCatalogAggregator(
                             lt.contains("edit") || (normArtist.isNotEmpty() && !lt.contains(normArtist)))
                     if (isDashParodyUpload) return@filter false
                     val textRel = textRelevanceScore(t, normQuery)
-                    textRel >= 25
+                    textRel >= 22
                 }
-                // Jika filter ketat terlalu sempit (< 4 hasil), longgarkan ke non-bootleg saja
-                if (clean.size >= 4) {
+                val baseList = if (clean.size >= 4) {
                     clean
                 } else {
                     tracks.filter { t ->
@@ -594,6 +608,23 @@ class MultiProviderCatalogAggregator(
                         queryWantsAlt || UNOFFICIAL_BOOTLEG_KEYWORDS.none { lt.contains(it) || la.contains(it) }
                     }.ifEmpty { tracks }
                 }
+                // Deduplikasi pintar: gabungkan variasi judul ganda ("Judul" vs "Judul (Official Audio)") dari artis sama agar hasil super rapi!
+                val deduped = LinkedHashMap<String, Track>(baseList.size)
+                for (t in baseList) {
+                    val coreTitle = t.title.lowercase()
+                        .replace(Regex("""\s*[\(\[][^\)\]]*[\)\]]"""), "")
+                        .replace(Regex("""\s*-\s*(?:remastered|single version|album version|radio edit|official).*$"""), "")
+                        .replace(Regex("""[^a-z0-9]+"""), "")
+                    val coreArtist = SmartQueueFilter.normalizeArtist(t.artistName).replace(" ", "")
+                    val dedupeKey = if (coreTitle.isNotEmpty() && coreArtist.isNotEmpty()) "$coreTitle|$coreArtist" else t.id
+                    val prev = deduped[dedupeKey]
+                    if (prev == null) {
+                        deduped[dedupeKey] = t
+                    } else if (prev.artworkUrl.isNullOrBlank() && !t.artworkUrl.isNullOrBlank()) {
+                        deduped[dedupeKey] = t
+                    }
+                }
+                deduped.values.toList()
             }
         }
         return filtered.take(limit)
@@ -610,7 +641,8 @@ class MultiProviderCatalogAggregator(
             send(RichSearchBundle("", emptyList(), emptyList(), null, emptyList()))
             return@channelFlow
         }
-        val normKey = "${smartFilter.name}|${if (maxMode) "max" else "std"}|$trackLimit|${trimmed.lowercase()}"
+        val region = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion
+        val normKey = "${region.code}|${smartFilter.name}|${if (maxMode) "max" else "std"}|$trackLimit|${trimmed.lowercase()}"
         val cached = richSearchCache.get(normKey)
         if (cached != null) {
             send(cached.value)
@@ -1274,7 +1306,12 @@ class MultiProviderCatalogAggregator(
      */
     private fun textRelevanceScore(track: Track, normQuery: String): Int {
         if (normQuery.isBlank()) return 0
-        val cleanQuery = normQuery
+        // Normalisasi singkatan angka pengulangan bahasa Indonesia (mis. "hati2" -> "hati hati")
+        val expandedQuery = normQuery.replace(Regex("""([a-z]{2,})2\b""")) { m ->
+            val w = m.groupValues[1]
+            "$w $w"
+        }
+        val cleanQuery = expandedQuery
             .replace(Regex("""[^a-z0-9\s]"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
@@ -1326,6 +1363,8 @@ class MultiProviderCatalogAggregator(
 
             fun matchesTokenSet(qTok: String, tokens: Set<String>, full: String, compactFull: String): Boolean {
                 if (qTok in tokens || full.contains(qTok)) return true
+                // Prefix cerdas: "bohemian r" cocok dengan "bohemian rhapsody", "yung k" cocok dengan "yung kai"
+                if (qTok.length >= 2 && tokens.any { it.startsWith(qTok) }) return true
                 // Kunci utama: "yungkai" cocok dengan "yung kai" (compactFull = "yungkai")!
                 if (qTok.length >= 4 && compactFull.contains(qTok)) return true
                 if (qTok.length >= 4) {
@@ -1340,6 +1379,14 @@ class MultiProviderCatalogAggregator(
                     }
                 }
                 return false
+            }
+
+            // Bonus inisial/singkatan judul multi-kata (mis. "hhdj" -> "Hati-Hati di Jalan", "wmu" -> "Wake Me Up")
+            if (compactQuery.length in 3..6 && !cleanQuery.contains(' ')) {
+                val titleInitials = cleanTitle.split(' ').filter { it.isNotEmpty() }.map { it[0] }.joinToString("")
+                if (titleInitials == compactQuery || titleInitials.startsWith(compactQuery)) {
+                    score += 115
+                }
             }
 
             val exactTitleHits = queryTokens.count { matchesTokenSet(it, titleTokens, cleanTitle, compactTitle) }

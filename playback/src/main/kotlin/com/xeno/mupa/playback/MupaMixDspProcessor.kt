@@ -59,6 +59,10 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
         private set
 
     @Volatile
+    var outroQuietDurationMs: Long = 0L
+        private set
+
+    @Volatile
     var liveRms: Float = 0f
         private set
 
@@ -73,10 +77,11 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
     // State DSP audio-thread
     private var smoothedGain: Float = 1f
     private var smoothedFilterWet: Float = 0f
+    private var smoothedBassCutWet: Float = 0f
     private var lastFilterRole: MixDeckRole = MixDeckRole.PASS_THROUGH
     private var lastCutoffHz: Double = 0.0
 
-    // Koefisien & state biquad 2nd-order Butterworth (HPF untuk INCOMING, LPF untuk OUTGOING)
+    // Koefisien & state biquad 2nd-order Butterworth utama (HPF untuk INCOMING, LPF untuk OUTGOING)
     private var b0 = 1.0
     private var b1 = 0.0
     private var b2 = 0.0
@@ -84,6 +89,15 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
     private var a2 = 0.0
     private var z1 = DoubleArray(8)
     private var z2 = DoubleArray(8)
+
+    // Koefisien & state biquad sekunder 2nd-order Butterworth HPF 185 Hz (khusus DJ Bass-Swap OUTGOING agar bass tidak bentrok!)
+    private var bcB0 = 1.0
+    private var bcB1 = 0.0
+    private var bcB2 = 0.0
+    private var bcA1 = 0.0
+    private var bcA2 = 0.0
+    private var bcZ1 = DoubleArray(8)
+    private var bcZ2 = DoubleArray(8)
 
     // Detektor pulsa kick (LPF 160 Hz) untuk beat transient & outro energy
     private var bassLpfAlpha = 0.08
@@ -135,6 +149,7 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
     fun resetAudioDetection() {
         hasDetectedAudioOnDeck = false
         isOutroQuiet = false
+        outroQuietDurationMs = 0L
         lastBeatElapsedMs = 0L
     }
 
@@ -152,6 +167,7 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
         val rc = 1.0 / (2.0 * PI * 160.0)
         val dt = 1.0 / effFs
         bassLpfAlpha = (dt / (rc + dt)).coerceIn(0.01, 0.5)
+        updateBassCutHpf(185.0)
         resetFilterState()
         resetAnalyzerWindow()
         return inputAudioFormat
@@ -193,13 +209,24 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
             return
         }
 
-        // Hitung parameter DJ Filter Sweep (HPF untuk INCOMING, LPF untuk OUTGOING)
+        // Hitung parameter Super Crossfade v2: True DJ Bass-Swap + Vocal-Safe Sweep + Soft Limiter
         val p = targetProgress
-        val (desiredCutoffHz, targetWet) = computeDjSweepParams(activeRole, p)
+        val clubMode = MupaCrossfadeConfig.isClubDjMode()
+        val (desiredCutoffHz, targetWet) = computeDjSweepParams(activeRole, p, clubMode)
+        val targetBassCutWet = if (activeRole == MixDeckRole.OUTGOING) {
+            // Tukar bass keluar secara halus tepat di midpoint (0.36..0.62) saat kick lagu baru masuk -> 0 bentrok bass!
+            val start = if (clubMode) 0.34f else 0.38f
+            val end = if (clubMode) 0.58f else 0.64f
+            val t = ((p - start) / (end - start)).coerceIn(0f, 1f)
+            t * t * (3f - 2f * t)
+        } else {
+            0f
+        }
         if (lastFilterRole != activeRole) {
             resetFilterState()
             lastFilterRole = activeRole
             lastCutoffHz = 0.0
+            smoothedBassCutWet = 0f
         }
         val logDiff = if (lastCutoffHz > 0.0) abs(ln(desiredCutoffHz / lastCutoffHz)) else 99.0
         if (logDiff >= 0.035) {
@@ -218,9 +245,11 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
         for (frame in 0 until totalFrames) {
             smoothedGain += (finalTargetGain - smoothedGain) * 0.0025f
             smoothedFilterWet += (targetWet - smoothedFilterWet) * 0.0020f
+            smoothedBassCutWet += (targetBassCutWet - smoothedBassCutWet) * 0.0022f
             val g = smoothedGain.toDouble()
             val wet = smoothedFilterWet.toDouble()
             val dry = 1.0 - wet
+            val bassCut = smoothedBassCutWet.toDouble()
 
             for (ch in 0 until channels) {
                 val rawSample = if (isFloatEncoding) {
@@ -234,8 +263,17 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
                 z1[ch] = b1 * rawSample - a1 * filtered + z2[ch]
                 z2[ch] = b2 * rawSample - a2 * filtered
 
-                val mixed = (dry * rawSample + wet * filtered) * g
-                val clamped = mixed.coerceIn(-0.9999, 0.9999)
+                var shaped = dry * rawSample + wet * filtered
+                if (activeRole == MixDeckRole.OUTGOING && bassCut > 0.001) {
+                    val bassCutSample = bcB0 * shaped + bcZ1[ch]
+                    bcZ1[ch] = bcB1 * shaped - bcA1 * bassCutSample + bcZ2[ch]
+                    bcZ2[ch] = bcB2 * shaped - bcA2 * bassCutSample
+                    shaped = shaped * (1.0 - bassCut) + bassCutSample * bassCut
+                }
+
+                val mixed = shaped * g
+                // Soft-clip limiter halus di atas 0.85 agar puncak gabungan 2 lagu tidak pernah pecah/distorsi
+                val clamped = softLimitSample(mixed)
                 if (isFloatEncoding) {
                     out.putFloat(clamped.toFloat())
                 } else {
@@ -256,54 +294,82 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
     }
 
     /**
-     * Kurva DJ Filter Sweep yang TERDENGAR JELAS & MUSIKAL baik di speaker HP maupun earphone:
-     * - INCOMING (High-Pass Filter):
-     *   - 0.00..0.28: tahan HPF di 780 Hz (vokal atas/hi-hat/synth masuk lapang tanpa mud/kick bentrok).
-     *   - 0.28..0.58: sapu logaritmik 780 Hz -> 32 Hz (bass mekar penuh tepat di titik tukar!).
-     *   - 0.58..0.72: wet blend turun halus 1 -> 0 (100% audio murni tanpa filter!).
-     * - OUTGOING (Low-Pass Filter):
-     *   - 0.00..0.22: audio penuh (wet naik lembut 0 -> 1 di 16 kHz).
-     *   - 0.22..1.00: sapu logaritmik 16 kHz -> 340 Hz (lagu lama meleleh hangat ke latar belakang!).
+     * Kurva Super Crossfade v2 (Smooth vs Club DJ):
+     * - SMOOTH: vokal & mid tetap jernih (LPF hangat berhenti di 1.45 kHz, HPF masuk 380 -> 26 Hz) + bass-swap 185 Hz di midpoint.
+     * - CLUB DJ: sapuan filter ekspresif (HPF 780 -> 26 Hz masuk, LPF 16 kHz -> 360 Hz keluar) + bass-swap tegas.
      */
-    private fun computeDjSweepParams(deckRole: MixDeckRole, progress: Float): Pair<Double, Float> {
+    private fun computeDjSweepParams(deckRole: MixDeckRole, progress: Float, clubMode: Boolean): Pair<Double, Float> {
         val p = progress.coerceIn(0f, 1f)
         val nyquistSafe = (sampleRateHz * 0.42).coerceAtLeast(8_000.0)
         return when (deckRole) {
             MixDeckRole.INCOMING -> {
+                val startHz = if (clubMode) 780.0 else 380.0
+                val holdUntil = if (clubMode) 0.28f else 0.22f
+                val openAt = if (clubMode) 0.58f else 0.56f
                 val cutoff = when {
-                    p <= 0.28f -> 780.0
-                    p >= 0.58f -> 32.0
+                    p <= holdUntil -> startHz
+                    p >= openAt -> 26.0
                     else -> {
-                        val t = ((p - 0.28f) / 0.30f).toDouble()
+                        val t = ((p - holdUntil) / (openAt - holdUntil)).toDouble()
                         val smooth = t * t * (3.0 - 2.0 * t)
-                        exp(ln(780.0) + (ln(32.0) - ln(780.0)) * smooth)
+                        exp(ln(startHz) + (ln(26.0) - ln(startHz)) * smooth)
                     }
                 }
                 val wet = when {
-                    p <= 0.56f -> 1f
-                    p >= 0.72f -> 0f
-                    else -> 1f - ((p - 0.56f) / 0.16f)
+                    p <= openAt -> 1f
+                    p >= openAt + 0.16f -> 0f
+                    else -> 1f - ((p - openAt) / 0.16f)
                 }
                 cutoff to wet
             }
             MixDeckRole.OUTGOING -> {
                 val topHz = minOf(16_000.0, nyquistSafe)
+                val bottomHz = if (clubMode) 360.0 else 1_450.0
                 val cutoff = when {
-                    p <= 0.20f -> topHz
+                    p <= 0.22f -> topHz
                     else -> {
-                        val t = ((p - 0.20f) / 0.80f).toDouble()
+                        val t = ((p - 0.22f) / 0.78f).toDouble()
                         val smooth = t * t * (3.0 - 2.0 * t)
-                        exp(ln(topHz) + (ln(340.0) - ln(topHz)) * smooth)
+                        exp(ln(topHz) + (ln(bottomHz) - ln(topHz)) * smooth)
                     }
                 }
                 val wet = when {
-                    p <= 0.12f -> p / 0.12f
-                    else -> 1f
+                    p <= 0.14f -> p / 0.14f
+                    else -> if (clubMode) 1f else 0.78f
                 }
                 cutoff to wet
             }
             MixDeckRole.PASS_THROUGH -> 1_000.0 to 0f
         }
+    }
+
+    private fun softLimitSample(x: Double): Double {
+        val ax = abs(x)
+        if (ax <= 0.85) return x
+        val excess = ax - 0.85
+        val limited = 0.85 + (0.149 * excess) / (excess + 0.15)
+        return if (x >= 0.0) limited.coerceAtMost(0.9999) else (-limited).coerceAtLeast(-0.9999)
+    }
+
+    private fun updateBassCutHpf(cutoffHz: Double) {
+        val fc = cutoffHz.coerceIn(40.0, sampleRateHz * 0.40)
+        val w0 = 2.0 * PI * fc / sampleRateHz.toDouble()
+        val cosW0 = cos(w0)
+        val sinW0 = sin(w0)
+        val alpha = sinW0 / (2.0 * 0.70710678)
+
+        val rawB0 = (1.0 + cosW0) * 0.5
+        val rawB1 = -(1.0 + cosW0)
+        val rawB2 = (1.0 + cosW0) * 0.5
+        val rawA0 = 1.0 + alpha
+        val rawA1 = -2.0 * cosW0
+        val rawA2 = 1.0 - alpha
+
+        bcB0 = rawB0 / rawA0
+        bcB1 = rawB1 / rawA0
+        bcB2 = rawB2 / rawA0
+        bcA1 = rawA1 / rawA0
+        bcA2 = rawA2 / rawA0
     }
 
     private fun updateButterworthHpf(cutoffHz: Double) {
@@ -385,6 +451,11 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
                     baselineFullRms = (baselineFullRms * 0.992f + fullRms * 0.008f).coerceAtLeast(0.04f)
                 }
                 isOutroQuiet = smoothFullRms < baselineFullRms * 0.55f
+                if (smoothFullRms < baselineFullRms * 0.44f && hasDetectedAudioOnDeck) {
+                    outroQuietDurationMs = (outroQuietDurationMs + (1000L / HOP_HZ)).coerceAtMost(15_000L)
+                } else {
+                    outroQuietDurationMs = 0L
+                }
 
                 val bassFlux = (bassRms - prevBassRms).coerceAtLeast(0f)
                 prevBassRms = bassRms
@@ -458,6 +529,8 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
     private fun resetFilterState() {
         z1.fill(0.0)
         z2.fill(0.0)
+        bcZ1.fill(0.0)
+        bcZ2.fill(0.0)
     }
 
     private fun resetAnalyzerWindow() {
@@ -470,6 +543,7 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
         baselineFullRms = 0.08f
         smoothFullRms = 0.08f
         isOutroQuiet = false
+        outroQuietDurationMs = 0L
         fluxCursor = 0
         fluxFilled = 0
         hopsSinceBpm = 0

@@ -1,5 +1,6 @@
 package com.xeno.mupa.streaming.innertube
 
+import com.xeno.mupa.core.model.MupaSearchRegionConfig
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -28,8 +29,8 @@ data class InnerTubeClientProfile(
     val isNativeApp: Boolean = true,
 ) {
     fun buildContextJson(
-        hl: String = "id",
-        gl: String = "ID",
+        hl: String = MupaSearchRegionConfig.activeRegion.hl,
+        gl: String = MupaSearchRegionConfig.activeRegion.gl,
         visitorData: String? = null,
     ): JsonObject = buildJsonObject {
         putJsonObject("client") {

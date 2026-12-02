@@ -27,6 +27,12 @@
 # Keep Home Screen AppWidgets & Action Receiver
 -keep class com.xeno.mupa.widget.** { *; }
 
+# Keep WebView @JavascriptInterface bridge methods (Hubungkan Spotify)
+-keepattributes JavascriptInterface
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
 # Keep NewPipeExtractor & Rhino JS engine reflection inside :streaming:innertube
 -keep class org.schabi.newpipe.extractor.** { *; }
 -dontwarn org.mozilla.javascript.**

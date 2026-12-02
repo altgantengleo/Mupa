@@ -65,6 +65,7 @@ data class MupaPlayerUiState(
     val trackBpms: Map<String, Float> = emptyMap(),
     val superCrossfadeEnabled: Boolean = false,
     val superCrossfadeStatusLabel: String? = null,
+    val isSuperCrossfadeTransitioning: Boolean = false,
     val isOptimizingQueueBpm: Boolean = false,
     val errorMessage: String? = null,
     val ultraDynamicPalette: UltraDynamicPalette = UltraDynamicPalette.BrandNoCover,

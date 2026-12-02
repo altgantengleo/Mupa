@@ -12,7 +12,9 @@ import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Build
@@ -107,9 +109,42 @@ object MupaWidgetUpdater {
     @Volatile
     private var cachedAccentColor: Int = DEFAULT_ACCENT
 
+    @Volatile
+    private var cachedSecondaryColor: Int = 0xFF2B2038.toInt()
+
+    @Volatile
+    private var cachedBackdropKey: String? = null
+
+    @Volatile
+    private var cachedBackdropBitmap: Bitmap? = null
+
+    enum class WidgetSize(val label: String) {
+        CARD_4X2("4×2 Kartu"),
+        BAR_4X1("4×1 Bar"),
+        COMPACT_2X2("2×2 Kompak"),
+    }
+
+    /**
+     * Meminta launcher menambahkan widget Mupa ke layar utama secara langsung (Android 8+).
+     * Mengembalikan false jika launcher tidak mendukung pin otomatis.
+     */
+    fun requestPinWidget(context: Context, size: WidgetSize): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        val mgr = AppWidgetManager.getInstance(context)
+        if (!mgr.isRequestPinAppWidgetSupported) return false
+        val providerClass = when (size) {
+            WidgetSize.CARD_4X2 -> MupaWidgetCard4x2Provider::class.java
+            WidgetSize.BAR_4X1 -> MupaWidgetBar4x1Provider::class.java
+            WidgetSize.COMPACT_2X2 -> MupaWidgetCompact2x2Provider::class.java
+        }
+        val component = ComponentName(context, providerClass)
+        return runCatching { mgr.requestPinAppWidget(component, null, null) }.getOrDefault(false)
+    }
+
     private data class LoadedArtwork(
         val bitmap: Bitmap,
         val accentColor: Int,
+        val secondaryColor: Int,
     )
 
     fun updatePlaybackState(
@@ -153,14 +188,18 @@ object MupaWidgetUpdater {
             null
         }
         val accent = if (cachedBmp != null) cachedAccentColor else DEFAULT_ACCENT
+        val secondary = if (cachedBmp != null) cachedSecondaryColor else 0xFF231D2E.toInt()
 
         // Push sinkron instan agar launcher langsung menerima layout & PendingIntent tanpa menunggu jaringan
-        pushAllWidgets(appCtx, mgr, ids2x2, ids4x1, ids4x2, title, artist, cachedBmp, accent, isPlaying, isFavorite)
+        pushAllWidgets(appCtx, mgr, ids2x2, ids4x1, ids4x2, title, artist, cachedBmp, accent, secondary, isPlaying, isFavorite)
 
         if (artworkUrl != null && cachedBmp == null) {
             ioScope.launch {
                 val loaded = loadArtworkAndAccent(artworkUrl) ?: return@launch
-                pushAllWidgets(appCtx, mgr, ids2x2, ids4x1, ids4x2, title, artist, loaded.bitmap, loaded.accentColor, isPlaying, isFavorite)
+                pushAllWidgets(
+                    appCtx, mgr, ids2x2, ids4x1, ids4x2, title, artist,
+                    loaded.bitmap, loaded.accentColor, loaded.secondaryColor, isPlaying, isFavorite,
+                )
             }
         }
     }
@@ -175,20 +214,22 @@ object MupaWidgetUpdater {
         artist: String,
         bmp: Bitmap?,
         accentColor: Int,
+        secondaryColor: Int,
         isPlaying: Boolean,
         isFavorite: Boolean,
     ) {
+        val backdrop = getOrCreateAmbientBackdrop(accentColor, secondaryColor)
         runCatching {
             if (ids2x2.isNotEmpty()) {
-                val views = buildViews(appCtx, R.layout.widget_mupa_2x2, title, artist, bmp, accentColor, isPlaying, isFavorite, hasPrev = false, hasFav = false)
+                val views = buildViews(appCtx, R.layout.widget_mupa_2x2, title, artist, bmp, backdrop, accentColor, isPlaying, isFavorite, hasPrev = false, hasFav = false, hasBrand = true)
                 mgr.updateAppWidget(ids2x2, views)
             }
             if (ids4x1.isNotEmpty()) {
-                val views = buildViews(appCtx, R.layout.widget_mupa_4x1, title, artist, bmp, accentColor, isPlaying, isFavorite, hasPrev = true, hasFav = false)
+                val views = buildViews(appCtx, R.layout.widget_mupa_4x1, title, artist, bmp, backdrop, accentColor, isPlaying, isFavorite, hasPrev = true, hasFav = false, hasBrand = false)
                 mgr.updateAppWidget(ids4x1, views)
             }
             if (ids4x2.isNotEmpty()) {
-                val views = buildViews(appCtx, R.layout.widget_mupa_4x2, title, artist, bmp, accentColor, isPlaying, isFavorite, hasPrev = true, hasFav = true)
+                val views = buildViews(appCtx, R.layout.widget_mupa_4x2, title, artist, bmp, backdrop, accentColor, isPlaying, isFavorite, hasPrev = true, hasFav = true, hasBrand = true)
                 mgr.updateAppWidget(ids4x2, views)
             }
         }
@@ -200,16 +241,26 @@ object MupaWidgetUpdater {
         title: String,
         artist: String,
         coverBitmap: Bitmap?,
+        backdropBitmap: Bitmap?,
         accentColor: Int,
         isPlaying: Boolean,
         isFavorite: Boolean,
         hasPrev: Boolean,
         hasFav: Boolean,
+        hasBrand: Boolean,
     ): RemoteViews {
         val views = RemoteViews(context.packageName, layoutRes)
         views.setTextViewText(R.id.widget_title, title)
         views.setTextViewText(R.id.widget_artist, artist)
-        views.setInt(R.id.widget_tint_overlay, "setColorFilter", accentColor)
+        if (backdropBitmap != null && !backdropBitmap.isRecycled) {
+            views.setInt(R.id.widget_tint_overlay, "setColorFilter", 0)
+            views.setImageViewBitmap(R.id.widget_tint_overlay, backdropBitmap)
+        } else {
+            views.setInt(R.id.widget_tint_overlay, "setColorFilter", accentColor)
+        }
+        if (hasBrand) {
+            views.setTextColor(R.id.widget_brand, makePastelBrandTint(accentColor))
+        }
 
         if (coverBitmap != null && !coverBitmap.isRecycled) {
             views.setInt(R.id.widget_cover, "setBackgroundResource", 0)
@@ -282,7 +333,7 @@ object MupaWidgetUpdater {
         if (artworkUrl.isNullOrBlank()) return null
         val existing = cachedArtworkBitmap
         if (cachedArtworkKey == artworkUrl && existing != null && !existing.isRecycled) {
-            return LoadedArtwork(existing, cachedAccentColor)
+            return LoadedArtwork(existing, cachedAccentColor, cachedSecondaryColor)
         }
         val raw = runCatching {
             if (artworkUrl.startsWith("/")) {
@@ -302,6 +353,7 @@ object MupaWidgetUpdater {
         }.getOrNull() ?: return null
 
         val accent = runCatching { extractVibrantAccent(raw) }.getOrDefault(DEFAULT_ACCENT)
+        val secondary = deriveSecondaryTone(accent)
         val out = runCatching {
             val target = 192
             val side = minOf(raw.width, raw.height).coerceAtLeast(1)
@@ -325,8 +377,87 @@ object MupaWidgetUpdater {
         cachedArtworkKey = artworkUrl
         cachedArtworkBitmap = out
         cachedAccentColor = accent
-        return LoadedArtwork(out, accent)
+        cachedSecondaryColor = secondary
+        return LoadedArtwork(out, accent, secondary)
     }
+
+    /**
+     * v2.4 Dynamic Widget Backdrop: membangun gradien kaca ambient dua-orb (360x180 ringan, <250KB)
+     * agar widget 2x2, 4x1, dan 4x2 memancarkan warna album art secara harmonis.
+     */
+    private fun getOrCreateAmbientBackdrop(accentColor: Int, secondaryColor: Int): Bitmap? {
+        val key = "$accentColor|$secondaryColor"
+        val cached = cachedBackdropBitmap
+        if (cachedBackdropKey == key && cached != null && !cached.isRecycled) return cached
+        return runCatching {
+            val w = 360
+            val h = 180
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val rect = RectF(0f, 0f, w.toFloat(), h.toFloat())
+            val radius = 34f
+
+            val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, 0f, w.toFloat(), h.toFloat(),
+                    intArrayOf(
+                        withAlpha(accentColor, 92),
+                        withAlpha(secondaryColor, 68),
+                        Color.argb(18, 12, 12, 16),
+                    ),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRoundRect(rect, radius, radius, basePaint)
+
+            val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    w * 0.16f, h * 0.25f, w * 0.56f,
+                    intArrayOf(withAlpha(accentColor, 118), Color.TRANSPARENT),
+                    null,
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRoundRect(rect, radius, radius, glowPaint)
+
+            val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2f
+                shader = LinearGradient(
+                    0f, 0f, 0f, h.toFloat(),
+                    intArrayOf(Color.argb(72, 255, 255, 255), Color.argb(14, 255, 255, 255)),
+                    null,
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRoundRect(RectF(1f, 1f, w - 1f, h - 1f), radius, radius, sheenPaint)
+
+            cachedBackdropKey = key
+            cachedBackdropBitmap = bmp
+            bmp
+        }.getOrNull()
+    }
+
+    private fun deriveSecondaryTone(accentColor: Int): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(accentColor, hsv)
+        hsv[0] = (hsv[0] + 34f) % 360f
+        hsv[1] = (hsv[1] * 0.72f).coerceIn(0.25f, 0.70f)
+        hsv[2] = (hsv[2] * 0.45f).coerceIn(0.18f, 0.45f)
+        return Color.HSVToColor(0xFF, hsv)
+    }
+
+    private fun makePastelBrandTint(accentColor: Int): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(accentColor, hsv)
+        hsv[1] = (hsv[1] * 0.45f).coerceIn(0.18f, 0.48f)
+        hsv[2] = 0.96f
+        return Color.HSVToColor(0xDD, hsv)
+    }
+
+    private fun withAlpha(color: Int, alpha: Int): Int =
+        Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
 
     private fun extractVibrantAccent(bitmap: Bitmap): Int {
         val sample = Bitmap.createScaledBitmap(bitmap, 16, 16, true)

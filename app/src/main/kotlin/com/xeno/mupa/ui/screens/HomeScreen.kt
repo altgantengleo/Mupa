@@ -97,6 +97,7 @@ import coil3.request.allowHardware
 import coil3.request.crossfade
 import coil3.toBitmap
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.MupaChipRow
 import com.xeno.mupa.core.designsystem.component.MupaCoverCard
 import com.xeno.mupa.core.designsystem.component.MupaCoverCardSkeleton
 import com.xeno.mupa.core.designsystem.component.MupaEmptyState
@@ -106,6 +107,7 @@ import com.xeno.mupa.core.designsystem.component.MupaLogoGlyph
 import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
 import com.xeno.mupa.core.designsystem.component.MupaSecondaryButton
 import com.xeno.mupa.core.designsystem.component.MupaSectionHeader
+import com.xeno.mupa.core.designsystem.component.MupaSegmentedTabs
 import com.xeno.mupa.core.designsystem.component.MupaSkeletonBox
 import com.xeno.mupa.core.designsystem.component.MupaSourceSwitch
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
@@ -1141,30 +1143,45 @@ fun HomeScreen(
                         }
                     }
 
-                    // Bar Mood/Vibe & Segarkan dinamis (khusus Mode Streaming)
+                    // Bar Mood/Vibe bersih & lapang dengan indikator geser fluid + tombol segarkan ringkas
                     if (uiState.activeSource == AudioSourceType.STREAMING) {
                         item(key = "home_mood_bar") {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = MupaSpacing.ScreenHorizontal),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    items(
-                                        items = HomeMood.entries,
-                                        key = { it.id },
-                                    ) { mood ->
-                                        MupaFilterChip(
-                                            label = mood.label,
-                                            selected = uiState.selectedMood == mood,
-                                            onClick = { onSelectMood(mood) },
+                                    MupaChipRow(modifier = Modifier.weight(1f)) {
+                                        MupaSegmentedTabs(
+                                            items = HomeMood.entries.map { it.label },
+                                            selectedIndex = HomeMood.entries.indexOf(uiState.selectedMood).coerceAtLeast(0),
+                                            onSelect = { idx ->
+                                                HomeMood.entries.getOrNull(idx)?.let(onSelectMood)
+                                            },
+                                            minimal = true,
                                         )
                                     }
-                                    item(key = "mood_refresh_action") {
-                                        MupaFilterChip(
-                                            label = if (uiState.isRefreshing) "Menyegarkan…" else "Segarkan",
-                                            selected = false,
-                                            leadingIcon = Icons.Rounded.Refresh,
-                                            onClick = onRefreshRecommendations,
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
+                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                            .clickable(enabled = !uiState.isRefreshing, onClick = onRefreshRecommendations),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = "Segarkan rekomendasi",
+                                            tint = if (uiState.isRefreshing) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.size(18.dp),
                                         )
                                     }
                                 }

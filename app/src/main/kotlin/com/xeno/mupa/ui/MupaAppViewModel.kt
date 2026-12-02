@@ -16,13 +16,16 @@ import com.xeno.mupa.core.domain.MusicSource
 import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.MupaThemePreset
+import com.xeno.mupa.core.model.SearchRegion
 import com.xeno.mupa.core.model.UserPreferences
 import com.xeno.mupa.data.backup.MupaBackupCodec
 import com.xeno.mupa.data.favorites.FavoritesRepository
 import com.xeno.mupa.data.local.LocalLibraryRepository
 import com.xeno.mupa.data.local.db.LyricsCacheDao
+import com.xeno.mupa.data.playlists.UserPlaylistStore
 import com.xeno.mupa.data.stats.ListeningStatsRepository
 import com.xeno.mupa.data.stats.ListeningStatsSnapshot
 import com.xeno.mupa.performance.FlagshipHardwareProfile
@@ -54,6 +57,7 @@ data class MupaAppUiState(
     val isReady: Boolean = false,
     val preferences: UserPreferences = UserPreferences(),
     val favoriteArtists: List<Artist> = emptyList(),
+    val followedArtists: List<Artist> = emptyList(),
     val totalTracksCount: Int = 0,
     val favoriteTracksCount: Int = 0,
     val connectedFoldersCount: Int = 0,
@@ -84,6 +88,7 @@ class MupaAppViewModel @Inject constructor(
     private val musicSource: MusicSource,
     private val localLibraryRepository: LocalLibraryRepository,
     private val favoritesRepository: FavoritesRepository,
+    private val userPlaylistStore: UserPlaylistStore,
     private val listeningStatsRepository: ListeningStatsRepository,
     private val lyricsCacheDao: LyricsCacheDao,
     private val okHttpClient: OkHttpClient,
@@ -155,6 +160,19 @@ class MupaAppViewModel @Inject constructor(
                 }
             }
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            // v2.4 Battery: Hanya polling kuota saat UI foreground (15 dtk; grafik di Settings polling 3 dtk saat terlihat).
+            // Saat layar mati / background -> 0 CPU wakeup! Kernel TrafficStats tetap menghitung semua byte otomatis.
+            com.xeno.mupa.performance.MupaAppLifecycle.isForeground.collectLatest { isForeground ->
+                com.xeno.mupa.data.stats.MupaDataUsageTracker.sampleNow(appContext)
+                if (isForeground) {
+                    while (true) {
+                        delay(15_000L)
+                        com.xeno.mupa.data.stats.MupaDataUsageTracker.sampleNow(appContext)
+                    }
+                }
+            }
+        }
         viewModelScope.launch {
             listeningStatsRepository.stats.collect { snapshot ->
                 _uiState.update { it.copy(listeningStats = snapshot) }
@@ -181,6 +199,7 @@ class MupaAppViewModel @Inject constructor(
                     )
                 }
                 val artists = artistRepository.getArtistsByIds(prefs.favoriteArtistIds).getOrDefault(emptyList())
+                val followed = artistRepository.getArtistsByIds(prefs.followedArtistIds).getOrDefault(emptyList())
                 val sourceFavs = allFavs.filter { it.sourceType == prefs.activeSource }
                 val favIdSet = sourceFavs.mapTo(HashSet()) { it.id }
                 val activeTracks = if (prefs.activeSource == AudioSourceType.LOCAL) {
@@ -198,6 +217,7 @@ class MupaAppViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         favoriteArtists = artists,
+                        followedArtists = followed,
                         totalTracksCount = activeTracks.size,
                         favoriteTracksCount = activeTracks.count { t -> t.isFavorite },
                         audioCacheBytes = cacheBytes,
@@ -224,6 +244,25 @@ class MupaAppViewModel @Inject constructor(
             )
         }
         viewModelScope.launch { preferencesRepository.setThemePreset(preset) }
+    }
+
+    fun setFullPlayerStyle(style: FullPlayerStyle) {
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(fullPlayerStyle = style),
+            )
+        }
+        viewModelScope.launch { preferencesRepository.setFullPlayerStyle(style) }
+    }
+
+    fun setSearchRegion(region: SearchRegion) {
+        com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion = region
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(searchRegion = region),
+            )
+        }
+        viewModelScope.launch { preferencesRepository.setSearchRegion(region) }
     }
 
     fun setOledMode(enabled: Boolean) {
@@ -307,6 +346,7 @@ class MupaAppViewModel @Inject constructor(
     }
 
     fun setDataSaverEnabled(enabled: Boolean) {
+        val previousSaverState = _uiState.value.preferences.dataSaverEnabled
         FlagshipHyperEngine.setDataSaverEnabled(appContext, enabled)
         syncOkHttpDispatcherLimits()
         _uiState.update {
@@ -315,13 +355,9 @@ class MupaAppViewModel @Inject constructor(
                 hardwareProfile = FlagshipHyperEngine.currentProfile(),
             )
         }
-        postTransientSettingsStatus(
-            if (enabled) {
-                "Mode Hemat Kuota AKTIF (~60% lebih irit: audio 64–80 kbps, 0 prefetch, sampul ringan, 120 Hz tetap jalan)."
-            } else {
-                "Mode Hemat Kuota dimatikan — kualitas audio penuh & prefetch aktif kembali."
-            },
-        )
+        viewModelScope.launch(Dispatchers.IO) {
+            com.xeno.mupa.data.stats.MupaDataUsageTracker.sampleNow(appContext, isDataSaverActive = previousSaverState)
+        }
         viewModelScope.launch {
             preferencesRepository.setDataSaverEnabled(enabled)
         }
@@ -525,10 +561,10 @@ class MupaAppViewModel @Inject constructor(
 
     fun toggleFollowArtist(artist: Artist) {
         viewModelScope.launch {
-            val currentIds = _uiState.value.preferences.favoriteArtistIds
-            val currentArtists = _uiState.value.favoriteArtists
+            // Ikuti Artis (followedArtistIds) terpisah dari Artis Disukai/Pilihan (favoriteArtistIds maks. 8) -> TANPA BATAS!
+            val currentIds = _uiState.value.preferences.followedArtistIds
+            val currentArtists = _uiState.value.followedArtists
             val normTarget = artist.name.trim().lowercase()
-            // Cocokkan berdasarkan ID maupun nama lintas provider (mis. Deezer dz_artist_* vs YouTube/Search ID)
             val matchingIds = buildSet {
                 if (artist.id in currentIds) add(artist.id)
                 currentArtists
@@ -543,7 +579,7 @@ class MupaAppViewModel @Inject constructor(
                 artistRepository.rememberArtist(artist)
                 currentIds + artist.id
             }
-            preferencesRepository.updateFavoriteArtists(updated)
+            preferencesRepository.updateFollowedArtists(updated)
         }
     }
 
@@ -617,27 +653,33 @@ class MupaAppViewModel @Inject constructor(
     ) {
         viewModelScope.launch {
             val prefs = _uiState.value.preferences
+            val playlists = userPlaylistStore.playlists.value
+            val favoriteTracks = favoritesRepository.favorites.value
             val payload = MupaBackupCodec.exportJson(
                 preferences = prefs,
                 eqPreset = eqPreset,
                 eqGainsDb = eqGainsDb,
+                playlists = playlists,
+                favoriteTracks = favoriteTracks,
             )
-            val ok = withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    appContext.contentResolver.openOutputStream(uri)?.use { out ->
+                    val stream = appContext.contentResolver.openOutputStream(uri, "wt")
+                        ?: appContext.contentResolver.openOutputStream(uri)
+                        ?: error("Tidak dapat membuka berkas tujuan.")
+                    stream.use { out ->
                         out.write(payload.toByteArray(Charsets.UTF_8))
-                    } ?: error("Tidak dapat membuka berkas tujuan.")
-                }.isSuccess
+                        out.flush()
+                    }
+                }
             }
-            _uiState.update {
-                it.copy(
-                    settingsStatusMessage = if (ok) {
-                        "Cadangan JSON berhasil disimpan."
-                    } else {
-                        "Gagal menyimpan berkas cadangan."
-                    },
-                )
-            }
+            postTransientSettingsStatus(
+                if (result.isSuccess) {
+                    "Cadangan tersimpan (${playlists.size} playlist, ${favoriteTracks.size} favorit & pengaturan)."
+                } else {
+                    "Gagal menyimpan berkas cadangan: ${result.exceptionOrNull()?.localizedMessage ?: "izin berkas ditolak"}."
+                },
+            )
         }
     }
 
@@ -654,19 +696,19 @@ class MupaAppViewModel @Inject constructor(
                 }.getOrNull()
             }
             if (raw.isNullOrBlank()) {
-                _uiState.update { it.copy(settingsStatusMessage = "Berkas cadangan kosong atau tidak terbaca.") }
+                postTransientSettingsStatus("Berkas cadangan kosong atau tidak dapat dibaca.")
                 return@launch
             }
             MupaBackupCodec.importJson(raw).fold(
                 onSuccess = { restored ->
                     applyRestoredBackup(restored)
                     onRestoreEq(restored.eqPreset, restored.eqGainsDb)
-                    _uiState.update { it.copy(settingsStatusMessage = "Cadangan berhasil dipulihkan.") }
+                    postTransientSettingsStatus(
+                        "Pulih: ${restored.playlists.size} playlist, ${restored.favoriteTracks.size} favorit, & pengaturan.",
+                    )
                 },
                 onFailure = { err ->
-                    _uiState.update {
-                        it.copy(settingsStatusMessage = err.message ?: "Berkas cadangan tidak valid.")
-                    }
+                    postTransientSettingsStatus(err.message ?: "Berkas cadangan tidak valid.")
                 },
             )
         }
@@ -686,12 +728,36 @@ class MupaAppViewModel @Inject constructor(
         viewModelScope.launch {
             val p = restored.preferences
             preferencesRepository.setGlassStyle(p.glassStyle)
+            preferencesRepository.setThemePreset(p.themePreset)
+            preferencesRepository.setFullPlayerStyle(p.fullPlayerStyle)
+            preferencesRepository.setSearchRegion(p.searchRegion)
             preferencesRepository.setOledMode(p.isOledMode)
             preferencesRepository.setAuroraEnabled(p.isAuroraEnabled)
             preferencesRepository.setPerformanceMode(p.isPerformanceMode)
             preferencesRepository.setStripArtistName(p.stripArtistName)
+            preferencesRepository.setCrossfadeSeconds(p.crossfadeSeconds)
+            preferencesRepository.setSuperCrossfadeEnabled(p.superCrossfadeEnabled)
+            preferencesRepository.setPlayerSwipeSensitivity(p.playerSwipeSensitivity)
+            preferencesRepository.setSplashScreenEnabled(p.splashScreenEnabled)
+            preferencesRepository.setDataSaverEnabled(p.dataSaverEnabled)
+            preferencesRepository.setProfileIdentity(p.profileDisplayName, p.profileAccentIndex)
             if (p.favoriteArtistIds.size >= 2) {
                 preferencesRepository.setOnboardingCompleted(p.favoriteArtistIds)
+            } else if (p.favoriteArtistIds.isNotEmpty()) {
+                preferencesRepository.updateFavoriteArtists(p.favoriteArtistIds)
+            }
+            if (p.followedArtistIds.isNotEmpty()) {
+                preferencesRepository.updateFollowedArtists(p.followedArtistIds)
+            }
+            if (restored.favoriteTracks.isNotEmpty()) {
+                favoritesRepository.addFavoritesBatch(restored.favoriteTracks)
+            }
+            restored.playlists.forEach { pl ->
+                userPlaylistStore.upsertImportedPlaylist(
+                    name = pl.name,
+                    tracks = pl.tracks,
+                    source = pl.sourceType,
+                )
             }
         }
     }

@@ -10,9 +10,12 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
+import com.xeno.mupa.core.model.MupaSearchRegionConfig
 import com.xeno.mupa.core.model.MupaThemePreset
+import com.xeno.mupa.core.model.SearchRegion
 import com.xeno.mupa.core.model.UserPreferences
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -41,6 +44,13 @@ class DataStorePreferencesRepository @Inject constructor(
             val themeName = prefs[KEY_THEME_PRESET] ?: MupaThemePreset.AMBER.name
             val themePreset = MupaThemePreset.entries.firstOrNull { it.name == themeName }
                 ?: MupaThemePreset.AMBER
+            val fullStyleName = prefs[KEY_FULL_PLAYER_STYLE] ?: FullPlayerStyle.MUPA_AURA.name
+            val fullPlayerStyle = FullPlayerStyle.entries.firstOrNull { it.name == fullStyleName }
+                ?: FullPlayerStyle.MUPA_AURA
+            val searchRegionName = prefs[KEY_SEARCH_REGION] ?: SearchRegion.INDONESIA.name
+            val searchRegion = SearchRegion.entries.firstOrNull { it.name == searchRegionName }
+                ?: SearchRegion.INDONESIA
+            MupaSearchRegionConfig.activeRegion = searchRegion
             val sourceName = prefs[KEY_ACTIVE_SOURCE] ?: AudioSourceType.STREAMING.name
             val activeSource = AudioSourceType.entries.firstOrNull { it.name == sourceName }
                 ?: AudioSourceType.STREAMING
@@ -48,8 +58,11 @@ class DataStorePreferencesRepository @Inject constructor(
             UserPreferences(
                 onboardingCompleted = prefs[KEY_ONBOARDING_COMPLETED] ?: false,
                 favoriteArtistIds = prefs[KEY_FAVORITE_ARTIST_IDS] ?: emptySet(),
+                followedArtistIds = prefs[KEY_FOLLOWED_ARTIST_IDS] ?: emptySet(),
                 glassStyle = glassStyle,
                 themePreset = themePreset,
+                fullPlayerStyle = fullPlayerStyle,
+                searchRegion = searchRegion,
                 isOledMode = prefs[KEY_OLED_MODE] ?: false,
                 isAuroraEnabled = prefs[KEY_ULTRA_DYNAMIC_ENABLED] ?: prefs[KEY_AURORA_ENABLED] ?: true,
                 isPerformanceMode = prefs[KEY_PERFORMANCE_MODE] ?: false,
@@ -88,6 +101,12 @@ class DataStorePreferencesRepository @Inject constructor(
         }
     }
 
+    override suspend fun updateFollowedArtists(artistIds: Set<String>) {
+        dataStore.edit { prefs ->
+            prefs[KEY_FOLLOWED_ARTIST_IDS] = artistIds
+        }
+    }
+
     override suspend fun setGlassStyle(style: GlassStyle) {
         dataStore.edit { prefs ->
             prefs[KEY_GLASS_STYLE] = style.name
@@ -97,6 +116,19 @@ class DataStorePreferencesRepository @Inject constructor(
     override suspend fun setThemePreset(preset: MupaThemePreset) {
         dataStore.edit { prefs ->
             prefs[KEY_THEME_PRESET] = preset.name
+        }
+    }
+
+    override suspend fun setFullPlayerStyle(style: FullPlayerStyle) {
+        dataStore.edit { prefs ->
+            prefs[KEY_FULL_PLAYER_STYLE] = style.name
+        }
+    }
+
+    override suspend fun setSearchRegion(region: SearchRegion) {
+        MupaSearchRegionConfig.activeRegion = region
+        dataStore.edit { prefs ->
+            prefs[KEY_SEARCH_REGION] = region.name
         }
     }
 
@@ -230,8 +262,11 @@ class DataStorePreferencesRepository @Inject constructor(
     private companion object {
         val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val KEY_FAVORITE_ARTIST_IDS = stringSetPreferencesKey("favorite_artist_ids")
+        val KEY_FOLLOWED_ARTIST_IDS = stringSetPreferencesKey("followed_artist_ids")
         val KEY_GLASS_STYLE = stringPreferencesKey("glass_style")
         val KEY_THEME_PRESET = stringPreferencesKey("theme_preset")
+        val KEY_FULL_PLAYER_STYLE = stringPreferencesKey("full_player_style")
+        val KEY_SEARCH_REGION = stringPreferencesKey("search_region")
         val KEY_OLED_MODE = booleanPreferencesKey("oled_mode")
         val KEY_AURORA_ENABLED = booleanPreferencesKey("aurora_enabled")
         val KEY_ULTRA_DYNAMIC_ENABLED = booleanPreferencesKey("ultra_dynamic_enabled")

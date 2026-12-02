@@ -1,0 +1,33 @@
+{
+  "name": "Mupa Official Source",
+  "subtitle": "Pemutar musik modern open-source (Android & iOS)",
+  "description": "Sumber resmi AltStore / SideStore untuk Mupa iOS — di-build otomatis melalui GitHub Actions.",
+  "iconURL": "https://raw.githubusercontent.com/altgantengleo/Mupa/main/app/src/main/ic_launcher-playstore.png",
+  "website": "https://github.com/altgantengleo/Mupa",
+  "tintColor": "#FF5A3C",
+  "featuredApps": [
+    "com.xeno.mupa.ios"
+  ],
+  "apps": [
+    {
+      "name": "Mupa",
+      "bundleIdentifier": "com.xeno.mupa.ios",
+      "developerName": "Mupa Open Source",
+      "subtitle": "Musik streaming & lirik sinkron ultra-halus",
+      "localizedDescription": "Mupa adalah pemutar musik modern dengan latar Ultra Dynamic, lirik sinkron, pencarian multi-wilayah, dan kontrol Lock Screen native iOS.",
+      "iconURL": "https://raw.githubusercontent.com/altgantengleo/Mupa/main/app/src/main/ic_launcher-playstore.png",
+      "tintColor": "#FF5A3C",
+      "category": "entertainment",
+      "versions": [
+        {
+          "version": "2.5.0",
+          "date": "2026-12-02",
+          "localizedDescription": "Rilis perdana Mupa for iOS (SwiftUI + AVPlayer + Lirik Sinkron + Auto-Update zero-server).",
+          "downloadURL": "https://github.com/altgantengleo/Mupa/releases/download/v2.5.0/Mupa-iOS-v2.5.0.ipa",
+          "size": 8500000,
+          "minOSVersion": "16.0"
+        }
+      ]
+    }
+  ]
+}

@@ -25,6 +25,7 @@ data class FlagshipHardwareProfile(
     val dnsCacheHits: Long = 0L,
     val audioHeadPrefetchHits: Long = 0L,
     val lastWarmupMs: Long = 0L,
+    val stallRescueCount: Long = 0L,
 ) {
     val summaryLine: String
         get() = buildString {
@@ -229,6 +230,7 @@ object FlagshipHyperEngine {
         dnsCacheHits = MupaHyperEngineConfig.dnsCacheHits,
         audioHeadPrefetchHits = MupaHyperEngineConfig.audioHeadPrefetchHits,
         lastWarmupMs = MupaHyperEngineConfig.lastWarmupMs,
+        stallRescueCount = MupaHyperEngineConfig.stallRescueCount,
     )
 
     /**

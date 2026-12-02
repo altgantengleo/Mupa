@@ -55,15 +55,15 @@ fun MupaGlassSurface(
 
     val borderWidth = when {
         isOled -> 1.dp
-        style == GlassStyle.LIQUID_PLUS -> 1.25.dp
+        style == GlassStyle.LIQUID_PLUS -> 1.15.dp
         else -> 1.dp
     }
 
     val accentRim = when {
         appearance.shouldRenderUltraDynamic && udPalette.glowIntensity > 0.08f -> udPalette.glow1
-        themePreset == MupaThemePreset.LIQUID -> Color(0xFFE0F4FF)
+        themePreset == MupaThemePreset.LIQUID -> Color(0xFFC6EEFF)
         isAccentTintedTheme -> themeSpec.liquidRimAccent
-        else -> Color(0xFFE2F2FF)
+        else -> Color(0xFFD2F0FF)
     }
 
     val borderBrush = when {
@@ -83,35 +83,36 @@ fun MupaGlassSurface(
         )
         else -> Brush.linearGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.84f),
-                Color.White.copy(alpha = 0.16f),
-                Color(0xFFE2F5FF).copy(alpha = 0.34f),
-                Color.White.copy(alpha = 0.62f),
+                Color.White.copy(alpha = 0.92f),
+                Color.White.copy(alpha = 0.09f),
+                Color(0xFFC6ECFF).copy(alpha = 0.26f),
+                Color.White.copy(alpha = 0.08f),
+                Color.White.copy(alpha = 0.68f),
             ),
         )
     }
 
     val baseSurfaceModifier = when {
         isOled -> Modifier.background(MupaPalette.OledCard)
-        canUseBackdropBlur && hazeState != null && style == GlassStyle.CRYSTAL -> {
+        canUseBackdropBlur && style == GlassStyle.CRYSTAL -> {
             Modifier.hazeEffect(
-                state = hazeState,
+                state = hazeState!!,
                 style = HazeStyle(
-                    backgroundColor = themeSpec.surface1,
-                    tint = HazeTint(themeSpec.crystalGlassTint.copy(alpha = 0.50f)),
+                    backgroundColor = themeSpec.background,
+                    tint = HazeTint(themeSpec.crystalGlassTint.copy(alpha = 0.48f)),
                     blurRadius = 26.dp,
                     noiseFactor = 0.08f,
                 ),
             )
         }
-        canUseBackdropBlur && hazeState != null && style == GlassStyle.LIQUID_PLUS -> {
-            // iOS 26 Liquid Glass: kaca optik bening jernih dengan blur 11dp & 0 grain agar latar mengalir tembus
+        canUseBackdropBlur && style == GlassStyle.LIQUID_PLUS -> {
+            // iOS 26 Crystal Liquid Glass: blur optik 12dp + backgroundColor solid agar blur aktif di Search/Pustaka/Home & tengah tetap bening (tint 4%)
             Modifier.hazeEffect(
-                state = hazeState,
+                state = hazeState!!,
                 style = HazeStyle(
-                    backgroundColor = Color(0xFF0A0C12),
-                    tint = HazeTint(Color(0xFF141822).copy(alpha = 0.13f)),
-                    blurRadius = 11.dp,
+                    backgroundColor = themeSpec.background,
+                    tint = HazeTint(Color.White.copy(alpha = 0.04f)),
+                    blurRadius = 12.dp,
                     noiseFactor = 0f,
                 ),
             )
@@ -137,13 +138,14 @@ fun MupaGlassSurface(
             )
         }
         else -> {
-            // Fallback jernih ala iOS Liquid Glass (untuk Android <12 atau preview tanpa Haze)
+            // Fallback kaca bening transparan untuk perangkat tanpa Haze backdrop blur
             Modifier.background(
                 Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.16f),
-                        Color(0xFF161A24).copy(alpha = 0.38f),
-                        Color(0xFF0E1118).copy(alpha = 0.46f),
+                    colorStops = arrayOf(
+                        0.0f to Color.White.copy(alpha = 0.10f),
+                        0.15f to Color(0xFF10131C).copy(alpha = 0.22f),
+                        0.85f to Color(0xFF0B0E16).copy(alpha = 0.26f),
+                        1.0f to Color.White.copy(alpha = 0.08f),
                     ),
                 ),
             )
@@ -174,30 +176,39 @@ fun MupaGlassSurface(
                     )
                 }
                 GlassStyle.LIQUID_PLUS -> {
-                    // 1. Kilau lensa kaca cembung atas + pantulan keluar lembut di sisi bawah (iOS Liquid Glass)
+                    // 1. Bibir kaca super tipis hanya di 5% tepi atas & 6% tepi bawah (tengah tetap 100% bening!)
                     drawRect(
                         brush = Brush.verticalGradient(
-                            0.0f to Color.White.copy(alpha = 0.32f),
-                            0.07f to Color.White.copy(alpha = 0.15f),
-                            0.24f to Color.White.copy(alpha = 0.04f),
-                            0.50f to Color.Transparent,
-                            0.86f to Color.Transparent,
-                            1.0f to Color.White.copy(alpha = 0.16f),
+                            0.0f to Color.White.copy(alpha = 0.26f),
+                            0.045f to Color.White.copy(alpha = 0.07f),
+                            0.11f to Color.Transparent,
+                            0.90f to Color.Transparent,
+                            0.965f to Color.White.copy(alpha = 0.08f),
+                            1.0f to Color.White.copy(alpha = 0.20f),
                         ),
                     )
-                    // 2. Pantulan spekular kiri-atas & aksen refraksi bening di kanan-bawah
+                    // 2. Ketebalan optik (bayangan refraksi halus 2dp di dalam tepi atas agar terasa kaca cembung, bukan putih rata)
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.05f to Color.Black.copy(alpha = 0.14f),
+                            0.14f to Color.Transparent,
+                            0.84f to Color.Transparent,
+                            0.94f to Color.Black.copy(alpha = 0.12f),
+                        ),
+                    )
+                    // 3. Titik pantul spekular rapat di sudut kiri-atas & dispersi prismatik tipis kanan-bawah
                     drawRect(
                         brush = Brush.radialGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.18f), Color.Transparent),
-                            center = Offset(size.width * 0.14f, 0f),
-                            radius = size.width * 0.42f,
+                            colors = listOf(Color.White.copy(alpha = 0.15f), Color.Transparent),
+                            center = Offset(size.width * 0.10f, 0f),
+                            radius = size.width * 0.26f,
                         ),
                     )
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(accentRim.copy(alpha = 0.10f), Color.Transparent),
-                            center = Offset(size.width * 0.88f, size.height),
-                            radius = size.width * 0.46f,
+                            center = Offset(size.width * 0.90f, size.height),
+                            radius = size.width * 0.28f,
                         ),
                     )
                 }
@@ -217,7 +228,7 @@ fun MupaGlassSurface(
 
 /**
  * Permukaan kartu adaptif mengikuti Tema aktif (Amber / Frosted / Liquid):
- * - LIQUID: Kartu kaca optik bening ala iOS Liquid Glass dengan tepian spekular putih.
+ * - LIQUID: Kartu kaca bening optik ala iOS 26 Liquid Glass (tengah jernih, bibir spekular tajam).
  * - FROSTED: Kartu matte es sejuk dengan rim frost lembut.
  * - AMBER / OLED: Permukaan solid khas Mupa 2.1 yang tenang dan presisi.
  */
@@ -241,10 +252,10 @@ fun Modifier.mupaThemeCardSurface(
             .background(
                 Brush.verticalGradient(
                     colorStops = arrayOf(
-                        0.0f to Color.White.copy(alpha = 0.11f),
-                        0.16f to Color(0xFF171B26).copy(alpha = 0.62f),
-                        0.85f to Color(0xFF10131C).copy(alpha = 0.68f),
-                        1.0f to Color.White.copy(alpha = 0.06f),
+                        0.0f to Color.White.copy(alpha = 0.09f),
+                        0.08f to Color(0xFF10141E).copy(alpha = 0.34f),
+                        0.92f to Color(0xFF0C0F17).copy(alpha = 0.40f),
+                        1.0f to Color.White.copy(alpha = 0.05f),
                     ),
                 ),
             )
@@ -252,10 +263,11 @@ fun Modifier.mupaThemeCardSurface(
                 width = 1.dp,
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.44f),
-                        Color.White.copy(alpha = 0.10f),
-                        Color(0xFFDDF4FF).copy(alpha = 0.22f),
-                        Color.White.copy(alpha = 0.30f),
+                        Color.White.copy(alpha = 0.56f),
+                        Color.White.copy(alpha = 0.07f),
+                        Color(0xFFC8EEFF).copy(alpha = 0.22f),
+                        Color.White.copy(alpha = 0.07f),
+                        Color.White.copy(alpha = 0.38f),
                     ),
                 ),
                 shape = shape,

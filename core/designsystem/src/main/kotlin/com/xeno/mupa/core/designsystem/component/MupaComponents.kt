@@ -1,7 +1,9 @@
 package com.xeno.mupa.core.designsystem.component
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -22,12 +24,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Cloud
@@ -58,6 +73,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -370,44 +387,161 @@ fun MupaSegmentedTabs(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    minimal: Boolean = false,
 ) {
-    Row(
-        modifier = modifier
-            .clip(MupaRadii.Pill)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        items.forEachIndexed { index, label ->
-            val isSelected = index == selectedIndex
-            val bg by animateColorAsState(
-                targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs),
-                label = "segBg_$index",
-            )
-            val fg by animateColorAsState(
-                targetValue = if (isSelected) MupaPalette.LogoCharcoal else MaterialTheme.colorScheme.onSurfaceVariant,
-                animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs),
-                label = "segFg_$index",
-            )
+    val density = LocalDensity.current
+    val safeSelected = selectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+    val tabBounds = remember(items.size) { mutableStateMapOf<Int, Pair<Float, Float>>() }
+    val indicatorLeftPx = remember { Animatable(0f) }
+    val indicatorWidthPx = remember { Animatable(0f) }
+    var hasInitializedIndicator by remember(items.size) { mutableStateOf(false) }
+
+    val targetBounds = tabBounds[safeSelected]
+    LaunchedEffect(safeSelected, targetBounds) {
+        val bounds = targetBounds ?: return@LaunchedEffect
+        if (!hasInitializedIndicator) {
+            indicatorLeftPx.snapTo(bounds.first)
+            indicatorWidthPx.snapTo(bounds.second)
+            hasInitializedIndicator = true
+        } else {
+            coroutineScope {
+                launch {
+                    indicatorLeftPx.animateTo(
+                        targetValue = bounds.first,
+                        animationSpec = MupaMotion.emphasizedTween(280),
+                    )
+                }
+                launch {
+                    indicatorWidthPx.animateTo(
+                        targetValue = bounds.second,
+                        animationSpec = MupaMotion.emphasizedTween(280),
+                    )
+                }
+            }
+        }
+    }
+
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val appearance = com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance.current
+    val isLiquidFeel = !appearance.isOledMode &&
+        (appearance.glassStyle == com.xeno.mupa.core.model.GlassStyle.LIQUID_PLUS ||
+            appearance.themePreset == com.xeno.mupa.core.model.MupaThemePreset.LIQUID)
+
+    val containerModifier = if (minimal) {
+        // Gaya strip filter tenang tanpa kotak/bingkai berat (ideal untuk Beranda, Pustaka & Pencarian)
+        modifier.padding(vertical = 2.dp)
+    } else {
+        modifier
+            .mupaThemeCardSurface(shape = MupaRadii.Pill)
+            .padding(4.dp)
+    }
+
+    Box(modifier = containerModifier) {
+        // Kapsul indikator geser fluid (mengukur posisi & lebar tiap tab, meluncur halus tanpa overshoot)
+        if (hasInitializedIndicator && indicatorWidthPx.value > 0f) {
+            val pillWidthDp = with(density) { indicatorWidthPx.value.toDp() }
+            val pillHeight = if (minimal) 36.dp else 38.dp
             Box(
                 modifier = Modifier
-                    .heightIn(min = 38.dp)
+                    .offset { IntOffset(x = indicatorLeftPx.value.roundToInt(), y = 0) }
+                    .width(pillWidthDp)
+                    .height(pillHeight)
                     .clip(MupaRadii.Pill)
-                    .background(bg)
-                    .semantics { selected = isSelected }
-                    .clickable(role = Role.Tab) { onSelect(index) }
-                    .padding(horizontal = 11.dp, vertical = 7.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = fg,
-                    maxLines = 1,
+                    .then(
+                        when {
+                            minimal && isLiquidFeel -> Modifier
+                                .background(
+                                    Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to Color.White.copy(alpha = 0.14f),
+                                            0.45f to primaryColor.copy(alpha = 0.14f),
+                                            1.0f to Color.White.copy(alpha = 0.08f),
+                                        ),
+                                    ),
+                                )
+                                .border(
+                                    width = 0.9.dp,
+                                    brush = Brush.linearGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.60f),
+                                            Color.White.copy(alpha = 0.10f),
+                                            Color.White.copy(alpha = 0.36f),
+                                        ),
+                                    ),
+                                    shape = MupaRadii.Pill,
+                                )
+                            minimal -> Modifier
+                                .background(primaryColor.copy(alpha = 0.16f))
+                                .border(1.dp, primaryColor.copy(alpha = 0.36f), MupaRadii.Pill)
+                            isLiquidFeel -> Modifier
+                                .background(
+                                    Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to primaryColor.copy(alpha = 0.96f),
+                                            0.55f to primaryColor.copy(alpha = 0.88f),
+                                            1.0f to primaryColor.copy(alpha = 0.95f),
+                                        ),
+                                    ),
+                                )
+                                .border(
+                                    width = 0.8.dp,
+                                    brush = Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.65f),
+                                            Color.White.copy(alpha = 0.12f),
+                                        ),
+                                    ),
+                                    shape = MupaRadii.Pill,
+                                )
+                            else -> Modifier.background(primaryColor)
+                        },
+                    ),
+            )
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(if (minimal) 6.dp else 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items.forEachIndexed { index, label ->
+                val isSelected = index == safeSelected
+                val targetFg = when {
+                    minimal && isSelected -> if (isLiquidFeel) Color.White else primaryColor
+                    minimal -> MaterialTheme.colorScheme.onSurfaceVariant
+                    isSelected -> MupaPalette.LogoCharcoal
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                val fg by animateColorAsState(
+                    targetValue = targetFg,
+                    animationSpec = MupaMotion.standardTween(190),
+                    label = "segFg_$index",
                 )
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = if (minimal) 36.dp else 38.dp)
+                        .onGloballyPositioned { coords ->
+                            val x = coords.positionInParent().x
+                            val w = coords.size.width.toFloat()
+                            val prev = tabBounds[index]
+                            if (prev == null || prev.first != x || prev.second != w) {
+                                tabBounds[index] = x to w
+                            }
+                        }
+                        .clip(MupaRadii.Pill)
+                        .semantics { selected = isSelected }
+                        .clickable(role = Role.Tab) { onSelect(index) }
+                        .padding(horizontal = if (minimal) 14.dp else 12.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        ),
+                        color = fg,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -415,7 +549,7 @@ fun MupaSegmentedTabs(
 
 /**
  * Kontrol sumber tunggal (Streaming | Lokal) untuk Beranda, Cari, dan Pustaka (perbaikan N5).
- * Memakai state global yang sama dan posisi kanan-atas seragam di ketiga layar.
+ * Dilengkapi kapsul geser fluid halus kiri <-> kanan.
  */
 @Composable
 fun MupaSourceSwitch(
@@ -425,64 +559,76 @@ fun MupaSourceSwitch(
     onDarkOverlay: Boolean = false,
 ) {
     val containerBg = if (onDarkOverlay) {
-        MupaPalette.Background.copy(alpha = 0.72f)
+        MupaPalette.Background.copy(alpha = 0.62f)
     } else {
         MaterialTheme.colorScheme.surfaceContainer
     }
     val containerBorder = if (onDarkOverlay) {
-        Color.White.copy(alpha = 0.16f)
+        Color.White.copy(alpha = 0.22f)
     } else {
         MaterialTheme.colorScheme.outlineVariant
     }
+    val selectedIndex = if (activeSource == AudioSourceType.STREAMING) 0 else 1
+    val indicatorOffsetX by animateDpAsState(
+        targetValue = if (selectedIndex == 0) 0.dp else 46.dp,
+        animationSpec = MupaMotion.emphasizedTween(260),
+        label = "mupaSourceFluidOffset",
+    )
 
-    Row(
+    Box(
         modifier = modifier
             .testTag("mupa_source_switch")
             .clip(CircleShape)
             .background(containerBg)
             .border(1.dp, containerBorder, CircleShape)
             .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        val options = listOf(
-            AudioSourceType.STREAMING to Pair(Icons.Rounded.Cloud, "Mode Streaming (Awan)"),
-            AudioSourceType.LOCAL to Pair(Icons.Rounded.Smartphone, "Mode Lokal (Ponsel)"),
+        // Indikator pil geser fluid
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorOffsetX)
+                .size(width = 44.dp, height = 36.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary),
         )
-        options.forEach { (source, pair) ->
-            val isSelected = activeSource == source
-            val bg by animateColorAsState(
-                targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs),
-                label = "mupaSourceBg_${source.name}",
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val options = listOf(
+                AudioSourceType.STREAMING to Pair(Icons.Rounded.Cloud, "Mode Streaming (Awan)"),
+                AudioSourceType.LOCAL to Pair(Icons.Rounded.Smartphone, "Mode Lokal (Ponsel)"),
             )
-            val tint by animateColorAsState(
-                targetValue = when {
-                    isSelected -> MupaPalette.LogoCharcoal
-                    onDarkOverlay -> MupaPalette.TextPrimary.copy(alpha = 0.78f)
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs),
-                label = "mupaSourceTint_${source.name}",
-            )
-            Box(
-                modifier = Modifier
-                    .size(width = 44.dp, height = 36.dp)
-                    .clip(CircleShape)
-                    .background(bg)
-                    .semantics {
-                        selected = isSelected
-                        contentDescription = pair.second
-                    }
-                    .clickable(role = Role.Tab) { onSwitch(source) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = pair.first,
-                    contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.size(19.dp),
+            options.forEach { (source, pair) ->
+                val isSelected = activeSource == source
+                val tint by animateColorAsState(
+                    targetValue = when {
+                        isSelected -> MupaPalette.LogoCharcoal
+                        onDarkOverlay -> MupaPalette.TextPrimary.copy(alpha = 0.78f)
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    animationSpec = MupaMotion.standardTween(190),
+                    label = "mupaSourceTint_${source.name}",
                 )
+                Box(
+                    modifier = Modifier
+                        .size(width = 44.dp, height = 36.dp)
+                        .clip(CircleShape)
+                        .semantics {
+                            selected = isSelected
+                            contentDescription = pair.second
+                        }
+                        .clickable(role = Role.Tab) { onSwitch(source) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = pair.first,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
             }
         }
     }
@@ -811,18 +957,38 @@ fun MupaSkeletonBox(
     modifier: Modifier = Modifier,
     shape: Shape = MupaRadii.ArtworkSmall,
 ) {
-    val transition = rememberInfiniteTransition(label = "skeletonPulse")
-    val alpha by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.72f,
-        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-        label = "skeletonAlpha",
+    val transition = rememberInfiniteTransition(label = "skeletonShimmer")
+    val shimmerProgress by transition.animateFloat(
+        initialValue = -0.6f,
+        targetValue = 1.6f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1250),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "skeletonSweep",
     )
+    val baseColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    val highlightColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
     Box(
         modifier = modifier
             .clip(shape)
-            .graphicsLayer { this.alpha = alpha }
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            .drawWithCache {
+                val w = size.width.coerceAtLeast(1f)
+                val h = size.height.coerceAtLeast(1f)
+                val startX = w * shimmerProgress
+                val brush = Brush.linearGradient(
+                    colors = listOf(
+                        baseColor.copy(alpha = 0.55f),
+                        highlightColor,
+                        baseColor.copy(alpha = 0.55f),
+                    ),
+                    start = Offset(startX - w * 0.45f, 0f),
+                    end = Offset(startX + w * 0.45f, h),
+                )
+                onDrawBehind {
+                    drawRect(brush = brush)
+                }
+            },
     )
 }
 

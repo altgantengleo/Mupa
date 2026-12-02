@@ -20,15 +20,24 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import coil3.request.allowHardware
 import coil3.request.crossfade
+import coil3.toBitmap
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -38,6 +47,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -46,9 +56,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -56,12 +68,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Favorite
@@ -80,13 +94,12 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -103,11 +116,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -132,6 +149,7 @@ import androidx.compose.ui.unit.sp
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaGlassSurface
 import com.xeno.mupa.core.designsystem.component.UltraDynamicBackground
+import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
@@ -140,6 +158,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaTheme
 import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
 import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
 import java.util.Locale
@@ -189,6 +208,8 @@ fun MupaPlayerOverlayHost(
     onOptimizeQueueByBpm: () -> Unit = {},
     onOpenArtist: (com.xeno.mupa.core.model.Artist) -> Unit = {},
     swipeSensitivity: Int = 1,
+    fullPlayerStyle: FullPlayerStyle = FullPlayerStyle.MUPA_AURA,
+    onToggleFullPlayerStyle: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val track = playerState.currentTrack ?: return
@@ -582,6 +603,65 @@ fun MupaPlayerOverlayHost(
             }
         }
 
+        val coverLyricsAlpha by animateFloatAsState(
+            targetValue = if (showInlineLyrics && sheetState.isExpanded) 0f else 1f,
+            animationSpec = MupaMotion.standardTween(220),
+            label = "singleCoverLyricsFade",
+        )
+        val isFullBleedMode = fullPlayerStyle == FullPlayerStyle.FULL_BLEED
+        val bleedContext = LocalContext.current
+        // Pre-warm bitmap ambient blur 96px DI LUAR showFullLayer agar sudah siap di RAM sebelum jari menyentuh Mini Player (0 lag frame-1!)
+        val bleedArtUrl = track.artworkUrl
+        var ambientBleedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+        LaunchedEffect(bleedArtUrl, isFullBleedMode) {
+            if (!isFullBleedMode || bleedArtUrl.isNullOrBlank()) return@LaunchedEffect
+            val computed = withContext(Dispatchers.IO) {
+                runCatching {
+                    val model: Any = if (bleedArtUrl.startsWith("/")) File(bleedArtUrl) else bleedArtUrl
+                    val loader = SingletonImageLoader.get(bleedContext)
+                    val req = ImageRequest.Builder(bleedContext)
+                        .data(model)
+                        .size(96)
+                        .allowHardware(false)
+                        .build()
+                    val raw = loader.execute(req).image?.toBitmap() ?: return@runCatching null
+                    fastBoxBlurOnce(raw, radius = 9)
+                }.getOrNull()
+            }
+            if (computed != null) {
+                ambientBleedBitmap = computed
+            }
+        }
+        // Masker erase quintic S-curve (BlendMode.DstOut) di koordinat 1:1 tanpa scale:
+        // 0..46% = 100% tajam utuh | 46..86% = luluh S-curve mulus | 86..100% = 100% terhapus (0 garis tepi!)
+        val quinticBottomEraseMask = remember {
+            val stops = Array(15) { idx ->
+                when (idx) {
+                    0 -> 0.0f to Color.Transparent
+                    1 -> 0.46f to Color.Transparent
+                    14 -> 1.0f to Color.Black
+                    else -> {
+                        val t = (idx - 1) / 12f
+                        val pos = 0.46f + t * 0.40f
+                        val eased = t * t * t * (t * (t * 6f - 15f) + 10f)
+                        pos to Color.Black.copy(alpha = eased.coerceIn(0f, 1f))
+                    }
+                }
+            }
+            Brush.verticalGradient(colorStops = stops)
+        }
+        var topMenuOpen by remember { mutableStateOf(false) }
+        var showLyricsSourcesSheet by remember { mutableStateOf(false) }
+        LaunchedEffect(showInlineLyrics) {
+            if (!showInlineLyrics) showLyricsSourcesSheet = false
+        }
+        LaunchedEffect(sheetState.isExpanded) {
+            if (!sheetState.isExpanded) topMenuOpen = false
+        }
+        BackHandler(enabled = topMenuOpen) {
+            topMenuOpen = false
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -591,8 +671,10 @@ fun MupaPlayerOverlayHost(
                     hostOriginY = pos.y
                 },
         ) {
-            // 1. Latar Ultra Dynamic Full Now Playing (muncul mulus 0..70%, edge-to-edge sampai tepi atas + scrim status bar!)
+            // 1. Latar Ultra Dynamic Full Now Playing (+ kanvas ambient pre-blur Full Bleed 0..100% layar)
             if (showFullLayer) {
+                val udPalette = appearance.effectiveUltraDynamicPalette
+                val meltBaseColor = if (appearance.isOledMode) Color.Black else udPalette.bgDeep
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -610,25 +692,65 @@ fun MupaPlayerOverlayHost(
                         .then(fullDragDownModifier),
                 ) {
                     UltraDynamicBackground(
-                        palette = appearance.effectiveUltraDynamicPalette,
+                        palette = udPalette,
                         headerOnly = false,
+                        // Hentikan animasi drift 120Hz saat Full Bleed menutup layar penuh agar GPU & frame time hemat drastis (0 LoAF!)
+                        enableDrift = !(isFullBleedMode && sheetState.isSettledExpanded && !showInlineLyrics),
                     )
 
-                    // Scrim halus di bawah status bar agar ikon jam/baterai selalu terbaca (perbaikan N1)
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .height(statusBarTopDp + 36.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.Black.copy(alpha = 0.42f),
-                                        Color.Transparent,
+                    if (isFullBleedMode && !track.artworkUrl.isNullOrBlank()) {
+                        // LAYER 1: Kanvas ambient blur penuh 0..100% layar (utuh tanpa potongan, 0 live GPU blur!)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    alpha = coverLyricsAlpha
+                                },
+                        ) {
+                            AnimatedContent(
+                                targetState = ambientBleedBitmap,
+                                transitionSpec = {
+                                    fadeIn(animationSpec = MupaMotion.standardTween(320)) togetherWith
+                                        fadeOut(animationSpec = MupaMotion.standardTween(260))
+                                },
+                                label = "fullBleedAmbientCrossfade",
+                                modifier = Modifier.fillMaxSize(),
+                            ) { bmp ->
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        filterQuality = FilterQuality.High,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                scaleX = 1.12f
+                                                scaleY = 1.12f
+                                                translationX = fullCoverDragAnim.value * 0.14f
+                                            },
+                                    )
+                                }
+                            }
+                            // Veil atmosferik halus untuk keterbacaan judul, seekbar, dan kontrol bawah tanpa mematikan warna album
+                            val midAlpha = if (appearance.isOledMode) 0.58f else 0.34f
+                            val lowAlpha = if (appearance.isOledMode) 0.88f else 0.64f
+                            val botAlpha = if (appearance.isOledMode) 0.96f else 0.80f
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            0.0f to Color.Transparent,
+                                            0.42f to Color.Transparent,
+                                            0.58f to meltBaseColor.copy(alpha = midAlpha),
+                                            0.78f to meltBaseColor.copy(alpha = lowAlpha),
+                                            1.0f to meltBaseColor.copy(alpha = botAlpha),
+                                        ),
                                     ),
-                                ),
-                            ),
-                    )
+                            )
+                        }
+                    }
                 }
             }
 
@@ -661,59 +783,28 @@ fun MupaPlayerOverlayHost(
                 )
             }
 
-            // 3. Full Now Playing Content (elemen masuk bertahap 35..100% fade + geser 16dp, simetris saat tutup!)
-            if (showFullLayer) {
-                FullNowPlayingContent(
-                    track = track,
-                    stripArtistName = stripArtistName,
-                    playerState = playerState,
-                    progressProvider = progressProvider,
-                    positionProvider = positionProvider,
-                    maxWidthDp = containerMaxWidth,
-                    renderEmbeddedCover = false,
-                    onCoverSlotPositioned = { rootX, rootY ->
-                        measuredFullX = rootX - hostOriginX
-                        measuredFullY = rootY - hostOriginY
-                    },
-                    onCollapse = { sheetState.collapse() },
-                    onTogglePlayPause = onTogglePlayPause,
-                    onSeekTo = onSeekTo,
-                    onSkipNext = skipNextWithDir,
-                    onSkipPrevious = skipPreviousWithDir,
-                    onToggleShuffle = onToggleShuffle,
-                    onCycleRepeat = onCycleRepeat,
-                    onToggleFavorite = onToggleFavorite,
-                    onToggleDownloadCurrent = onToggleDownloadCurrent,
-                    onToggleLyrics = { onOpenOverlay(PlayerOverlayPane.LYRICS) },
-                    onRetryLyrics = onRetryLyrics,
-                    onSelectLyricsProvider = onSelectLyricsProvider,
-                    onImportLyricsUri = onImportLyricsUri,
-                    onOpenQueue = { onOpenOverlay(PlayerOverlayPane.QUEUE) },
-                    onOpenEqualizer = { onOpenOverlay(PlayerOverlayPane.EQUALIZER) },
-                    onOpenCinema = onOpenCinema,
-                    onAdjustLyricsOffset = onAdjustLyricsOffset,
-                    onResetLyricsOffset = onResetLyricsOffset,
-                    onCycleSleepTimer = onCycleSleepTimer,
-                    onOpenArtist = { artist ->
-                        sheetState.collapse()
-                        onOpenArtist(artist)
-                    },
-                    trackTransitionDir = trackTransitionDir,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(fullDragDownModifier),
+            // 2.5. LARP Mode Reactive Wave Overlay (v2.5 — hanya saat LARP aktif & Full Player tampil)
+            val larpEnabled by com.xeno.mupa.playback.MupaLarpConfig.isEnabled.collectAsState()
+            val larpPreset by com.xeno.mupa.playback.MupaLarpConfig.activePreset.collectAsState()
+            if (larpEnabled && showFullLayer && !playerState.isCinemaMode) {
+                MupaLarpWaveOverlay(
+                    preset = larpPreset,
+                    isPlaying = playerState.isPlaying,
+                    alphaProvider = { ((progressProvider() - 0.35f) / 0.65f).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
 
-            // 4. SATU COMPOSABLE COVER MORPHING (0..100% posisi, ukuran, radius 12dp->28dp, + geser album kiri/kanan!)
-            val coverLyricsAlpha by animateFloatAsState(
-                targetValue = if (showInlineLyrics && sheetState.isExpanded) 0f else 1f,
-                animationSpec = MupaMotion.standardTween(220),
-                label = "singleCoverLyricsFade",
-            )
+            // 3. SATU COMPOSABLE COVER MORPHING TERPADU (0 handoff, 0 blink, 0 re-mount — untuk Mupa Aura & Full Bleed!)
+            val isBleedMorphActive = isFullBleedMode && !settledCoverTrack.artworkUrl.isNullOrBlank()
+            val bleedTargetH = (fullHeightPx * 0.70f).coerceAtLeast(fullWidthPx).coerceAtLeast(1f)
             val coverPlayBreath by animateFloatAsState(
-                targetValue = if (playerState.isPlaying || !sheetState.isExpanded) 1f else 0.95f,
-                animationSpec = MupaMotion.emphasizedTween(280),
+                targetValue = when {
+                    !sheetState.isExpanded -> 1f
+                    isBleedMorphActive -> if (playerState.isPlaying) 1.035f else 1.0f
+                    else -> if (playerState.isPlaying) 1f else 0.95f
+                },
+                animationSpec = MupaMotion.emphasizedTween(300),
                 label = "singleCoverBreath",
             )
             // Saat membuka/menutup Full Mode (termasuk setelah tekan Next di Mini Player):
@@ -729,9 +820,9 @@ fun MupaPlayerOverlayHost(
                 coverCarouselAnim.snapTo(1f)
             }
 
-            LaunchedEffect(track.id, track.artworkUrl) {
-                if (!sheetState.isExpanded) {
-                    // Di Mini Player: perbarui cover langsung di tempat tanpa animasi geser horizontal
+            LaunchedEffect(track.id, track.artworkUrl, isFullBleedMode) {
+                if (!sheetState.isExpanded || isFullBleedMode) {
+                    // Di Mini Player atau Full Bleed: perbarui cover langsung di tempat tanpa menunggu kartu samping carousel
                     settledCoverTrack = track
                     incomingCoverTrack = null
                     incomingCoverReady = false
@@ -777,29 +868,41 @@ fun MupaPlayerOverlayHost(
             }
 
             if (!playerState.isCinemaMode && !sheetOverlayVisible) {
-                // 3-Card Persistent GPU Carousel (0 recomposition per frame saat drag/spring!)
-                // Semua pembacaan fullCoverDragAnim.value & coverCarouselAnim.value HANYA di dalam graphicsLayer {}
+                // 1-Geometri Terpadu (Mini 44×44, 12dp <-> Mupa Aura 3-Card Carousel ATAU Full Bleed 0..70% DstOut)
+                // SELALU terpasang (0 handoff, 0 alpha-dip, 0 re-decode saat expand/collapse!)
                 val incoming = incomingCoverTrack
                 val rightCardTrack = if (incoming != null && trackTransitionDir > 0) incoming else nextPreviewTrack
                 val leftCardTrack = if (incoming != null && trackTransitionDir < 0) incoming else prevPreviewTrack
                 val isExpandedNow = sheetState.isExpanded
+                val miniSizePx = with(density) { miniCoverSizeDp.toPx() }
+                val auraSizePx = with(density) { fullCoverSizeDp.toPx() }
 
                 Box(
                     modifier = Modifier
                         .testTag("mupa_morphing_cover")
                         .layout { measurable, _ ->
                             val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
-                            val sizeDp = lerp(miniCoverSizeDp, fullCoverSizeDp, m)
-                            val sizePx = sizeDp.roundToPx().coerceAtLeast(1)
-                            val placeable = measurable.measure(Constraints.fixed(sizePx, sizePx))
-
                             val sx = if (!measuredMiniX.isNaN()) measuredMiniX else defaultMiniX
                             val sy = if (!measuredMiniY.isNaN()) measuredMiniY else defaultMiniY
-                            val ex = if (!measuredFullX.isNaN()) measuredFullX else defaultFullX
-                            val ey = if (!measuredFullY.isNaN()) measuredFullY else defaultFullY
-
-                            val x = (sx + (ex - sx) * m).roundToInt()
-                            val y = (sy + (ey - sy) * m).roundToInt()
+                            val wPx: Int
+                            val hPx: Int
+                            val x: Int
+                            val y: Int
+                            if (isBleedMorphActive) {
+                                wPx = (miniSizePx + (fullWidthPx - miniSizePx) * m).roundToInt().coerceAtLeast(1)
+                                hPx = (miniSizePx + (bleedTargetH - miniSizePx) * m).roundToInt().coerceAtLeast(1)
+                                x = (sx * (1f - m)).roundToInt()
+                                y = (sy * (1f - m)).roundToInt()
+                            } else {
+                                val sizePx = (miniSizePx + (auraSizePx - miniSizePx) * m).roundToInt().coerceAtLeast(1)
+                                wPx = sizePx
+                                hPx = sizePx
+                                val ex = if (!measuredFullX.isNaN()) measuredFullX else defaultFullX
+                                val ey = if (!measuredFullY.isNaN()) measuredFullY else defaultFullY
+                                x = (sx + (ex - sx) * m).roundToInt()
+                                y = (sy + (ey - sy) * m).roundToInt()
+                            }
+                            val placeable = measurable.measure(Constraints.fixed(wPx, hPx))
                             layout(0, 0) {
                                 placeable.placeRelative(x, y)
                             }
@@ -807,9 +910,11 @@ fun MupaPlayerOverlayHost(
                         .graphicsLayer {
                             val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
                             alpha = coverLyricsAlpha
-                            val breathScale = 1f + (coverPlayBreath - 1f) * m
-                            scaleX = breathScale
-                            scaleY = breathScale
+                            if (!isBleedMorphActive) {
+                                val breathScale = 1f + (coverPlayBreath - 1f) * m
+                                scaleX = breathScale
+                                scaleY = breathScale
+                            }
                             clip = false
                         }
                         .then(
@@ -832,38 +937,74 @@ fun MupaPlayerOverlayHost(
                             .fillMaxSize()
                             .graphicsLayer {
                                 val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
-                                val currentSizePx = lerp(miniCoverSizeDp, fullCoverSizeDp, m).toPx()
-                                val stridePx = currentSizePx + coverCardGapPx * m
-                                val slideActive = incomingCoverTrack != null && incomingCoverReady
-                                val baseOffset = if (slideActive) {
-                                    -coverCarouselAnim.value * stridePx * trackTransitionDir.toFloat() * m
+                                if (isBleedMorphActive) {
+                                    val dissolve = ((m - 0.14f) / 0.56f).coerceIn(0f, 1f)
+                                    val slideActive = incomingCoverTrack != null && incomingCoverReady
+                                    val baseOffset = if (slideActive) {
+                                        -coverCarouselAnim.value * fullWidthPx * 0.35f * trackTransitionDir.toFloat() * m
+                                    } else {
+                                        fullCoverDragAnim.value * 0.42f * m
+                                    }
+                                    translationX = baseOffset
+                                    val cornerPx = lerp(12.dp, 0.dp, m).toPx()
+                                    shape = RoundedCornerShape(cornerPx)
+                                    clip = true
+                                    compositingStrategy = if (dissolve > 0.004f) {
+                                        CompositingStrategy.Offscreen
+                                    } else {
+                                        CompositingStrategy.Auto
+                                    }
                                 } else {
-                                    val d = fullCoverDragAnim.value
-                                    val hasNeighbor = (d < 0f && rightCardTrack != null) || (d > 0f && leftCardTrack != null)
-                                    (if (hasNeighbor) d else d * 0.28f) * m
+                                    val currentSizePx = lerp(miniCoverSizeDp, fullCoverSizeDp, m).toPx()
+                                    val stridePx = currentSizePx + coverCardGapPx * m
+                                    val slideActive = incomingCoverTrack != null && incomingCoverReady
+                                    val baseOffset = if (slideActive) {
+                                        -coverCarouselAnim.value * stridePx * trackTransitionDir.toFloat() * m
+                                    } else {
+                                        val d = fullCoverDragAnim.value
+                                        val hasNeighbor = (d < 0f && rightCardTrack != null) || (d > 0f && leftCardTrack != null)
+                                        (if (hasNeighbor) d else d * 0.28f) * m
+                                    }
+                                    translationX = baseOffset
+                                    val frac = (kotlin.math.abs(baseOffset) / stridePx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                    val s = 1f - (0.06f * frac * m)
+                                    scaleX = s
+                                    scaleY = s
+                                    val cornerPx = lerp(12.dp, 28.dp, m).toPx()
+                                    val elevationPx = (22.dp * MupaPlayerMorphMath.coverShadowFraction(m)).toPx()
+                                    shadowElevation = elevationPx
+                                    ambientShadowColor = Color.Black.copy(alpha = 0.62f)
+                                    spotShadowColor = Color.Black.copy(alpha = 0.70f)
+                                    shape = RoundedCornerShape(cornerPx)
+                                    clip = true
+                                    compositingStrategy = CompositingStrategy.Auto
                                 }
-                                translationX = baseOffset
-                                val frac = (kotlin.math.abs(baseOffset) / stridePx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                val s = 1f - (0.06f * frac * m)
-                                scaleX = s
-                                scaleY = s
-                                val cornerPx = lerp(12.dp, 28.dp, m).toPx()
-                                val elevationPx = (22.dp * MupaPlayerMorphMath.coverShadowFraction(m)).toPx()
-                                shadowElevation = elevationPx
-                                ambientShadowColor = Color.Black.copy(alpha = 0.62f)
-                                spotShadowColor = Color.Black.copy(alpha = 0.70f)
-                                shape = RoundedCornerShape(cornerPx)
-                                clip = true
                             }
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            .drawWithContent {
+                                drawContent()
+                                if (isBleedMorphActive) {
+                                    val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
+                                    val dissolve = ((m - 0.14f) / 0.56f).coerceIn(0f, 1f)
+                                    if (dissolve > 0.004f) {
+                                        drawRect(
+                                            brush = quinticBottomEraseMask,
+                                            alpha = dissolve,
+                                            blendMode = BlendMode.DstOut,
+                                        )
+                                    }
+                                }
+                            }
+                            .background(if (isBleedMorphActive) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                            modifier = Modifier.size(52.dp),
-                        )
+                        if (!isBleedMorphActive) {
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.size(52.dp),
+                            )
+                        }
                         val baseArt = settledCoverTrack.artworkUrl
                         if (!baseArt.isNullOrBlank()) {
                             val dataModel: Any = if (baseArt.startsWith("/")) File(baseArt) else baseArt
@@ -871,20 +1012,29 @@ fun MupaPlayerOverlayHost(
                             AsyncImage(
                                 model = ImageRequest.Builder(coverContext)
                                     .data(dataModel)
-                                    .size(768)
+                                    .size(if (isBleedMorphActive) 1024 else 768)
                                     .memoryCacheKey(cacheKey)
                                     .placeholderMemoryCacheKey(cacheKey)
                                     .crossfade(false)
                                     .build(),
                                 contentDescription = settledCoverTrack.title,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        if (isBleedMorphActive) {
+                                            val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
+                                            val s = 1f + (coverPlayBreath - 1f) * m
+                                            scaleX = s
+                                            scaleY = s
+                                        }
+                                    },
                             )
                         }
                     }
 
-                    // Kartu Kanan (Next Preview / Incoming Next): persistent saat Full terbuka, 0 recomposition saat drag!
-                    if (isExpandedNow && rightCardTrack != null) {
+                    // Kartu Kanan (Next Preview / Incoming Next): aktif pada Mupa Aura (0 recomposition saat drag!)
+                    if (!isBleedMorphActive && isExpandedNow && rightCardTrack != null) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -951,8 +1101,8 @@ fun MupaPlayerOverlayHost(
                         }
                     }
 
-                    // Kartu Kiri (Prev Preview / Incoming Prev): persistent saat Full terbuka, 0 recomposition saat drag!
-                    if (isExpandedNow && leftCardTrack != null) {
+                    // Kartu Kiri (Prev Preview / Incoming Prev): aktif pada Mupa Aura (0 recomposition saat drag!)
+                    if (!isBleedMorphActive && isExpandedNow && leftCardTrack != null) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1018,6 +1168,215 @@ fun MupaPlayerOverlayHost(
                             }
                         }
                     }
+                }
+            }
+
+            // 3.5 Scrim atas halus (di atas cover Full Bleed, tepat di bawah Top Bar FullNowPlayingContent)
+            if (showFullLayer) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(statusBarTopDp + if (isFullBleedMode) 88.dp else 36.dp)
+                        .graphicsLayer {
+                            alpha = MupaPlayerMorphMath.udBackdropAlpha(progressProvider())
+                        }
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = if (isFullBleedMode) 0.56f else 0.42f),
+                                0.55f to Color.Black.copy(alpha = if (isFullBleedMode) 0.24f else 0.12f),
+                                1.0f to Color.Transparent,
+                            ),
+                        ),
+                )
+            }
+
+            // 4. Full Now Playing Content (elemen masuk bertahap 35..100% fade + geser 16dp, simetris saat tutup!)
+            if (showFullLayer) {
+                FullNowPlayingContent(
+                    track = track,
+                    stripArtistName = stripArtistName,
+                    playerState = playerState,
+                    progressProvider = progressProvider,
+                    positionProvider = positionProvider,
+                    maxWidthDp = containerMaxWidth,
+                    renderEmbeddedCover = false,
+                    onCoverSlotPositioned = { rootX, rootY ->
+                        measuredFullX = rootX - hostOriginX
+                        measuredFullY = rootY - hostOriginY
+                    },
+                    onCollapse = { sheetState.collapse() },
+                    onTogglePlayPause = onTogglePlayPause,
+                    onSeekTo = onSeekTo,
+                    onSkipNext = skipNextWithDir,
+                    onSkipPrevious = skipPreviousWithDir,
+                    onToggleShuffle = onToggleShuffle,
+                    onCycleRepeat = onCycleRepeat,
+                    onToggleFavorite = onToggleFavorite,
+                    onToggleDownloadCurrent = onToggleDownloadCurrent,
+                    onToggleLyrics = { onOpenOverlay(PlayerOverlayPane.LYRICS) },
+                    onRetryLyrics = onRetryLyrics,
+                    onSelectLyricsProvider = onSelectLyricsProvider,
+                    onImportLyricsUri = onImportLyricsUri,
+                    onOpenQueue = { onOpenOverlay(PlayerOverlayPane.QUEUE) },
+                    onOpenEqualizer = { onOpenOverlay(PlayerOverlayPane.EQUALIZER) },
+                    onOpenCinema = onOpenCinema,
+                    onAdjustLyricsOffset = onAdjustLyricsOffset,
+                    onResetLyricsOffset = onResetLyricsOffset,
+                    onCycleSleepTimer = onCycleSleepTimer,
+                    onOpenArtist = { artist ->
+                        sheetState.collapse()
+                        onOpenArtist(artist)
+                    },
+                    trackTransitionDir = trackTransitionDir,
+                    fullPlayerStyle = fullPlayerStyle,
+                    bleedSwipeModifier = if (sheetState.isExpanded && !showInlineLyrics) {
+                        fullCoverGestureModifier
+                    } else {
+                        Modifier
+                    },
+                    showLyricsSourcesSheet = showLyricsSourcesSheet,
+                    onOpenLyricsSourcesSheet = { showLyricsSourcesSheet = true },
+                    onDismissLyricsSourcesSheet = { showLyricsSourcesSheet = false },
+                    onOpenTopMenu = { topMenuOpen = !topMenuOpen },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(fullDragDownModifier),
+                )
+            }
+
+            // 4.5 Menu Titik Tiga (⋮) Full Mode — ringkas, proporsional, & dirender DI ATAS mupa_morphing_cover!
+            AnimatedVisibility(
+                visible = topMenuOpen && sheetState.isExpanded,
+                enter = fadeIn(animationSpec = MupaMotion.standardTween(150)),
+                exit = fadeOut(animationSpec = MupaMotion.standardTween(120)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.34f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { topMenuOpen = false },
+                        ),
+                )
+            }
+
+            AnimatedVisibility(
+                visible = topMenuOpen && sheetState.isExpanded,
+                enter = scaleIn(
+                    initialScale = 0.86f,
+                    transformOrigin = TransformOrigin(1f, 0f),
+                    animationSpec = MupaMotion.emphasizedTween(210),
+                ) + fadeIn(animationSpec = MupaMotion.standardTween(150)),
+                exit = scaleOut(
+                    targetScale = 0.90f,
+                    transformOrigin = TransformOrigin(1f, 0f),
+                    animationSpec = MupaMotion.standardTween(130),
+                ) + fadeOut(animationSpec = MupaMotion.standardTween(110)),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 56.dp, end = 16.dp),
+            ) {
+                val menuShape = RoundedCornerShape(18.dp)
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 204.dp, max = 234.dp)
+                        .mupaThemeCardSurface(shape = menuShape)
+                        .background(Color(0xFF0E111A).copy(alpha = 0.78f))
+                        .padding(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    // Ganti cepat gaya Full Player langsung dari titik 3 (Mupa Aura <-> Full Bleed)
+                    FullPlayerMenuActionRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = "Gaya",
+                        badgeText = fullPlayerStyle.displayName,
+                        active = isFullBleedMode,
+                        onClick = {
+                            topMenuOpen = false
+                            onToggleFullPlayerStyle()
+                        },
+                    )
+
+                    FullPlayerMenuActionRow(
+                        icon = Icons.Rounded.Timer,
+                        title = "Timer tidur",
+                        badgeText = playerState.sleepTimerMinutes?.let { "${it}m" } ?: "Mati",
+                        active = playerState.sleepTimerMinutes != null,
+                        onClick = {
+                            topMenuOpen = false
+                            onCycleSleepTimer()
+                        },
+                    )
+
+                    if (track.sourceType == AudioSourceType.STREAMING) {
+                        val prog = playerState.currentTrackDownloadProgress
+                        val dlTitle = when {
+                            prog != null -> "Unduh ${(prog * 100).toInt().coerceIn(1, 99)}%"
+                            playerState.isCurrentTrackDownloaded -> "Hapus Offline"
+                            playerState.isCurrentTrackInLocalImports -> "Di Perangkat"
+                            else -> "Simpan Offline"
+                        }
+                        val dlBadge = when {
+                            prog != null -> null
+                            playerState.isCurrentTrackDownloaded -> "Aktif"
+                            playerState.isCurrentTrackInLocalImports -> "Lokal"
+                            else -> null
+                        }
+                        FullPlayerMenuActionRow(
+                            icon = if (playerState.isCurrentTrackDownloaded || playerState.isCurrentTrackInLocalImports) {
+                                Icons.Rounded.DownloadDone
+                            } else {
+                                Icons.Rounded.DownloadForOffline
+                            },
+                            title = dlTitle,
+                            badgeText = dlBadge,
+                            active = playerState.isCurrentTrackDownloaded || playerState.isCurrentTrackInLocalImports,
+                            onClick = {
+                                topMenuOpen = false
+                                if (prog == null) onToggleDownloadCurrent()
+                            },
+                        )
+                    }
+
+                    if (showInlineLyrics) {
+                        FullPlayerMenuActionRow(
+                            icon = Icons.Rounded.Lyrics,
+                            title = "Sumber Lirik",
+                            badgeText = if (playerState.lyricsOffsetMs != 0L) "${playerState.lyricsOffsetMs}ms" else null,
+                            active = playerState.lyricsOffsetMs != 0L,
+                            onClick = {
+                                topMenuOpen = false
+                                showLyricsSourcesSheet = true
+                            },
+                        )
+                    }
+
+                    FullPlayerMenuActionRow(
+                        icon = Icons.Rounded.GraphicEq,
+                        title = "Equalizer",
+                        badgeText = playerState.eqPreset.takeIf { it != com.xeno.mupa.playback.eq.EqPreset.FLAT }?.label,
+                        active = playerState.eqPreset != com.xeno.mupa.playback.eq.EqPreset.FLAT,
+                        onClick = {
+                            topMenuOpen = false
+                            onOpenOverlay(PlayerOverlayPane.EQUALIZER)
+                        },
+                    )
+
+                    FullPlayerMenuActionRow(
+                        icon = Icons.Rounded.Movie,
+                        title = "Cinema",
+                        badgeText = null,
+                        active = playerState.isCinemaMode,
+                        onClick = {
+                            topMenuOpen = false
+                            onOpenCinema()
+                        },
+                    )
                 }
             }
 
@@ -1119,20 +1478,31 @@ fun MiniPlayerBar(
                 .drawBehind {
                     if (appearance.shouldRenderUltraDynamic && udPalette.glowIntensity > 0.05f) {
                         val isLiquid = appearance.glassStyle == com.xeno.mupa.core.model.GlassStyle.LIQUID_PLUS
-                        val g1Alpha = if (isLiquid) 0.08f else 0.22f
-                        val g2Alpha = if (isLiquid) 0.05f else 0.15f
+                        val g1Alpha = if (isLiquid) 0.20f else 0.22f
+                        val g2Alpha = if (isLiquid) 0.14f else 0.15f
+                        if (isLiquid) {
+                            // Wash tipis Ultra Dynamic di atas kaca bening agar nuansa warna album terasa tanpa keruh
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        udPalette.glow1.copy(alpha = 0.07f),
+                                        udPalette.glow2.copy(alpha = 0.05f),
+                                    ),
+                                ),
+                            )
+                        }
                         drawRect(
                             brush = Brush.radialGradient(
                                 colors = listOf(udPalette.glow1.copy(alpha = g1Alpha), Color.Transparent),
                                 center = Offset(size.width * 0.08f, 0f),
-                                radius = size.width * 0.65f,
+                                radius = size.width * 0.68f,
                             ),
                         )
                         drawRect(
                             brush = Brush.radialGradient(
                                 colors = listOf(udPalette.glow2.copy(alpha = g2Alpha), Color.Transparent),
                                 center = Offset(size.width * 0.94f, size.height),
-                                radius = size.width * 0.55f,
+                                radius = size.width * 0.58f,
                             ),
                         )
                     }
@@ -1271,114 +1641,116 @@ internal fun FullNowPlayingContent(
     onCycleSleepTimer: () -> Unit,
     onOpenArtist: (com.xeno.mupa.core.model.Artist) -> Unit = {},
     trackTransitionDir: Int = 1,
+    fullPlayerStyle: FullPlayerStyle = FullPlayerStyle.MUPA_AURA,
+    bleedSwipeModifier: Modifier = Modifier,
+    showLyricsSourcesSheet: Boolean = false,
+    onOpenLyricsSourcesSheet: () -> Unit = {},
+    onDismissLyricsSourcesSheet: () -> Unit = {},
+    onOpenTopMenu: () -> Unit = {},
     modifier: Modifier = Modifier,
     renderEmbeddedCover: Boolean = true,
     onCoverSlotPositioned: ((Float, Float) -> Unit)? = null,
 ) {
     val disp = remember(track, stripArtistName) { TrackDisplayRules.formatTrack(track, stripArtistName) }
     val showInlineLyrics = playerState.activeOverlay == PlayerOverlayPane.LYRICS
-    var topMenuOpen by remember { mutableStateOf(false) }
-    var showLyricsSourcesSheet by remember { mutableStateOf(false) }
-    LaunchedEffect(showInlineLyrics) {
-        if (!showInlineLyrics) showLyricsSourcesSheet = false
-    }
     val coverSize = (maxWidthDp - 48.dp).coerceIn(220.dp, 340.dp)
+    val isFullBleed = fullPlayerStyle == FullPlayerStyle.FULL_BLEED
 
     Column(
         modifier = modifier
+            .fillMaxSize()
             .testTag("mupa_full_now_playing")
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 24.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Step 0 (35..100%): Pegangan + Top Bar
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer {
-                    val p = progressProvider()
-                    alpha = MupaPlayerMorphMath.staggeredElementProgress(p, stepIndex = 0)
-                    translationY = MupaPlayerMorphMath.staggeredSlideDp(p, stepIndex = 0).dp.toPx()
-                },
-        ) {
-            Box(
+            // Step 0 (35..100%): Pegangan + Top Bar
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .width(38.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.28f)),
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        val p = progressProvider()
+                        alpha = MupaPlayerMorphMath.staggeredElementProgress(p, stepIndex = 0)
+                        translationY = MupaPlayerMorphMath.staggeredSlideDp(p, stepIndex = 0).dp.toPx()
+                    },
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onCollapse,
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Ciutkan pemutar",
-                            tint = MupaPalette.LogoCream,
-                            modifier = Modifier.size(28.dp),
-                        )
-                    }
-                    if (showInlineLyrics) {
-                        Spacer(modifier = Modifier.width(40.dp))
-                    }
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = playerState.queueSource.displayLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MupaPalette.LogoCream.copy(alpha = 0.85f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = disp.sourceLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MupaPalette.CoralSoft,
-                        maxLines = 1,
-                    )
-                }
-
+                Box(
+                    modifier = Modifier
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.28f)),
+                )
+                Spacer(modifier = Modifier.height(6.dp))
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    if (showInlineLyrics) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
-                            onClick = { if (!playerState.lyricsLoading) onRetryLyrics() },
-                            modifier = Modifier.size(40.dp),
+                            onClick = onCollapse,
+                            modifier = Modifier.size(48.dp),
                         ) {
-                            if (playerState.lyricsLoading) {
-                                CircularProgressIndicator(
-                                    color = MupaPalette.LogoCream,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "Muat ulang lirik",
-                                    tint = MupaPalette.LogoCream.copy(alpha = 0.88f),
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Ciutkan pemutar",
+                                tint = MupaPalette.LogoCream,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
+                        if (showInlineLyrics) {
+                            Spacer(modifier = Modifier.width(40.dp))
                         }
                     }
-                    Box {
+
+                    Column(
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = playerState.queueSource.displayLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MupaPalette.LogoCream.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = disp.sourceLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (showInlineLyrics) {
+                            IconButton(
+                                onClick = { if (!playerState.lyricsLoading) onRetryLyrics() },
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                if (playerState.lyricsLoading) {
+                                    CircularProgressIndicator(
+                                        color = MupaPalette.LogoCream,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Muat ulang lirik",
+                                        tint = MupaPalette.LogoCream.copy(alpha = 0.88f),
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
                         IconButton(
-                            onClick = { topMenuOpen = true },
+                            onClick = onOpenTopMenu,
                             modifier = Modifier.size(48.dp),
                         ) {
                             Icon(
@@ -1387,103 +1759,42 @@ internal fun FullNowPlayingContent(
                                 tint = MupaPalette.LogoCream,
                             )
                         }
-                        DropdownMenu(
-                        expanded = topMenuOpen,
-                        onDismissRequest = { topMenuOpen = false },
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) {
-                        DropdownMenuItem(
-                            text = {
-                                val label = playerState.sleepTimerMinutes?.let { "Timer tidur ($it mnt)" } ?: "Timer tidur (Mati)"
-                                Text(label)
-                            },
-                            leadingIcon = { Icon(Icons.Rounded.Timer, contentDescription = null) },
-                            onClick = {
-                                topMenuOpen = false
-                                onCycleSleepTimer()
-                            },
-                        )
-                        if (track.sourceType == AudioSourceType.STREAMING) {
-                            val prog = playerState.currentTrackDownloadProgress
-                            val dlLabel = when {
-                                prog != null -> "Mengunduh ${(prog * 100).toInt().coerceIn(1, 99)}%..."
-                                playerState.isCurrentTrackDownloaded -> "Hapus Unduhan Offline"
-                                playerState.isCurrentTrackInLocalImports -> "Sudah Ada di Perangkat (Impor)"
-                                else -> "Simpan Offline"
-                            }
-                            DropdownMenuItem(
-                                text = { Text(dlLabel) },
-                                leadingIcon = {
-                                    Icon(
-                                        if (playerState.isCurrentTrackDownloaded || playerState.isCurrentTrackInLocalImports) {
-                                            Icons.Rounded.DownloadDone
-                                        } else {
-                                            Icons.Rounded.DownloadForOffline
-                                        },
-                                        contentDescription = null,
-                                    )
-                                },
-                                onClick = {
-                                    topMenuOpen = false
-                                    if (prog == null) onToggleDownloadCurrent()
-                                },
-                            )
-                        }
-                        if (showInlineLyrics) {
-                            DropdownMenuItem(
-                                text = { Text("Sumber Lirik & Offset") },
-                                leadingIcon = { Icon(Icons.Rounded.Lyrics, contentDescription = null) },
-                                onClick = {
-                                    topMenuOpen = false
-                                    showLyricsSourcesSheet = true
-                                },
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Mode Cinema") },
-                            leadingIcon = { Icon(Icons.Rounded.Movie, contentDescription = null) },
-                            onClick = {
-                                topMenuOpen = false
-                                onOpenCinema()
-                            },
-                        )
-                    }
                     }
                 }
             }
-        }
 
-        // Area Slot Cover / Panel Lirik Inline
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(vertical = 10.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            // Slot anchor presisi untuk cover tunggal
+            // Area Slot Cover / Panel Lirik Inline
             Box(
                 modifier = Modifier
-                    .size(coverSize)
-                    .onGloballyPositioned { coords ->
-                        val pos = coords.positionInRoot()
-                        onCoverSlotPositioned?.invoke(pos.x, pos.y)
-                    },
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(vertical = 10.dp)
+                    .then(bleedSwipeModifier),
                 contentAlignment = Alignment.Center,
             ) {
-                if (renderEmbeddedCover && !showInlineLyrics) {
-                    MupaArtworkBox(
-                        artworkUrl = track.artworkUrl,
-                        contentDescription = disp.title,
-                        size = coverSize,
-                        shape = MupaRadii.ArtworkLarge,
-                        iconSize = 68.dp,
-                        memoryCacheKey = "mupa_cover_${track.id}",
-                        enableCrossfade = false,
-                        decodeSizePxOverride = 768,
-                    )
+                // Slot anchor presisi untuk cover tunggal
+                Box(
+                    modifier = Modifier
+                        .size(coverSize)
+                        .onGloballyPositioned { coords ->
+                            val pos = coords.positionInRoot()
+                            onCoverSlotPositioned?.invoke(pos.x, pos.y)
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (renderEmbeddedCover && !showInlineLyrics && (!isFullBleed || track.artworkUrl.isNullOrBlank())) {
+                        MupaArtworkBox(
+                            artworkUrl = track.artworkUrl,
+                            contentDescription = disp.title,
+                            size = coverSize,
+                            shape = MupaRadii.ArtworkLarge,
+                            iconSize = 68.dp,
+                            memoryCacheKey = "mupa_cover_${track.id}",
+                            enableCrossfade = false,
+                            decodeSizePxOverride = 768,
+                        )
+                    }
                 }
-            }
 
             if (showInlineLyrics) {
                 MupaInlineLyricsPanel(
@@ -1496,8 +1807,8 @@ internal fun FullNowPlayingContent(
                     onSelectProvider = onSelectLyricsProvider,
                     onImportLyricsUri = onImportLyricsUri,
                     showSourcesSheet = showLyricsSourcesSheet,
-                    onOpenSourcesSheet = { showLyricsSourcesSheet = true },
-                    onDismissSourcesSheet = { showLyricsSourcesSheet = false },
+                    onOpenSourcesSheet = onOpenLyricsSourcesSheet,
+                    onDismissSourcesSheet = onDismissLyricsSourcesSheet,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -1694,12 +2005,31 @@ internal fun FullNowPlayingContent(
                         modifier = Modifier.size(34.dp),
                     )
                 }
+                val playInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                val playPressed by playInteraction.collectIsPressedAsState()
+                val playScale by animateFloatAsState(
+                    targetValue = if (playPressed) 0.93f else 1f,
+                    animationSpec = tween(durationMillis = 100),
+                    label = "fullPlayScale",
+                )
+                val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
                 Box(
                     modifier = Modifier
                         .size(70.dp)
+                        .graphicsLayer {
+                            scaleX = playScale
+                            scaleY = playScale
+                        }
                         .clip(CircleShape)
                         .background(MupaPalette.LogoCream)
-                        .clickable(onClick = onTogglePlayPause),
+                        .clickable(
+                            interactionSource = playInteraction,
+                            indication = null,
+                            onClick = {
+                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                onTogglePlayPause()
+                            },
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (playerState.isBuffering) {
@@ -1788,6 +2118,63 @@ internal fun FullNowPlayingContent(
                     onClick = onOpenCinema,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun FullPlayerMenuActionRow(
+    icon: ImageVector,
+    title: String,
+    badgeText: String?,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 39.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (active) accent.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.08f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (active) accent else MupaPalette.LogoCream.copy(alpha = 0.90f),
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = MupaPalette.LogoCream,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (!badgeText.isNullOrBlank()) {
+            Text(
+                text = badgeText,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = if (active) accent else MupaPalette.LogoCream.copy(alpha = 0.68f),
+                modifier = Modifier
+                    .clip(MupaRadii.Pill)
+                    .background(if (active) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f))
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+            )
         }
     }
 }

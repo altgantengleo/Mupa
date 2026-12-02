@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DownloadDone
@@ -60,8 +61,10 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.QueueSource
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -96,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.MupaChipRow
 import com.xeno.mupa.core.designsystem.component.MupaCollageCover
 import com.xeno.mupa.core.designsystem.component.MupaEmptyState
 import com.xeno.mupa.core.designsystem.component.MupaErrorState
@@ -104,6 +108,7 @@ import com.xeno.mupa.core.designsystem.component.MupaFilterSheet
 import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
 import com.xeno.mupa.core.designsystem.component.MupaSecondaryButton
 import com.xeno.mupa.core.designsystem.component.MupaSectionHeader
+import com.xeno.mupa.core.designsystem.component.MupaSegmentedTabs
 import com.xeno.mupa.core.designsystem.component.MupaSourceSwitch
 import com.xeno.mupa.core.designsystem.component.MupaTextButton
 import com.xeno.mupa.core.designsystem.component.MupaTrackContextSheet
@@ -348,13 +353,13 @@ class LibraryViewModel @Inject constructor(
         }
         viewModelScope.launch {
             preferencesRepository.userPreferences
-                .map { it.favoriteArtistIds }
+                .map { it.followedArtistIds + it.favoriteArtistIds }
                 .distinctUntilChanged()
                 .collect { ids ->
-                    val favArtists = artistRepository.getArtistsByIds(ids).getOrDefault(emptyList())
-                    favoriteArtistsCache = favArtists
+                    val allArtists = artistRepository.getArtistsByIds(ids).getOrDefault(emptyList())
+                    favoriteArtistsCache = allArtists
                     if (_uiState.value.batchArtistQuery.isBlank()) {
-                        _uiState.update { it.copy(batchArtists = favArtists) }
+                        _uiState.update { it.copy(batchArtists = allArtists) }
                     }
                 }
         }
@@ -1068,8 +1073,19 @@ fun LibraryScreen(
                 contentPadding = contentPadding,
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-        // Header Pustaka + tombol Playlist Baru + Switch Awan/Ponsel
+        // Header Pustaka + tombol Impor Spotify (opsional, bisa disembunyikan di Pengaturan) + Playlist Baru + Switch Awan/Ponsel
         item(key = "lib_header") {
+            val libCtx = LocalContext.current
+            LaunchedEffect(libCtx) {
+                com.xeno.mupa.ui.spotify.MupaSpotifyUiPrefs.ensureLoaded(libCtx)
+            }
+            val showSpotifyHeaderBtn by com.xeno.mupa.ui.spotify.MupaSpotifyUiPrefs.showHeaderButton.collectAsStateWithLifecycle()
+            var showSpotifyImport by remember { mutableStateOf(false) }
+            if (showSpotifyImport) {
+                com.xeno.mupa.ui.spotify.MupaSpotifyConnectDialog(
+                    onDismiss = { showSpotifyImport = false },
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1082,20 +1098,38 @@ fun LibraryScreen(
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    if (uiState.activeSource == AudioSourceType.STREAMING && showSpotifyHeaderBtn) {
+                        IconButton(
+                            onClick = { showSpotifyImport = true },
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF1DB954).copy(alpha = 0.14f))
+                                .border(1.dp, Color(0xFF34D399).copy(alpha = 0.42f), CircleShape),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudSync,
+                                contentDescription = "Impor dari Spotify",
+                                tint = Color(0xFF34D399),
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = { showNewPlaylistDialog = true },
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = "Buat playlist baru",
                             tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                     MupaSourceSwitch(
@@ -1173,53 +1207,53 @@ fun LibraryScreen(
 
                 // 1. Chip filter cepat (tersimpan lintas tab bawah — tidak pernah balik ke Semua!)
                 item(key = "lib_filter_chips") {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(
-                            items = LibraryFilterChip.entries,
-                            key = { it.name },
-                        ) { chip ->
-                            val chipLabel = when (chip) {
-                                LibraryFilterChip.DOWNLOADS -> when {
-                                    uiState.activeDownloads.isNotEmpty() -> "Unduhan · ↓${uiState.activeDownloads.size}"
-                                    uiState.offlineTracks.isNotEmpty() -> "Unduhan (${uiState.offlineTracks.size})"
-                                    else -> chip.label
-                                }
+                    val chipLabels = LibraryFilterChip.entries.map { chip ->
+                        when (chip) {
+                            LibraryFilterChip.DOWNLOADS -> when {
+                                uiState.activeDownloads.isNotEmpty() -> "Unduhan · ↓${uiState.activeDownloads.size}"
+                                uiState.offlineTracks.isNotEmpty() -> "Unduhan (${uiState.offlineTracks.size})"
                                 else -> chip.label
                             }
-                            MupaFilterChip(
-                                label = chipLabel,
-                                selected = activeFilter == chip,
-                                onClick = { onSelectFilterChip(chip) },
-                            )
+                            else -> chip.label
                         }
+                    }
+                    MupaChipRow {
+                        MupaSegmentedTabs(
+                            items = chipLabels,
+                            selectedIndex = LibraryFilterChip.entries.indexOf(activeFilter).coerceAtLeast(0),
+                            onSelect = { idx ->
+                                LibraryFilterChip.entries.getOrNull(idx)?.let(onSelectFilterChip)
+                            },
+                            minimal = true,
+                        )
                     }
                 }
 
-                // 2. Pinned Hero Row (Favorit Hero Gradien + Baru Diputar/Ditambahkan) saat filter Semua
+                // 2. Pinned Hero Row (Favorit Hero harmonis mengikuti Tema + Baru Diputar/Ditambahkan) saat filter Semua
                 if (activeFilter == LibraryFilterChip.ALL) {
                     item(key = "lib_pinned_hero_row") {
+                        val libAppearance = com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance.current
+                        val favHeroGradient = when {
+                            libAppearance.isOledMode -> listOf(Color(0xFF15151C), Color(0xFF0A0A0E))
+                            libAppearance.themePreset == com.xeno.mupa.core.model.MupaThemePreset.FROSTED ->
+                                listOf(Color(0xFF21425E), Color(0xFF172C40), Color(0xFF111D2B))
+                            libAppearance.themePreset == com.xeno.mupa.core.model.MupaThemePreset.LIQUID ->
+                                listOf(Color(0xFF232B3A), Color(0xFF151A25), Color(0xFF0D1018))
+                            else ->
+                                listOf(Color(0xFFA63A27), Color(0xFF5E221D), Color(0xFF28161A))
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            // Hero Tile Favorit dengan gradien Coral -> Amber + tombol Putar cepat
+                            // Hero Tile Favorit tenang & harmonis dengan tema aktif + tombol Putar cepat
                             Box(
                                 modifier = Modifier
                                     .weight(1.25f)
                                     .height(116.dp)
                                     .clip(MupaRadii.ArtworkLarge)
-                                    .background(
-                                        Brush.linearGradient(
-                                            colors = listOf(
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.88f),
-                                                Color(0xFFC4492E),
-                                                Color(0xFF421F24),
-                                            ),
-                                        ),
-                                    )
-                                    .border(1.dp, Color.White.copy(alpha = 0.16f), MupaRadii.ArtworkLarge)
+                                    .background(Brush.linearGradient(colors = favHeroGradient))
+                                    .border(1.dp, Color.White.copy(alpha = 0.14f), MupaRadii.ArtworkLarge)
                                     .clickable { onOpenCategory(LibraryTileCategory.FAVORITES) }
                                     .padding(14.dp),
                             ) {

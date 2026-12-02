@@ -1,0 +1,470 @@
+package com.xeno.mupa.data.update
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import com.xeno.mupa.BuildConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.coroutineContext
+
+enum class MupaUpdateChannel(val label: String, val description: String) {
+    RELEASE("Stabil (Release)", "Hanya rilis resmi siap pakai"),
+    BETA("Beta / Prerelease", "Termasuk uji coba & rilis awal GitHub"),
+}
+
+data class GitHubReleaseInfo(
+    val tagName: String,
+    val title: String,
+    val body: String,
+    val htmlUrl: String,
+    val publishedAt: String,
+    val apkDownloadUrl: String?,
+    val apkFileName: String?,
+    val apkSizeBytes: Long,
+    val isPrerelease: Boolean,
+    val forceUpdate: Boolean = false,
+    val iosIpaUrl: String? = null,
+    val altStoreSourceUrl: String? = null,
+)
+
+sealed interface MupaUpdateCheckResult {
+    data class UpdateAvailable(val release: GitHubReleaseInfo) : MupaUpdateCheckResult
+    data class UpToDate(val currentVersion: String, val latestTag: String?) : MupaUpdateCheckResult
+    data class Error(val message: String) : MupaUpdateCheckResult
+}
+
+/**
+ * Zero-Server Multi-Platform Updater untuk Mupa (v2.5 — 100% Pure Kotlin, 0 Rust, 0 Server 24/7).
+ * - Prioritas 1 (Kanal Stabil): `update.json` via jsDelivr CDN -> fallback raw.githubusercontent.com -> fallback GitHub API.
+ *   Anti rate-limit 60 req/jam, mendukung flag `enabled` & `forceUpdate` untuk kontrol late-update.
+ * - Kanal Beta: memeriksa GitHub Releases + prerelease dan mengambil versi tertinggi.
+ * - Dilengkapi cache TTL 15 menit dan snooze 24 jam agar tidak mengganggu pengguna.
+ */
+object MupaGitHubUpdater {
+    const val REPO_OWNER = "altgantengleo"
+    const val REPO_NAME = "Mupa"
+    const val RELEASES_WEB_URL = "https://github.com/$REPO_OWNER/$REPO_NAME/releases"
+
+    private const val UPDATE_JSON_CDN_URL =
+        "https://cdn.jsdelivr.net/gh/$REPO_OWNER/$REPO_NAME@main/update.json"
+    private const val UPDATE_JSON_RAW_URL =
+        "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/update.json"
+    private const val LATEST_API_URL =
+        "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
+    private const val ALL_RELEASES_API_URL =
+        "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=10"
+
+    private const val PREFS_NAME = "mupa_updater_prefs"
+    private const val KEY_CHANNEL = "update_channel"
+    private const val KEY_SNOOZED_TAG = "snoozed_tag"
+    private const val KEY_SNOOZED_UNTIL_MS = "snoozed_until_ms"
+    private const val SNOOZE_DURATION_MS = 24L * 60L * 60L * 1000L
+    private const val CACHE_TTL_MS = 15L * 60L * 1000L
+
+    @Volatile
+    private var lastCheckElapsedMs: Long = 0L
+
+    @Volatile
+    private var lastCheckChannel: MupaUpdateChannel? = null
+
+    @Volatile
+    private var lastCachedResult: MupaUpdateCheckResult? = null
+
+    private val client: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
+
+    fun getChannel(context: Context): MupaUpdateChannel {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_CHANNEL, null)
+        return MupaUpdateChannel.entries.firstOrNull { it.name == raw } ?: MupaUpdateChannel.RELEASE
+    }
+
+    fun setChannel(context: Context, channel: MupaUpdateChannel) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_CHANNEL, channel.name)
+            .apply()
+        invalidateCache()
+    }
+
+    fun invalidateCache() {
+        lastCheckElapsedMs = 0L
+        lastCachedResult = null
+    }
+
+    fun snoozeVersion(context: Context, tagName: String, nowMs: Long = System.currentTimeMillis()) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SNOOZED_TAG, tagName)
+            .putLong(KEY_SNOOZED_UNTIL_MS, nowMs + SNOOZE_DURATION_MS)
+            .apply()
+    }
+
+    fun shouldShowStartupPrompt(
+        context: Context,
+        release: GitHubReleaseInfo,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        if (release.forceUpdate) return true
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val snoozedTag = prefs.getString(KEY_SNOOZED_TAG, null)
+        val snoozedUntil = prefs.getLong(KEY_SNOOZED_UNTIL_MS, 0L)
+        if (snoozedTag == release.tagName && nowMs < snoozedUntil) {
+            return false
+        }
+        return true
+    }
+
+    suspend fun checkLatestRelease(
+        currentVersion: String = BuildConfig.VERSION_NAME,
+        channel: MupaUpdateChannel = MupaUpdateChannel.RELEASE,
+        forceNetwork: Boolean = false,
+    ): MupaUpdateCheckResult = withContext(Dispatchers.IO) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val cached = lastCachedResult
+        if (!forceNetwork &&
+            cached != null &&
+            lastCheckChannel == channel &&
+            (now - lastCheckElapsedMs) in 0L..CACHE_TTL_MS
+        ) {
+            return@withContext cached
+        }
+
+        val result = try {
+            val manifestRelease = fetchStaticUpdateManifest()
+            val githubRelease = when (channel) {
+                MupaUpdateChannel.RELEASE -> {
+                    if (manifestRelease != null) null
+                    else fetchJsonObject(LATEST_API_URL)?.let { parseGitHubRelease(it) }
+                }
+                MupaUpdateChannel.BETA -> fetchNewestFromReleasesList()
+            }
+
+            // Pilih kandidat terbaik (jika manifest dinonaktifkan secara eksplisit -> tahan late update!)
+            val candidate = pickBestCandidate(
+                manifest = manifestRelease,
+                github = githubRelease,
+                channel = channel,
+            )
+
+            if (candidate == null) {
+                MupaUpdateCheckResult.UpToDate(currentVersion = currentVersion, latestTag = null)
+            } else if (isNewerVersion(remoteTag = candidate.tagName, localVersion = currentVersion)) {
+                MupaUpdateCheckResult.UpdateAvailable(candidate)
+            } else {
+                MupaUpdateCheckResult.UpToDate(
+                    currentVersion = currentVersion,
+                    latestTag = candidate.tagName,
+                )
+            }
+        } catch (t: Throwable) {
+            MupaUpdateCheckResult.Error(
+                t.message?.takeIf { it.isNotBlank() } ?: "Gagal memeriksa pembaruan",
+            )
+        }
+
+        if (result !is MupaUpdateCheckResult.Error) {
+            lastCheckElapsedMs = now
+            lastCheckChannel = channel
+            lastCachedResult = result
+        }
+        result
+    }
+
+    private sealed interface ManifestFetchOutcome {
+        data object Disabled : ManifestFetchOutcome
+        data class Ready(val info: GitHubReleaseInfo) : ManifestFetchOutcome
+    }
+
+    private fun pickBestCandidate(
+        manifest: ManifestFetchOutcome?,
+        github: GitHubReleaseInfo?,
+        channel: MupaUpdateChannel,
+    ): GitHubReleaseInfo? {
+        if (manifest is ManifestFetchOutcome.Disabled && channel == MupaUpdateChannel.RELEASE) {
+            // Pemilik repo sengaja mematikan update sementara di update.json (kontrol late update)
+            return null
+        }
+        val manifestInfo = (manifest as? ManifestFetchOutcome.Ready)?.info
+        if (manifestInfo != null && github != null) {
+            return if (isNewerVersion(github.tagName, manifestInfo.tagName)) github else manifestInfo
+        }
+        return manifestInfo ?: github
+    }
+
+    private fun fetchStaticUpdateManifest(): ManifestFetchOutcome? {
+        val urls = listOf(UPDATE_JSON_CDN_URL, UPDATE_JSON_RAW_URL)
+        for (url in urls) {
+            val obj = runCatching { fetchJsonObject(url) }.getOrNull() ?: continue
+            if (!obj.optBoolean("enabled", true)) {
+                return ManifestFetchOutcome.Disabled
+            }
+            val latestVer = obj.optString("latestVersion").trim()
+            if (latestVer.isBlank()) continue
+            val tag = obj.optString("tag").ifBlank { "v$latestVer" }
+            val title = obj.optString("title").ifBlank { "Mupa $tag" }
+            val publishedAt = obj.optString("publishedAt")
+            val forceUpdate = obj.optBoolean("forceUpdate", false)
+            val releasePage = obj.optString("releasePageUrl").ifBlank { RELEASES_WEB_URL }
+
+            val changelogArr = obj.optJSONArray("changelog")
+            val bodyLines = buildList {
+                if (changelogArr != null) {
+                    for (i in 0 until changelogArr.length()) {
+                        val line = changelogArr.optString(i).trim()
+                        if (line.isNotBlank()) add("• $line")
+                    }
+                }
+            }
+            val body = bodyLines.joinToString("\n")
+
+            val androidObj = obj.optJSONObject("android")
+            val preferredArm64 = Build.SUPPORTED_ABIS.any { it.contains("arm64", ignoreCase = true) }
+            val arm64Url = androidObj?.optString("arm64Url")?.takeIf { it.isNotBlank() }
+            val universalUrl = androidObj?.optString("universalUrl")?.takeIf { it.isNotBlank() }
+            val apkUrl = if (preferredArm64) (arm64Url ?: universalUrl) else (universalUrl ?: arm64Url)
+            val apkName = if (preferredArm64 && arm64Url != null) {
+                androidObj?.optString("arm64FileName")?.takeIf { it.isNotBlank() } ?: "Mupa-arm64-$tag.apk"
+            } else {
+                androidObj?.optString("universalFileName")?.takeIf { it.isNotBlank() } ?: "Mupa-universal-$tag.apk"
+            }
+            val apkSize = androidObj?.optLong("sizeBytes", 0L) ?: 0L
+
+            val iosObj = obj.optJSONObject("ios")
+            return ManifestFetchOutcome.Ready(
+                GitHubReleaseInfo(
+                    tagName = tag,
+                    title = title,
+                    body = body,
+                    htmlUrl = releasePage,
+                    publishedAt = publishedAt,
+                    apkDownloadUrl = apkUrl,
+                    apkFileName = apkName,
+                    apkSizeBytes = apkSize,
+                    isPrerelease = false,
+                    forceUpdate = forceUpdate,
+                    iosIpaUrl = iosObj?.optString("ipaUrl")?.takeIf { it.isNotBlank() },
+                    altStoreSourceUrl = iosObj?.optString("altStoreSourceUrl")?.takeIf { it.isNotBlank() },
+                ),
+            )
+        }
+        return null
+    }
+
+    suspend fun downloadReleaseApk(
+        context: Context,
+        release: GitHubReleaseInfo,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
+    ): Result<File> = withContext(Dispatchers.IO) {
+        val url = release.apkDownloadUrl
+            ?: return@withContext Result.failure(IllegalStateException("APK tidak ditemukan pada rilis ini."))
+        try {
+            val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+            updatesDir.listFiles()?.forEach { old ->
+                if (old.isFile && old.name.endsWith(".apk")) runCatching { old.delete() }
+            }
+            val safeName = (release.apkFileName ?: "Mupa-${release.tagName}.apk")
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val targetFile = File(updatesDir, safeName)
+
+            val request = Request.Builder()
+                .url(url)
+                .header("Accept", "application/octet-stream")
+                .header("User-Agent", "Mupa-Android/${BuildConfig.VERSION_NAME}")
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Unduhan gagal (HTTP ${response.code})"),
+                    )
+                }
+                val body = response.body
+                    ?: return@withContext Result.failure(IllegalStateException("Respon APK kosong"))
+                val total = body.contentLength().takeIf { it > 0L } ?: release.apkSizeBytes
+                var downloaded = 0L
+                val buffer = ByteArray(16 * 1024)
+                body.byteStream().use { input ->
+                    FileOutputStream(targetFile).use { output ->
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            downloaded += read
+                            onProgress(downloaded, total)
+                        }
+                        output.flush()
+                    }
+                }
+            }
+            Result.success(targetFile)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    fun launchApkInstaller(context: Context, apkFile: File): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.packageManager.canRequestPackageInstalls()
+        ) {
+            val permIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(permIntent) }
+            return false
+        }
+        val contentUri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            apkFile,
+        )
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(contentUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(installIntent)
+        return true
+    }
+
+    fun openReleasesPage(context: Context, url: String = RELEASES_WEB_URL) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    /** Bandingkan semver remote vs lokal secara akurat (abaikan prefix `v` & suffix prerelease). */
+    fun isNewerVersion(remoteTag: String, localVersion: String): Boolean {
+        val remoteParts = parseSemverParts(remoteTag)
+        val localParts = parseSemverParts(localVersion)
+        if (remoteParts.isEmpty() || localParts.isEmpty()) return false
+        val maxLen = maxOf(remoteParts.size, localParts.size)
+        for (i in 0 until maxLen) {
+            val r = remoteParts.getOrElse(i) { 0 }
+            val l = localParts.getOrElse(i) { 0 }
+            if (r != l) return r > l
+        }
+        return false
+    }
+
+    private fun parseSemverParts(raw: String): List<Int> {
+        val cleaned = raw.trim()
+            .removePrefix("v")
+            .removePrefix("V")
+            .substringBefore('-')
+            .substringBefore('+')
+        return cleaned.split('.').mapNotNull { it.toIntOrNull() }
+    }
+
+    private fun fetchJsonObject(url: String): JSONObject? {
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json, application/vnd.github+json")
+            .header("User-Agent", "Mupa-Android/${BuildConfig.VERSION_NAME}")
+            .build()
+        client.newCall(req).execute().use { res ->
+            if (res.code == 404) return null
+            if (!res.isSuccessful) {
+                throw IllegalStateException("HTTP ${res.code}")
+            }
+            val text = res.body?.string().orEmpty()
+            return if (text.isBlank()) null else JSONObject(text)
+        }
+    }
+
+    private fun fetchNewestFromReleasesList(): GitHubReleaseInfo? {
+        val req = Request.Builder()
+            .url(ALL_RELEASES_API_URL)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "Mupa-Android/${BuildConfig.VERSION_NAME}")
+            .build()
+        client.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) {
+                if (res.code == 404) return null
+                throw IllegalStateException("GitHub API HTTP ${res.code}")
+            }
+            val text = res.body?.string().orEmpty()
+            if (text.isBlank()) return null
+            val arr = JSONArray(text)
+            var best: GitHubReleaseInfo? = null
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                if (obj.optBoolean("draft", false)) continue
+                val parsed = parseGitHubRelease(obj)
+                if (best == null || isNewerVersion(parsed.tagName, best.tagName)) {
+                    best = parsed
+                }
+            }
+            return best
+        }
+    }
+
+    private fun parseGitHubRelease(obj: JSONObject): GitHubReleaseInfo {
+        val tagName = obj.optString("tag_name").ifBlank { "v0.0.0" }
+        val title = obj.optString("name").ifBlank { "Mupa $tagName" }
+        val body = obj.optString("body").trim()
+        val htmlUrl = obj.optString("html_url").ifBlank { RELEASES_WEB_URL }
+        val publishedAt = obj.optString("published_at")
+        val isPrerelease = obj.optBoolean("prerelease", false)
+
+        val assets = obj.optJSONArray("assets")
+        val preferredArm64 = Build.SUPPORTED_ABIS.any { it.contains("arm64", ignoreCase = true) }
+        var bestAsset: JSONObject? = null
+        var bestScore = -1
+        var iosIpaUrl: String? = null
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name").lowercase()
+                if (name.endsWith(".ipa") && iosIpaUrl == null) {
+                    iosIpaUrl = asset.optString("browser_download_url").takeIf { it.isNotBlank() }
+                    continue
+                }
+                if (!name.endsWith(".apk")) continue
+                val score = when {
+                    preferredArm64 && name.contains("arm64") && !name.contains("debug") -> 100
+                    preferredArm64 && name.contains("arm64") -> 85
+                    name.contains("universal") && !name.contains("debug") -> 75
+                    !name.contains("debug") -> 65
+                    else -> 40
+                }
+                if (score > bestScore) {
+                    bestScore = score
+                    bestAsset = asset
+                }
+            }
+        }
+
+        return GitHubReleaseInfo(
+            tagName = tagName,
+            title = title,
+            body = body,
+            htmlUrl = htmlUrl,
+            publishedAt = publishedAt,
+            apkDownloadUrl = bestAsset?.optString("browser_download_url")?.takeIf { it.isNotBlank() },
+            apkFileName = bestAsset?.optString("name")?.takeIf { it.isNotBlank() },
+            apkSizeBytes = bestAsset?.optLong("size", 0L) ?: 0L,
+            isPrerelease = isPrerelease,
+            iosIpaUrl = iosIpaUrl,
+        )
+    }
+}

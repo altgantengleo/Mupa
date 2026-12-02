@@ -1,8 +1,13 @@
 package com.xeno.mupa.data.backup
 
+import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.MupaThemePreset
+import com.xeno.mupa.core.model.SearchRegion
+import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.UserPreferences
+import com.xeno.mupa.data.playlists.MupaUserPlaylist
 import com.xeno.mupa.playback.eq.EqPreset
 import com.xeno.mupa.playback.eq.FiveBandEqualizerProcessor
 import kotlinx.serialization.Serializable
@@ -10,31 +15,62 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 @Serializable
+data class BackupTrackItem(
+    val id: String,
+    val title: String,
+    val artistName: String,
+    val albumTitle: String? = null,
+    val durationMs: Long = 0L,
+    val artworkUrl: String? = null,
+    val sourceType: String = AudioSourceType.STREAMING.name,
+)
+
+@Serializable
+data class BackupPlaylistItem(
+    val name: String,
+    val sourceType: String = AudioSourceType.STREAMING.name,
+    val tracks: List<BackupTrackItem> = emptyList(),
+)
+
+@Serializable
 data class MupaBackupPayload(
     val app: String = "mupa",
-    val schemaVersion: Int = 1,
+    val schemaVersion: Int = 2,
     val exportedAtEpochMs: Long = 0L,
     val favoriteArtistIds: List<String> = emptyList(),
+    val followedArtistIds: List<String> = emptyList(),
     val glassStyle: String = GlassStyle.LIQUID_PLUS.name,
     val themePreset: String = MupaThemePreset.AMBER.name,
+    val fullPlayerStyle: String = FullPlayerStyle.MUPA_AURA.name,
+    val searchRegion: String = SearchRegion.INDONESIA.name,
     val isOledMode: Boolean = false,
     val isAuroraEnabled: Boolean = true,
     val isPerformanceMode: Boolean = false,
     val stripArtistName: Boolean = true,
+    val crossfadeSeconds: Int = 5,
+    val superCrossfadeEnabled: Boolean = false,
+    val playerSwipeSensitivity: Int = 1,
+    val splashScreenEnabled: Boolean = true,
+    val dataSaverEnabled: Boolean = false,
+    val profileDisplayName: String = "Pendengar Mupa",
+    val profileAccentIndex: Int = 0,
     val eqPreset: String = EqPreset.FLAT.name,
     val eqGainsDb: List<Float> = EqPreset.FLAT.gainsDb,
+    val favoriteTracks: List<BackupTrackItem> = emptyList(),
+    val playlists: List<BackupPlaylistItem> = emptyList(),
 )
 
 /**
- * Backup & Restore JSON ringan Mupa.
+ * Backup & Restore JSON lengkap Mupa (mendukung skema v1 & v2, anti-BOM, anti-truncation).
  * Secara ketat TIDAK pernah mengekspor token, cookie, kunci API, atau file audio mentah.
  */
 object MupaBackupCodec {
-    const val MAX_BACKUP_BYTES = 2 * 1024 * 1024
+    const val MAX_BACKUP_BYTES = 8 * 1024 * 1024
 
     private val json = Json {
         prettyPrint = true
         ignoreUnknownKeys = true
+        isLenient = true
         encodeDefaults = true
     }
 
@@ -42,69 +78,159 @@ object MupaBackupCodec {
         preferences: UserPreferences,
         eqPreset: EqPreset,
         eqGainsDb: List<Float>,
+        playlists: List<MupaUserPlaylist> = emptyList(),
+        favoriteTracks: List<Track> = emptyList(),
         nowEpochMs: Long = System.currentTimeMillis(),
     ): String {
         val payload = MupaBackupPayload(
             app = "mupa",
-            schemaVersion = 1,
+            schemaVersion = 2,
             exportedAtEpochMs = nowEpochMs,
             favoriteArtistIds = preferences.favoriteArtistIds.sorted(),
+            followedArtistIds = preferences.followedArtistIds.sorted(),
             glassStyle = preferences.glassStyle.name,
             themePreset = preferences.themePreset.name,
+            fullPlayerStyle = preferences.fullPlayerStyle.name,
+            searchRegion = preferences.searchRegion.name,
             isOledMode = preferences.isOledMode,
             isAuroraEnabled = preferences.isAuroraEnabled,
             isPerformanceMode = preferences.isPerformanceMode,
             stripArtistName = preferences.stripArtistName,
+            crossfadeSeconds = preferences.crossfadeSeconds.coerceIn(0, 12),
+            superCrossfadeEnabled = preferences.superCrossfadeEnabled,
+            playerSwipeSensitivity = preferences.playerSwipeSensitivity.coerceIn(0, 2),
+            splashScreenEnabled = preferences.splashScreenEnabled,
+            dataSaverEnabled = preferences.dataSaverEnabled,
+            profileDisplayName = preferences.profileDisplayName,
+            profileAccentIndex = preferences.profileAccentIndex.coerceIn(0, 4),
             eqPreset = eqPreset.name,
             eqGainsDb = eqGainsDb.take(FiveBandEqualizerProcessor.BAND_COUNT).map {
                 it.coerceIn(FiveBandEqualizerProcessor.MIN_GAIN_DB, FiveBandEqualizerProcessor.MAX_GAIN_DB)
+            },
+            favoriteTracks = favoriteTracks.map { it.toBackupItem() },
+            playlists = playlists.map { pl ->
+                BackupPlaylistItem(
+                    name = pl.name,
+                    sourceType = pl.sourceType.name,
+                    tracks = pl.tracks.map { it.toBackupItem() },
+                )
             },
         )
         return json.encodeToString(payload)
     }
 
+    data class RestoredPlaylist(
+        val name: String,
+        val sourceType: AudioSourceType,
+        val tracks: List<Track>,
+    )
+
     data class RestoredBackup(
         val preferences: UserPreferences,
         val eqPreset: EqPreset,
         val eqGainsDb: List<Float>,
+        val favoriteTracks: List<Track> = emptyList(),
+        val playlists: List<RestoredPlaylist> = emptyList(),
     )
 
     fun importJson(rawJson: String): Result<RestoredBackup> {
-        if (rawJson.toByteArray(Charsets.UTF_8).size > MAX_BACKUP_BYTES) {
-            return Result.failure(IllegalArgumentException("Ukuran berkas cadangan melebihi batas 2 MB."))
+        val cleaned = rawJson.removePrefix("\uFEFF").trim()
+        if (cleaned.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Berkas cadangan kosong."))
         }
-        val payload = runCatching { json.decodeFromString<MupaBackupPayload>(rawJson) }
+        if (cleaned.toByteArray(Charsets.UTF_8).size > MAX_BACKUP_BYTES) {
+            return Result.failure(IllegalArgumentException("Ukuran berkas cadangan melebihi batas 8 MB."))
+        }
+        val payload = runCatching { json.decodeFromString<MupaBackupPayload>(cleaned) }
             .getOrElse { return Result.failure(IllegalArgumentException("Format JSON cadangan tidak valid.", it)) }
 
-        if (!payload.app.equals("mupa", ignoreCase = true) || payload.schemaVersion !in 1..1) {
+        if (!payload.app.equals("mupa", ignoreCase = true) || payload.schemaVersion !in 1..2) {
             return Result.failure(IllegalArgumentException("Berkas bukan cadangan Mupa yang didukung."))
         }
 
         val glass = GlassStyle.entries.firstOrNull { it.name == payload.glassStyle } ?: GlassStyle.LIQUID_PLUS
         val themePreset = MupaThemePreset.entries.firstOrNull { it.name == payload.themePreset }
             ?: MupaThemePreset.AMBER
+        val fullPlayerStyle = FullPlayerStyle.entries.firstOrNull { it.name == payload.fullPlayerStyle }
+            ?: FullPlayerStyle.MUPA_AURA
+        val searchRegion = SearchRegion.entries.firstOrNull { it.name == payload.searchRegion }
+            ?: SearchRegion.INDONESIA
         val preset = EqPreset.entries.firstOrNull { it.name == payload.eqPreset } ?: EqPreset.FLAT
         val gains = List(FiveBandEqualizerProcessor.BAND_COUNT) { idx ->
             payload.eqGainsDb.getOrElse(idx) { 0f }
                 .coerceIn(FiveBandEqualizerProcessor.MIN_GAIN_DB, FiveBandEqualizerProcessor.MAX_GAIN_DB)
         }
-        val artists = payload.favoriteArtistIds.filter { it.isNotBlank() }.take(8).toSet()
+        val favArtists = payload.favoriteArtistIds.filter { it.isNotBlank() }.take(8).toSet()
+        val followedArtists = payload.followedArtistIds.filter { it.isNotBlank() }.toSet()
+        val restoredFavTracks = payload.favoriteTracks
+            .filter { it.id.isNotBlank() && it.title.isNotBlank() }
+            .map { it.toDomainTrack(isFavorite = true) }
+        val restoredPlaylists = payload.playlists
+            .filter { it.name.isNotBlank() }
+            .map { pl ->
+                val src = runCatching { AudioSourceType.valueOf(pl.sourceType) }
+                    .getOrDefault(AudioSourceType.STREAMING)
+                RestoredPlaylist(
+                    name = pl.name.trim(),
+                    sourceType = src,
+                    tracks = pl.tracks
+                        .filter { it.id.isNotBlank() && it.title.isNotBlank() }
+                        .map { it.toDomainTrack(isFavorite = false) },
+                )
+            }
 
         return Result.success(
             RestoredBackup(
                 preferences = UserPreferences(
-                    onboardingCompleted = artists.size >= 2,
-                    favoriteArtistIds = artists,
+                    onboardingCompleted = favArtists.size >= 2,
+                    favoriteArtistIds = favArtists,
+                    followedArtistIds = followedArtists,
                     glassStyle = glass,
                     themePreset = themePreset,
+                    fullPlayerStyle = fullPlayerStyle,
+                    searchRegion = searchRegion,
                     isOledMode = payload.isOledMode,
                     isAuroraEnabled = payload.isAuroraEnabled,
                     isPerformanceMode = payload.isPerformanceMode,
                     stripArtistName = payload.stripArtistName,
+                    crossfadeSeconds = payload.crossfadeSeconds.coerceIn(0, 12),
+                    superCrossfadeEnabled = payload.superCrossfadeEnabled,
+                    playerSwipeSensitivity = payload.playerSwipeSensitivity.coerceIn(0, 2),
+                    splashScreenEnabled = payload.splashScreenEnabled,
+                    dataSaverEnabled = payload.dataSaverEnabled,
+                    profileDisplayName = payload.profileDisplayName.takeIf { it.isNotBlank() } ?: "Pendengar Mupa",
+                    profileAccentIndex = payload.profileAccentIndex.coerceIn(0, 4),
                 ),
                 eqPreset = preset,
                 eqGainsDb = gains,
+                favoriteTracks = restoredFavTracks,
+                playlists = restoredPlaylists,
             ),
+        )
+    }
+
+    private fun Track.toBackupItem(): BackupTrackItem = BackupTrackItem(
+        id = id,
+        title = title,
+        artistName = artistName,
+        albumTitle = albumTitle,
+        durationMs = durationMs,
+        artworkUrl = artworkUrl,
+        sourceType = sourceType.name,
+    )
+
+    private fun BackupTrackItem.toDomainTrack(isFavorite: Boolean): Track {
+        val src = runCatching { AudioSourceType.valueOf(sourceType) }
+            .getOrDefault(AudioSourceType.STREAMING)
+        return Track(
+            id = id,
+            title = title,
+            artistName = artistName,
+            albumTitle = albumTitle,
+            durationMs = durationMs,
+            artworkUrl = artworkUrl,
+            sourceType = src,
+            isFavorite = isFavorite,
         )
     }
 }

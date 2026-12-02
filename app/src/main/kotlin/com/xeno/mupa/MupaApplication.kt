@@ -137,11 +137,15 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             if (::okHttpClient.isInitialized) {
-                // Evict idle HTTP sockets on memory pressure without disrupting active Media3 playback.
-                okHttpClient.connectionPool.evictAll()
+                // v2.4 Battery & RAM: wajib di Dispatchers.IO karena menutup TLS socket memicu close_notify (hindari NetworkOnMainThreadException)
+                appScope.launch {
+                    runCatching { okHttpClient.connectionPool.evictAll() }
+                }
             }
+        }
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             runCatching {
                 SingletonImageLoader.get(this).memoryCache?.clear()
             }

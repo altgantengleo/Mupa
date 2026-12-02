@@ -371,15 +371,40 @@ class MupaPlayerViewModel @Inject constructor(
                     }
                 }
         }
+        // v2.5 LARP Mode (Eksperimental — Terbuka!): sinkronkan pitch & speed real-time ke Media3 controller
+        com.xeno.mupa.playback.MupaLarpConfig.initialize(appContext)
+        viewModelScope.launch {
+            combine(
+                com.xeno.mupa.playback.MupaLarpConfig.isEnabled,
+                com.xeno.mupa.playback.MupaLarpConfig.activePreset,
+            ) { enabled, preset -> enabled to preset }.collect { (enabled, preset) ->
+                withController { ctrl ->
+                    ctrl.playbackParameters = if (enabled) {
+                        androidx.media3.common.PlaybackParameters(preset.speed, preset.pitch)
+                    } else {
+                        androidx.media3.common.PlaybackParameters.DEFAULT
+                    }
+                }
+            }
+        }
         viewModelScope.launch {
             MupaCrossfadeConfig.bpmVersion.collect {
                 val snap = MupaCrossfadeConfig.snapshotTrackBpms()
                 _uiState.update { it.copy(trackBpms = snap) }
             }
         }
+        runCatching {
+            val audioPrefs = appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
+            MupaCrossfadeConfig.setClubDjMode(audioPrefs.getBoolean("super_crossfade_club_dj", false))
+        }
         viewModelScope.launch {
             MupaCrossfadeConfig.telemetry.collect { tel ->
-                _uiState.update { it.copy(superCrossfadeStatusLabel = tel.compatibilityLabel) }
+                _uiState.update {
+                    it.copy(
+                        superCrossfadeStatusLabel = tel.compatibilityLabel,
+                        isSuperCrossfadeTransitioning = tel.isTransitioning,
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -393,7 +418,7 @@ class MupaPlayerViewModel @Inject constructor(
                         cur.sourceType == AudioSourceType.STREAMING &&
                         (awaitingNetworkResumeTrackId == cur.id || (wasOffline && !_uiState.value.isPlaying && _uiState.value.errorMessage != null))
                     wasOffline = false
-                    if (needsResume && cur != null) {
+                    if (needsResume) {
                         autoRetryCountForTrack = 0
                         providerRegistry.invalidateCachedStream(cur.id)
                         _uiState.update { it.copy(isBuffering = true, errorMessage = null) }
@@ -1567,24 +1592,30 @@ class MupaPlayerViewModel @Inject constructor(
             while (true) {
                 val ctrl = mediaController
                 if (ctrl == null || !ctrl.isPlaying) break
+                val isForeground = com.xeno.mupa.performance.MupaAppLifecycle.isForeground.value
                 val nowElapsed = android.os.SystemClock.elapsedRealtime()
-                val deltaMs = (nowElapsed - lastListenTickElapsedMs).coerceIn(0L, 2_000L)
+                val deltaMs = (nowElapsed - lastListenTickElapsedMs).coerceIn(0L, 4_000L)
                 lastListenTickElapsedMs = nowElapsed
                 pendingListenedMs += deltaMs
                 if (pendingListenedMs >= 5_000L) {
                     flushPendingListenedSeconds()
                 }
-                val pos = ctrl.currentPosition.coerceAtLeast(0L)
-                val buf = ctrl.bufferedPosition.coerceAtLeast(0L)
-                val dur = ctrl.duration.takeIf { it > 0L }
-                _uiState.update { state ->
-                    state.copy(
-                        positionMs = pos,
-                        bufferedPositionMs = buf,
-                        durationMs = dur ?: state.durationMs,
-                    )
+                if (isForeground) {
+                    val pos = ctrl.currentPosition.coerceAtLeast(0L)
+                    val buf = ctrl.bufferedPosition.coerceAtLeast(0L)
+                    val dur = ctrl.duration.takeIf { it > 0L }
+                    _uiState.update { state ->
+                        state.copy(
+                            positionMs = pos,
+                            bufferedPositionMs = buf,
+                            durationMs = dur ?: state.durationMs,
+                        )
+                    }
+                    delay(250L)
+                } else {
+                    // v2.4 Battery: saat layar mati / background, kurangi wakeup 10x tanpa memutus statistik dengar
+                    delay(2_500L)
                 }
-                delay(250L)
             }
             flushPendingListenedSeconds()
         }

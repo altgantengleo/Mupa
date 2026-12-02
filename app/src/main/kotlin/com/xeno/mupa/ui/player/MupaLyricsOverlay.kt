@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -405,12 +406,14 @@ fun MupaSyncedLyricsList(
     var activeLineProgress by remember(lines) { mutableFloatStateOf(0f) }
     var liveEffectivePosMs by remember(lines) { mutableLongStateOf(0L) }
 
-    LaunchedEffect(lines, offsetMs, isPlain) {
+    val isAppForeground by com.xeno.mupa.performance.MupaAppLifecycle.isForeground.collectAsState()
+    LaunchedEffect(lines, offsetMs, isPlain, isAppForeground) {
         if (isPlain || lines.isEmpty()) {
             activeIndex = -1
             activeLineProgress = 0f
             return@LaunchedEffect
         }
+        if (!isAppForeground) return@LaunchedEffect
         while (true) {
             val pos = positionProvider()
             val eff = (pos + offsetMs).coerceAtLeast(0L)

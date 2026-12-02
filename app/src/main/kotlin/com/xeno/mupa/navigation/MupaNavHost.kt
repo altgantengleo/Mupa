@@ -23,9 +23,11 @@ import androidx.navigation.compose.composable
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.MupaThemePreset
 import com.xeno.mupa.core.model.QueueSource
+import com.xeno.mupa.core.model.SearchRegion
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.data.local.LocalImportRules
 import com.xeno.mupa.playback.eq.EqPreset
@@ -66,6 +68,8 @@ fun MupaNavHost(
     onImportLocalFolder: (android.net.Uri) -> Unit,
     onGlassStyleChange: (GlassStyle) -> Unit,
     onThemePresetChange: (MupaThemePreset) -> Unit = {},
+    onFullPlayerStyleChange: (FullPlayerStyle) -> Unit = {},
+    onSearchRegionChange: (SearchRegion) -> Unit = {},
     onOledModeChange: (Boolean) -> Unit,
     onAuroraEnabledChange: (Boolean) -> Unit,
     onPerformanceModeChange: (Boolean) -> Unit,
@@ -234,15 +238,15 @@ fun MupaNavHost(
         popExitTransition = {
             val initialRoute = initialState.destination.route
             if (initialRoute in subRoutes) {
-                // Tutup Pengaturan / Atribusi / Equalizer: luncur halus keluar ke kanan
+                // v2.4 Predictive-Back-friendly: luncur keluar halus dengan depth scale lembut (tanpa overshoot)
                 slideOutHorizontally(
-                    animationSpec = MupaMotion.emphasizedTween(300),
-                    targetOffsetX = { fullWidth -> (fullWidth * 0.28f).toInt() },
+                    animationSpec = MupaMotion.emphasizedTween(280),
+                    targetOffsetX = { fullWidth -> (fullWidth * 0.24f).toInt() },
                 ) + fadeOut(
-                    animationSpec = MupaMotion.standardTween(190),
+                    animationSpec = MupaMotion.standardTween(180),
                 ) + scaleOut(
-                    targetScale = 0.97f,
-                    animationSpec = MupaMotion.emphasizedTween(300),
+                    targetScale = 0.94f,
+                    animationSpec = MupaMotion.emphasizedTween(280),
                 )
             } else {
                 fadeOut(animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs))
@@ -294,6 +298,7 @@ fun MupaNavHost(
                 onQueryChange = vm::onQueryChange,
                 onSelectScope = vm::onSelectScope,
                 onSelectSmartFilter = vm::onSelectSmartFilter,
+                onSelectSearchRegion = vm::onSelectSearchRegion,
                 onToggleSource = vm::onToggleSource,
                 onSwitchSource = vm::onSwitchSource,
                 onSubmitQuery = vm::onSubmitQuery,
@@ -308,8 +313,8 @@ fun MupaNavHost(
                 onCloseDetail = vm::closeDetail,
                 onRetry = vm::retry,
                 onImportLocalFiles = launchFileImport,
-                favoriteArtists = uiState.favoriteArtists,
-                followedArtistIds = uiState.preferences.favoriteArtistIds,
+                favoriteArtists = uiState.followedArtists,
+                followedArtistIds = uiState.preferences.followedArtistIds,
                 onToggleFollowArtist = onToggleFollowArtist,
                 onToggleFavoriteTrack = vm::toggleFavoriteTrack,
                 onAddTrackToPlaylist = vm::addTrackToPlaylist,
@@ -371,6 +376,7 @@ fun MupaNavHost(
             AccountScreen(
                 preferences = uiState.preferences,
                 favoriteArtists = uiState.favoriteArtists,
+                followedArtists = uiState.followedArtists,
                 totalTracksCount = uiState.totalTracksCount,
                 favoriteTracksCount = uiState.favoriteTracksCount,
                 contentPadding = contentPadding,
@@ -400,6 +406,8 @@ fun MupaNavHost(
                 onBack = { navController.popBackStack() },
                 onGlassStyleChange = onGlassStyleChange,
                 onThemePresetChange = onThemePresetChange,
+                onFullPlayerStyleChange = onFullPlayerStyleChange,
+                onSearchRegionChange = onSearchRegionChange,
                 onOledModeChange = onOledModeChange,
                 onUltraDynamicChange = onAuroraEnabledChange,
                 onPerformanceModeChange = onPerformanceModeChange,
@@ -422,7 +430,7 @@ fun MupaNavHost(
                 onImportLocalFolder = launchFolderImport,
                 onRescanLocalFolders = onRescanLocalFolders,
                 onExportBackup = { exportBackupLauncher.launch("mupa-backup.json") },
-                onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain")) },
+                onImportBackup = { importBackupLauncher.launch(arrayOf("*/*")) },
                 onClearImageAndLyricsCache = onClearImageAndLyricsCache,
                 onOpenAttribution = { navController.navigate(MupaRoutes.ATTRIBUTION) },
             )

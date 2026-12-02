@@ -117,7 +117,7 @@ fun MupaQueueOverlay(
     val backgroundColor = when {
         appearance.isOledMode -> MupaPalette.OledBackground
         appearance.shouldRenderUltraDynamic -> appearance.effectiveUltraDynamicPalette.bgDeep
-        else -> MupaPalette.Background
+        else -> MaterialTheme.colorScheme.background
     }
     val currentTrack = queue.getOrNull(currentIndex)
     val upcomingStartQueueIdx = (currentIndex + 1).coerceAtLeast(0)

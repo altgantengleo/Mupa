@@ -27,11 +27,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -64,6 +66,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Nightlight
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Whatshot
@@ -101,6 +104,7 @@ import com.xeno.mupa.core.designsystem.component.MupaChipRow
 import com.xeno.mupa.core.designsystem.component.MupaEmptyState
 import com.xeno.mupa.core.designsystem.component.MupaErrorState
 import com.xeno.mupa.core.designsystem.component.MupaFilterChip
+import com.xeno.mupa.core.designsystem.component.MupaFilterSheet
 import com.xeno.mupa.core.designsystem.component.MupaGenreCard
 import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
 import com.xeno.mupa.core.designsystem.component.MupaRankedTrackRow
@@ -112,6 +116,7 @@ import com.xeno.mupa.core.designsystem.component.MupaTextButton
 import com.xeno.mupa.core.designsystem.component.MupaTrackContextSheet
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
 import com.xeno.mupa.core.designsystem.component.MupaTrackRowSkeleton
+import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
@@ -120,7 +125,9 @@ import com.xeno.mupa.core.domain.MusicSource
 import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.MupaSearchRegionConfig
 import com.xeno.mupa.core.model.QueueSource
+import com.xeno.mupa.core.model.SearchRegion
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
 import com.xeno.mupa.data.favorites.FavoritesRepository
@@ -161,6 +168,7 @@ data class SearchUiState(
     val query: String = "",
     val activeScope: SearchScope = SearchScope.ALL,
     val smartFilter: SearchSmartFilter = SearchSmartFilter.OFFICIAL_CLEAN,
+    val searchRegion: SearchRegion = MupaSearchRegionConfig.activeRegion,
     val source: AudioSourceType = AudioSourceType.STREAMING,
     val results: List<Track> = emptyList(),
     val topArtist: Artist? = null,
@@ -285,6 +293,36 @@ class SearchViewModel @Inject constructor(
                 _uiState.update { it.copy(trendingArtists = famousArtists) }
             }
         }
+        var initializedRegion = false
+        viewModelScope.launch {
+            preferencesRepository.userPreferences
+                .map { it.searchRegion }
+                .distinctUntilChanged()
+                .collect { region ->
+                    MupaSearchRegionConfig.activeRegion = region
+                    val firstEmit = !initializedRegion
+                    initializedRegion = true
+                    _uiState.update { it.copy(searchRegion = region) }
+                    if (!firstEmit) {
+                        val refreshedCharts = runCatching { catalogAggregator.getLiveChartTracks(limit = 10) }
+                            .getOrDefault(emptyList())
+                        if (refreshedCharts.isNotEmpty()) {
+                            _uiState.update { it.copy(trendingTracks = refreshedCharts) }
+                        }
+                        val st = _uiState.value
+                        if (st.query.isNotBlank() && st.source == AudioSourceType.STREAMING) {
+                            triggerSearch(
+                                query = st.query,
+                                scope = st.activeScope,
+                                source = st.source,
+                                immediate = true,
+                                maxMode = st.isMaxSearchMode,
+                                smartFilter = st.smartFilter,
+                            )
+                        }
+                    }
+                }
+        }
         var initializedSource = false
         viewModelScope.launch {
             preferencesRepository.userPreferences
@@ -350,6 +388,13 @@ class SearchViewModel @Inject constructor(
 
     fun onSelectScope(scope: SearchScope) {
         _uiState.update { it.copy(activeScope = scope) }
+    }
+
+    fun onSelectSearchRegion(region: SearchRegion) {
+        if (_uiState.value.searchRegion == region) return
+        MupaSearchRegionConfig.activeRegion = region
+        _uiState.update { it.copy(searchRegion = region) }
+        viewModelScope.launch { preferencesRepository.setSearchRegion(region) }
     }
 
     fun onSelectSmartFilter(filter: SearchSmartFilter) {
@@ -695,6 +740,7 @@ fun SearchScreen(
     onQueryChange: (String) -> Unit,
     onSelectScope: (SearchScope) -> Unit,
     onSelectSmartFilter: (SearchSmartFilter) -> Unit = {},
+    onSelectSearchRegion: (SearchRegion) -> Unit = {},
     onToggleSource: () -> Unit,
     onSubmitQuery: (String) -> Unit,
     onTriggerMaxSearch: () -> Unit = {},
@@ -724,6 +770,18 @@ fun SearchScreen(
 ) {
     var contextTrack by remember { mutableStateOf<Track?>(null) }
     var trackForPlaylistSheet by remember { mutableStateOf<Track?>(null) }
+    var showRegionSheet by remember { mutableStateOf(false) }
+
+    MupaFilterSheet(
+        visible = showRegionSheet,
+        title = "Wilayah Pencarian",
+        options = SearchRegion.entries.map { "${it.displayName} (${it.shortBadge})" },
+        selectedIndex = SearchRegion.entries.indexOf(uiState.searchRegion).coerceAtLeast(0),
+        onSelect = { idx ->
+            SearchRegion.entries.getOrNull(idx)?.let(onSelectSearchRegion)
+        },
+        onDismiss = { showRegionSheet = false },
+    )
 
     MupaAddToPlaylistSheet(
         track = trackForPlaylistSheet,
@@ -894,6 +952,7 @@ fun SearchScreen(
                     onQueryChange = onQueryChange,
                     onSelectScope = onSelectScope,
                     onSelectSmartFilter = onSelectSmartFilter,
+                    onOpenRegionPicker = { showRegionSheet = true },
                     onToggleSource = onToggleSource,
                     onSubmitQuery = onSubmitQuery,
                     onTriggerMaxSearch = onTriggerMaxSearch,
@@ -927,6 +986,7 @@ private fun SearchMainResultsView(
     onQueryChange: (String) -> Unit,
     onSelectScope: (SearchScope) -> Unit,
     onSelectSmartFilter: (SearchSmartFilter) -> Unit = {},
+    onOpenRegionPicker: () -> Unit = {},
     onToggleSource: () -> Unit,
     onSubmitQuery: (String) -> Unit,
     onTriggerMaxSearch: () -> Unit = {},
@@ -951,10 +1011,9 @@ private fun SearchMainResultsView(
             listState.animateScrollToItem(0)
         }
     }
+    val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding(),
+        modifier = Modifier.fillMaxSize(),
     ) {
         // Sticky header: judul + MupaSourceSwitch kanan-atas + input pencarian + SegmentedTabs penuh
         Column(
@@ -978,16 +1037,47 @@ private fun SearchMainResultsView(
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
-                MupaSourceSwitch(
-                    activeSource = uiState.source,
-                    onSwitch = { target ->
-                        if (onSwitchSource != null) {
-                            onSwitchSource(target)
-                        } else if (target != uiState.source) {
-                            onToggleSource()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (uiState.source == AudioSourceType.STREAMING) {
+                        Row(
+                            modifier = Modifier
+                                .height(36.dp)
+                                .clip(MupaRadii.Pill)
+                                .background(MaterialTheme.colorScheme.surfaceContainer)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
+                                .clickable(onClick = onOpenRegionPicker)
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Public,
+                                contentDescription = "Wilayah pencarian",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = uiState.searchRegion.shortBadge,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                            )
                         }
-                    },
-                )
+                    }
+                    MupaSourceSwitch(
+                        activeSource = uiState.source,
+                        onSwitch = { target ->
+                            if (onSwitchSource != null) {
+                                onSwitchSource(target)
+                            } else if (target != uiState.source) {
+                                onToggleSource()
+                            }
+                        },
+                    )
+                }
             }
 
             SearchInputPill(
@@ -1006,20 +1096,19 @@ private fun SearchMainResultsView(
                     items = SearchScope.entries.map { it.label },
                     selectedIndex = uiState.activeScope.ordinal,
                     onSelect = { idx -> onSelectScope(SearchScope.entries[idx]) },
+                    minimal = true,
                 )
             }
 
-            // Filter Cerdas ala Spotify (Resmi & Asli / Semua Versi / Remix & Live) saat mencari online
+            // Filter Cerdas (Resmi & Asli / Semua Versi / Remix & Live) memakai slider fluid seragam
             if (uiState.query.isNotBlank() && uiState.source == AudioSourceType.STREAMING) {
                 MupaChipRow {
-                    SearchSmartFilter.entries.forEach { filter ->
-                        MupaFilterChip(
-                            label = filter.label,
-                            selected = uiState.smartFilter == filter,
-                            leadingIcon = if (filter == SearchSmartFilter.OFFICIAL_CLEAN) Icons.Rounded.AutoAwesome else null,
-                            onClick = { onSelectSmartFilter(filter) },
-                        )
-                    }
+                    MupaSegmentedTabs(
+                        items = SearchSmartFilter.entries.map { it.label },
+                        selectedIndex = uiState.smartFilter.ordinal,
+                        onSelect = { idx -> onSelectSmartFilter(SearchSmartFilter.entries[idx]) },
+                        minimal = true,
+                    )
                 }
             }
         }
@@ -1032,7 +1121,7 @@ private fun SearchMainResultsView(
                 start = MupaSpacing.ScreenHorizontal,
                 end = MupaSpacing.ScreenHorizontal,
                 top = 4.dp,
-                bottom = contentPadding.calculateBottomPadding(),
+                bottom = maxOf(contentPadding.calculateBottomPadding(), imeBottom + 16.dp),
             ),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -1698,19 +1787,14 @@ private fun TopArtistSpotlightCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(MupaRadii.ArtworkLarge)
+            .mupaThemeCardSurface(shape = MupaRadii.ArtworkLarge)
             .background(
                 Brush.horizontalGradient(
                     colors = listOf(
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                        MaterialTheme.colorScheme.surfaceContainer,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.11f),
+                        Color.Transparent,
                     ),
                 ),
-            )
-            .border(
-                1.dp,
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
-                MupaRadii.ArtworkLarge,
             )
             .clickable(onClick = onClick)
             .padding(14.dp),
@@ -1799,19 +1883,14 @@ private fun TopTrackSpotlightCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(MupaRadii.ArtworkLarge)
+            .mupaThemeCardSurface(shape = MupaRadii.ArtworkLarge)
             .background(
                 Brush.horizontalGradient(
                     colors = listOf(
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                        MaterialTheme.colorScheme.surfaceContainer,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.11f),
+                        Color.Transparent,
                     ),
                 ),
-            )
-            .border(
-                1.dp,
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
-                MupaRadii.ArtworkLarge,
             )
             .clickable(onClick = onPlay)
             .padding(14.dp),

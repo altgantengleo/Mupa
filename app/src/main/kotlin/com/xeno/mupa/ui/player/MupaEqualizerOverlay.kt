@@ -56,7 +56,7 @@ fun MupaEqualizerOverlay(
     modifier: Modifier = Modifier,
 ) {
     val appearance = LocalMupaAppearance.current
-    val bg = if (appearance.isOledMode) MupaPalette.OledBackground else MupaPalette.Background
+    val bg = if (appearance.isOledMode) MupaPalette.OledBackground else MaterialTheme.colorScheme.background
 
     Column(
         modifier = modifier
@@ -127,7 +127,7 @@ fun MupaEqualizerOverlay(
                     Text(
                         text = "${if (rounded > 0) "+" else ""}$rounded dB",
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (rounded != 0) MupaPalette.CoralBright else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (rounded != 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Slider(

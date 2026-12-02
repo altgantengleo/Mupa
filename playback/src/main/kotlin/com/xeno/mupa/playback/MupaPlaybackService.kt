@@ -56,9 +56,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 /**
@@ -167,6 +169,87 @@ class MupaPlaybackService : MediaLibraryService() {
     private var serviceRetryAttempts: Int = 0
     private var registeredNetworkCallback: ConnectivityManager.NetworkCallback? = null
 
+    // Anti-Hang Stall Watchdog: mendeteksi lagu macet/buffering diam > 6.5 dtk walau internet cepat!
+    @Volatile
+    private var forceRefreshTrackId: String? = null
+    private var stallTrackId: String? = null
+    private var stallLastBufferedMs: Long = -1L
+    private var stallSinceElapsedMs: Long = 0L
+    private var stallRescuesForCurrentTrack: Int = 0
+
+    private val stallWatchdogRunnable = object : Runnable {
+        override fun run() {
+            val active = mediaLibrarySession?.player ?: player ?: return
+            if (active.playbackState != Player.STATE_BUFFERING || !active.playWhenReady) {
+                stallSinceElapsedMs = 0L
+                return
+            }
+            val currentItem = active.currentMediaItem
+            val scheme = currentItem?.localConfiguration?.uri?.scheme?.lowercase()
+            val isStreamingItem = scheme == STREAM_SCHEME || scheme == "http" || scheme == "https"
+            if (!isStreamingItem) {
+                stallSinceElapsedMs = 0L
+                return
+            }
+
+            val mediaId = currentItem?.mediaId
+            val now = android.os.SystemClock.elapsedRealtime()
+            val curPos = active.currentPosition.coerceAtLeast(0L)
+            val bufPos = active.bufferedPosition.coerceAtLeast(0L)
+            if (curPos > 0L) lastKnownPositionMs = curPos
+
+            if (mediaId != stallTrackId) {
+                stallTrackId = mediaId
+                stallLastBufferedMs = bufPos
+                stallSinceElapsedMs = now
+                stallRescuesForCurrentTrack = 0
+            } else if (bufPos > stallLastBufferedMs + 400L) {
+                // Buffer masih mengalir lancar -> reset timer stall
+                stallLastBufferedMs = bufPos
+                stallSinceElapsedMs = now
+            } else if (stallSinceElapsedMs > 0L &&
+                now - stallSinceElapsedMs >= STALL_RESCUE_THRESHOLD_MS &&
+                isDeviceNetworkAvailable() &&
+                stallRescuesForCurrentTrack < MAX_STALL_RESCUES_PER_TRACK
+            ) {
+                // Lagu ngehang/throttled padahal internet cepat -> paksa URL stream baru & evict socket macet!
+                stallRescuesForCurrentTrack += 1
+                stallSinceElapsedMs = now
+                MupaHyperEngineConfig.recordStallRescue()
+                val idx = active.currentMediaItemIndex.takeIf { it >= 0 } ?: 0
+                val resumePos = maxOf(curPos, lastKnownPositionMs)
+                forceRefreshTrackId = mediaId
+                serviceScope.launch {
+                    runCatching { okHttpClient.connectionPool.evictAll() }
+                    if (!mediaId.isNullOrBlank()) {
+                        runCatching { providerRegistry.invalidateCachedStream(mediaId) }
+                    }
+                    mainHandler.post {
+                        val p = mediaLibrarySession?.player ?: player ?: return@post
+                        if (p.currentMediaItem?.mediaId != mediaId) return@post
+                        if (p.playbackState == Player.STATE_READY && p.isPlaying) return@post
+                        if (idx in 0 until p.mediaItemCount) {
+                            p.seekTo(idx, resumePos)
+                            p.prepare()
+                            p.play()
+                        }
+                    }
+                }
+            }
+            mainHandler.postDelayed(this, STALL_POLL_INTERVAL_MS)
+        }
+    }
+
+    private fun startStallWatchdog() {
+        mainHandler.removeCallbacks(stallWatchdogRunnable)
+        mainHandler.postDelayed(stallWatchdogRunnable, STALL_POLL_INTERVAL_MS)
+    }
+
+    private fun stopStallWatchdog() {
+        mainHandler.removeCallbacks(stallWatchdogRunnable)
+        stallSinceElapsedMs = 0L
+    }
+
     private val pendingRecoveryRunnable = Runnable {
         performServiceNetworkResume()
     }
@@ -174,29 +257,48 @@ class MupaPlaybackService : MediaLibraryService() {
     private val serviceRecoveryListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
             val active = mediaLibrarySession?.player ?: player ?: return
+            (active as? ExoPlayer)?.let { updateAdaptiveWakeMode(it) }
             if (playbackState == Player.STATE_READY) {
                 awaitingNetworkRecovery = false
                 serviceRetryAttempts = 0
+                stallRescuesForCurrentTrack = 0
+                stopStallWatchdog()
                 mainHandler.removeCallbacks(pendingRecoveryRunnable)
                 val pos = active.currentPosition
                 if (pos > 0L) lastKnownPositionMs = pos
             } else if (playbackState == Player.STATE_BUFFERING) {
                 val pos = active.currentPosition
                 if (pos > 0L) lastKnownPositionMs = pos
+                if (active.playWhenReady) startStallWatchdog()
+            } else {
+                stopStallWatchdog()
             }
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            // Jika pengguna secara sadar menekan jeda, hentikan auto-resume jaringan
+            val active = mediaLibrarySession?.player ?: player
+            (active as? ExoPlayer)?.let { updateAdaptiveWakeMode(it) }
+            // Jika pengguna secara sadar menekan jeda, hentikan auto-resume jaringan & watchdog
             if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
                 awaitingNetworkRecovery = false
                 serviceRetryAttempts = 0
+                stopStallWatchdog()
                 mainHandler.removeCallbacks(pendingRecoveryRunnable)
+            } else if (playWhenReady) {
+                if (active?.playbackState == Player.STATE_BUFFERING) {
+                    startStallWatchdog()
+                }
             }
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val active = mediaLibrarySession?.player ?: player
+            (active as? ExoPlayer)?.let { updateAdaptiveWakeMode(it) }
             lastKnownPositionMs = 0L
+            stallTrackId = mediaItem?.mediaId
+            stallLastBufferedMs = -1L
+            stallSinceElapsedMs = 0L
+            stallRescuesForCurrentTrack = 0
             if (mediaItem?.mediaId != recoveryMediaId) {
                 awaitingNetworkRecovery = false
                 serviceRetryAttempts = 0
@@ -474,7 +576,15 @@ class MupaPlaybackService : MediaLibraryService() {
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        val upstreamFactory = OkHttpDataSource.Factory(okHttpClient)
+        val streamingOkHttp = okHttpClient.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(9, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.SECONDS)
+            // v2.4 Battery: hapus pingInterval(15s) agar radio seluler/Wi-Fi bisa istirahat saat buffer penuh/pause
+            .retryOnConnectionFailure(true)
+            .build()
+        val upstreamFactory = OkHttpDataSource.Factory(streamingOkHttp)
         val cacheFactory = CacheDataSource.Factory()
             .setCache(audioCache.simpleCache)
             .setUpstreamDataSourceFactory(upstreamFactory)
@@ -512,12 +622,13 @@ class MupaPlaybackService : MediaLibraryService() {
                 true,
             )
             .setHandleAudioBecomingNoisy(true)
-            // Selalu tahan WAKE_MODE_NETWORK agar HyperOS / Doze tidak memutus Wi-Fi saat layar mati
-            .setWakeMode(C.WAKE_MODE_NETWORK)
+            // v2.4 Adaptive WakeMode: mulai di WAKE_MODE_NONE, naik otomatis ke NETWORK/LOCAL hanya saat memutar
+            .setWakeMode(C.WAKE_MODE_NONE)
             .build()
 
         exoPlayer.addListener(serviceRecoveryListener)
         player = exoPlayer
+        updateAdaptiveWakeMode(exoPlayer)
         val sessionBuilder = MediaLibrarySession.Builder(
             this,
             exoPlayer,
@@ -553,12 +664,35 @@ class MupaPlaybackService : MediaLibraryService() {
             },
             onActivePlayerSwapped = { newActive ->
                 player?.removeListener(serviceRecoveryListener)
+                (player as? ExoPlayer)?.setWakeMode(C.WAKE_MODE_NONE)
                 newActive.addListener(serviceRecoveryListener)
                 player = newActive
+                updateAdaptiveWakeMode(newActive)
                 mediaLibrarySession?.player = newActive
                 refreshSessionCustomLayout()
             },
         ).also { it.attach() }
+    }
+
+    /**
+     * v2.4 Battery: Adaptif WakeLock & WifiLock sesuai jenis sumber & status pemutaran.
+     * - Streaming aktif -> WAKE_MODE_NETWORK (cegah Doze memutus buffer saat layar mati)
+     * - Lokal/offline aktif -> WAKE_MODE_LOCAL (radio Wi-Fi/seluler bebas tidur!)
+     * - Pause/idle/selesai -> WAKE_MODE_NONE (0 WakeLock drain)
+     */
+    private fun updateAdaptiveWakeMode(active: ExoPlayer) {
+        val state = active.playbackState
+        val isActivePlayback = (active.playWhenReady || awaitingNetworkRecovery) &&
+            state != Player.STATE_IDLE &&
+            state != Player.STATE_ENDED
+        val targetMode = if (!isActivePlayback) {
+            C.WAKE_MODE_NONE
+        } else {
+            val scheme = active.currentMediaItem?.localConfiguration?.uri?.scheme?.lowercase()
+            val isStreaming = scheme == STREAM_SCHEME || scheme == "http" || scheme == "https"
+            if (isStreaming) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL
+        }
+        runCatching { active.setWakeMode(targetMode) }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
@@ -667,20 +801,28 @@ class MupaPlaybackService : MediaLibraryService() {
             }
         }
 
+        val shouldForceRefresh = forceRefreshTrackId == trackId
+        if (shouldForceRefresh) {
+            forceRefreshTrackId = null
+        }
+
         val outcome = runBlocking(Dispatchers.IO) {
-            providerRegistry.resolve(
-                StreamLookupRequest(
-                    trackId = trackId,
-                    title = title,
-                    artistName = artist,
-                    durationMs = durationMs,
-                    quality = if (MupaHyperEngineConfig.isDataSaverEnabled) {
-                        com.xeno.mupa.streaming.api.AudioQualityPreference.LOW
-                    } else {
-                        com.xeno.mupa.streaming.api.AudioQualityPreference.HIGH
-                    },
-                ),
-            )
+            withTimeout(10_000L) {
+                providerRegistry.resolve(
+                    StreamLookupRequest(
+                        trackId = trackId,
+                        title = title,
+                        artistName = artist,
+                        durationMs = durationMs,
+                        quality = if (MupaHyperEngineConfig.isDataSaverEnabled) {
+                            com.xeno.mupa.streaming.api.AudioQualityPreference.LOW
+                        } else {
+                            com.xeno.mupa.streaming.api.AudioQualityPreference.HIGH
+                        },
+                    ),
+                    forceRefresh = shouldForceRefresh,
+                )
+            }
         }.getOrElse { err ->
             throw IOException("Gagal menyelesaikan stream untuk $trackId: ${err.message}", err)
         }
@@ -704,6 +846,9 @@ class MupaPlaybackService : MediaLibraryService() {
         const val ACTION_WIDGET_FAVORITE = "com.xeno.mupa.action.WIDGET_FAVORITE"
         private const val SESSION_ACTIVITY_REQUEST_CODE = 1001
         private const val MAX_SERVICE_RETRY_ATTEMPTS = 6
+        private const val STALL_POLL_INTERVAL_MS = 1_500L
+        private const val STALL_RESCUE_THRESHOLD_MS = 6_500L
+        private const val MAX_STALL_RESCUES_PER_TRACK = 4
 
         private val COMMAND_TOGGLE_FAVORITE = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
         private val COMMAND_TOGGLE_SHUFFLE = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
