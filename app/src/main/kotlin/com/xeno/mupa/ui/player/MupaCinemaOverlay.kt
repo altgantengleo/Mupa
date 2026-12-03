@@ -91,7 +91,7 @@ fun FullBleedBlurredCoverBackdrop(
     val appearance = LocalMupaAppearance.current
     val context = LocalContext.current
 
-    if (appearance.isOledMode) {
+    if (appearance.isOledMode && !appearance.shouldRenderUltraDynamic) {
         Box(modifier = modifier.fillMaxSize().background(MupaPalette.OledBackground))
         return
     }

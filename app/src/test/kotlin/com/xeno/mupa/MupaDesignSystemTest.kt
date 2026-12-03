@@ -40,24 +40,26 @@ class MupaDesignSystemTest {
     }
 
     @Test
-    fun oledAndPerformanceModesDisableAuroraBlurAndDynamicCoverTint() {
+    fun oledPreservesGlassAndAuroraOverPureBlackWhilePerformanceModeDisablesEffects() {
         val customCover = DynamicCoverAccent(
             primary = Color(0xFF3EC9B0),
             secondary = Color(0xFF639BFF),
         )
 
         val oledAppearance = MupaAppearance(
+            glassStyle = com.xeno.mupa.core.model.GlassStyle.LIQUID_PLUS,
             isOledMode = true,
             isUltraDynamicEnabled = true,
             isPerformanceMode = false,
             dynamicCoverAccent = customCover,
         )
-        assertFalse(oledAppearance.shouldRenderAurora)
-        assertFalse(oledAppearance.shouldUseBlurEffect)
-        assertEquals(DynamicCoverAccent.Default, oledAppearance.effectiveCoverAccent)
+        assertTrue(oledAppearance.shouldRenderAurora)
+        assertTrue(oledAppearance.shouldUseBlurEffect)
+        assertEquals(Color.Black, oledAppearance.effectiveUltraDynamicPalette.bgDeep)
         assertEquals(Color.Black, MupaOledColorScheme.background)
 
         val perfAppearance = MupaAppearance(
+            glassStyle = com.xeno.mupa.core.model.GlassStyle.LIQUID_PLUS,
             isOledMode = false,
             isUltraDynamicEnabled = true,
             isPerformanceMode = true,

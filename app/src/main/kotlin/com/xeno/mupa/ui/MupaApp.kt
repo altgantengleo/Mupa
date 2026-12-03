@@ -481,7 +481,7 @@ fun MupaApp(
                 Box(modifier = Modifier.fillMaxSize()) {
                     val appearance = LocalMupaAppearance.current
                     val bottomScrimBrush = when {
-                        appearance.isOledMode || appearance.glassStyle == com.xeno.mupa.core.model.GlassStyle.SOLID ->
+                        appearance.glassStyle == com.xeno.mupa.core.model.GlassStyle.SOLID ->
                             Brush.verticalGradient(
                                 0.0f to Color.Transparent,
                                 0.16f to bgColor.copy(alpha = 0.90f),

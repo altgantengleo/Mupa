@@ -94,16 +94,8 @@ fun MupaFloatingBottomBar(
     val latestOnReselect by rememberUpdatedState(onReselectDestination)
 
     val primaryAccent = MaterialTheme.colorScheme.primary
-    val indicatorColor = if (appearance.isOledMode) {
-        Color.White.copy(alpha = 0.12f)
-    } else {
-        primaryAccent.copy(alpha = 0.18f)
-    }
-    val activeContentColor = if (appearance.isOledMode) {
-        MupaPalette.OledOnSurface
-    } else {
-        primaryAccent
-    }
+    val indicatorColor = primaryAccent.copy(alpha = 0.18f)
+    val activeContentColor = primaryAccent
     val inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant
 
     val navContentDescription = stringResource(R.string.cd_bottom_nav)
@@ -151,8 +143,8 @@ fun MupaFloatingBottomBar(
                 label = "bottomNavIndicatorOffset",
             )
 
-            // Indikator pil normal (memudar halus ketika Liquid Lens aktif)
-            val isLiquidPill = !appearance.isOledMode && appearance.glassStyle == GlassStyle.LIQUID_PLUS
+            // Indikator pil normal (memudar halus ketika Liquid Lens aktif — tetap aktif di Mode OLED 3.0)
+            val isLiquidPill = appearance.glassStyle == GlassStyle.LIQUID_PLUS
             Box(
                 modifier = Modifier
                     .offset { IntOffset(x = indicatorOffsetX.roundToPx(), y = 0) }

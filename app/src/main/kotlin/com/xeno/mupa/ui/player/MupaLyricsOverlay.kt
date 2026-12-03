@@ -449,7 +449,7 @@ fun MupaSyncedLyricsList(
     }
 
     val appearance = LocalMupaAppearance.current
-    val activeAccentColor = if (appearance.isOledMode) {
+    val activeAccentColor = if (!appearance.shouldRenderUltraDynamic) {
         Color.White
     } else {
         LyricsSyncCalculator.ensureReadableWipeColor(appearance.effectiveUltraDynamicPalette.onAccent)

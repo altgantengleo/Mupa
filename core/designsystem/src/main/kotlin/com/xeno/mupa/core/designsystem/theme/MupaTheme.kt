@@ -26,24 +26,26 @@ data class MupaAppearance(
     /** Alias kompatibilitas untuk pengujian lama; dipetakan ke isUltraDynamicEnabled. */
     val isAuroraEnabled: Boolean get() = isUltraDynamicEnabled
 
+    // v3.2 OLED Mode 3.0: OLED hanya mengubah latar dasar menjadi hitam pekat #000000
+    // tanpa mematikan Liquid Glass, Haze blur, maupun warna dinamis Ultra Dynamic.
     val shouldRenderUltraDynamic: Boolean
-        get() = isUltraDynamicEnabled && !isOledMode
+        get() = isUltraDynamicEnabled
 
     val shouldRenderAurora: Boolean
-        get() = isUltraDynamicEnabled && !isOledMode && !isPerformanceMode
+        get() = isUltraDynamicEnabled && !isPerformanceMode
 
     val shouldUseBlurEffect: Boolean
-        get() = glassStyle != GlassStyle.SOLID && !isOledMode && !isPerformanceMode
+        get() = glassStyle != GlassStyle.SOLID && !isPerformanceMode
 
     val effectiveUltraDynamicPalette: UltraDynamicPalette
         get() = when {
-            isOledMode -> UltraDynamicPalette.OledBlack
-            !isUltraDynamicEnabled -> UltraDynamicPalette.BrandNoCover
+            !isUltraDynamicEnabled -> if (isOledMode) UltraDynamicPalette.OledBlack else UltraDynamicPalette.BrandNoCover
+            isOledMode -> ultraDynamicPalette.copy(bgDeep = MupaPalette.OledBackground)
             else -> ultraDynamicPalette
         }
 
     val effectiveCoverAccent: DynamicCoverAccent
-        get() = if (isOledMode || isPerformanceMode || !isUltraDynamicEnabled) {
+        get() = if (isPerformanceMode || !isUltraDynamicEnabled) {
             DynamicCoverAccent.Default
         } else {
             ultraDynamicPalette.toDynamicCoverAccent()

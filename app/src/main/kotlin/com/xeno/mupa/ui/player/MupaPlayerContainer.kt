@@ -806,21 +806,10 @@ fun MupaPlayerOverlayHost(
                 targetValue = when {
                     !sheetState.isExpanded -> 1f
                     isBleedMorphActive -> if (playerState.isPlaying) 1.035f else 1.0f
-                    else -> if (playerState.isPlaying) 1f else 0.945f
+                    else -> if (playerState.isPlaying) 1f else 0.95f
                 },
-                animationSpec = MupaMotion.emphasizedTween(320),
+                animationSpec = MupaMotion.emphasizedTween(300),
                 label = "singleCoverBreath",
-            )
-            // v3.1 Cover Art Micro-Interaction: elevasi & intensitas bayangan warna naik halus saat play, mereda saat pause
-            val coverPlayShadowDp by animateDpAsState(
-                targetValue = if (playerState.isPlaying) 30.dp else 14.dp,
-                animationSpec = MupaMotion.emphasizedTween(320),
-                label = "coverPlayShadowDp",
-            )
-            val coverPlayGlowAlpha by animateFloatAsState(
-                targetValue = if (playerState.isPlaying) 0.82f else 0.42f,
-                animationSpec = MupaMotion.standardTween(280),
-                label = "coverPlayGlowAlpha",
             )
             // Saat membuka/menutup Full Mode (termasuk setelah tekan Next di Mini Player):
             // kunci cover pada lagu aktif tanpa sisa geseran horizontal!
@@ -990,16 +979,10 @@ fun MupaPlayerOverlayHost(
                                     scaleX = s
                                     scaleY = s
                                     val cornerPx = lerp(12.dp, 28.dp, m).toPx()
-                                    val elevationPx = (coverPlayShadowDp * MupaPlayerMorphMath.coverShadowFraction(m)).toPx()
-                                    val udGlow = appearance.effectiveUltraDynamicPalette
-                                    val coloredSpot = if (!appearance.isOledMode && appearance.shouldRenderUltraDynamic && udGlow.glowIntensity > 0.08f) {
-                                        udGlow.glow1.copy(alpha = coverPlayGlowAlpha)
-                                    } else {
-                                        Color.Black.copy(alpha = coverPlayGlowAlpha.coerceAtMost(0.72f))
-                                    }
+                                    val elevationPx = (22.dp * MupaPlayerMorphMath.coverShadowFraction(m)).toPx()
                                     shadowElevation = elevationPx
                                     ambientShadowColor = Color.Black.copy(alpha = 0.62f)
-                                    spotShadowColor = coloredSpot
+                                    spotShadowColor = Color.Black.copy(alpha = 0.70f)
                                     shape = RoundedCornerShape(cornerPx)
                                     clip = true
                                     compositingStrategy = CompositingStrategy.Auto
@@ -1650,7 +1633,7 @@ fun MiniPlayerBar(
             ) {
                 val liveProgress by LocalPlaybackProgressFlow.current.collectAsStateWithLifecycle()
                 val effectiveFraction = if (liveProgress.durationMs > 0L) liveProgress.progressFraction else progressFraction
-                val hairlineAccent = if (!appearance.isOledMode && appearance.shouldRenderUltraDynamic && udPalette.glowIntensity > 0.08f) {
+                val hairlineAccent = if (appearance.shouldRenderUltraDynamic && udPalette.glowIntensity > 0.08f) {
                     udPalette.glow1
                 } else {
                     MaterialTheme.colorScheme.primary

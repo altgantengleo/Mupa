@@ -1890,13 +1890,13 @@ fun SettingsScreen(
                                 subtitle = "Latar & kilau warna mengikuti palet sampul lagu secara halus",
                                 checked = preferences.isAuroraEnabled,
                                 onCheckedChange = onUltraDynamicChange,
-                                enabled = !preferences.isOledMode,
+                                enabled = true,
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                             MupaSettingRow(
                                 title = "Mode OLED",
-                                subtitle = "Hitam pekat #000000 tanpa kilau latar atau blur",
+                                subtitle = "Latar dasar hitam pekat #000000 — Liquid Glass, blur & warna dinamis tetap aktif",
                                 checked = preferences.isOledMode,
                                 onCheckedChange = onOledModeChange,
                             )
@@ -3018,14 +3018,14 @@ private fun SurfaceStylePreviewStrip(
     }
 
     val pillBrush = when {
-        isOled -> Brush.verticalGradient(listOf(Color(0xFF0A0A0A), Color(0xFF0A0A0A)))
+        selectedStyle == GlassStyle.SOLID && isOled -> Brush.verticalGradient(listOf(Color(0xFF0A0A0A), Color(0xFF0A0A0A)))
         selectedStyle == GlassStyle.SOLID -> Brush.verticalGradient(
             listOf(spec.solidGlassTop, spec.solidGlassBase),
         )
         selectedStyle == GlassStyle.CRYSTAL -> Brush.verticalGradient(
             listOf(
-                spec.crystalGlassTint.copy(alpha = 0.72f),
-                spec.surface1.copy(alpha = 0.80f),
+                (if (isOled) Color(0xFF0E1118) else spec.crystalGlassTint).copy(alpha = 0.72f),
+                (if (isOled) Color(0xFF080A0E) else spec.surface1).copy(alpha = 0.80f),
             ),
         )
         else -> Brush.verticalGradient(
@@ -3039,7 +3039,6 @@ private fun SurfaceStylePreviewStrip(
         )
     }
     val pillBorderBrush = when {
-        isOled -> Brush.linearGradient(listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.14f)))
         selectedStyle == GlassStyle.LIQUID_PLUS -> Brush.linearGradient(
             listOf(
                 Color.White.copy(alpha = 0.82f),

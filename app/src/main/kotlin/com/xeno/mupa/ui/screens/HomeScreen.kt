@@ -1966,7 +1966,7 @@ private fun HomeEdgeToEdgeHeroCarousel(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = if (appearance.isOledMode) 0f else 0.28f },
+                        .graphicsLayer { alpha = if (appearance.isOledMode) 0.22f else 0.28f },
                 ) {
                     UltraDynamicBackground(
                         palette = activeHeroPalette,
@@ -2032,7 +2032,7 @@ private fun HomeEdgeToEdgeHeroCarousel(
                                 letterSpacing = 1.6.sp,
                                 fontWeight = FontWeight.Bold,
                             ),
-                            color = if (appearance.isOledMode) MaterialTheme.colorScheme.primary else activeHeroPalette.onAccent,
+                            color = activeHeroPalette.onAccent,
                             maxLines = 1,
                         )
                         Text(

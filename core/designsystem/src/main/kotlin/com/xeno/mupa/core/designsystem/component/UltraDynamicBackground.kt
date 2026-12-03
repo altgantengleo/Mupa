@@ -85,15 +85,15 @@ fun UltraDynamicBackground(
     val isPerformance = appearance.isPerformanceMode
 
     val targetPalette = when {
-        isOled -> UltraDynamicPalette.OledBlack
         !isUdEnabled -> UltraDynamicPalette(
-            bgDeep = MupaPalette.Background,
-            glow1 = MupaPalette.Background,
-            glow2 = MupaPalette.Background,
-            glow3 = MupaPalette.Background,
+            bgDeep = if (isOled) MupaPalette.OledBackground else MupaPalette.Background,
+            glow1 = if (isOled) MupaPalette.OledBackground else MupaPalette.Background,
+            glow2 = if (isOled) MupaPalette.OledBackground else MupaPalette.Background,
+            glow3 = if (isOled) MupaPalette.OledBackground else MupaPalette.Background,
             onAccent = MupaPalette.LogoCream,
             glowIntensity = 0f,
         )
+        isOled -> palette.copy(bgDeep = MupaPalette.OledBackground)
         else -> palette
     }
 
@@ -103,15 +103,16 @@ fun UltraDynamicBackground(
     val glow1State = animateColorAsState(targetPalette.glow1, crossfadeSpec, label = "udG1")
     val glow2State = animateColorAsState(targetPalette.glow2, crossfadeSpec, label = "udG2")
     val glow3State = animateColorAsState(targetPalette.glow3, crossfadeSpec, label = "udG3")
+    val oledStrengthFactor = if (isOled) 0.78f else 1.0f
     val intensityState = animateFloatAsState(
-        targetValue = (targetPalette.glowIntensity * strengthMultiplier).coerceIn(0f, 1.25f),
+        targetValue = (targetPalette.glowIntensity * strengthMultiplier * oledStrengthFactor).coerceIn(0f, 1.25f),
         animationSpec = MupaMotion.standardTween(750),
         label = "udInt",
     )
 
-    // Living Ambient Mesh 3.1 (v3.1): drift orbital aktif hanya saat sedang diputar & tampil di layar penuh.
-    // Otomatis membeku saat lagu dijeda / background / Mode Performa sehingga 0% pemborosan GPU & baterai.
-    val shouldDrift = enableDrift && isPlaying && !headerOnly && isUdEnabled && !isOled && !isPerformance && isAppVisible && animatorScale > 0.01f
+    // Living Ambient Mesh 3.1 + OLED 3.0 (v3.2): tetap hidup di atas latar #000000 saat OLED aktif,
+    // otomatis membeku saat lagu dijeda / background / Mode Performa sehingga 0% pemborosan GPU & baterai.
+    val shouldDrift = enableDrift && isPlaying && !headerOnly && isUdEnabled && !isPerformance && isAppVisible && animatorScale > 0.01f
     val driftProgressState = if (shouldDrift) {
         val infinite = rememberInfiniteTransition(label = "udDrift")
         infinite.animateFloat(
@@ -147,7 +148,7 @@ fun UltraDynamicBackground(
                     if (!headerOnly) {
                         drawRect(color = bg)
                     }
-                    if (isOled || !isUdEnabled || k <= 0.005f) return@onDrawBehind
+                    if (!isUdEnabled || k <= 0.005f) return@onDrawBehind
 
                     val w = size.width
                     val h = if (headerOnly) (size.height * 0.46f).coerceAtLeast(w * 0.85f) else size.height

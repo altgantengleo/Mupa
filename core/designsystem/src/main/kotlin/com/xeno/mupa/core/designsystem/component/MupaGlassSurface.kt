@@ -57,7 +57,6 @@ fun MupaGlassSurface(
         hazeState != null
 
     val borderWidth = when {
-        isOled -> 1.dp
         style == GlassStyle.LIQUID_PLUS -> 1.15.dp
         else -> 1.dp
     }
@@ -75,7 +74,7 @@ fun MupaGlassSurface(
     )
 
     val borderBrush = when {
-        isOled -> Brush.verticalGradient(
+        style == GlassStyle.SOLID && isOled -> Brush.verticalGradient(
             colors = listOf(
                 Color.White.copy(alpha = 0.14f),
                 MupaPalette.OledBorder,
@@ -105,31 +104,32 @@ fun MupaGlassSurface(
         )
     }
 
+    val effectiveBackdropBase = if (isOled) MupaPalette.OledBackground else themeSpec.background
     val baseSurfaceModifier = when {
-        isOled -> Modifier.background(MupaPalette.OledCard)
         canUseBackdropBlur && style == GlassStyle.CRYSTAL -> {
             Modifier.hazeEffect(
                 state = hazeState!!,
                 style = HazeStyle(
-                    backgroundColor = themeSpec.background,
-                    tint = HazeTint(themeSpec.crystalGlassTint.copy(alpha = 0.48f)),
+                    backgroundColor = effectiveBackdropBase,
+                    tint = HazeTint((if (isOled) Color(0xFF0A0C12) else themeSpec.crystalGlassTint).copy(alpha = 0.46f)),
                     blurRadius = 26.dp,
                     noiseFactor = 0.08f,
                 ),
             )
         }
         canUseBackdropBlur && style == GlassStyle.LIQUID_PLUS -> {
-            // iOS 26 Crystal Liquid Glass: blur optik 12dp + backgroundColor solid agar blur aktif di Search/Pustaka/Home & tengah tetap bening (tint 4%)
+            // iOS 26 Crystal Liquid Glass: tetap aktif penuh di OLED Mode di atas latar hitam pekat #000000
             Modifier.hazeEffect(
                 state = hazeState!!,
                 style = HazeStyle(
-                    backgroundColor = themeSpec.background,
+                    backgroundColor = effectiveBackdropBase,
                     tint = HazeTint(Color.White.copy(alpha = 0.04f)),
                     blurRadius = 12.dp,
                     noiseFactor = 0f,
                 ),
             )
         }
+        style == GlassStyle.SOLID && isOled -> Modifier.background(MupaPalette.OledCard)
         style == GlassStyle.SOLID -> {
             Modifier.background(
                 Brush.verticalGradient(
@@ -144,8 +144,8 @@ fun MupaGlassSurface(
             Modifier.background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        themeSpec.crystalGlassTint.copy(alpha = 0.86f),
-                        themeSpec.surface1.copy(alpha = 0.90f),
+                        (if (isOled) Color(0xFF0E1118) else themeSpec.crystalGlassTint).copy(alpha = 0.86f),
+                        (if (isOled) MupaPalette.OledCard else themeSpec.surface1).copy(alpha = 0.90f),
                     ),
                 ),
             )
@@ -156,8 +156,8 @@ fun MupaGlassSurface(
                 Brush.verticalGradient(
                     colorStops = arrayOf(
                         0.0f to Color.White.copy(alpha = 0.10f),
-                        0.15f to Color(0xFF10131C).copy(alpha = 0.22f),
-                        0.85f to Color(0xFF0B0E16).copy(alpha = 0.26f),
+                        0.15f to (if (isOled) Color(0xFF06070A) else Color(0xFF10131C)).copy(alpha = 0.24f),
+                        0.85f to (if (isOled) Color(0xFF020305) else Color(0xFF0B0E16)).copy(alpha = 0.28f),
                         1.0f to Color.White.copy(alpha = 0.08f),
                     ),
                 ),
@@ -165,7 +165,7 @@ fun MupaGlassSurface(
         }
     }
 
-    val opticalHighlightModifier = if (isOled) {
+    val opticalHighlightModifier = if (isOled && style == GlassStyle.SOLID) {
         Modifier
     } else {
         Modifier.drawBehind {
@@ -272,7 +272,7 @@ fun Modifier.mupaThemeCardSurface(
     } else {
         Color(0xFFC8EEFF)
     }
-    if (isOled) {
+    if (isOled && preset == MupaThemePreset.AMBER) {
         return this
             .clip(shape)
             .background(MupaPalette.OledCard)
