@@ -12,10 +12,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import androidx.core.view.drawToBitmap
 import com.xeno.mupa.core.designsystem.theme.MupaAppearance
@@ -96,6 +98,7 @@ class S4S5SettingsAndPolishTest {
         composeRule.onNodeWithText("Lagu").assertIsDisplayed()
         composeRule.onNodeWithText("24").assertIsDisplayed()
         composeRule.onNodeWithTag("account_settings_gear").assertIsDisplayed()
+        composeRule.onNodeWithTag("account_lazy_list").performScrollToNode(hasTestTag("account_settings_row"))
         composeRule.onNodeWithTag("account_settings_row").performClick()
         composeRule.waitForIdle()
         assertTrue(openedSettings)

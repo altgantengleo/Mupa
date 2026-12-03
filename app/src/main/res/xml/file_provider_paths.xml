@@ -3,4 +3,7 @@
     <cache-path
         name="mupa_updates"
         path="updates/" />
+    <cache-path
+        name="mupa_wrapped"
+        path="wrapped/" />
 </paths>

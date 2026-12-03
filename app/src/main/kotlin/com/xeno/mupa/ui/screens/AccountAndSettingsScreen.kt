@@ -208,6 +208,7 @@ fun AccountScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var showEditProfileDialog by remember { mutableStateOf(false) }
+    var showMupaWrappedStory by remember { mutableStateOf(false) }
     var draftName by remember(preferences.profileDisplayName) { mutableStateOf(preferences.profileDisplayName) }
     var draftAccent by remember(preferences.profileAccentIndex) { mutableIntStateOf(preferences.profileAccentIndex) }
 
@@ -239,6 +240,21 @@ fun AccountScreen(
         }
     }
     val sourceTracksLabel = if (preferences.activeSource == AudioSourceType.LOCAL) "Lagu Lokal" else "Lagu"
+
+    if (showMupaWrappedStory) {
+        com.xeno.mupa.ui.wrapped.MupaWrappedStoryDialog(
+            stats = listeningStats,
+            displayName = preferences.profileDisplayName,
+            avatarFile = avatarFile,
+            initials = initials,
+            onPlayTrack = { track ->
+                val queue = listeningStats.topTracks.map { it.track }.ifEmpty { listOf(track) }
+                val idx = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                onPlayTrack(queue, idx)
+            },
+            onDismiss = { showMupaWrappedStory = false },
+        )
+    }
 
     if (showEditProfileDialog) {
         val draftPair = ProfileAccentPairs[draftAccent.coerceIn(0, ProfileAccentPairs.lastIndex)]
@@ -350,7 +366,9 @@ fun AccountScreen(
 
     LazyColumn(
         state = listState,
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("account_lazy_list"),
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
@@ -466,6 +484,14 @@ fun AccountScreen(
                     )
                 }
             }
+        }
+
+        // 2.5. Mupa Wrapped 3.3 Holographic Banner Card
+        item(key = "acc_mupa_wrapped_banner") {
+            com.xeno.mupa.ui.wrapped.MupaWrappedBannerCard(
+                stats = listeningStats,
+                onOpenWrapped = { showMupaWrappedStory = true },
+            )
         }
 
         if (showAdminShortcut) {

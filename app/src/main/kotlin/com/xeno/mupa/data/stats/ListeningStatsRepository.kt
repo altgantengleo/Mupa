@@ -64,6 +64,21 @@ data class ListeningStatsSnapshot(
     val recentlyPlayed: List<Track> = emptyList(),
     val dominantTimeOfDay: String = "Malam",
     val firstEventEpochMs: Long = 0L,
+    // v3.3 Mupa Wrapped deep local analytics (100% on-device)
+    val uniqueTrackCount: Int = 0,
+    val uniqueArtistCount: Int = 0,
+    val weekdayMinutes: List<Int> = List(7) { 0 }, // 0=Sen .. 6=Min
+    val hourlyMinutes: List<Int> = List(24) { 0 }, // 0..23
+    val peakHour: Int = 21,
+    val favoriteWeekdayLabel: String = "Sabtu",
+    val longestStreakDays: Int = 0,
+    val obsessionTrack: TrackListeningStat? = null,
+    val obsessionSingleDayPlays: Int = 0,
+    val explorationScore: Int = 50,
+    val loyaltyScore: Int = 50,
+    val personaTitle: String = "Penjelajah Nada",
+    val personaTagline: String = "Setiap lagu punya cerita tersendiri di telingamu.",
+    val personaAuraArgb: List<Long> = listOf(0xFFFF5A3C, 0xFFFFB067, 0xFF7C3AED),
 )
 
 /**
@@ -198,16 +213,26 @@ class ListeningStatsRepository @Inject constructor(
         val secByDayKey = HashMap<Int, Int>()
         val activeDayKeys = HashSet<Int>()
         val timeBucketCounts = IntArray(4) // 0=Pagi, 1=Siang, 2=Sore, 3=Malam
+        val secByWeekday = IntArray(7) // 0=Sen .. 6=Min
+        val secByHour = IntArray(24) // 0..23
+        val dayTrackCounts = HashMap<Pair<Int, String>, MutableList<PlayEventRecord>>()
 
         var totalSec = 0
         for (rec in records) {
+            // Jika event baru tercatat tanpa delta detik (misal baru mulai putar), beri bobot minimal 30 dtk untuk distribusi jam/hari
+            val weightSec = if (rec.durationSec > 0) rec.durationSec else 30
             totalSec += rec.durationSec
             cal.timeInMillis = rec.startedAtMs
             val key = cal.get(Calendar.YEAR) * 1000 + cal.get(Calendar.DAY_OF_YEAR)
             secByDayKey[key] = (secByDayKey[key] ?: 0) + rec.durationSec
             activeDayKeys.add(key)
 
-            val hour = cal.get(Calendar.HOUR_OF_DAY)
+            val dow = cal.get(Calendar.DAY_OF_WEEK) // Sun=1, Mon=2..Sat=7
+            val mondayIdx = if (dow == Calendar.SUNDAY) 6 else (dow - Calendar.MONDAY).coerceIn(0, 6)
+            secByWeekday[mondayIdx] += weightSec
+
+            val hour = cal.get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
+            secByHour[hour] += weightSec
             val bucket = when (hour) {
                 in 5..10 -> 0
                 in 11..14 -> 1
@@ -215,6 +240,7 @@ class ListeningStatsRepository @Inject constructor(
                 else -> 3
             }
             timeBucketCounts[bucket]++
+            dayTrackCounts.getOrPut(key to rec.trackId) { mutableListOf() }.add(rec)
         }
 
         val dailyStats = dayKeys.map { (key, label, isToday) ->
@@ -241,10 +267,26 @@ class ListeningStatsRepository @Inject constructor(
             }
         }
 
+        // Hitung rekor streak terpanjang sepanjang riwayat lokal
+        val sortedActiveEpochDays = records
+            .map { (it.startedAtMs / 86_400_000L).toInt() }
+            .distinct()
+            .sorted()
+        var longestStreak = 0
+        var runStreak = 0
+        var prevEpochDay = Int.MIN_VALUE
+        for (d in sortedActiveEpochDays) {
+            runStreak = if (d == prevEpochDay + 1) runStreak + 1 else 1
+            if (runStreak > longestStreak) longestStreak = runStreak
+            prevEpochDay = d
+        }
+        longestStreak = maxOf(longestStreak, streak)
+
         // Top 5 Artis
-        val topArtists = records
+        val groupedArtists = records
             .filter { it.artistName.isNotBlank() && !it.artistName.equals("Artis tidak dikenal", true) }
             .groupBy { it.artistName.trim().lowercase() }
+        val topArtists = groupedArtists
             .values
             .map { grp ->
                 val latest = grp.last()
@@ -258,8 +300,8 @@ class ListeningStatsRepository @Inject constructor(
             .take(5)
 
         // Top 5 Lagu
-        val topTracks = records
-            .groupBy { it.trackId }
+        val groupedTracks = records.groupBy { it.trackId }
+        val topTracks = groupedTracks
             .values
             .map { grp ->
                 val latest = grp.last()
@@ -270,6 +312,16 @@ class ListeningStatsRepository @Inject constructor(
             }
             .sortedByDescending { it.playCount }
             .take(5)
+
+        // Momen paling obsesi: 1 lagu yang paling sering diputar dalam 1 hari
+        val obsessionEntry = dayTrackCounts.values.maxByOrNull { it.size }
+        val obsessionTrackStat = obsessionEntry?.takeIf { it.isNotEmpty() }?.let { grp ->
+            TrackListeningStat(
+                track = grp.last().toTrack(playCount = grp.size),
+                playCount = grp.size,
+            )
+        }
+        val obsessionSingleDayPlays = obsessionEntry?.size ?: 0
 
         // Baru Diputar (unik, terbaru di depan)
         val recentTracks = LinkedHashMap<String, Track>()
@@ -284,9 +336,65 @@ class ListeningStatsRepository @Inject constructor(
         val dominantIdx = timeBucketCounts.indices.maxByOrNull { timeBucketCounts[it] } ?: 3
         val dominantTime = if (records.isEmpty()) "Malam" else bucketNames[dominantIdx]
 
+        val weekdayMinutesList = secByWeekday.map { s -> if (s > 0) ((s + 30) / 60).coerceAtLeast(1) else 0 }
+        val hourlyMinutesList = secByHour.map { s -> if (s > 0) ((s + 30) / 60).coerceAtLeast(1) else 0 }
+        val peakHour = secByHour.indices.maxByOrNull { secByHour[it] } ?: 21
+        val fullWeekdayNames = arrayOf("Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu")
+        val favWeekdayIdx = secByWeekday.indices.maxByOrNull { secByWeekday[it] } ?: 5
+        val favoriteWeekdayLabel = if (records.isEmpty()) "Sabtu" else fullWeekdayNames[favWeekdayIdx]
+
+        val uniqueTracks = groupedTracks.size
+        val uniqueArtists = groupedArtists.size
+        val totalPlays = records.size
+        val explorationScore = if (totalPlays == 0) {
+            50
+        } else {
+            ((uniqueTracks.toFloat() / totalPlays.toFloat()) * 100f).toInt().coerceIn(12, 99)
+        }
+        val topArtistShare = if (totalPlays > 0 && topArtists.isNotEmpty()) {
+            (topArtists.first().playCount.toFloat() / totalPlays.toFloat())
+        } else {
+            0.35f
+        }
+        val loyaltyScore = ((topArtistShare * 140f) + (100 - explorationScore) * 0.45f).toInt().coerceIn(18, 99)
+
+        // Mesin Persona Musik Mupa Wrapped 3.3 berbasis kebiasaan nyata pengguna
+        val (personaTitle, personaTagline, personaAura) = when {
+            records.isEmpty() -> Triple(
+                "Penjelajah Baru",
+                "Putar beberapa lagu favoritmu untuk membangunkan aura Mupa Wrapped.",
+                listOf(0xFFFF5A3C, 0xFFFFB067, 0xFF7C3AED),
+            )
+            peakHour >= 22 || peakHour <= 4 -> Triple(
+                "Penjaga Tengah Malam",
+                "Saat dunia mulai sunyi, telingamu justru paling hidup bersama musik.",
+                listOf(0xFF7C3AED, 0xFF38BDF8, 0xFFF43F5E),
+            )
+            loyaltyScore >= 72 -> Triple(
+                "Loyalis Garis Keras",
+                "Sekali jatuh cinta pada satu artis atau lagu, kamu sanggup mengulangnya tanpa bosan.",
+                listOf(0xFFFF5A3C, 0xFFEC4899, 0xFFF59E0B),
+            )
+            explorationScore >= 72 -> Triple(
+                "Kolektor Eksploratif",
+                "Selalu haus warna baru—daftar putarmu penuh kejutan dari lintas artis.",
+                listOf(0xFF10B981, 0xFF06B6D4, 0xFF6366F1),
+            )
+            peakHour in 5..10 -> Triple(
+                "Penggerak Fajar",
+                "Ritme pagimu selalu dimulai dengan energi positif dan alunan jernih.",
+                listOf(0xFFF59E0B, 0xFFFF5A3C, 0xFF38BDF8),
+            )
+            else -> Triple(
+                "Kurator Senja",
+                "Penikmat suasana sore hingga malam dengan selera kurasi yang seimbang dan hangat.",
+                listOf(0xFFFF6B4A, 0xFFA855F7, 0xFF3B82F6),
+            )
+        }
+
         return ListeningStatsSnapshot(
             dailyMinutesLast7Days = dailyStats,
-            totalPlays = records.size,
+            totalPlays = totalPlays,
             totalMinutes = totalSec / 60,
             weeklyMinutes = weeklyMinutes,
             streakDays = streak,
@@ -295,6 +403,20 @@ class ListeningStatsRepository @Inject constructor(
             recentlyPlayed = recentTracks.values.toList(),
             dominantTimeOfDay = dominantTime,
             firstEventEpochMs = records.firstOrNull()?.startedAtMs ?: 0L,
+            uniqueTrackCount = uniqueTracks,
+            uniqueArtistCount = uniqueArtists,
+            weekdayMinutes = weekdayMinutesList,
+            hourlyMinutes = hourlyMinutesList,
+            peakHour = peakHour,
+            favoriteWeekdayLabel = favoriteWeekdayLabel,
+            longestStreakDays = longestStreak,
+            obsessionTrack = obsessionTrackStat,
+            obsessionSingleDayPlays = obsessionSingleDayPlays,
+            explorationScore = explorationScore,
+            loyaltyScore = loyaltyScore,
+            personaTitle = personaTitle,
+            personaTagline = personaTagline,
+            personaAuraArgb = personaAura,
         )
     }
 
@@ -311,6 +433,6 @@ class ListeningStatsRepository @Inject constructor(
     )
 
     private companion object {
-        const val MAX_EVENTS = 600
+        const val MAX_EVENTS = 2500
     }
 }
