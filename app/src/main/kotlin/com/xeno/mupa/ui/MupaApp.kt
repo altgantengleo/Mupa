@@ -136,6 +136,7 @@ fun MupaApp(
     onAdjustLyricsOffset: (Long) -> Unit,
     onResetLyricsOffset: () -> Unit,
     onCycleSleepTimer: () -> Unit,
+    onCyclePlaybackSpeed: () -> Unit = {},
     onSelectEqPreset: (com.xeno.mupa.playback.eq.EqPreset) -> Unit,
     onEqBandChange: (Int, Float) -> Unit,
     onResetEq: () -> Unit,
@@ -243,10 +244,13 @@ fun MupaApp(
             val useHazeSource = LocalMupaAppearance.current.shouldUseBlurEffect
             val isPlayerSheetDraggingOrOpen by remember { derivedStateOf { playerSheetState.progress > 0.001f } }
             val isPlayerSheetMostlyCollapsed by remember { derivedStateOf { playerSheetState.progress < 0.2f } }
+            // v2.9 VRAM Diet Tahap 2: matikan offscreen hazeSource saat Full Player menutup layar penuh (hemat ~30-40 MB GL mtrack!)
+            val isPlayerSheetFullyExpanded by remember { derivedStateOf { playerSheetState.progress > 0.96f } }
+            val activeHazeSource = useHazeSource && !isPlayerSheetFullyExpanded
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (useHazeSource) Modifier.hazeSource(state = hazeState) else Modifier)
+                    .then(if (activeHazeSource) Modifier.hazeSource(state = hazeState) else Modifier)
                     .background(bgColor),
             ) {
                 UltraDynamicBackground(
@@ -536,6 +540,7 @@ fun MupaApp(
                         onAdjustLyricsOffset = onAdjustLyricsOffset,
                         onResetLyricsOffset = onResetLyricsOffset,
                         onCycleSleepTimer = onCycleSleepTimer,
+                        onCyclePlaybackSpeed = onCyclePlaybackSpeed,
                         onSelectEqPreset = onSelectEqPreset,
                         onEqBandChange = onEqBandChange,
                         onResetEq = onResetEq,

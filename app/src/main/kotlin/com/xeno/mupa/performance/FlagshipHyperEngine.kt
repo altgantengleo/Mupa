@@ -26,6 +26,12 @@ data class FlagshipHardwareProfile(
     val audioHeadPrefetchHits: Long = 0L,
     val lastWarmupMs: Long = 0L,
     val stallRescueCount: Long = 0L,
+    val unliModeUnlocked: Boolean = false,
+    val unliModeActive: Boolean = false,
+    val unliAudioCacheGb: Int = 5,
+    val autoDataSaverOnCellular: Boolean = false,
+    val isCurrentlyOnMeteredCellular: Boolean = false,
+    val dualNetworkBoostEnabled: Boolean = false,
 ) {
     val summaryLine: String
         get() = buildString {
@@ -71,6 +77,11 @@ object FlagshipHyperEngine {
     private const val KEY_OVERDRIVE_RENDER = "mupa_engine_od_render"
     private const val KEY_OVERDRIVE_SEARCH = "mupa_engine_od_search"
     private const val KEY_OVERDRIVE_NETLOCK = "mupa_engine_od_netlock"
+    private const val KEY_UNLI_UNLOCKED = "mupa_engine_unli_unlocked"
+    private const val KEY_UNLI_ACTIVE = "mupa_engine_unli_active"
+    private const val KEY_UNLI_CACHE_GB = "mupa_engine_unli_cache_gb"
+    private const val KEY_AUTO_DATA_SAVER_CELLULAR = "mupa_auto_data_saver_cellular"
+    private const val KEY_DUAL_NETWORK_BOOST = "mupa_dual_network_boost"
 
     @Volatile
     private var initialized: Boolean = false
@@ -130,6 +141,11 @@ object FlagshipHyperEngine {
             MupaHyperEngineConfig.overdriveZeroCrossfade = sp.getBoolean(KEY_OVERDRIVE_RENDER, true)
             MupaHyperEngineConfig.overdriveSearchBoost = sp.getBoolean(KEY_OVERDRIVE_SEARCH, true)
             MupaHyperEngineConfig.overdriveNetworkLock = sp.getBoolean(KEY_OVERDRIVE_NETLOCK, true)
+            MupaHyperEngineConfig.unliModeUnlocked = sp.getBoolean(KEY_UNLI_UNLOCKED, false)
+            MupaHyperEngineConfig.unliModeActive = sp.getBoolean(KEY_UNLI_ACTIVE, false)
+            MupaHyperEngineConfig.unliAudioCacheGb = sp.getInt(KEY_UNLI_CACHE_GB, 5).coerceIn(1, 5)
+            MupaHyperEngineConfig.autoDataSaverOnCellular = sp.getBoolean(KEY_AUTO_DATA_SAVER_CELLULAR, false)
+            MupaHyperEngineConfig.dualNetworkBoostEnabled = sp.getBoolean(KEY_DUAL_NETWORK_BOOST, false)
         }
         initialized = true
 
@@ -188,6 +204,59 @@ object FlagshipHyperEngine {
         persist(appCtx) { putBoolean(KEY_SECRET_ACTIVE, active) }
     }
 
+    fun unlockUnliMode(context: Context) {
+        val appCtx = context.applicationContext ?: context
+        if (!initialized) initialize(appCtx)
+        MupaHyperEngineConfig.isEnabled = true
+        MupaHyperEngineConfig.unliModeUnlocked = true
+        MupaHyperEngineConfig.unliModeActive = true
+        persistSync(appCtx) {
+            putBoolean(KEY_ENABLED, true)
+            putBoolean(KEY_UNLI_UNLOCKED, true)
+            putBoolean(KEY_UNLI_ACTIVE, true)
+        }
+    }
+
+    fun setUnliModeActive(context: Context, active: Boolean) {
+        val appCtx = context.applicationContext ?: context
+        if (!initialized) initialize(appCtx)
+        MupaHyperEngineConfig.unliModeActive = active
+        persist(appCtx) { putBoolean(KEY_UNLI_ACTIVE, active) }
+    }
+
+    fun setUnliAudioCacheGb(context: Context, cacheGb: Int) {
+        val appCtx = context.applicationContext ?: context
+        if (!initialized) initialize(appCtx)
+        val clamped = cacheGb.coerceIn(1, 5)
+        MupaHyperEngineConfig.unliAudioCacheGb = clamped
+        persistSync(appCtx) { putInt(KEY_UNLI_CACHE_GB, clamped) }
+    }
+
+    fun removeUnliMode(context: Context) {
+        val appCtx = context.applicationContext ?: context
+        if (!initialized) initialize(appCtx)
+        MupaHyperEngineConfig.unliModeUnlocked = false
+        MupaHyperEngineConfig.unliModeActive = false
+        persistSync(appCtx) {
+            putBoolean(KEY_UNLI_UNLOCKED, false)
+            putBoolean(KEY_UNLI_ACTIVE, false)
+        }
+    }
+
+    fun setAutoDataSaverOnCellular(context: Context, enabled: Boolean) {
+        val appCtx = context.applicationContext ?: context
+        if (!initialized) initialize(appCtx)
+        MupaHyperEngineConfig.autoDataSaverOnCellular = enabled
+        persist(appCtx) { putBoolean(KEY_AUTO_DATA_SAVER_CELLULAR, enabled) }
+    }
+
+    fun setDualNetworkBoostEnabled(context: Context, enabled: Boolean) {
+        val appCtx = context.applicationContext ?: context
+        if (!initialized) initialize(appCtx)
+        MupaHyperEngineConfig.dualNetworkBoostEnabled = enabled
+        persistSync(appCtx) { putBoolean(KEY_DUAL_NETWORK_BOOST, enabled) }
+    }
+
     fun setOverdriveFlags(
         context: Context,
         audioPrefetch: Boolean = MupaHyperEngineConfig.overdriveAudioPrefetch,
@@ -231,6 +300,12 @@ object FlagshipHyperEngine {
         audioHeadPrefetchHits = MupaHyperEngineConfig.audioHeadPrefetchHits,
         lastWarmupMs = MupaHyperEngineConfig.lastWarmupMs,
         stallRescueCount = MupaHyperEngineConfig.stallRescueCount,
+        unliModeUnlocked = MupaHyperEngineConfig.unliModeUnlocked,
+        unliModeActive = MupaHyperEngineConfig.unliModeActive,
+        unliAudioCacheGb = MupaHyperEngineConfig.unliAudioCacheGb,
+        autoDataSaverOnCellular = MupaHyperEngineConfig.autoDataSaverOnCellular,
+        isCurrentlyOnMeteredCellular = MupaHyperEngineConfig.isCurrentlyOnMeteredCellular,
+        dualNetworkBoostEnabled = MupaHyperEngineConfig.dualNetworkBoostEnabled,
     )
 
     /**

@@ -1,6 +1,7 @@
 package com.xeno.mupa.ui.player
 
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
@@ -94,6 +95,7 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -200,6 +202,7 @@ fun MupaPlayerOverlayHost(
     onAdjustLyricsOffset: (Long) -> Unit,
     onResetLyricsOffset: () -> Unit,
     onCycleSleepTimer: () -> Unit,
+    onCyclePlaybackSpeed: () -> Unit = {},
     onSelectEqPreset: (com.xeno.mupa.playback.eq.EqPreset) -> Unit,
     onEqBandChange: (Int, Float) -> Unit,
     onResetEq: () -> Unit,
@@ -526,28 +529,38 @@ fun MupaPlayerOverlayHost(
                                 if (triggerNext) {
                                     trackTransitionDir = 1
                                     val preview = latestNextPreview
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     if (preview != null) {
-                                        pendingCoverStartProgress = releaseP
-                                        incomingCoverTrack = preview
-                                        incomingCoverReady = true
+                                        // v2.8 Aura Zero-Blink Fix: snap coverCarouselAnim ke releaseP SEBELUM
+                                        // mengaktifkan slideActive & mereset fullCoverDragAnim agar 0-frame loncat/blink!
+                                        coverScope.launch {
+                                            coverCarouselAnim.snapTo(releaseP)
+                                            pendingCoverStartProgress = releaseP
+                                            incomingCoverTrack = preview
+                                            incomingCoverReady = true
+                                            fullCoverDragAnim.snapTo(0f)
+                                        }
                                     } else {
                                         swipeReleaseStartProgress = releaseP
+                                        coverScope.launch { fullCoverDragAnim.snapTo(0f) }
                                     }
-                                    coverScope.launch { fullCoverDragAnim.snapTo(0f) }
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     latestSkipNext()
                                 } else if (triggerPrev) {
                                     trackTransitionDir = -1
                                     val preview = latestPrevPreview
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     if (preview != null) {
-                                        pendingCoverStartProgress = releaseP
-                                        incomingCoverTrack = preview
-                                        incomingCoverReady = true
+                                        coverScope.launch {
+                                            coverCarouselAnim.snapTo(releaseP)
+                                            pendingCoverStartProgress = releaseP
+                                            incomingCoverTrack = preview
+                                            incomingCoverReady = true
+                                            fullCoverDragAnim.snapTo(0f)
+                                        }
                                     } else {
                                         swipeReleaseStartProgress = releaseP
+                                        coverScope.launch { fullCoverDragAnim.snapTo(0f) }
                                     }
-                                    coverScope.launch { fullCoverDragAnim.snapTo(0f) }
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     latestSkipPrev()
                                 } else {
                                     coverScope.launch {
@@ -844,9 +857,11 @@ fun MupaPlayerOverlayHost(
                     val startP = swipeReleaseStartProgress
                     swipeReleaseStartProgress = 0f
                     pendingCoverStartProgress = startP
-                    incomingCoverTrack = track
-                    incomingCoverReady = track.artworkUrl.isNullOrBlank() || track.artworkUrl == settledCoverTrack.artworkUrl
                     coverCarouselAnim.snapTo(startP)
+                    incomingCoverTrack = track
+                    incomingCoverReady = track.artworkUrl.isNullOrBlank() ||
+                        track.artworkUrl == settledCoverTrack.artworkUrl ||
+                        startP > 0.01f
                 }
             }
 
@@ -855,7 +870,9 @@ fun MupaPlayerOverlayHost(
                 if (target != null && incomingCoverReady && sheetState.isExpanded) {
                     val startP = pendingCoverStartProgress.coerceIn(0f, 0.92f)
                     pendingCoverStartProgress = 0f
-                    coverCarouselAnim.snapTo(startP)
+                    if (kotlin.math.abs(coverCarouselAnim.value - startP) > 0.01f) {
+                        coverCarouselAnim.snapTo(startP)
+                    }
                     coverCarouselAnim.animateTo(
                         targetValue = 1f,
                         animationSpec = spring(
@@ -1304,14 +1321,34 @@ fun MupaPlayerOverlayHost(
                         },
                     )
 
+                    val sleepBadge = playerState.sleepTimerRemainingSeconds?.let { rem ->
+                        if (rem >= 60) "${(rem + 59) / 60}m" else "0:${rem.toString().padStart(2, '0')}"
+                    } ?: playerState.sleepTimerMinutes?.let { "${it}m" } ?: "Mati"
                     FullPlayerMenuActionRow(
                         icon = Icons.Rounded.Timer,
-                        title = "Timer tidur",
-                        badgeText = playerState.sleepTimerMinutes?.let { "${it}m" } ?: "Mati",
+                        title = "Timer tidur (Fade-Out)",
+                        badgeText = sleepBadge,
                         active = playerState.sleepTimerMinutes != null,
                         onClick = {
                             topMenuOpen = false
                             onCycleSleepTimer()
+                        },
+                    )
+
+                    val speedLabel = when (playerState.playbackSpeed) {
+                        in 0.95f..1.05f -> "1.0×"
+                        in 1.20f..1.30f -> "1.25×"
+                        in 1.45f..1.55f -> "1.5×"
+                        else -> "0.75×"
+                    }
+                    FullPlayerMenuActionRow(
+                        icon = Icons.Rounded.Speed,
+                        title = "Kecepatan putar",
+                        badgeText = speedLabel,
+                        active = playerState.playbackSpeed !in 0.95f..1.05f,
+                        onClick = {
+                            topMenuOpen = false
+                            onCyclePlaybackSpeed()
                         },
                     )
 
@@ -1603,9 +1640,11 @@ fun MiniPlayerBar(
                     .height(2.dp)
                     .background(Color.White.copy(alpha = 0.08f)),
             ) {
+                val liveProgress by LocalPlaybackProgressFlow.current.collectAsStateWithLifecycle()
+                val effectiveFraction = if (liveProgress.durationMs > 0L) liveProgress.progressFraction else progressFraction
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
+                        .fillMaxWidth(effectiveFraction.coerceIn(0f, 1f))
                         .height(2.dp)
                         .background(MaterialTheme.colorScheme.primary),
                 )
@@ -2013,12 +2052,17 @@ internal fun FullNowPlayingContent(
                     translationY = MupaPlayerMorphMath.staggeredSlideDp(p, stepIndex = 2).dp.toPx()
                 },
         ) {
+            val liveProgress by LocalPlaybackProgressFlow.current.collectAsStateWithLifecycle()
+            val effectiveDurMs = liveProgress.durationMs.takeIf { it > 0L } ?: playerState.durationMs
+            val effectivePosMs = if (liveProgress.durationMs > 0L) liveProgress.positionMs else playerState.positionMs
+            val effectiveProg = if (liveProgress.durationMs > 0L) liveProgress.progressFraction else playerState.progressFraction
+            val effectiveBuf = if (liveProgress.durationMs > 0L) liveProgress.bufferedFraction else playerState.bufferedFraction
             MupaCustomSeekbar(
-                progress = playerState.progressFraction,
-                bufferedFraction = playerState.bufferedFraction,
+                progress = effectiveProg,
+                bufferedFraction = effectiveBuf,
                 showBuffer = track.sourceType == AudioSourceType.STREAMING,
-                positionMs = playerState.positionMs,
-                durationMs = playerState.durationMs,
+                positionMs = effectivePosMs,
+                durationMs = effectiveDurMs,
                 onSeekTo = onSeekTo,
             )
 
@@ -2345,7 +2389,27 @@ fun MupaCustomSeekbar(
         label = "seekbarThumbAlpha",
     )
 
-    val displayedFraction = (if (isDragging) draftFraction else progress).coerceIn(0f, 1f)
+    // v2.8 Smooth 120 FPS Progress Glide: haluskan pergerakan maju antar tick 250ms,
+    // namun langsung snap instan (0 loncatan aneh!) saat seek, pindah lagu, atau kembali dari background.
+    val smoothProgressAnim = remember { Animatable(progress.coerceIn(0f, 1f)) }
+    LaunchedEffect(progress, isDragging) {
+        val target = progress.coerceIn(0f, 1f)
+        if (isDragging) {
+            smoothProgressAnim.snapTo(target)
+        } else {
+            val delta = target - smoothProgressAnim.value
+            if (delta in 0.0001f..0.045f) {
+                smoothProgressAnim.animateTo(
+                    targetValue = target,
+                    animationSpec = tween(durationMillis = 240, easing = androidx.compose.animation.core.LinearEasing),
+                )
+            } else {
+                smoothProgressAnim.snapTo(target)
+            }
+        }
+    }
+
+    val displayedFraction = (if (isDragging) draftFraction else smoothProgressAnim.value).coerceIn(0f, 1f)
     val displayedPosMs = if (isDragging) (draftFraction * durationMs).toLong() else positionMs
 
     Column(

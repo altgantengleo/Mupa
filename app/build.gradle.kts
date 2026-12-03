@@ -36,8 +36,8 @@ android {
         applicationId = "com.xeno.mupa"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "2.7.0"
+        versionCode = 24
+        versionName = "2.9.0"
         buildConfigField("String", "MUPA_PULSE_BASE_URL", "\"$mupaPulseBaseUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -131,6 +131,15 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "META-INF/INDEX.LIST"
             excludes += "META-INF/DEPENDENCIES"
+            excludes += "META-INF/*.version"
+            excludes += "META-INF/proguard/*"
+            excludes += "DebugProbesKt.bin"
+            excludes += "kotlin-tooling-metadata.json"
+            excludes += "kotlin/**"
+            excludes += "google/protobuf/**"
+            excludes += "core/java_features_proto-*"
+            excludes += "org/mozilla/javascript/resources/Messages_zh_CN.properties"
+            excludes += "org/mozilla/javascript/resources/Messages_fr.properties"
         }
     }
 }

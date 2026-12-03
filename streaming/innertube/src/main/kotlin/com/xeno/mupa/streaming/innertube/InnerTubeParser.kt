@@ -287,10 +287,11 @@ object InnerTubeParser {
 
     private fun scoreFormat(mime: String, bitrate: Int): Long {
         // Prioritaskan audio/mp4 (AAC-LC / itag 140) di atas webm/opus:
-        // 1) Native & bebas 403 mid-stream di klien VISIONOS,
+        // 1) Native & bebas 403 mid-stream di klien VISIONOS/IPADOS,
         // 2) Menghindari bug crash SIGABRT ubsan sub-overflow di c2.android.opus.decoder Android 16 (HyperOS 3)!
         val codecBonus = when {
-            mime.contains("mp4", ignoreCase = true) -> 35_000L
+            mime.contains("mp4", ignoreCase = true) && bitrate >= 90_000 -> 55_000L
+            mime.contains("mp4", ignoreCase = true) -> 25_000L
             mime.contains("webm", ignoreCase = true) || mime.contains("opus", ignoreCase = true) -> 5_000L
             else -> 0L
         }

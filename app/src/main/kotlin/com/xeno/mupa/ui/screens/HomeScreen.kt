@@ -885,6 +885,54 @@ fun HomeScreen(
         ) {
             when {
                 isCloudOffline -> {
+                    item(key = "home_instant_offline_pill") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    start = MupaSpacing.ScreenHorizontal,
+                                    end = MupaSpacing.ScreenHorizontal,
+                                    top = topInset + 10.dp,
+                                    bottom = 4.dp,
+                                )
+                                .clip(MupaRadii.Pill)
+                                .background(Color(0xFFEF4444).copy(alpha = 0.16f))
+                                .border(1.dp, Color(0xFFF87171).copy(alpha = 0.45f), MupaRadii.Pill)
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WifiOff,
+                                    contentDescription = null,
+                                    tint = Color(0xFFFCA5A5),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "Mode Awan · Tidak ada koneksi internet",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color(0xFFFEE2E2),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = "Ke Lokal",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .clip(MupaRadii.Pill)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
+                                    .clickable { onToggleSource?.invoke(AudioSourceType.LOCAL) }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
                     if (heroPages.isNotEmpty()) {
                         item(key = "home_hero_carousel") {
                             HomeEdgeToEdgeHeroCarousel(
@@ -925,7 +973,7 @@ fun HomeScreen(
                         HomeNoInternetNotice(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = MupaSpacing.ScreenHorizontal, vertical = 48.dp),
+                                .padding(horizontal = MupaSpacing.ScreenHorizontal, vertical = 28.dp),
                         )
                     }
                 }

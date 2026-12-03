@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -13,6 +15,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.LruCache
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -22,7 +25,9 @@ import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
+import com.google.common.util.concurrent.SettableFuture
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
@@ -89,6 +94,92 @@ internal class MupaResilientLoadErrorPolicy : DefaultLoadErrorHandlingPolicy(MIN
     companion object {
         private const val MIN_RETRY_COUNT = 3
         private val NON_RETRYABLE_HTTP_CODES = setOf(401, 403, 404, 410)
+    }
+}
+
+/**
+ * BitmapLoader tangguh untuk HyperIsland / MediaNotification (v2.8):
+ * - Menyimpan LRU cache 20 sampul terakhir di RAM sehingga saat internet mati sebentar, sampul
+ *   TIDAK pernah hilang/kembali ke logo "M".
+ * - Tidak men-cache kegagalan, dan menandai `hadRecentFailure` agar saat internet kembali pulih
+ *   `MupaPlaybackService` otomatis memuat ulang sampul HD ke HyperIsland!
+ */
+@OptIn(UnstableApi::class)
+private class MupaResilientBitmapLoader(
+    private val context: Context,
+    private val okHttpClient: OkHttpClient,
+    private val scope: CoroutineScope,
+) : BitmapLoader {
+    private val cache = object : LruCache<String, Bitmap>(20) {}
+
+    @Volatile
+    var hadRecentFailure: Boolean = false
+        private set
+
+    fun clearFailureFlag() {
+        hadRecentFailure = false
+    }
+
+    override fun supportsMimeType(mimeType: String): Boolean =
+        mimeType.startsWith("image/", ignoreCase = true)
+
+    override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> {
+        val future = SettableFuture.create<Bitmap>()
+        scope.launch {
+            val bmp = runCatching { BitmapFactory.decodeByteArray(data, 0, data.size) }.getOrNull()
+            if (bmp != null) future.set(bmp) else future.setException(IOException("Gagal decode bitmap"))
+        }
+        return future
+    }
+
+    override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
+        val key = uri.toString()
+        cache.get(key)?.takeIf { !it.isRecycled }?.let { cached ->
+            return Futures.immediateFuture(cached)
+        }
+        val future = SettableFuture.create<Bitmap>()
+        scope.launch {
+            val bmp = runCatching {
+                when (uri.scheme?.lowercase()) {
+                    "http", "https" -> {
+                        val req = okhttp3.Request.Builder().url(key).get().build()
+                        okHttpClient.newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful) return@use null
+                            val bytes = resp.body?.bytes() ?: return@use null
+                            decodeScaledBitmap(bytes, maxDim = 512)
+                        }
+                    }
+                    "file" -> uri.path?.let { p ->
+                        val bytes = java.io.File(p).takeIf { it.exists() }?.readBytes() ?: return@let null
+                        decodeScaledBitmap(bytes, maxDim = 512)
+                    }
+                    "content" -> context.contentResolver.openInputStream(uri)?.use { ins ->
+                        decodeScaledBitmap(ins.readBytes(), maxDim = 512)
+                    }
+                    else -> null
+                }
+            }.getOrNull()
+
+            if (bmp != null) {
+                cache.put(key, bmp)
+                hadRecentFailure = false
+                future.set(bmp)
+            } else {
+                hadRecentFailure = true
+                future.setException(IOException("Gagal memuat sampul HyperIsland: $key"))
+            }
+        }
+        return future
+    }
+
+    private fun decodeScaledBitmap(bytes: ByteArray, maxDim: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sample = 1
+        val longest = maxOf(bounds.outWidth, bounds.outHeight)
+        while (longest / sample > maxDim * 2) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     }
 }
 
@@ -164,6 +255,7 @@ class MupaPlaybackService : MediaLibraryService() {
 
     private var player: ExoPlayer? = null
     private var streamingHttpClient: OkHttpClient? = null
+    private var resilientBitmapLoader: MupaResilientBitmapLoader? = null
     private var crossfadeEngine: MupaCrossfadeEngine? = null
     private var mediaLibrarySession: MediaLibrarySession? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -481,6 +573,19 @@ class MupaPlaybackService : MediaLibraryService() {
                 // Tunggu 450ms agar DNS & rute Wi-Fi/5G stabil sebelum menyambung ulang
                 mainHandler.postDelayed(pendingRecoveryRunnable, 450L)
             }
+            // v2.8 HyperIsland Artwork Fix: bila sampul sempat gagal saat internet mati (jadi logo "M"),
+            // paksa refresh notifikasi/HyperIsland otomatis begitu internet pulih!
+            if (resilientBitmapLoader?.hadRecentFailure == true) {
+                resilientBitmapLoader?.clearFailureFlag()
+                mainHandler.postDelayed({
+                    mediaLibrarySession?.let { session ->
+                        runCatching {
+                            refreshSessionCustomLayout()
+                            onUpdateNotification(session, /* startInForegroundRequired = */ false)
+                        }
+                    }
+                }, 650L)
+            }
         }
     }
 
@@ -666,11 +771,15 @@ class MupaPlaybackService : MediaLibraryService() {
         exoPlayer.addListener(serviceRecoveryListener)
         player = exoPlayer
         updateAdaptiveWakeMode(exoPlayer)
+        val bitmapLoader = MupaResilientBitmapLoader(this, okHttpClient, serviceScope)
+        resilientBitmapLoader = bitmapLoader
         val sessionBuilder = MediaLibrarySession.Builder(
             this,
             exoPlayer,
             sessionCallback,
-        ).setCustomLayout(buildCustomLayoutButtons())
+        )
+            .setBitmapLoader(bitmapLoader)
+            .setCustomLayout(buildCustomLayoutButtons())
         buildSessionActivityPendingIntent()?.let { pendingIntent ->
             sessionBuilder.setSessionActivity(pendingIntent)
         }
@@ -851,7 +960,7 @@ class MupaPlaybackService : MediaLibraryService() {
                         title = title,
                         artistName = artist,
                         durationMs = durationMs,
-                        quality = if (MupaHyperEngineConfig.isDataSaverEnabled) {
+                        quality = if (MupaHyperEngineConfig.effectiveDataSaverEnabled) {
                             com.xeno.mupa.streaming.api.AudioQualityPreference.LOW
                         } else {
                             com.xeno.mupa.streaming.api.AudioQualityPreference.HIGH

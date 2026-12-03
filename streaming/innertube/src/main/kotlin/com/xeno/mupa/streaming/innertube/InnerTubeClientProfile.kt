@@ -162,6 +162,7 @@ object InnerTubeProfiles {
         isNativeApp = true,
     )
 
-    // VISIONOS PERTAMA: satu-satunya klien tamu yang melayani berkas penuh (206 hingga byte akhir) tanpa PoToken & bebas 403!
-    val STREAM_WALK_ORDER: List<InnerTubeClientProfile> = listOf(VISIONOS, ANDROID_VR_1_43, ANDROID_VR, IPADOS, IOS, WEB_REMIX)
+    // VISIONOS -> IPADOS -> IOS teratas: terbukti 200 OK + 206 bebas LOGIN_REQUIRED di lagu internasional/CJK;
+    // ANDROID_VR diturunkan ke fallback karena YouTube kini sering mengembalikan LOGIN_REQUIRED di klien VR.
+    val STREAM_WALK_ORDER: List<InnerTubeClientProfile> = listOf(VISIONOS, IPADOS, IOS, ANDROID_VR_1_43, ANDROID_VR, WEB_REMIX)
 }

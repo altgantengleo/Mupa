@@ -112,12 +112,11 @@ class SwrCache<K : Any, V : Any>(
  * Pra-panas koneksi DNS + TLS + HTTP/2 connection pool saat app dibuka (ringan, tidak memblokir UI).
  */
 object ProviderPrewarmer {
+    // v2.8 Thread Diet: hangatkan 3 host inti saja (hindari thread HTTP/2 idle untuk Apple/Audius saat boot!)
     private val warmUrls = listOf(
-        "https://music.youtube.com/generate_204",
         "https://www.youtube.com/generate_204",
+        "https://music.youtube.com/generate_204",
         "https://api.deezer.com/infos",
-        "https://itunes.apple.com/search?term=a&limit=1&country=ID",
-        "https://discoveryprovider.audius.co/health_check",
     )
 
     suspend fun prewarm(client: OkHttpClient) = withContext(Dispatchers.IO) {

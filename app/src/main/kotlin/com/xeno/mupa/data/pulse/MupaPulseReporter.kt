@@ -78,12 +78,23 @@ object MupaPulseReporter {
     @Volatile
     private var lastUploadedAvatarKey: String? = null
 
-    private val client: OkHttpClient by lazy {
+    @Volatile
+    private var sharedClient: OkHttpClient? = null
+
+    private val fallbackClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(6, TimeUnit.SECONDS)
             .writeTimeout(6, TimeUnit.SECONDS)
             .build()
+    }
+
+    private val client: OkHttpClient
+        get() = sharedClient ?: fallbackClient
+
+    /** Pakai bersama OkHttpClient utama aplikasi agar 0 thread Okio Watchdog/Dispatcher ganda. */
+    fun attachHttpClient(okHttpClient: OkHttpClient) {
+        sharedClient = okHttpClient
     }
 
     private fun baseUrl(): String = BuildConfig.MUPA_PULSE_BASE_URL.trim().trimEnd('/')

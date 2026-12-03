@@ -33,8 +33,21 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 
-# Keep NewPipeExtractor & Rhino JS engine reflection inside :streaming:innertube
--keep class org.schabi.newpipe.extractor.** { *; }
+# Strip Verbose/Debug/Info logs in release builds (v2.8 Opt)
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}
+
+# Keep ONLY YouTube NewPipeExtractor components so R8 strips unused SoundCloud/Bandcamp/PeerTube/MediaCCC services!
+-keep class org.schabi.newpipe.extractor.NewPipe { *; }
+-keep class org.schabi.newpipe.extractor.ServiceList { *; }
+-keep class org.schabi.newpipe.extractor.services.youtube.** { *; }
+-keep class org.schabi.newpipe.extractor.stream.** { *; }
+-keep class org.schabi.newpipe.extractor.downloader.** { *; }
+-keep class org.schabi.newpipe.extractor.exceptions.** { *; }
 -dontwarn org.mozilla.javascript.**
 -dontwarn org.schabi.newpipe.**
 -dontwarn kotlin.annotations.jvm.**

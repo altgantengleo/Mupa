@@ -27,6 +27,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -125,12 +131,13 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            // v2.6 Mupa Pulse (Secure & 100x KV-Optimized): Write /ping tiap 3m/ganti lagu, Read /inbox tiap 15d (0 background wakeup)
+            // v2.6 Mupa Pulse (Secure & 100x KV-Optimized): tunda 2.2 dtk pasca start agar cold start 0 rebutan thread
             val nowPlayingLabel = playerState.currentTrack?.let { tr ->
                 if (playerState.isPlaying) "${tr.title} · ${tr.artistName}" else "Jeda: ${tr.title}"
             }.orEmpty()
             LaunchedEffect(uiState.preferences.profileDisplayName, uiState.preferences.profileAvatarPath, nowPlayingLabel) {
                 lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    delay(2_200L)
                     while (true) {
                         MupaPulseReporter.syncForeground(
                             context = applicationContext,
@@ -166,20 +173,79 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            val resolvedAppearance = uiState.appearance.copy(
-                dynamicCoverAccent = if (playerState.currentTrack != null) {
-                    playerState.ultraDynamicPalette.toDynamicCoverAccent()
-                } else {
-                    uiState.appearance.dynamicCoverAccent
-                },
-                ultraDynamicPalette = if (playerState.currentTrack != null) {
-                    playerState.ultraDynamicPalette
-                } else {
-                    uiState.appearance.ultraDynamicPalette
-                },
-            )
+            val hasActiveTrack = playerState.currentTrack != null
+            val resolvedAppearance = remember(uiState.appearance, hasActiveTrack, playerState.ultraDynamicPalette) {
+                uiState.appearance.copy(
+                    dynamicCoverAccent = if (hasActiveTrack) {
+                        playerState.ultraDynamicPalette.toDynamicCoverAccent()
+                    } else {
+                        uiState.appearance.dynamicCoverAccent
+                    },
+                    ultraDynamicPalette = if (hasActiveTrack) {
+                        playerState.ultraDynamicPalette
+                    } else {
+                        uiState.appearance.ultraDynamicPalette
+                    },
+                )
+            }
+            val onRetryLyricsStable = remember(playerViewModel) {
+                { playerViewModel.fetchLyricsForCurrentTrack(forceRefresh = true) }
+            }
 
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.xeno.mupa.ui.player.LocalPlaybackProgressFlow provides playerViewModel.playbackProgress,
+            ) {
             MupaTheme(appearance = resolvedAppearance) {
+                // v2.8 Laptop Keyboard Shortcuts (hanya menangkap tombol yang tidak dipakai TextField/Search!)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onKeyEvent { ev ->
+                            if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
+                            when (ev.key) {
+                                Key.Spacebar -> {
+                                    playerViewModel.togglePlayPause()
+                                    true
+                                }
+                                Key.DirectionRight -> {
+                                    if (ev.isCtrlPressed) {
+                                        playerViewModel.skipNext()
+                                    } else {
+                                        val nextPos = playerViewModel.currentPlaybackPositionMs() + 10_000L
+                                        playerViewModel.seekTo(nextPos)
+                                    }
+                                    true
+                                }
+                                Key.DirectionLeft -> {
+                                    if (ev.isCtrlPressed) {
+                                        playerViewModel.skipPrevious()
+                                    } else {
+                                        val prevPos = (playerViewModel.currentPlaybackPositionMs() - 10_000L).coerceAtLeast(0L)
+                                        playerViewModel.seekTo(prevPos)
+                                    }
+                                    true
+                                }
+                                Key.N -> {
+                                    playerViewModel.skipNext()
+                                    true
+                                }
+                                Key.P -> {
+                                    playerViewModel.skipPrevious()
+                                    true
+                                }
+                                Key.M -> {
+                                    val am = getSystemService(AUDIO_SERVICE) as? android.media.AudioManager
+                                    am?.adjustStreamVolume(
+                                        android.media.AudioManager.STREAM_MUSIC,
+                                        android.media.AudioManager.ADJUST_TOGGLE_MUTE,
+                                        android.media.AudioManager.FLAG_SHOW_UI,
+                                    )
+                                    true
+                                }
+                                else -> false
+                            }
+                        },
+                ) {
                 MupaApp(
                     uiState = uiState,
                     playerState = playerState,
@@ -232,13 +298,14 @@ class MainActivity : ComponentActivity() {
                     onCloseOverlay = playerViewModel::closeOverlay,
                     onOpenCinema = playerViewModel::openCinemaMode,
                     onCloseCinema = playerViewModel::closeCinemaMode,
-                    onRetryLyrics = { playerViewModel.fetchLyricsForCurrentTrack(forceRefresh = true) },
+                    onRetryLyrics = onRetryLyricsStable,
                     onSelectLyricsProvider = playerViewModel::selectLyricsProvider,
                     onImportLyricsUri = playerViewModel::importLyricsFromUri,
                     positionProvider = playerViewModel::currentPlaybackPositionMs,
                     onAdjustLyricsOffset = playerViewModel::adjustLyricsOffset,
                     onResetLyricsOffset = playerViewModel::resetLyricsOffset,
                     onCycleSleepTimer = playerViewModel::cycleSleepTimer,
+                    onCyclePlaybackSpeed = playerViewModel::cyclePlaybackSpeed,
                     onSelectEqPreset = playerViewModel::selectEqPreset,
                     onEqBandChange = playerViewModel::updateEqBand,
                     onResetEq = playerViewModel::resetEq,
@@ -312,6 +379,8 @@ class MainActivity : ComponentActivity() {
                         onDismiss = { pendingUpdateRelease = null },
                     )
                 }
+                }
+            }
             }
         }
     }

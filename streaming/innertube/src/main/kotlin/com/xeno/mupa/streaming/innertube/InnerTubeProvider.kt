@@ -414,17 +414,30 @@ class InnerTubeProvider(
                 }
             }
 
-            // 1. Kumpulkan kandidat videoId: pakai searchSongsFast (1 request!) dulu, baru broad search bila perlu.
+            // 1. Kumpulkan kandidat videoId: pakai searchSongsFast (1 request!) dulu.
+            //    Jika strict match kosong karena lintas aksara (mis. Deezer "George Lam - Gan Ai Gan Zuo" vs
+            //    YouTube Music "林子祥 - 敢愛敢做", atau J-Pop/K-Pop romanisasi vs Kanji/Hangul), langsung pakai
+            //    peringkat teratas YouTube Music yang durasinya cocok (hemat 3-5 detik pencarian ulang sia-sia!).
             val candidateVideoIds = LinkedHashSet<String>()
             val primaryQuery = "${request.artistName} ${request.title}".trim()
             val fastCandidates = searchSongsFast(primaryQuery, limit = 8)
             pickRankedStrictMatches(request, fastCandidates, maxCandidates = 4).forEach {
                 candidateVideoIds.add(it.id)
             }
+            if (candidateVideoIds.isEmpty() && fastCandidates.isNotEmpty()) {
+                pickCrossScriptFallbackMatches(request, fastCandidates, maxCandidates = 3).forEach {
+                    candidateVideoIds.add(it.id)
+                }
+            }
             if (candidateVideoIds.isEmpty()) {
                 val broadCandidates = searchTracks(primaryQuery, limit = 10).getOrDefault(emptyList())
                 pickRankedStrictMatches(request, broadCandidates, maxCandidates = 4).forEach {
                     candidateVideoIds.add(it.id)
+                }
+                if (candidateVideoIds.isEmpty() && broadCandidates.isNotEmpty()) {
+                    pickCrossScriptFallbackMatches(request, broadCandidates, maxCandidates = 3).forEach {
+                        candidateVideoIds.add(it.id)
+                    }
                 }
             }
 
@@ -432,6 +445,11 @@ class InnerTubeProvider(
                 val fallbackAudioCandidates = searchSongsFast("${request.artistName} ${request.title} official audio", limit = 6)
                 pickRankedStrictMatches(request, fallbackAudioCandidates, maxCandidates = 3).forEach {
                     candidateVideoIds.add(it.id)
+                }
+                if (candidateVideoIds.isEmpty() && fallbackAudioCandidates.isNotEmpty()) {
+                    pickCrossScriptFallbackMatches(request, fallbackAudioCandidates, maxCandidates = 2).forEach {
+                        candidateVideoIds.add(it.id)
+                    }
                 }
             }
 
@@ -470,7 +488,7 @@ class InnerTubeProvider(
             InnerTubeProfiles.STREAM_WALK_ORDER
         }
 
-        val effectiveQuality = if (MupaHyperEngineConfig.isDataSaverEnabled) {
+        val effectiveQuality = if (MupaHyperEngineConfig.effectiveDataSaverEnabled) {
             com.xeno.mupa.streaming.api.AudioQualityPreference.LOW
         } else {
             request.quality
@@ -724,10 +742,52 @@ class InnerTubeProvider(
             return combined.take(maxCandidates)
         }
 
+        /**
+         * Fallback lintas-aksara untuk lagu luar (Kanton/Mandarin Pinyin vs Hanzi, J-Pop romaji vs Kanji,
+         * K-Pop vs Hangul, dsb.) saat hasil resmi YouTube Music sudah tepat namun aksaranya berbeda dari Deezer/Spotify.
+         */
+        internal fun pickCrossScriptFallbackMatches(
+            request: StreamLookupRequest,
+            candidates: List<Track>,
+            maxCandidates: Int = 3,
+        ): List<Track> {
+            val targetIsAlt = com.xeno.mupa.core.model.SmartQueueFilter.isAlternateVersionTitle(request.title)
+            val scored = candidates.mapIndexed { idx, cand ->
+                val rankScore = (1.0f - (idx * 0.12f)).coerceAtLeast(0.15f)
+                val durBonus = when {
+                    request.durationMs <= 0L || cand.durationMs <= 0L -> 0.15f
+                    kotlin.math.abs(request.durationMs - cand.durationMs) <= 4_000L -> 0.55f
+                    kotlin.math.abs(request.durationMs - cand.durationMs) <= 12_000L -> 0.35f
+                    kotlin.math.abs(request.durationMs - cand.durationMs) <= 25_000L -> 0.10f
+                    else -> -0.25f
+                }
+                val altPenalty = if (!targetIsAlt && com.xeno.mupa.core.model.SmartQueueFilter.isAlternateVersionTitle(cand.title)) {
+                    -0.30f
+                } else {
+                    0f
+                }
+                cand to (rankScore + durBonus + altPenalty)
+            }
+            return scored
+                .sortedByDescending { it.second }
+                .map { it.first }
+                .distinctBy { it.id }
+                .take(maxCandidates)
+        }
+
         private fun cleanChannelSuffix(artist: String): String =
             artist.replace(Regex("""\b(topic|vevo|official|music)\b"""), " ")
                 .replace(Regex("""\s+"""), " ")
                 .trim()
+
+        private fun containsNonSpaceScript(s: String): Boolean = s.any { ch ->
+            val code = ch.code
+            code in 0x3040..0x30FF || // Hiragana & Katakana
+                code in 0x4E00..0x9FFF || // CJK Unified Ideographs
+                code in 0x3400..0x4DBF || // CJK Extension A
+                code in 0xAC00..0xD7AF || // Hangul
+                code in 0x0E00..0x0E7F // Thai
+        }
 
         private fun tokenSim(a: String, b: String): Float {
             if (a.isEmpty() || b.isEmpty()) return 0f
@@ -736,7 +796,15 @@ class InnerTubeProvider(
             val ta = a.split(' ').filter { it.isNotBlank() }.toSet()
             val tb = b.split(' ').filter { it.isNotBlank() }.toSet()
             val union = ta.union(tb).size.toFloat()
-            return if (union > 0f) ta.intersect(tb).size.toFloat() / union else 0f
+            val wordSim = if (union > 0f) ta.intersect(tb).size.toFloat() / union else 0f
+            if (wordSim > 0f || (!containsNonSpaceScript(a) && !containsNonSpaceScript(b))) {
+                return wordSim
+            }
+            // Untuk aksara CJK/Jepang/Korea/Thai tanpa spasi (mis. Tradisional vs Sederhana): hitung irisan karakter
+            val ca = a.filterNot(Char::isWhitespace).toSet()
+            val cb = b.filterNot(Char::isWhitespace).toSet()
+            val cUnion = ca.union(cb).size.toFloat()
+            return if (cUnion > 0f) ca.intersect(cb).size.toFloat() / cUnion else 0f
         }
     }
 }

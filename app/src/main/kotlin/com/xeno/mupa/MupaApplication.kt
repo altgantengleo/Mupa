@@ -60,6 +60,7 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         FlagshipHyperEngine.initialize(this)
+        com.xeno.mupa.performance.MupaDualNetworkEngine.initialize(this)
         com.xeno.mupa.playback.MupaMediaSessionBridge.onClearDnsCache = {
             com.xeno.mupa.performance.SmartCachedIpv4Dns.clearAll()
         }
@@ -70,15 +71,30 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
         }
         // Pra-panas DNS/TLS/HTTP2 ke host provider secara ringan di background
         if (::okHttpClient.isInitialized) {
+            com.xeno.mupa.data.pulse.MupaPulseReporter.attachHttpClient(okHttpClient)
+            updateMeteredCellularState()
             appScope.launch {
-                val t0 = android.os.SystemClock.elapsedRealtime()
-                ProviderPrewarmer.prewarm(okHttpClient)
+                // Hangatkan visitorData VISIONOS segera di IO (1 POST ~150ms) agar lagu pertama langsung 0ms tunggu!
                 if (::innerTubeProvider.isInitialized) {
                     innerTubeProvider.warmVisitorData()
                 }
+                kotlinx.coroutines.delay(450L)
+                val t0 = android.os.SystemClock.elapsedRealtime()
+                ProviderPrewarmer.prewarm(okHttpClient)
                 MupaHyperEngineConfig.lastWarmupMs = (android.os.SystemClock.elapsedRealtime() - t0).coerceAtLeast(1L)
             }
             registerNetworkRecoveryCallback()
+        }
+    }
+
+    private fun updateMeteredCellularState() {
+        runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+            val isMeteredCell = caps != null &&
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            MupaHyperEngineConfig.isCurrentlyOnMeteredCellular = isMeteredCell
         }
     }
 
@@ -110,9 +126,13 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
 
                     override fun onLost(network: Network) {
                         com.xeno.mupa.performance.SmartCachedIpv4Dns.clearAll()
+                        com.xeno.mupa.performance.MupaDualNetworkEngine.triggerTemporaryCellularFailover(6_000L)
                     }
 
                     override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                        val isMeteredCell = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                        MupaHyperEngineConfig.isCurrentlyOnMeteredCellular = isMeteredCell
                         if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
                             ::catalogAggregator.isInitialized
                         ) {

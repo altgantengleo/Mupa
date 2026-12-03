@@ -84,4 +84,19 @@ class MupaAudioCache(
     fun release() {
         runCatching { simpleCache.release() }
     }
+
+    companion object {
+        /** Hitung total ukuran file cache audio nyata di disk (`mupa_audio_cache`). */
+        fun computeDiskUsageBytes(context: Context): Long =
+            computeDirectoryBytes(File(context.cacheDir, "mupa_audio_cache"))
+
+        /** Hitung total ukuran cache sampul Coil di disk (`coil_artwork_cache`). */
+        fun computeArtworkCacheBytes(context: Context): Long =
+            computeDirectoryBytes(File(context.cacheDir, "coil_artwork_cache"))
+
+        private fun computeDirectoryBytes(dir: File): Long = runCatching {
+            if (!dir.exists()) return@runCatching 0L
+            dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        }.getOrDefault(0L)
+    }
 }

@@ -1,6 +1,7 @@
 package com.xeno.mupa.ui.player
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import com.xeno.mupa.core.designsystem.theme.DynamicCoverAccent
 import com.xeno.mupa.core.designsystem.theme.UltraDynamicPalette
@@ -10,8 +11,31 @@ import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.data.lyrics.LyricsProviderAttempt
 import com.xeno.mupa.data.lyrics.LyricsSyncQuality
 import com.xeno.mupa.playback.eq.EqPreset
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.cbrt
 import kotlin.math.pow
+
+/**
+ * State progres pemutaran berfrekuensi tinggi (250ms) yang dipisah dari `MupaPlayerUiState` (v2.8 Opt):
+ * hanya dikoleksi oleh seekbar & bilah progres mini sehingga 0 rekomposisi root di MainActivity/MupaApp!
+ */
+@Immutable
+data class PlaybackProgressState(
+    val positionMs: Long = 0L,
+    val bufferedPositionMs: Long = 0L,
+    val durationMs: Long = 0L,
+) {
+    val progressFraction: Float
+        get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+
+    val bufferedFraction: Float
+        get() = if (durationMs > 0L) (bufferedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
+val LocalPlaybackProgressFlow = staticCompositionLocalOf<StateFlow<PlaybackProgressState>> {
+    MutableStateFlow(PlaybackProgressState())
+}
 
 enum class RepeatMode {
     OFF,
@@ -58,6 +82,8 @@ data class MupaPlayerUiState(
     val activeOverlay: PlayerOverlayPane = PlayerOverlayPane.NONE,
     val isCinemaMode: Boolean = false,
     val sleepTimerMinutes: Int? = null,
+    val sleepTimerRemainingSeconds: Int? = null,
+    val playbackSpeed: Float = 1.0f,
     val isBuffering: Boolean = false,
     val isCurrentTrackDownloaded: Boolean = false,
     val isCurrentTrackInLocalImports: Boolean = false,

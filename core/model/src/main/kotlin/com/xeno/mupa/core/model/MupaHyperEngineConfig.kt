@@ -7,12 +7,41 @@ package com.xeno.mupa.core.model
  */
 object MupaHyperEngineConfig {
     const val SECRET_UNLOCK_CODE = "FLAGSHIPMUPA"
+    const val UNLI_UNLOCK_CODE = "UNLI"
 
     @Volatile
     var isEnabled: Boolean = false
 
     @Volatile
     var isDataSaverEnabled: Boolean = false
+
+    /** Otomatis aktifkan Hemat Kuota saat di data seluler (4G/5G) & matikan saat di Wi-Fi. */
+    @Volatile
+    var autoDataSaverOnCellular: Boolean = false
+
+    @Volatile
+    var isCurrentlyOnMeteredCellular: Boolean = false
+
+    /** Dual-Network Boost (Wi-Fi + Data Seluler 4G/5G secara bersamaan — default OFF agar hemat kuota). */
+    @Volatile
+    var dualNetworkBoostEnabled: Boolean = false
+
+    /** Status efektif Data Saver (manual ON atau otomatis di jaringan seluler 4G/5G). */
+    val effectiveDataSaverEnabled: Boolean
+        get() = isDataSaverEnabled || (autoDataSaverOnCellular && isCurrentlyOnMeteredCellular)
+
+    // --- Mode Rahasia UNLI (kode: UNLI) — Cache hingga 5 GB + Jaringan Ultra-Agresif ---
+    @Volatile
+    var unliModeUnlocked: Boolean = false
+
+    @Volatile
+    var unliModeActive: Boolean = false
+
+    @Volatile
+    var unliAudioCacheGb: Int = 5
+
+    val isUnliActive: Boolean
+        get() = !effectiveDataSaverEnabled && isEnabled && unliModeUnlocked && unliModeActive
 
     @Volatile
     var isHiddenInSettings: Boolean = false
@@ -72,21 +101,22 @@ object MupaHyperEngineConfig {
     var overdriveNetworkLock: Boolean = true
 
     val isOverdriveAudioOn: Boolean
-        get() = !isDataSaverEnabled && isEnabled && secretFlagshipUnlocked && secretFlagshipActive && overdriveAudioPrefetch
+        get() = !effectiveDataSaverEnabled && isEnabled && (isUnliActive || (secretFlagshipUnlocked && secretFlagshipActive && overdriveAudioPrefetch))
 
     val isOverdriveRenderOn: Boolean
-        get() = isEnabled && secretFlagshipUnlocked && secretFlagshipActive && overdriveZeroCrossfade
+        get() = isEnabled && (isUnliActive || (secretFlagshipUnlocked && secretFlagshipActive && overdriveZeroCrossfade))
 
     val isOverdriveSearchOn: Boolean
-        get() = isEnabled && secretFlagshipUnlocked && secretFlagshipActive && overdriveSearchBoost
+        get() = isEnabled && (isUnliActive || (secretFlagshipUnlocked && secretFlagshipActive && overdriveSearchBoost))
 
     val isOverdriveNetworkLockOn: Boolean
-        get() = !isDataSaverEnabled && isEnabled && secretFlagshipUnlocked && secretFlagshipActive && overdriveNetworkLock
+        get() = !effectiveDataSaverEnabled && isEnabled && (isUnliActive || (secretFlagshipUnlocked && secretFlagshipActive && overdriveNetworkLock))
 
     /** Jumlah lagu berikutnya yang di-preresolusi stream URL-nya secara berurutan (0 saat Hemat Kuota!). */
     val queuePrefetchCount: Int
         get() = when {
-            isDataSaverEnabled -> 0
+            effectiveDataSaverEnabled -> 0
+            isUnliActive -> 5
             isOverdriveAudioOn -> 3
             isEnabled -> 2
             else -> 1
@@ -95,25 +125,32 @@ object MupaHyperEngineConfig {
     /** Jumlah lagu berikutnya yang liriknya dipra-muat ke Room DB (0 saat Hemat Kuota!). */
     val lyricsPrefetchCount: Int
         get() = when {
-            isDataSaverEnabled -> 0
+            effectiveDataSaverEnabled -> 0
+            isUnliActive -> 3
             isOverdriveAudioOn -> 2
             isEnabled -> 1
             else -> 0
         }
 
-    /** Jumlah lagu berikutnya yang 192 KB awal audio-nya dihangatkan langsung ke SimpleCache disk (0 saat Hemat Kuota!). */
+    /** Jumlah lagu berikutnya yang awal audio-nya dihangatkan langsung ke SimpleCache disk (0 saat Hemat Kuota!). */
     val audioHeadWarmCount: Int
         get() = when {
-            isDataSaverEnabled -> 0
+            effectiveDataSaverEnabled -> 0
+            isUnliActive -> 2
             isOverdriveAudioOn -> 1
             isEnabled -> 1
             else -> 0
         }
 
+    /** Ukuran pra-panas disk per lagu berikutnya: 512 KB (UNLI ≈ 30 dtk) / 192 KB (Flagship ≈ 11 dtk). */
+    val audioHeadWarmBytes: Long
+        get() = if (isUnliActive) 524_288L else 196_608L
+
     /** Jumlah sampul + palet Ultra Dynamic yang dipra-dekode ke RAM (0 saat Hemat Kuota!). */
     val coverPrewarmCount: Int
         get() = when {
-            isDataSaverEnabled -> 0
+            effectiveDataSaverEnabled -> 0
+            isUnliActive -> 5
             isOverdriveRenderOn -> 4
             isEnabled -> 3
             else -> 2
@@ -121,33 +158,37 @@ object MupaHyperEngineConfig {
 
     /** Batas resolusi decode artwork (256px saat Hemat Kuota untuk menghemat kuota gambar ~75%). */
     val artworkMaxDecodePx: Int
-        get() = if (isDataSaverEnabled) 256 else 768
+        get() = if (effectiveDataSaverEnabled) 256 else 768
 
-    /** Batas cache audio di disk: 2 GB (Overdrive) / 1.5 GB (MupaEngine) / 500 MB (Standar). */
+    /** Batas cache audio di disk: hingga 5 GB (UNLI) / 2 GB (Overdrive) / 1.5 GB (MupaEngine) / 500 MB (Standar). */
     val audioDiskCacheBytes: Long
         get() = when {
+            unliModeUnlocked && unliModeActive && isEnabled ->
+                unliAudioCacheGb.coerceIn(1, 5).toLong() * 1024L * 1024L * 1024L
             isOverdriveAudioOn -> 2048L * 1024L * 1024L
             isEnabled -> 1536L * 1024L * 1024L
             else -> 500L * 1024L * 1024L
         }
 
-    /** Batas cache artwork Coil di disk: 512 MB (Overdrive) / 384 MB (MupaEngine) / 64 MB (Standar). */
+    /** Batas cache artwork Coil di disk: 1 GB (UNLI) / 512 MB (Overdrive) / 384 MB (MupaEngine) / 64 MB (Standar). */
     val artworkDiskCacheBytes: Long
         get() = when {
+            isUnliActive -> 1024L * 1024L * 1024L
             isOverdriveRenderOn -> 512L * 1024L * 1024L
             isEnabled -> 384L * 1024L * 1024L
             else -> 64L * 1024L * 1024L
         }
 
-    /** Persentase RAM heap untuk Coil artwork memory cache. */
+    /** Persentase RAM heap untuk Coil artwork memory cache (v2.8 VRAM Diet: hemat 35-50 MB GL mtrack!). */
     fun artworkMemoryPercent(isLowRamDevice: Boolean): Double = when {
         isLowRamDevice -> 0.12
-        isOverdriveRenderOn -> 0.45
-        isEnabled -> 0.38
-        else -> 0.20
+        isUnliActive -> 0.28
+        isOverdriveRenderOn -> 0.26
+        isEnabled -> 0.22
+        else -> 0.16
     }
 
-    /** Durasi crossfade Coil: 0 ms instan (Overdrive) / 60 ms (MupaEngine) / 180 ms (Standar). */
+    /** Durasi crossfade Coil: 0 ms instan (Overdrive/UNLI) / 60 ms (MupaEngine) / 180 ms (Standar). */
     val imageCrossfadeMs: Int
         get() = when {
             isOverdriveRenderOn -> 0
@@ -158,16 +199,18 @@ object MupaHyperEngineConfig {
     /** Batas konkurensi agregator pencarian paralel. */
     val searchConcurrency: Int
         get() = when {
-            isDataSaverEnabled -> 6
-            isOverdriveSearchOn -> 20
-            isEnabled -> 16
+            effectiveDataSaverEnabled -> 4
+            isUnliActive -> 20
+            isOverdriveSearchOn -> 16
+            isEnabled -> 12
             else -> 8
         }
 
-    /** Jeda hedging fallback provider streaming (cukup agar tidak memicu JioSaavn ganda di jaringan 4G normal). */
+    /** Jeda hedging fallback provider streaming. */
     val providerHedgeDelayMs: Long
         get() = when {
-            isDataSaverEnabled -> 1_800L
+            effectiveDataSaverEnabled -> 1_800L
+            isUnliActive -> 850L
             isOverdriveSearchOn -> 1_100L
             isEnabled -> 1_250L
             else -> 1_500L
@@ -176,7 +219,8 @@ object MupaHyperEngineConfig {
     /** Batas koneksi OkHttp Dispatcher. */
     val okHttpMaxRequests: Int
         get() = when {
-            isDataSaverEnabled -> 48
+            effectiveDataSaverEnabled -> 36
+            isUnliActive -> 160
             isOverdriveAudioOn || isOverdriveSearchOn -> 128
             isEnabled -> 96
             else -> 64
@@ -184,7 +228,8 @@ object MupaHyperEngineConfig {
 
     val okHttpMaxPerHost: Int
         get() = when {
-            isDataSaverEnabled -> 8
+            effectiveDataSaverEnabled -> 6
+            isUnliActive -> 32
             isOverdriveAudioOn || isOverdriveSearchOn -> 24
             isEnabled -> 20
             else -> 12
@@ -193,43 +238,49 @@ object MupaHyperEngineConfig {
     /** TTL cache DNS RAM (3 menit: selaras TTL GGC googlevideo.com agar tidak memakai IP edge ISP lama!). */
     val dnsCacheTtlMs: Long
         get() = when {
+            isUnliActive -> 4 * 60_000L
             isOverdriveAudioOn || isOverdriveSearchOn -> 3 * 60_000L
             isEnabled -> 3 * 60_000L
             else -> 2 * 60_000L
         }
 
-    /** Parameter ExoPlayer DefaultLoadControl: Hemat Kuota membatasi buffer 10–22 dtk (4 MB) agar skip tidak buang data. */
+    /** Parameter ExoPlayer DefaultLoadControl: Hemat Kuota membatasi buffer 8–18 dtk (3 MB) agar skip hampir 0 buang kuota! */
     val exoMinBufferMs: Int
         get() = when {
-            isDataSaverEnabled -> 10_000
+            effectiveDataSaverEnabled -> 8_000
+            isUnliActive -> 60_000
             isOverdriveAudioOn -> 45_000
             isEnabled -> 35_000
             else -> 20_000
         }
     val exoMaxBufferMs: Int
         get() = when {
-            isDataSaverEnabled -> 22_000
+            effectiveDataSaverEnabled -> 18_000
+            isUnliActive -> 240_000
             isOverdriveAudioOn -> 180_000
             isEnabled -> 150_000
             else -> 60_000
         }
     val exoPlaybackBufferMs: Int
         get() = when {
-            isDataSaverEnabled -> 750
+            effectiveDataSaverEnabled -> 650
+            isUnliActive -> 250
             isOverdriveAudioOn -> 350
-            isEnabled -> 500
-            else -> 700
+            isEnabled -> 450
+            else -> 650
         }
     val exoRebufferMs: Int
         get() = when {
-            isDataSaverEnabled -> 1_800
+            effectiveDataSaverEnabled -> 1_500
+            isUnliActive -> 750
             isOverdriveAudioOn -> 1_000
             isEnabled -> 1_200
-            else -> 1_600
+            else -> 1_500
         }
     val exoTargetBufferBytes: Int
         get() = when {
-            isDataSaverEnabled -> 4 * 1024 * 1024
+            effectiveDataSaverEnabled -> 3 * 1024 * 1024
+            isUnliActive -> 96 * 1024 * 1024
             isOverdriveAudioOn -> 64 * 1024 * 1024
             isEnabled -> 48 * 1024 * 1024
             else -> 16 * 1024 * 1024

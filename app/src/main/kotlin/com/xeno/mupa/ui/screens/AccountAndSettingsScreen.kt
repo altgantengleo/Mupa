@@ -993,7 +993,7 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Masukkan kode rahasia untuk membuka pengaturan Flagship Overdrive tambahan.",
+                        text = "Masukkan kode rahasia (FLAGSHIPMUPA atau UNLI) untuk membuka pengaturan MupaEngine ekstra.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1493,6 +1493,203 @@ fun SettingsScreen(
                                                     )
                                                 },
                                             )
+                                        }
+                                    }
+                                }
+
+                                // Panel Khusus Mode UNLI (terbuka via kode rahasia UNLI: Cache hingga 5 GB + Jaringan Ultra-Agresif)
+                                val unliCtx = LocalContext.current
+                                var dualNetEnabled by remember(hardwareProfile.dualNetworkBoostEnabled) {
+                                    mutableStateOf(
+                                        hardwareProfile.dualNetworkBoostEnabled ||
+                                            com.xeno.mupa.core.model.MupaHyperEngineConfig.dualNetworkBoostEnabled,
+                                    )
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                MupaSettingRow(
+                                    title = "Dual-Network Boost (Wi-Fi + 4G/5G)",
+                                    subtitle = if (dualNetEnabled) {
+                                        val warm = com.xeno.mupa.performance.MupaDualNetworkEngine.isCellularWarm
+                                        val rescues = com.xeno.mupa.performance.MupaDualNetworkEngine.failoverCount
+                                        val statusTxt = if (warm) "Wi-Fi + 4G/5G Siaga" else "Menyiapkan 4G/5G"
+                                        "$statusTxt · Failover instan 0ms saat Wi-Fi kedip (tercatat ${rescues}× rescue)"
+                                    } else {
+                                        "Aktifkan jalur data seluler bersamaan dengan Wi-Fi agar lagu tidak putus saat Wi-Fi goyah (hemat baterai saat OFF)"
+                                    },
+                                    checked = dualNetEnabled,
+                                    onCheckedChange = { checked ->
+                                        com.xeno.mupa.performance.MupaDualNetworkEngine.setEnabled(unliCtx, checked)
+                                        dualNetEnabled = checked
+                                    },
+                                )
+
+                                var audioCacheUsedBytes by remember { mutableStateOf(0L) }
+                                LaunchedEffect(currentCategory) {
+                                    audioCacheUsedBytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        com.xeno.mupa.playback.MupaAudioCache.computeDiskUsageBytes(unliCtx)
+                                    }
+                                }
+                                val maxCacheBytes = com.xeno.mupa.core.model.MupaHyperEngineConfig.audioDiskCacheBytes.coerceAtLeast(1L)
+                                val cacheRatio = (audioCacheUsedBytes.toFloat() / maxCacheBytes.toFloat()).coerceIn(0f, 1f)
+                                val usedLabel = com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(audioCacheUsedBytes)
+                                val limitLabel = com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(maxCacheBytes)
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f))
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "Cache Audio Disk Terpakai",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = "$usedLabel / $limitLabel",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = themePrimary,
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(5.dp)
+                                            .clip(MupaRadii.Pill)
+                                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(cacheRatio.coerceAtLeast(if (audioCacheUsedBytes > 0L) 0.02f else 0f))
+                                                .height(5.dp)
+                                                .clip(MupaRadii.Pill)
+                                                .background(themePrimary),
+                                        )
+                                    }
+                                }
+
+                                var unliUnlocked by remember(hardwareProfile.unliModeUnlocked) {
+                                    mutableStateOf(hardwareProfile.unliModeUnlocked || com.xeno.mupa.core.model.MupaHyperEngineConfig.unliModeUnlocked)
+                                }
+                                var unliActive by remember(hardwareProfile.unliModeActive) {
+                                    mutableStateOf(hardwareProfile.unliModeActive || com.xeno.mupa.core.model.MupaHyperEngineConfig.unliModeActive)
+                                }
+                                var unliCacheGb by remember(hardwareProfile.unliAudioCacheGb) {
+                                    mutableIntStateOf(com.xeno.mupa.core.model.MupaHyperEngineConfig.unliAudioCacheGb.coerceIn(1, 5))
+                                }
+                                if (unliUnlocked) {
+                                    HorizontalDivider(color = Color(0xFF38BDF8).copy(alpha = 0.35f))
+
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(Color(0xFF0EA5E9).copy(alpha = 0.10f))
+                                            .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.42f), RoundedCornerShape(14.dp))
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Bolt,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF38BDF8),
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                                Text(
+                                                    text = "UNLI · Unlimited Engine",
+                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                    color = Color(0xFF38BDF8),
+                                                )
+                                            }
+                                            MupaTextButton(
+                                                text = "Hapus",
+                                                accent = true,
+                                                onClick = {
+                                                    com.xeno.mupa.performance.FlagshipHyperEngine.removeUnliMode(unliCtx)
+                                                    unliUnlocked = false
+                                                    unliActive = false
+                                                },
+                                            )
+                                        }
+
+                                        MupaSettingRow(
+                                            title = "Aktifkan Mode UNLI",
+                                            subtitle = "Jaringan ultra-agresif: 5× prefetch, 512 KB×2 disk pre-warm, buffer 4 mnt (96 MB), start 250ms & hedge 850ms",
+                                            checked = unliActive,
+                                            onCheckedChange = { checked ->
+                                                com.xeno.mupa.performance.FlagshipHyperEngine.setUnliModeActive(unliCtx, checked)
+                                                unliActive = checked
+                                            },
+                                            enabled = isEngineOn,
+                                        )
+
+                                        if (unliActive && isEngineOn) {
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(
+                                                    text = "Kapasitas Cache Audio Disk: $unliCacheGb GB",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                                Text(
+                                                    text = "Simpan ratusan lagu di cache disk super besar (+ 1 GB cache sampul). Berlaku penuh saat app dibuka ulang.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    listOf(1, 2, 3, 4, 5).forEach { gb ->
+                                                        val selected = unliCacheGb == gb
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .background(
+                                                                    if (selected) Color(0xFF38BDF8).copy(alpha = 0.24f)
+                                                                    else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f),
+                                                                )
+                                                                .border(
+                                                                    1.dp,
+                                                                    if (selected) Color(0xFF38BDF8)
+                                                                    else MaterialTheme.colorScheme.outlineVariant,
+                                                                    RoundedCornerShape(10.dp),
+                                                                )
+                                                                .clickable {
+                                                                    com.xeno.mupa.performance.FlagshipHyperEngine.setUnliAudioCacheGb(unliCtx, gb)
+                                                                    unliCacheGb = gb
+                                                                }
+                                                                .padding(vertical = 8.dp),
+                                                            contentAlignment = Alignment.Center,
+                                                        ) {
+                                                            Text(
+                                                                text = "${gb}GB",
+                                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                                ),
+                                                                color = if (selected) Color(0xFF38BDF8) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -2038,12 +2235,96 @@ fun SettingsScreen(
                     }
 
                     item(key = "group_data") {
+                        val dsCtx = LocalContext.current
+                        var autoCellularSaver by remember(hardwareProfile.autoDataSaverOnCellular) {
+                            mutableStateOf(
+                                hardwareProfile.autoDataSaverOnCellular ||
+                                    com.xeno.mupa.core.model.MupaHyperEngineConfig.autoDataSaverOnCellular,
+                            )
+                        }
+                        val isSaverEffective = preferences.dataSaverEnabled ||
+                            (autoCellularSaver && com.xeno.mupa.core.model.MupaHyperEngineConfig.isCurrentlyOnMeteredCellular)
+                        val saverBlue = Color(0xFF38BDF8)
                         SettingsGroupCard(title = "Data & Cadangan") {
+                            // Kartu Ringkasan Data Saver v2.8 (lebih informatif, minimalis & transparan)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        if (isSaverEffective) saverBlue.copy(alpha = 0.12f)
+                                        else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.52f),
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isSaverEffective) saverBlue.copy(alpha = 0.42f)
+                                        else MaterialTheme.colorScheme.outlineVariant,
+                                        RoundedCornerShape(14.dp),
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = if (isSaverEffective) "Hemat Kuota · AKTIF (~65% hemat)" else "Hemat Kuota · Siaga",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isSaverEffective) saverBlue else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = if (isSaverEffective) "~0.37 MB/mnt" else "Kualitas Penuh",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (isSaverEffective) saverBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    listOf(
+                                        "AAC ~50kbps",
+                                        "Cover 256px",
+                                        "Buffer 18dtk",
+                                        "Prefetch Off",
+                                    ).forEach { badge ->
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(MupaRadii.Pill)
+                                                .background(
+                                                    if (isSaverEffective) saverBlue.copy(alpha = 0.16f)
+                                                    else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f),
+                                                )
+                                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                                        ) {
+                                            Text(
+                                                text = badge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isSaverEffective) saverBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             MupaSettingRow(
                                 title = "Mode Hemat Kuota (Data Saver)",
-                                subtitle = "Hemat hingga ~60% data: audio Opus 64–80 kbps, hentikan prefetch latar, buffer hemat 22 dtk & sampul 256px (120 Hz tetap aktif)",
+                                subtitle = "Kunci audio AAC hemat (~50 kbps / 0.37 MB/mnt), hentikan prefetch latar, buffer ketat 18 dtk (3 MB) & sampul 256px (120 Hz tetap mulus)",
                                 checked = preferences.dataSaverEnabled,
                                 onCheckedChange = onDataSaverEnabledChange,
+                            )
+
+                            MupaSettingRow(
+                                title = "Otomatis di Data Seluler (4G/5G)",
+                                subtitle = "Aktif otomatis saat pakai paket data seluler, dan kembali kualitas penuh otomatis saat tersambung Wi-Fi",
+                                checked = autoCellularSaver,
+                                onCheckedChange = { enabled ->
+                                    com.xeno.mupa.performance.FlagshipHyperEngine.setAutoDataSaverOnCellular(dsCtx, enabled)
+                                    autoCellularSaver = enabled
+                                },
                             )
 
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -2082,16 +2363,59 @@ fun SettingsScreen(
 
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                            // v2.9 Offline Cache Manager per Kategori (Audio vs Sampul & Lirik)
+                            var dataAudioCacheBytes by remember { mutableStateOf(0L) }
+                            var dataArtCacheBytes by remember { mutableStateOf(0L) }
+                            var cacheRefreshNonce by remember { mutableIntStateOf(0) }
+                            LaunchedEffect(currentCategory, cacheRefreshNonce) {
+                                val (aBytes, imgBytes) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    com.xeno.mupa.playback.MupaAudioCache.computeDiskUsageBytes(dsCtx) to
+                                        com.xeno.mupa.playback.MupaAudioCache.computeArtworkCacheBytes(dsCtx)
+                                }
+                                dataAudioCacheBytes = aBytes
+                                dataArtCacheBytes = imgBytes
+                            }
+                            val maxAudioBytes = com.xeno.mupa.core.model.MupaHyperEngineConfig.audioDiskCacheBytes.coerceAtLeast(1L)
+                            val audioUsedTxt = com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(dataAudioCacheBytes)
+                            val audioLimitTxt = com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(maxAudioBytes)
+                            val artUsedTxt = com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(dataArtCacheBytes)
+
                             SettingsActionRow(
-                                icon = Icons.Rounded.CleaningServices,
-                                title = "Hapus cache gambar & lirik",
-                                subtitle = "Bersihkan thumbnail sampul, palet UD, dan cache lirik tersimpan",
-                                onClick = onClearImageAndLyricsCache,
+                                icon = Icons.Rounded.LibraryMusic,
+                                title = "Cache audio disk ($audioUsedTxt / $audioLimitTxt)",
+                                subtitle = "Lagu yang di-cache otomatis agar putar ulang instan & hemat kuota",
+                                onClick = {
+                                    onClearAudioCache()
+                                    cacheRefreshNonce += 1
+                                },
                                 trailing = {
                                     MupaTextButton(
                                         text = "Bersihkan",
                                         accent = true,
-                                        onClick = onClearImageAndLyricsCache,
+                                        onClick = {
+                                            onClearAudioCache()
+                                            cacheRefreshNonce += 1
+                                        },
+                                    )
+                                },
+                            )
+
+                            SettingsActionRow(
+                                icon = Icons.Rounded.CleaningServices,
+                                title = "Cache gambar & lirik ($artUsedTxt)",
+                                subtitle = "Bersihkan thumbnail sampul, palet UD, dan cache lirik tersimpan",
+                                onClick = {
+                                    onClearImageAndLyricsCache()
+                                    cacheRefreshNonce += 1
+                                },
+                                trailing = {
+                                    MupaTextButton(
+                                        text = "Bersihkan",
+                                        accent = true,
+                                        onClick = {
+                                            onClearImageAndLyricsCache()
+                                            cacheRefreshNonce += 1
+                                        },
                                     )
                                 },
                             )

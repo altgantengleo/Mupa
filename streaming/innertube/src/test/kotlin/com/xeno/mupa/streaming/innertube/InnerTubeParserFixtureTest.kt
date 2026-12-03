@@ -9,7 +9,7 @@ import org.junit.Test
 class InnerTubeParserFixtureTest {
 
     @Test
-    fun parsesPlayerAdaptiveFormatsAndSelectsHighestBitrateOpus() {
+    fun parsesPlayerAdaptiveFormatsAndPrioritizesStableAacOverOpus() {
         val fixture = """
             {
               "playabilityStatus": { "status": "OK" },
@@ -40,9 +40,9 @@ class InnerTubeParserFixtureTest {
         ).getOrThrow()
 
         val stream = parsed.stream!!
-        assertEquals("https://rr1.example.test/audio251", stream.url)
-        assertEquals("audio/webm", stream.mimeType)
-        assertEquals(132, stream.bitrateKbps)
+        assertEquals("https://rr1.example.test/audio140", stream.url)
+        assertEquals("audio/mp4", stream.mimeType)
+        assertEquals(129, stream.bitrateKbps)
         assertEquals(1_000_000L + 21_540_000L, stream.expiresAtEpochMs)
     }
 

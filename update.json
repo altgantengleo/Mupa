@@ -1,25 +1,26 @@
 {
   "enabled": true,
   "forceUpdate": false,
-  "latestVersion": "2.6.0",
-  "versionCode": 20,
-  "tag": "v2.6.0",
-  "title": "Mupa v2.6.0 — 1:1 Android↔iOS Liquid Glass Parity & Unified OTA Signing",
-  "publishedAt": "2026-12-02T08:15:00Z",
+  "latestVersion": "2.9.0",
+  "versionCode": 24,
+  "tag": "v2.9.0",
+  "title": "Mupa v2.9.0 — Sleep Timer Fade-Out, Playback Speed, Offline Cache Manager & Pure Optimization",
+  "publishedAt": "2026-12-03T05:15:00Z",
   "changelog": [
-    "Perbaikan permanen kunci tanda tangan APK terpadu agar pembaruan langsung dari GitHub bebas konflik paket",
-    "UI iOS Compose Multiplatform dirombak 1:1 persis Android: Liquid Glass, Hero Full-Bleed Beranda, Pustaka kolase 2×2, grafik 7-hari Akun, Hub Pengaturan 2×3, & Full Player 4-ikon",
-    "Smooth & Slow Scroll-to-Top (~550ms ease-out halus) saat mengetuk ulang tab aktif + Riwayat Lagu Pencarian ala Spotify"
+    "Sleep Timer Fade-Out real (hitung mundur + volume mengecil halus 8 detik sebelum pause) & Kecepatan Putar (0.75× · 1× · 1.25× · 1.5×) di menu player",
+    "Offline Cache Manager terpisah untuk Cache Audio Disk & Cache Gambar/Lirik + VRAM Diet Stage 2 saat Full Player terbuka penuh",
+    "Dukungan Laptop/x86_64/WSA/ChromeOS + shortcut keyboard, mode UNLI (cache hingga 5 GB + jaringan ultra-agresif), Dual-Network Boost (Wi-Fi + 4G/5G), & Data Saver Otomatis di Data Seluler",
+    "Optimasi murni: progress bar 120 FPS mulus tanpa loncat, deteksi offline <50ms, auto-refresh sampul HyperIsland, swipe Mupa Aura bebas blink, & perbaikan lagu luar lintas-aksara + stabilitas Android 16"
   ],
   "android": {
-    "arm64Url": "https://github.com/altgantengleo/Mupa/releases/download/v2.6.0/Mupa-arm64-v2.6.0.apk",
-    "universalUrl": "https://github.com/altgantengleo/Mupa/releases/download/v2.6.0/Mupa-universal-v2.6.0.apk",
-    "arm64FileName": "Mupa-arm64-v2.6.0.apk",
-    "universalFileName": "Mupa-universal-v2.6.0.apk"
+    "arm64Url": "https://github.com/altgantengleo/Mupa/releases/download/v2.9.0/Mupa-arm64-v2.9.0.apk",
+    "universalUrl": "https://github.com/altgantengleo/Mupa/releases/download/v2.9.0/Mupa-universal-v2.9.0.apk",
+    "arm64FileName": "Mupa-arm64-v2.9.0.apk",
+    "universalFileName": "Mupa-universal-v2.9.0.apk"
   },
   "ios": {
-    "ipaUrl": "https://github.com/altgantengleo/Mupa/releases/download/v2.6.0/Mupa-iOS-v2.6.0.ipa",
+    "ipaUrl": "https://github.com/altgantengleo/Mupa/releases/download/v2.9.0/Mupa-iOS-v2.9.0.ipa",
     "altStoreSourceUrl": "https://raw.githubusercontent.com/altgantengleo/Mupa/main/altstore-source.json"
   },
-  "releasePageUrl": "https://github.com/altgantengleo/Mupa/releases/tag/v2.6.0"
+  "releasePageUrl": "https://github.com/altgantengleo/Mupa/releases/tag/v2.9.0"
 }

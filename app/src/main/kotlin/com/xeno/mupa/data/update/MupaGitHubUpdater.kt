@@ -240,7 +240,9 @@ object MupaGitHubUpdater {
             val body = bodyLines.joinToString("\n")
 
             val androidObj = obj.optJSONObject("android")
-            val preferredArm64 = Build.SUPPORTED_ABIS.any { it.contains("arm64", ignoreCase = true) }
+            val primaryAbi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
+            val isDesktopOrX86 = primaryAbi.contains("x86", ignoreCase = true)
+            val preferredArm64 = !isDesktopOrX86 && Build.SUPPORTED_ABIS.any { it.contains("arm64", ignoreCase = true) }
             val arm64Url = androidObj?.optString("arm64Url")?.takeIf { it.isNotBlank() }
             val universalUrl = androidObj?.optString("universalUrl")?.takeIf { it.isNotBlank() }
             val apkUrl = if (preferredArm64) (arm64Url ?: universalUrl) else (universalUrl ?: arm64Url)

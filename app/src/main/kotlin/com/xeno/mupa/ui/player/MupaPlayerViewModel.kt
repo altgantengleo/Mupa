@@ -93,6 +93,10 @@ class MupaPlayerViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(MupaPlayerUiState())
     val uiState: StateFlow<MupaPlayerUiState> = _uiState.asStateFlow()
 
+    /** Aliran progres 250ms terpisah (v2.8 Opt) agar MainActivity/MupaApp 0 rekomposisi saat memutar lagu! */
+    private val _playbackProgress = MutableStateFlow(PlaybackProgressState())
+    val playbackProgress: StateFlow<PlaybackProgressState> = _playbackProgress.asStateFlow()
+
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private var pendingCommand: ((MediaController) -> Unit)? = null
@@ -103,6 +107,7 @@ class MupaPlayerViewModel @Inject constructor(
     private var preResolveJob: Job? = null
     private var udPrewarmJob: Job? = null
     private var bpmAnalyzeJob: Job? = null
+    private var sleepTimerJob: Job? = null
     private var lastAutoRetriedTrackId: String? = null
     private var autoRetryCountForTrack: Int = 0
     private var awaitingNetworkResumeTrackId: String? = null
@@ -427,6 +432,30 @@ class MupaPlayerViewModel @Inject constructor(
         }
         connectToPlaybackService()
         restorePersistedQueue()
+        // v2.8 Smooth Resume: begitu app dibuka kembali dari background (0 activities), langsung sinkronkan
+        // posisi seekbar secara instan & bangunkan ticker 250ms tanpa menunggu tidur 2.5 detik!
+        viewModelScope.launch {
+            com.xeno.mupa.performance.MupaAppLifecycle.isForeground.collect { fg ->
+                if (fg) {
+                    val ctrl = mediaController
+                    if (ctrl != null) {
+                        val pos = ctrl.currentPosition.coerceAtLeast(0L)
+                        val buf = ctrl.bufferedPosition.coerceAtLeast(0L)
+                        val dur = ctrl.duration.takeIf { it > 0L } ?: _uiState.value.durationMs
+                        _playbackProgress.value = PlaybackProgressState(
+                            positionMs = pos,
+                            bufferedPositionMs = buf,
+                            durationMs = dur,
+                        )
+                        if (ctrl.isPlaying) {
+                            positionSyncJob?.cancel()
+                            positionSyncJob = null
+                            startPositionSync()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /** Dibaca ringan oleh ticker lirik 45ms tanpa me-recompose layar utama. */
@@ -482,6 +511,11 @@ class MupaPlayerViewModel @Inject constructor(
         val pos = controller.currentPosition.coerceAtLeast(0L)
         val buf = controller.bufferedPosition.coerceAtLeast(0L)
         val dur = controller.duration.takeIf { it > 0L }
+        _playbackProgress.value = PlaybackProgressState(
+            positionMs = pos,
+            bufferedPositionMs = buf,
+            durationMs = dur ?: _uiState.value.durationMs,
+        )
         _uiState.update { state ->
             state.copy(
                 isPlaying = playing,
@@ -688,6 +722,8 @@ class MupaPlayerViewModel @Inject constructor(
         val updatedRecent = (_uiState.value.recentPlayedIds.filterNot { it == track.id } + track.id)
             .takeLast(SmartQueueFilter.RECENT_HISTORY_LIMIT)
 
+        val newDur = track.durationMs.coerceAtLeast(0L)
+        _playbackProgress.value = PlaybackProgressState(positionMs = 0L, bufferedPositionMs = 0L, durationMs = newDur)
         _uiState.update {
             it.copy(
                 queue = tracks,
@@ -703,7 +739,7 @@ class MupaPlayerViewModel @Inject constructor(
                 recentPlayedIds = updatedRecent,
                 positionMs = 0L,
                 bufferedPositionMs = 0L,
-                durationMs = track.durationMs.coerceAtLeast(0L),
+                durationMs = newDur,
                 isPlaying = false,
                 isBuffering = track.sourceType == AudioSourceType.STREAMING,
                 lyrics = emptyList(),
@@ -754,8 +790,11 @@ class MupaPlayerViewModel @Inject constructor(
                 delay(150L)
                 return _uiState.value.currentTrack?.id == expectedTrackId
             }
-            if (st.isPlaying && !st.isBuffering && st.bufferedPositionMs >= minBufferedMs) {
-                return true
+            if (st.isPlaying && !st.isBuffering) {
+                val liveBuf = maxOf(st.bufferedPositionMs, _playbackProgress.value.bufferedPositionMs)
+                if (liveBuf >= minBufferedMs) {
+                    return true
+                }
             }
             delay(200L)
         }
@@ -770,7 +809,7 @@ class MupaPlayerViewModel @Inject constructor(
      * - Setelah buffer lagu aktif >= 9 detik, hangatkan 192 KB awal lagu berikutnya langsung ke SimpleCache disk!
      */
     private fun preResolveNextTrack() {
-        if (MupaHyperEngineConfig.isDataSaverEnabled) {
+        if (MupaHyperEngineConfig.effectiveDataSaverEnabled) {
             preResolveJob?.cancel()
             return
         }
@@ -780,6 +819,7 @@ class MupaPlayerViewModel @Inject constructor(
         if (prefetchCount <= 0) return
         val lyricsCount = MupaHyperEngineConfig.lyricsPrefetchCount
         val headWarmCount = MupaHyperEngineConfig.audioHeadWarmCount
+        val headWarmBytes = MupaHyperEngineConfig.audioHeadWarmBytes
         val upcoming = state.queue
             .drop(state.currentIndex + 1)
             .filter { it.sourceType == AudioSourceType.STREAMING }
@@ -788,13 +828,14 @@ class MupaPlayerViewModel @Inject constructor(
         preResolveJob?.cancel()
         preResolveJob = viewModelScope.launch(Dispatchers.IO) {
             // Prioritas penuh untuk lagu aktif dulu sampai bunyi & aman di buffer!
-            if (!awaitActiveTrackReady(activeTrackId, minBufferedMs = 3_500L, maxWaitMs = 7_000L)) {
+            val readyBufMs = if (MupaHyperEngineConfig.isUnliActive) 2_500L else 3_500L
+            if (!awaitActiveTrackReady(activeTrackId, minBufferedMs = readyBufMs, maxWaitMs = 7_000L)) {
                 return@launch
             }
             for ((idx, nextTrack) in upcoming.withIndex()) {
                 if (_uiState.value.currentTrack?.id != activeTrackId) return@launch
                 if (_uiState.value.isBuffering) {
-                    if (!awaitActiveTrackReady(activeTrackId, minBufferedMs = 3_500L, maxWaitMs = 5_000L)) {
+                    if (!awaitActiveTrackReady(activeTrackId, minBufferedMs = readyBufMs, maxWaitMs = 5_000L)) {
                         return@launch
                     }
                 }
@@ -809,9 +850,10 @@ class MupaPlayerViewModel @Inject constructor(
                     ).getOrNull()
                 }.getOrNull()
 
-                // Pra-hangatkan 192 KB awal audio LANGSUNG ke SimpleCache disk hanya saat buffer lagu aktif >= 9 detik!
+                // Pra-hangatkan awal audio (512 KB di UNLI / 192 KB di Flagship) LANGSUNG ke SimpleCache disk!
                 if (outcome != null && idx < headWarmCount) {
-                    if (awaitActiveTrackReady(activeTrackId, minBufferedMs = 9_000L, maxWaitMs = 8_000L)) {
+                    val warmBufMs = if (MupaHyperEngineConfig.isUnliActive) 6_000L else 9_000L
+                    if (awaitActiveTrackReady(activeTrackId, minBufferedMs = warmBufMs, maxWaitMs = 8_000L)) {
                         val warmed = runCatching {
                             audioCache.warmAudioHead(
                                 trackId = nextTrack.id,
@@ -819,7 +861,7 @@ class MupaPlayerViewModel @Inject constructor(
                                 headers = outcome.stream.headers,
                                 httpClient = okHttpClient,
                                 mimeType = outcome.stream.mimeType,
-                                maxBytes = 196_608L,
+                                maxBytes = headWarmBytes,
                             )
                         }.getOrDefault(false)
                         if (warmed) {
@@ -845,7 +887,7 @@ class MupaPlayerViewModel @Inject constructor(
                 }
 
                 if (idx < upcoming.lastIndex) {
-                    delay(220L)
+                    delay(if (MupaHyperEngineConfig.isUnliActive) 120L else 220L)
                 }
             }
         }
@@ -985,6 +1027,7 @@ class MupaPlayerViewModel @Inject constructor(
     fun seekTo(positionMs: Long) {
         val dur = _uiState.value.durationMs.coerceAtLeast(1L)
         val clamped = positionMs.coerceIn(0L, dur)
+        _playbackProgress.value = _playbackProgress.value.copy(positionMs = clamped, durationMs = dur)
         _uiState.update { it.copy(positionMs = clamped) }
         withController { it.seekTo(clamped) }
     }
@@ -1432,15 +1475,67 @@ class MupaPlayerViewModel @Inject constructor(
         }
     }
 
+    /**
+     * v2.9 Sleep Timer nyata dengan Fade-Out 8 detik halus sebelum auto-pause, lalu mengembalikan volume ke 1.0f.
+     */
     fun cycleSleepTimer() {
-        _uiState.update { state ->
-            val next = when (state.sleepTimerMinutes) {
-                null -> 15
-                15 -> 30
-                30 -> 60
-                else -> null
+        val next = when (_uiState.value.sleepTimerMinutes) {
+            null -> 15
+            15 -> 30
+            30 -> 60
+            else -> null
+        }
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        if (next == null) {
+            withController { it.volume = 1f }
+            _uiState.update { it.copy(sleepTimerMinutes = null, sleepTimerRemainingSeconds = null) }
+            return
+        }
+        val totalSeconds = next * 60
+        _uiState.update { it.copy(sleepTimerMinutes = next, sleepTimerRemainingSeconds = totalSeconds) }
+        sleepTimerJob = viewModelScope.launch {
+            var remaining = totalSeconds
+            val fadeSeconds = 8
+            while (remaining > fadeSeconds) {
+                delay(1_000L)
+                remaining -= 1
+                _uiState.update { it.copy(sleepTimerRemainingSeconds = remaining) }
             }
-            state.copy(sleepTimerMinutes = next)
+            // Fade-out halus 8 detik (16 langkah × 500ms) agar telinga tidak kaget saat berhenti
+            val steps = fadeSeconds * 2
+            for (step in 1..steps) {
+                val vol = ((steps - step).toFloat() / steps.toFloat()).coerceIn(0f, 1f)
+                withController { ctrl ->
+                    if (ctrl.isPlaying) ctrl.volume = vol
+                }
+                if (step % 2 == 0) {
+                    remaining = (remaining - 1).coerceAtLeast(0)
+                    _uiState.update { it.copy(sleepTimerRemainingSeconds = remaining) }
+                }
+                delay(500L)
+            }
+            withController { ctrl ->
+                if (ctrl.isPlaying) ctrl.pause()
+                ctrl.volume = 1f
+            }
+            _uiState.update { it.copy(sleepTimerMinutes = null, sleepTimerRemainingSeconds = null) }
+        }
+    }
+
+    /** v2.9 Kontrol kecepatan putar cepat (1.0× -> 1.25× -> 1.5× -> 0.75× -> 1.0×) di Full Player. */
+    fun cyclePlaybackSpeed() {
+        val nextSpeed = when (_uiState.value.playbackSpeed) {
+            in 0.95f..1.05f -> 1.25f
+            in 1.20f..1.30f -> 1.5f
+            in 1.45f..1.55f -> 0.75f
+            else -> 1.0f
+        }
+        _uiState.update { it.copy(playbackSpeed = nextSpeed) }
+        withController { ctrl ->
+            if (!com.xeno.mupa.playback.MupaLarpConfig.isEnabled.value) {
+                ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(nextSpeed, 1f)
+            }
         }
     }
 
@@ -1644,12 +1739,15 @@ class MupaPlayerViewModel @Inject constructor(
                     val pos = ctrl.currentPosition.coerceAtLeast(0L)
                     val buf = ctrl.bufferedPosition.coerceAtLeast(0L)
                     val dur = ctrl.duration.takeIf { it > 0L }
-                    _uiState.update { state ->
-                        state.copy(
-                            positionMs = pos,
-                            bufferedPositionMs = buf,
-                            durationMs = dur ?: state.durationMs,
-                        )
+                    val effectiveDur = dur ?: _uiState.value.durationMs
+                    // v2.8 Opt: update HANYA _playbackProgress (0 rekomposisi root di MainActivity/MupaApp!)
+                    _playbackProgress.value = PlaybackProgressState(
+                        positionMs = pos,
+                        bufferedPositionMs = buf,
+                        durationMs = effectiveDur,
+                    )
+                    if (dur != null && dur != _uiState.value.durationMs) {
+                        _uiState.update { state -> state.copy(durationMs = dur) }
                     }
                     delay(250L)
                 } else {
@@ -1787,6 +1885,7 @@ class MupaPlayerViewModel @Inject constructor(
         udExtractJob?.cancel()
         udPrewarmJob?.cancel()
         bpmAnalyzeJob?.cancel()
+        sleepTimerJob?.cancel()
         mediaController?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         mediaController = null

@@ -383,7 +383,28 @@ class MupaAppViewModel @Inject constructor(
     }
 
     fun unlockSecretFlagshipWithCode(rawCode: String): Boolean {
-        val valid = rawCode.trim().equals(com.xeno.mupa.core.model.MupaHyperEngineConfig.SECRET_UNLOCK_CODE, ignoreCase = true)
+        val code = rawCode.trim()
+        if (code.equals(com.xeno.mupa.core.model.MupaHyperEngineConfig.UNLI_UNLOCK_CODE, ignoreCase = true)) {
+            FlagshipHyperEngine.unlockUnliMode(appContext)
+            syncOkHttpDispatcherLimits()
+            val profile = FlagshipHyperEngine.currentProfile()
+            _uiState.update {
+                it.copy(
+                    preferences = it.preferences.copy(
+                        flagshipHyperEngineEnabled = true,
+                        mupaEngineHiddenInSettings = false,
+                    ),
+                    hardwareProfile = profile,
+                )
+            }
+            postTransientSettingsStatus("Kode UNLI diterima! Cache hingga ${profile.unliAudioCacheGb} GB & Jaringan Ultra-Agresif aktif.")
+            viewModelScope.launch {
+                preferencesRepository.setFlagshipHyperEngineEnabled(true)
+                preferencesRepository.setMupaEngineHidden(false)
+            }
+            return true
+        }
+        val valid = code.equals(com.xeno.mupa.core.model.MupaHyperEngineConfig.SECRET_UNLOCK_CODE, ignoreCase = true)
         if (!valid) return false
         FlagshipHyperEngine.unlockSecretFlagship(appContext)
         syncOkHttpDispatcherLimits()
@@ -405,6 +426,41 @@ class MupaAppViewModel @Inject constructor(
             preferencesRepository.setSecretFlagshipUnlocked(unlocked = true, active = true)
         }
         return true
+    }
+
+    fun setUnliModeActive(active: Boolean) {
+        FlagshipHyperEngine.setUnliModeActive(appContext, active)
+        syncOkHttpDispatcherLimits()
+        val profile = FlagshipHyperEngine.currentProfile()
+        _uiState.update { it.copy(hardwareProfile = profile) }
+        postTransientSettingsStatus(
+            if (active) "Mode UNLI aktif · Cache ${profile.unliAudioCacheGb} GB & jaringan ultra-agresif!"
+            else "Mode UNLI dijeda.",
+        )
+    }
+
+    fun setUnliAudioCacheGb(cacheGb: Int) {
+        FlagshipHyperEngine.setUnliAudioCacheGb(appContext, cacheGb)
+        val profile = FlagshipHyperEngine.currentProfile()
+        _uiState.update { it.copy(hardwareProfile = profile) }
+        postTransientSettingsStatus("Batas cache audio UNLI diatur ke ${profile.unliAudioCacheGb} GB (berlaku penuh setelah buka ulang app).")
+    }
+
+    fun removeUnliMode() {
+        FlagshipHyperEngine.removeUnliMode(appContext)
+        syncOkHttpDispatcherLimits()
+        _uiState.update { it.copy(hardwareProfile = FlagshipHyperEngine.currentProfile()) }
+        postTransientSettingsStatus("Mode UNLI dihapus.")
+    }
+
+    fun setAutoDataSaverOnCellular(enabled: Boolean) {
+        FlagshipHyperEngine.setAutoDataSaverOnCellular(appContext, enabled)
+        syncOkHttpDispatcherLimits()
+        _uiState.update { it.copy(hardwareProfile = FlagshipHyperEngine.currentProfile()) }
+        postTransientSettingsStatus(
+            if (enabled) "Hemat Kuota otomatis aktif saat memakai data seluler 4G/5G."
+            else "Hemat Kuota otomatis di data seluler dimatikan.",
+        )
     }
 
     fun setSecretFlagshipActive(active: Boolean) {
