@@ -798,18 +798,6 @@ fun MupaPlayerOverlayHost(
                 )
             }
 
-            // 2.5. LARP Mode Reactive Wave Overlay (v2.5 — hanya saat LARP aktif & Full Player tampil)
-            val larpEnabled by com.xeno.mupa.playback.MupaLarpConfig.isEnabled.collectAsState()
-            val larpPreset by com.xeno.mupa.playback.MupaLarpConfig.activePreset.collectAsState()
-            if (larpEnabled && showFullLayer && !playerState.isCinemaMode) {
-                MupaLarpWaveOverlay(
-                    preset = larpPreset,
-                    isPlaying = playerState.isPlaying,
-                    alphaProvider = { ((progressProvider() - 0.35f) / 0.65f).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-
             // 3. SATU COMPOSABLE COVER MORPHING TERPADU (0 handoff, 0 blink, 0 re-mount — untuk Mupa Aura & Full Bleed!)
             val isBleedMorphActive = isFullBleedMode && !settledCoverTrack.artworkUrl.isNullOrBlank()
             val bleedTargetH = (fullHeightPx * 0.70f).coerceAtLeast(fullWidthPx).coerceAtLeast(1f)
@@ -990,10 +978,16 @@ fun MupaPlayerOverlayHost(
                                     scaleX = s
                                     scaleY = s
                                     val cornerPx = lerp(12.dp, 28.dp, m).toPx()
-                                    val elevationPx = (22.dp * MupaPlayerMorphMath.coverShadowFraction(m)).toPx()
+                                    val elevationPx = (28.dp * MupaPlayerMorphMath.coverShadowFraction(m)).toPx()
+                                    val udGlow = appearance.effectiveUltraDynamicPalette
+                                    val coloredSpot = if (!appearance.isOledMode && appearance.shouldRenderUltraDynamic && udGlow.glowIntensity > 0.08f) {
+                                        udGlow.glow1.copy(alpha = 0.78f)
+                                    } else {
+                                        Color.Black.copy(alpha = 0.72f)
+                                    }
                                     shadowElevation = elevationPx
                                     ambientShadowColor = Color.Black.copy(alpha = 0.62f)
-                                    spotShadowColor = Color.Black.copy(alpha = 0.70f)
+                                    spotShadowColor = coloredSpot
                                     shape = RoundedCornerShape(cornerPx)
                                     clip = true
                                     compositingStrategy = CompositingStrategy.Auto
@@ -1243,6 +1237,7 @@ fun MupaPlayerOverlayHost(
                     onAdjustLyricsOffset = onAdjustLyricsOffset,
                     onResetLyricsOffset = onResetLyricsOffset,
                     onCycleSleepTimer = onCycleSleepTimer,
+                    onCyclePlaybackSpeed = onCyclePlaybackSpeed,
                     onOpenArtist = { artist ->
                         sheetState.collapse()
                         onOpenArtist(artist)
@@ -1339,6 +1334,7 @@ fun MupaPlayerOverlayHost(
                         in 0.95f..1.05f -> "1.0×"
                         in 1.20f..1.30f -> "1.25×"
                         in 1.45f..1.55f -> "1.5×"
+                        in 1.95f..2.05f -> "2.0×"
                         else -> "0.75×"
                     }
                     FullPlayerMenuActionRow(
@@ -1637,16 +1633,28 @@ fun MiniPlayerBar(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .height(2.dp)
+                    .height(2.4.dp)
                     .background(Color.White.copy(alpha = 0.08f)),
             ) {
                 val liveProgress by LocalPlaybackProgressFlow.current.collectAsStateWithLifecycle()
                 val effectiveFraction = if (liveProgress.durationMs > 0L) liveProgress.progressFraction else progressFraction
+                val hairlineAccent = if (!appearance.isOledMode && appearance.shouldRenderUltraDynamic && udPalette.glowIntensity > 0.08f) {
+                    udPalette.glow1
+                } else {
+                    MaterialTheme.colorScheme.primary
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(effectiveFraction.coerceIn(0f, 1f))
-                        .height(2.dp)
-                        .background(MaterialTheme.colorScheme.primary),
+                        .height(2.4.dp)
+                        .clip(RoundedCornerShape(topEnd = 2.dp, bottomEnd = 2.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                0.0f to hairlineAccent.copy(alpha = 0.85f),
+                                0.82f to hairlineAccent,
+                                1.0f to MupaPalette.LogoCream,
+                            ),
+                        ),
                 )
             }
         }
@@ -1680,6 +1688,7 @@ internal fun FullNowPlayingContent(
     onAdjustLyricsOffset: (Long) -> Unit,
     onResetLyricsOffset: () -> Unit,
     onCycleSleepTimer: () -> Unit,
+    onCyclePlaybackSpeed: () -> Unit = {},
     onOpenArtist: (com.xeno.mupa.core.model.Artist) -> Unit = {},
     trackTransitionDir: Int = 1,
     fullPlayerStyle: FullPlayerStyle = FullPlayerStyle.MUPA_AURA,
@@ -1836,6 +1845,29 @@ internal fun FullNowPlayingContent(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (playerState.playbackSpeed !in 0.95f..1.05f) {
+                            val activeSpeedLabel = when (playerState.playbackSpeed) {
+                                in 1.20f..1.30f -> "1.25×"
+                                in 1.45f..1.55f -> "1.5×"
+                                in 1.95f..2.05f -> "2.0×"
+                                else -> "0.75×"
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .clickable(onClick = onCyclePlaybackSpeed)
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = activeSpeedLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MupaPalette.LogoCream,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                         if (showInlineLyrics) {
                             IconButton(
                                 onClick = { if (!playerState.lyricsLoading) onRetryLyrics() },

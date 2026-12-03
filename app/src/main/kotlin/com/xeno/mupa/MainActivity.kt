@@ -271,7 +271,6 @@ class MainActivity : ComponentActivity() {
                     onSplashScreenEnabledChange = appViewModel::setSplashScreenEnabled,
                     onFlagshipHyperEngineChange = appViewModel::setFlagshipHyperEngineEnabled,
                     onDataSaverEnabledChange = appViewModel::setDataSaverEnabled,
-                    onLarpModeEnabledChange = appViewModel::setLarpModeEnabled,
                     onMupaEngineHiddenChange = appViewModel::setMupaEngineHidden,
                     onUnlockSecretFlagship = appViewModel::unlockSecretFlagshipWithCode,
                     onSecretFlagshipActiveChange = appViewModel::setSecretFlagshipActive,

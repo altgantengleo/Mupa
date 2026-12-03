@@ -127,7 +127,6 @@ data class UserPreferences(
     val splashScreenEnabled: Boolean = true,
     val flagshipHyperEngineEnabled: Boolean = false,
     val dataSaverEnabled: Boolean = false,
-    val larpModeEnabled: Boolean = false,
     val mupaEngineHiddenInSettings: Boolean = false,
     val secretFlagshipUnlocked: Boolean = false,
     val secretFlagshipActive: Boolean = false,

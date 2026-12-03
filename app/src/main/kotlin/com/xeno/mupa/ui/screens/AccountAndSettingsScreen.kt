@@ -897,7 +897,6 @@ fun SettingsScreen(
     onSplashScreenEnabledChange: (Boolean) -> Unit = {},
     onFlagshipHyperEngineChange: (Boolean) -> Unit = {},
     onDataSaverEnabledChange: (Boolean) -> Unit = {},
-    onLarpModeEnabledChange: (Boolean) -> Unit = {},
     onMupaEngineHiddenChange: (Boolean) -> Unit = {},
     onUnlockSecretFlagship: (String) -> Boolean = { false },
     onSecretFlagshipActiveChange: (Boolean) -> Unit = {},
@@ -925,8 +924,6 @@ fun SettingsScreen(
     var activeCategory by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
     var showSearchRegionSheet by remember { mutableStateOf(false) }
     var showSpotifyConnect by remember { mutableStateOf(false) }
-    @Suppress("UNUSED_EXPRESSION")
-    onLarpModeEnabledChange
 
     if (showSpotifyConnect) {
         com.xeno.mupa.ui.spotify.MupaSpotifyConnectDialog(
@@ -2423,101 +2420,8 @@ fun SettingsScreen(
                     }
                 }
 
-                // Sub-halaman: Eksperimental & Tentang (isi lengkap tetap sama)
+                // Sub-halaman: Tentang & Pembaruan
                 if (currentCategory == SettingsCategory.ABOUT) {
-                    item(key = "group_experimental") {
-                        val larpCtx = LocalContext.current
-                        LaunchedEffect(Unit) {
-                            com.xeno.mupa.playback.MupaLarpConfig.initialize(larpCtx)
-                        }
-                        val larpEnabled by com.xeno.mupa.playback.MupaLarpConfig.isEnabled.collectAsStateWithLifecycle()
-                        val larpPreset by com.xeno.mupa.playback.MupaLarpConfig.activePreset.collectAsStateWithLifecycle()
-                        SettingsGroupCard(title = "Eksperimental") {
-                            MupaSettingRow(
-                                title = "LARP Mode",
-                                subtitle = if (larpEnabled) {
-                                    "Aktif · ${larpPreset.label} (${larpPreset.subtitle})"
-                                } else {
-                                    "Ubah pitch, speed & tampilkan gelombang visual adaptif di Full Player"
-                                },
-                                checked = larpEnabled,
-                                onCheckedChange = { enabled ->
-                                    com.xeno.mupa.playback.MupaLarpConfig.setEnabled(larpCtx, enabled)
-                                    onLarpModeEnabledChange(enabled)
-                                },
-                            )
-                            if (larpEnabled) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 6.dp, bottom = 4.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    com.xeno.mupa.playback.LarpPreset.entries.chunked(2).forEach { rowPresets ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            rowPresets.forEach { preset ->
-                                                val selected = preset == larpPreset
-                                                val waveColor = Color(preset.waveColorArgb)
-                                                Column(
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .clip(MupaRadii.Card)
-                                                        .background(
-                                                            if (selected) waveColor.copy(alpha = 0.16f)
-                                                            else MaterialTheme.colorScheme.surface.copy(alpha = 0.45f),
-                                                        )
-                                                        .border(
-                                                            width = if (selected) 1.2.dp else 1.dp,
-                                                            color = if (selected) waveColor.copy(alpha = 0.72f)
-                                                            else MaterialTheme.colorScheme.outlineVariant,
-                                                            shape = MupaRadii.Card,
-                                                        )
-                                                        .clickable {
-                                                            com.xeno.mupa.playback.MupaLarpConfig.setPreset(larpCtx, preset)
-                                                        }
-                                                        .padding(horizontal = 10.dp, vertical = 9.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                                ) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    ) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(8.dp)
-                                                                .clip(CircleShape)
-                                                                .background(waveColor),
-                                                        )
-                                                        Text(
-                                                            text = preset.label,
-                                                            style = MaterialTheme.typography.labelMedium.copy(
-                                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                            ),
-                                                            color = if (selected) waveColor else MaterialTheme.colorScheme.onSurface,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
-                                                    }
-                                                    Text(
-                                                        text = preset.subtitle,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     item(key = "group_about") {
                         SettingsGroupCard(title = "Tentang") {
                             Row(

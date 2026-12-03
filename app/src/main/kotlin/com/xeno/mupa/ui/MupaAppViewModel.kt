@@ -363,15 +363,6 @@ class MupaAppViewModel @Inject constructor(
         }
     }
 
-    fun setLarpModeEnabled(enabled: Boolean) {
-        _uiState.update {
-            it.copy(preferences = it.preferences.copy(larpModeEnabled = enabled))
-        }
-        viewModelScope.launch {
-            preferencesRepository.setLarpModeEnabled(enabled)
-        }
-    }
-
     fun setMupaEngineHidden(hidden: Boolean) {
         FlagshipHyperEngine.setHiddenInSettings(appContext, hidden)
         _uiState.update {

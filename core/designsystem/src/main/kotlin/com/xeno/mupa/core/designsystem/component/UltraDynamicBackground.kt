@@ -96,15 +96,15 @@ fun UltraDynamicBackground(
         else -> palette
     }
 
-    // Crossfade warna halus 600 ms tanpa overshoot (semua nilai hanya dibaca di fase draw!)
-    val crossfadeSpec = remember { MupaMotion.standardTween<Color>(600) }
+    // Crossfade warna halus 750 ms tanpa overshoot (v3.0 — semua nilai hanya dibaca di fase draw!)
+    val crossfadeSpec = remember { MupaMotion.standardTween<Color>(750) }
     val bgDeepState = animateColorAsState(targetPalette.bgDeep, crossfadeSpec, label = "udBg")
     val glow1State = animateColorAsState(targetPalette.glow1, crossfadeSpec, label = "udG1")
     val glow2State = animateColorAsState(targetPalette.glow2, crossfadeSpec, label = "udG2")
     val glow3State = animateColorAsState(targetPalette.glow3, crossfadeSpec, label = "udG3")
     val intensityState = animateFloatAsState(
         targetValue = (targetPalette.glowIntensity * strengthMultiplier).coerceIn(0f, 1.25f),
-        animationSpec = MupaMotion.standardTween(600),
+        animationSpec = MupaMotion.standardTween(750),
         label = "udInt",
     )
 

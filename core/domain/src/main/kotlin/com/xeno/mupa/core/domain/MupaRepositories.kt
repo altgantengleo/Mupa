@@ -67,7 +67,6 @@ interface PreferencesRepository {
     suspend fun setSplashScreenEnabled(enabled: Boolean) = Unit
     suspend fun setFlagshipHyperEngineEnabled(enabled: Boolean) = Unit
     suspend fun setDataSaverEnabled(enabled: Boolean) = Unit
-    suspend fun setLarpModeEnabled(enabled: Boolean) = Unit
     suspend fun setMupaEngineHidden(hidden: Boolean) = Unit
     suspend fun setSecretFlagshipUnlocked(unlocked: Boolean, active: Boolean) = Unit
     suspend fun setSecretFlagshipActive(active: Boolean) = Unit

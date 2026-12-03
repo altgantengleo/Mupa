@@ -74,7 +74,6 @@ class DataStorePreferencesRepository @Inject constructor(
                 splashScreenEnabled = prefs[KEY_SPLASH_SCREEN_ENABLED] ?: true,
                 flagshipHyperEngineEnabled = prefs[KEY_FLAGSHIP_HYPER_ENGINE] ?: MupaHyperEngineConfig.isEnabled,
                 dataSaverEnabled = prefs[KEY_DATA_SAVER] ?: MupaHyperEngineConfig.isDataSaverEnabled,
-                larpModeEnabled = prefs[KEY_LARP_MODE] ?: false,
                 mupaEngineHiddenInSettings = prefs[KEY_MUPA_ENGINE_HIDDEN] ?: MupaHyperEngineConfig.isHiddenInSettings,
                 secretFlagshipUnlocked = prefs[KEY_SECRET_FLAGSHIP_UNLOCKED] ?: MupaHyperEngineConfig.secretFlagshipUnlocked,
                 secretFlagshipActive = prefs[KEY_SECRET_FLAGSHIP_ACTIVE] ?: MupaHyperEngineConfig.secretFlagshipActive,
@@ -199,12 +198,6 @@ class DataStorePreferencesRepository @Inject constructor(
         }
     }
 
-    override suspend fun setLarpModeEnabled(enabled: Boolean) {
-        dataStore.edit { prefs ->
-            prefs[KEY_LARP_MODE] = enabled
-        }
-    }
-
     override suspend fun setMupaEngineHidden(hidden: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_MUPA_ENGINE_HIDDEN] = hidden
@@ -279,7 +272,6 @@ class DataStorePreferencesRepository @Inject constructor(
         val KEY_SPLASH_SCREEN_ENABLED = booleanPreferencesKey("splash_screen_enabled")
         val KEY_FLAGSHIP_HYPER_ENGINE = booleanPreferencesKey("flagship_hyper_engine_enabled")
         val KEY_DATA_SAVER = booleanPreferencesKey("mupa_data_saver_enabled")
-        val KEY_LARP_MODE = booleanPreferencesKey("mupa_larp_mode_enabled")
         val KEY_MUPA_ENGINE_HIDDEN = booleanPreferencesKey("mupa_engine_hidden")
         val KEY_SECRET_FLAGSHIP_UNLOCKED = booleanPreferencesKey("mupa_secret_flagship_unlocked")
         val KEY_SECRET_FLAGSHIP_ACTIVE = booleanPreferencesKey("mupa_secret_flagship_active")

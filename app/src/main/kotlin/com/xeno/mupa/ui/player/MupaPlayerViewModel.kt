@@ -363,18 +363,16 @@ class MupaPlayerViewModel @Inject constructor(
                     }
                 }
         }
-        // v2.5 LARP Mode (Eksperimental — Terbuka!): sinkronkan pitch & speed real-time ke Media3 controller
-        com.xeno.mupa.playback.MupaLarpConfig.initialize(appContext)
-        viewModelScope.launch {
-            combine(
-                com.xeno.mupa.playback.MupaLarpConfig.isEnabled,
-                com.xeno.mupa.playback.MupaLarpConfig.activePreset,
-            ) { enabled, preset -> enabled to preset }.collect { (enabled, preset) ->
-                withController { ctrl ->
-                    ctrl.playbackParameters = if (enabled) {
-                        androidx.media3.common.PlaybackParameters(preset.speed, preset.pitch)
-                    } else {
-                        androidx.media3.common.PlaybackParameters.DEFAULT
+        // v3.0 Kecepatan putar permanen (bebas bentrok, persist antar-lagu & sesi)
+        runCatching {
+            val savedSpeed = appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
+                .getFloat("playback_speed", 1.0f)
+                .coerceIn(0.75f, 2.0f)
+            if (savedSpeed != 1.0f) {
+                _uiState.update { it.copy(playbackSpeed = savedSpeed) }
+                viewModelScope.launch {
+                    withController { ctrl ->
+                        ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(savedSpeed, 1f)
                     }
                 }
             }
@@ -1523,19 +1521,29 @@ class MupaPlayerViewModel @Inject constructor(
         }
     }
 
-    /** v2.9 Kontrol kecepatan putar cepat (1.0× -> 1.25× -> 1.5× -> 0.75× -> 1.0×) di Full Player. */
+    /** v3.0 Kontrol kecepatan putar bersih & permanen (1.0× -> 1.25× -> 1.5× -> 2.0× -> 0.75× -> 1.0×). */
     fun cyclePlaybackSpeed() {
         val nextSpeed = when (_uiState.value.playbackSpeed) {
             in 0.95f..1.05f -> 1.25f
             in 1.20f..1.30f -> 1.5f
-            in 1.45f..1.55f -> 0.75f
+            in 1.45f..1.55f -> 2.0f
+            in 1.95f..2.05f -> 0.75f
             else -> 1.0f
         }
-        _uiState.update { it.copy(playbackSpeed = nextSpeed) }
+        setPlaybackSpeed(nextSpeed)
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.75f, 2.0f)
+        _uiState.update { it.copy(playbackSpeed = clamped) }
+        runCatching {
+            appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putFloat("playback_speed", clamped)
+                .apply()
+        }
         withController { ctrl ->
-            if (!com.xeno.mupa.playback.MupaLarpConfig.isEnabled.value) {
-                ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(nextSpeed, 1f)
-            }
+            ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(clamped, 1f)
         }
     }
 
