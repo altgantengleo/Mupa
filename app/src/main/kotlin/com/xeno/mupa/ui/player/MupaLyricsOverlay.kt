@@ -1,11 +1,13 @@
 package com.xeno.mupa.ui.player
 
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -58,6 +60,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -507,19 +511,35 @@ fun MupaSyncedLyricsList(
                 val isActive = !isPlain && index == activeIndex
                 val isNext = !isPlain && activeIndex >= 0 && index == activeIndex + 1
                 val isPast = !isPlain && activeIndex >= 0 && index < activeIndex
+                val lineDistance = if (!isPlain && activeIndex >= 0) kotlin.math.abs(index - activeIndex) else 0
 
                 val targetAlpha = when {
                     isPlain -> 0.92f
+                    userScrolledAway -> if (isActive) 1.0f else 0.72f
                     isActive -> 1.0f
-                    isNext -> 0.62f
-                    isPast -> 0.25f
-                    else -> 0.36f
+                    isNext -> 0.56f
+                    isPast -> 0.24f
+                    lineDistance == 2 -> 0.34f
+                    else -> 0.26f
                 }
                 val targetScale = when {
                     isPlain -> 1.0f
-                    isActive -> 1.03f
-                    isNext -> 0.98f
+                    isActive -> 1.045f
+                    isNext -> 0.985f
                     else -> 0.95f
+                }
+                // Lyrics Stage 3.0 (v3.1): depth-of-field blur halus pada baris non-aktif (Android 12+),
+                // otomatis hilang jadi 0dp saat user scroll manual agar tetap tajam saat mencari baris.
+                val canDepthBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    !appearance.isPerformanceMode &&
+                    !isPlain &&
+                    activeIndex >= 0 &&
+                    !userScrolledAway
+                val targetBlurDp = when {
+                    !canDepthBlur || lineDistance == 0 -> 0.dp
+                    lineDistance == 1 -> 1.1.dp
+                    lineDistance == 2 -> 2.1.dp
+                    else -> 3.0.dp
                 }
 
                 val animAlpha by animateFloatAsState(
@@ -529,8 +549,13 @@ fun MupaSyncedLyricsList(
                 )
                 val animScale by animateFloatAsState(
                     targetValue = targetScale,
-                    animationSpec = MupaMotion.emphasizedTween(260),
+                    animationSpec = MupaMotion.emphasizedTween(280),
                     label = "lyrScale_$index",
+                )
+                val animBlurDp by animateDpAsState(
+                    targetValue = targetBlurDp,
+                    animationSpec = MupaMotion.standardTween(260),
+                    label = "lyrBlur_$index",
                 )
                 val baseInactiveColor by animateColorAsState(
                     targetValue = Color.White.copy(alpha = animAlpha),
@@ -574,6 +599,13 @@ fun MupaSyncedLyricsList(
                                 scaleY = animScale
                                 transformOrigin = if (isCinemaScale) TransformOrigin.Center else TransformOrigin(0f, 0.5f)
                             }
+                            .then(
+                                if (animBlurDp > 0.1.dp) {
+                                    Modifier.blur(radius = animBlurDp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .padding(vertical = 4.dp, horizontal = 4.dp),
                     ) {
                         if (styledText != null) {
@@ -584,9 +616,9 @@ fun MupaSyncedLyricsList(
                                     lineHeight = lineHeight,
                                     fontWeight = FontWeight.ExtraBold,
                                     shadow = Shadow(
-                                        color = activeAccentColor.copy(alpha = 0.28f),
+                                        color = activeAccentColor.copy(alpha = 0.42f),
                                         offset = Offset(0f, 2f),
-                                        blurRadius = 12f,
+                                        blurRadius = 18f,
                                     ),
                                 ),
                                 textAlign = textAlign,

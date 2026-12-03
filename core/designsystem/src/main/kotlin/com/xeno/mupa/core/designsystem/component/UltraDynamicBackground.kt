@@ -55,6 +55,7 @@ fun UltraDynamicBackground(
     headerOnly: Boolean = false,
     strengthMultiplier: Float = 1.0f,
     enableDrift: Boolean = true,
+    isPlaying: Boolean = true,
 ) {
     val appearance = LocalMupaAppearance.current
     val context = LocalContext.current
@@ -108,17 +109,16 @@ fun UltraDynamicBackground(
         label = "udInt",
     )
 
-    // Hemat baterai & GPU (v1.6): drift kontinu hanya untuk layar penuh (Now Playing / Cinema).
-    // Untuk headerOnly (Beranda/Cari/Pustaka/Akun), latar tetap crossfade 600ms halus namun 0 redraw saat idle
-    // sehingga Haze tidak me-render ulang 120fps ketika pengguna diam.
-    val shouldDrift = enableDrift && !headerOnly && isUdEnabled && !isOled && !isPerformance && isAppVisible && animatorScale > 0.01f
+    // Living Ambient Mesh 3.1 (v3.1): drift orbital aktif hanya saat sedang diputar & tampil di layar penuh.
+    // Otomatis membeku saat lagu dijeda / background / Mode Performa sehingga 0% pemborosan GPU & baterai.
+    val shouldDrift = enableDrift && isPlaying && !headerOnly && isUdEnabled && !isOled && !isPerformance && isAppVisible && animatorScale > 0.01f
     val driftProgressState = if (shouldDrift) {
         val infinite = rememberInfiniteTransition(label = "udDrift")
         infinite.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 18_000, easing = EaseInOutSine),
+                animation = tween(durationMillis = 16_000, easing = EaseInOutSine),
                 repeatMode = RepeatMode.Reverse,
             ),
             label = "udPhase",
@@ -165,13 +165,15 @@ fun UltraDynamicBackground(
                         return@onDrawBehind
                     }
 
-                    // Offset drift sangat halus mengikuti HTML V15 auroraA / auroraB / themeAmbientDrift
+                    // Living Ambient Mesh 3.1: orbit Lissajous dual-harmonik lembut (GPU-light, 1 Canvas)
                     val angle = (phase - 0.5f) * 3.14159f
-                    val dx1 = sin(angle) * w * 0.08f
-                    val dy1 = cos(angle) * h * 0.04f
-                    val dx2 = -sin(angle) * w * 0.07f
-                    val dy2 = -cos(angle) * h * 0.05f
-                    val breath = 0.92f + 0.08f * phase
+                    val dx1 = sin(angle) * w * 0.11f
+                    val dy1 = cos(angle * 1.4f) * h * 0.055f
+                    val dx2 = -sin(angle * 1.2f) * w * 0.095f
+                    val dy2 = -cos(angle) * h * 0.06f
+                    val dx3 = cos(angle * 1.6f) * w * 0.08f
+                    val dy3 = sin(angle * 1.3f) * h * 0.05f
+                    val breath = 0.90f + 0.12f * phase
 
                     if (headerOnly) {
                         // Komposisi 3 lapis puncak halaman (mengikuti .mx-aurora HTML V15 L5458)
@@ -226,11 +228,23 @@ fun UltraDynamicBackground(
                         drawRect(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    g3.copy(alpha = (0.22f * k).coerceIn(0f, 0.32f)),
+                                    g3.copy(alpha = (0.24f * k * breath).coerceIn(0f, 0.34f)),
                                     Color.Transparent,
                                 ),
-                                center = Offset(w * 0.50f - dx1 * 0.4f, h * 0.34f + dy1 * 0.6f),
-                                radius = maxDim * 0.60f,
+                                center = Offset(w * 0.50f - dx1 * 0.45f, h * 0.34f + dy1 * 0.65f),
+                                radius = maxDim * 0.62f,
+                            ),
+                        )
+                        // Blob 4 (v3.1 Living Ambient Mesh): Specular aurora ribbon diagonal kanan-atas
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    g1.copy(alpha = (0.20f * k * breath).coerceIn(0f, 0.28f)),
+                                    g2.copy(alpha = (0.09f * k).coerceIn(0f, 0.14f)),
+                                    Color.Transparent,
+                                ),
+                                center = Offset(w * 0.84f + dx3, h * 0.22f + dy3),
+                                radius = maxDim * 0.56f,
                             ),
                         )
                         // Vignette tepi halus menjaga keterbacaan teks putih/krem (HTML V15 L2453)
