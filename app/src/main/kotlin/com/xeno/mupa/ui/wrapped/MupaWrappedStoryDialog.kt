@@ -126,7 +126,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private const val BEAT_COUNT = 6
+private const val BEAT_COUNT = 7
 private const val BEAT_DURATION_MS = 6_600L
 
 private val ObsidianCanvas = Color(0xFF0A0A0C)
@@ -552,6 +552,12 @@ fun MupaWrappedStoryDialog(
                                     onPlayTrack(t)
                                     Toast.makeText(context, "Memutar ${t.title}", Toast.LENGTH_SHORT).show()
                                 },
+                            )
+                            5 -> BeatTasteDnaEditorial(
+                                stats = stats,
+                                accent = activeAccent,
+                                enterProgress = p,
+                                dragX = dx,
                             )
                             else -> BeatThermalReceiptEditorial(
                                 stats = stats,
@@ -1348,6 +1354,208 @@ private fun BeatTopTracksAndObsessionEditorial(
 }
 
 @Composable
+private fun BeatTasteDnaEditorial(
+    stats: ListeningStatsSnapshot,
+    accent: Color,
+    enterProgress: () -> Float,
+    dragX: () -> Float,
+) {
+    val taste = stats.tasteProfile
+    val genres = taste.topGenres.take(4)
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = "DNA SELERA · ON-DEVICE",
+            style = TextStyle(
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.6.sp,
+            ),
+            color = accent,
+            modifier = Modifier.staggeredRise(enterProgress, 0, 5, dragX = dragX),
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = taste.tasteSignature,
+            style = MaterialTheme.typography.headlineMedium.copy(
+                fontWeight = FontWeight.Black,
+                lineHeight = 34.sp,
+                letterSpacing = (-0.6).sp,
+            ),
+            color = EditorialCream,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.staggeredRise(enterProgress, 1, 5, dragX = dragX),
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = if (taste.prefersSlowedOrSpedUp) {
+                "Mupa mendeteksi kamu gemar eksplorasi versi Slowed / Sped Up / Varian EP."
+            } else {
+                "Dihitung langsung di perangkatmu dari durasi dengar, repeat, dan skip cepat."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = EditorialMuted,
+            modifier = Modifier.staggeredRise(enterProgress, 1, 5, dragX = dragX),
+        )
+
+        Spacer(modifier = Modifier.height(22.dp))
+
+        // Top 4 Genre / Scene editorial bars
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .staggeredRise(enterProgress, 2, 5, dragX = dragX),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (genres.isEmpty()) {
+                Text(
+                    text = "Putar lebih banyak lagu agar Mupa memetakan DNA genre kamu.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = EditorialMuted,
+                )
+            } else {
+                genres.forEachIndexed { idx, g ->
+                    val frac = (g.percentage / 100f).coerceIn(0.06f, 1f)
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "0${idx + 1}",
+                                    style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
+                                    color = if (idx == 0) accent else EditorialMuted,
+                                )
+                                Text(
+                                    text = "${g.scene.label}  ${g.scene.tag}",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = if (idx == 0) FontWeight.Bold else FontWeight.Medium,
+                                    ),
+                                    color = EditorialCream,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = "${g.percentage}%",
+                                style = TextStyle(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                                ),
+                                color = if (idx == 0) accent else EditorialCream.copy(alpha = 0.85f),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(MupaRadii.Pill)
+                                .background(Color.White.copy(alpha = 0.08f)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(frac)
+                                    .clip(MupaRadii.Pill)
+                                    .background(if (idx == 0) accent else EditorialCream.copy(alpha = 0.48f)),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(22.dp))
+        HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Editorial Spectrum: Energi & Suasana
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .staggeredRise(enterProgress, 3, 5, dragX = dragX),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            EditorialSpectrumRow(
+                leftLabel = "TENANG",
+                rightLabel = "ADRENALIN",
+                valuePct = taste.energyScore,
+                accent = accent,
+            )
+            EditorialSpectrumRow(
+                leftLabel = "MELANKOLIS",
+                rightLabel = "EUFORIA",
+                valuePct = taste.moodValence,
+                accent = EditorialCream,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditorialSpectrumRow(
+    leftLabel: String,
+    rightLabel: String,
+    valuePct: Int,
+    accent: Color,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = leftLabel,
+                style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 10.sp, letterSpacing = 1.sp),
+                color = EditorialMuted,
+            )
+            Text(
+                text = "$valuePct%",
+                style = TextStyle(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                ),
+                color = EditorialCream,
+            )
+            Text(
+                text = rightLabel,
+                style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 10.sp, letterSpacing = 1.sp),
+                color = EditorialMuted,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(MupaRadii.Pill)
+                .background(Color.White.copy(alpha = 0.10f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth((valuePct / 100f).coerceIn(0.05f, 1f))
+                    .clip(MupaRadii.Pill)
+                    .background(accent),
+            )
+        }
+    }
+}
+
+@Composable
 private fun BeatThermalReceiptEditorial(
     stats: ListeningStatsSnapshot,
     displayName: String,
@@ -1448,6 +1656,11 @@ private fun BeatThermalReceiptEditorial(
 
             ReceiptKeyValRow("TOTAL TIME", "${stats.totalMinutes} MIN", receiptMono)
             ReceiptKeyValRow("TOP ARTIST", (stats.topArtists.firstOrNull()?.artistName ?: "-").uppercase().take(18), receiptMono)
+            ReceiptKeyValRow(
+                "TOP SCENE",
+                (stats.tasteProfile.topGenres.firstOrNull()?.let { "${it.scene.tag} ${it.percentage}%" } ?: "#MUPA").uppercase(),
+                receiptMono,
+            )
             ReceiptKeyValRow("PEAK TIME", "${stats.favoriteWeekdayLabel.uppercase()} $peakHourText", receiptMono)
             ReceiptKeyValRow("STREAK", "${stats.longestStreakDays} DAYS", receiptMono)
 
@@ -1721,14 +1934,15 @@ private suspend fun shareThermalReceiptPng(
             "TOTAL TIME" to "${stats.totalMinutes} MIN",
             "TOTAL PLAYS" to "${stats.totalPlays}x",
             "TOP ARTIST" to (stats.topArtists.firstOrNull()?.artistName ?: "-").uppercase().take(18),
+            "TOP SCENE" to (stats.tasteProfile.topGenres.firstOrNull()?.let { "${it.scene.tag} ${it.percentage}%" } ?: "#MUPA").uppercase(),
             "PEAK TIME" to "${stats.favoriteWeekdayLabel.uppercase()} $peakHourText",
             "STREAK" to "${stats.longestStreakDays} DAYS",
         )
-        var sy = summaryTop + 66f
+        var sy = summaryTop + 56f
         rows.forEach { (k, v) ->
             canvas.drawText(k, xL, sy, rowMuted)
             canvas.drawText(v, xR, sy, rowRight)
-            sy += 58f
+            sy += 52f
         }
 
         drawDash(sy + 14f)

@@ -5,7 +5,10 @@ import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.api.AudioQualityPreference
+import com.xeno.mupa.streaming.api.ExtendedCollectionCatalogProvider
 import com.xeno.mupa.streaming.api.RadioPage
+import com.xeno.mupa.streaming.api.RemoteAlbumItem
+import com.xeno.mupa.streaming.api.RemotePublicPlaylistItem
 import com.xeno.mupa.streaming.api.StreamLookupRequest
 import com.xeno.mupa.streaming.api.StreamingAudioProvider
 import com.xeno.mupa.streaming.api.StreamingCatalogProvider
@@ -39,7 +42,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class InnerTubeProvider(
     private val httpClient: OkHttpClient = defaultHttpClient(),
-) : StreamingAudioProvider, StreamingCatalogProvider, StreamingRadioProvider {
+) : StreamingAudioProvider, StreamingCatalogProvider, StreamingRadioProvider, ExtendedCollectionCatalogProvider {
 
     override val providerId: String = "innertube"
     override val priority: Int = 10
@@ -136,6 +139,71 @@ class InnerTubeProvider(
                     )
                 }
             }
+        }
+
+    override suspend fun searchRemoteAlbums(query: String, limit: Int): Result<List<RemoteAlbumItem>> =
+        withContext(Dispatchers.IO) {
+            val cleaned = query.trim()
+            if (cleaned.isEmpty()) return@withContext Result.success(emptyList())
+            val body = buildJsonObject {
+                put("context", InnerTubeProfiles.WEB_REMIX.buildContextJson())
+                put("query", cleaned)
+                put("params", ALBUMS_FILTER_PARAMS)
+            }
+            postInnerTube(InnerTubeProfiles.WEB_REMIX, "search", body.toString())
+                .fold(
+                    onSuccess = { InnerTubeParser.parseSearchAlbums(it, limit) },
+                    onFailure = { Result.failure(it) },
+                )
+        }
+
+    override suspend fun getRemoteAlbumTracks(
+        albumId: String,
+        fallbackTitle: String,
+        fallbackArtworkUrl: String?,
+    ): Result<List<Track>> = withContext(Dispatchers.IO) {
+        val browseId = albumId.removePrefix("yt_album_").trim()
+        if (browseId.isEmpty()) return@withContext Result.success(emptyList())
+        val body = buildJsonObject {
+            put("context", InnerTubeProfiles.WEB_REMIX.buildContextJson())
+            put("browseId", browseId)
+        }
+        postInnerTube(InnerTubeProfiles.WEB_REMIX, "browse", body.toString())
+            .fold(
+                onSuccess = { InnerTubeParser.parseBrowseAlbumTracks(it, fallbackTitle, fallbackArtworkUrl, limit = 50) },
+                onFailure = { Result.failure(it) },
+            )
+    }
+
+    override suspend fun searchPublicPlaylists(query: String, limit: Int): Result<List<RemotePublicPlaylistItem>> =
+        withContext(Dispatchers.IO) {
+            val cleaned = query.trim()
+            if (cleaned.isEmpty()) return@withContext Result.success(emptyList())
+            val body = buildJsonObject {
+                put("context", InnerTubeProfiles.WEB_REMIX.buildContextJson())
+                put("query", cleaned)
+                put("params", COMMUNITY_PLAYLISTS_FILTER_PARAMS)
+            }
+            postInnerTube(InnerTubeProfiles.WEB_REMIX, "search", body.toString())
+                .fold(
+                    onSuccess = { InnerTubeParser.parseSearchPlaylists(it, limit) },
+                    onFailure = { Result.failure(it) },
+                )
+        }
+
+    override suspend fun getPublicPlaylistTracks(playlistId: String): Result<List<Track>> =
+        withContext(Dispatchers.IO) {
+            val browseId = playlistId.removePrefix("yt_pl_").trim()
+            if (browseId.isEmpty()) return@withContext Result.success(emptyList())
+            val body = buildJsonObject {
+                put("context", InnerTubeProfiles.WEB_REMIX.buildContextJson())
+                put("browseId", browseId)
+            }
+            postInnerTube(InnerTubeProfiles.WEB_REMIX, "browse", body.toString())
+                .fold(
+                    onSuccess = { InnerTubeParser.parseSearchTracks(it, limit = 50) },
+                    onFailure = { Result.failure(it) },
+                )
         }
 
     override suspend fun searchArtists(query: String, limit: Int): Result<List<Artist>> =
@@ -676,6 +744,8 @@ class InnerTubeProvider(
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private const val SONGS_FILTER_PARAMS = "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
         private const val ARTISTS_FILTER_PARAMS = "EgWKAQIgAWoKEAkQBRAKEAMQBA=="
+        private const val ALBUMS_FILTER_PARAMS = "EgWKAQIYAWoKEAkQBRAKEAMQBA=="
+        private const val COMMUNITY_PLAYLISTS_FILTER_PARAMS = "EgeKAQQoAEABagoQAxAEEAkQBRAK"
         private val newPipeReady = AtomicBoolean(false)
 
         fun isLikelyYouTubeVideoId(id: String): Boolean =

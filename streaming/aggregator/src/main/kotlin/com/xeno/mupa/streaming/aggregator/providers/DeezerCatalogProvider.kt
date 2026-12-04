@@ -5,6 +5,8 @@ import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.SmartQueueFilter
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.api.CatalogProvider
+import com.xeno.mupa.streaming.api.ExtendedCollectionCatalogProvider
+import com.xeno.mupa.streaming.api.RemotePublicPlaylistItem
 import com.xeno.mupa.streaming.api.StreamingError
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -33,7 +35,7 @@ import java.util.concurrent.ConcurrentHashMap
 class DeezerCatalogProvider(
     private val httpClient: OkHttpClient,
     private val baseUrl: String = "https://api.deezer.com",
-) : CatalogProvider {
+) : CatalogProvider, ExtendedCollectionCatalogProvider {
 
     override val providerId: String = PROVIDER_ID
     override val catalogPriority: Int = 10
@@ -211,6 +213,29 @@ class DeezerCatalogProvider(
             val url = "$baseUrl/chart/0/artists?limit=${limit.coerceIn(1, 30)}"
             fetchJson(url).fold(
                 onSuccess = { parseArtistsResponse(it, limit) },
+                onFailure = { Result.failure(it) },
+            )
+        }
+
+    override suspend fun searchPublicPlaylists(query: String, limit: Int): Result<List<RemotePublicPlaylistItem>> =
+        withContext(Dispatchers.IO) {
+            val cleaned = query.trim()
+            if (cleaned.isEmpty()) return@withContext Result.success(emptyList())
+            val encoded = URLEncoder.encode(cleaned, "UTF-8")
+            val url = "$baseUrl/search/playlist?q=$encoded&limit=${limit.coerceIn(1, 20)}"
+            fetchJson(url).fold(
+                onSuccess = { parsePublicPlaylistsResponse(it, limit) },
+                onFailure = { Result.failure(it) },
+            )
+        }
+
+    override suspend fun getPublicPlaylistTracks(playlistId: String): Result<List<Track>> =
+        withContext(Dispatchers.IO) {
+            val numericId = playlistId.removePrefix("dz_pl_").takeIf { it.all(Char::isDigit) && it.isNotEmpty() }
+                ?: return@withContext Result.failure(StreamingError.Unavailable("ID playlist Deezer tidak valid"))
+            val url = "$baseUrl/playlist/$numericId/tracks?limit=50"
+            fetchJson(url).fold(
+                onSuccess = { parseTracksResponse(it, 50) },
                 onFailure = { Result.failure(it) },
             )
         }
@@ -399,6 +424,32 @@ class DeezerCatalogProvider(
                 )
             }.distinctBy { "${it.title.lowercase()}|${it.artistName.lowercase()}" }.take(limit)
             return Result.success(releases)
+        }
+
+        fun parsePublicPlaylistsResponse(rawJson: String, limit: Int = 14): Result<List<RemotePublicPlaylistItem>> {
+            val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }
+                .getOrElse { return Result.failure(StreamingError.ParseError("JSON playlist Deezer tidak valid", it)) }
+            val data = root["data"]?.asArr().orEmpty()
+            val items = data.mapNotNull { el ->
+                val obj = el.asObj() ?: return@mapNotNull null
+                val id = obj["id"]?.asStr()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val title = obj["title"]?.asStr()?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val creator = obj["user"]?.asObj()?.get("name")?.asStr()?.trim().orEmpty().ifBlank { "Deezer" }
+                val art = obj["picture_xl"]?.asStr()
+                    ?: obj["picture_big"]?.asStr()
+                    ?: obj["picture_medium"]?.asStr()
+                val nbTracks = obj["nb_tracks"]?.asInt() ?: 0
+                if (nbTracks in 1..2) return@mapNotNull null
+                RemotePublicPlaylistItem(
+                    id = "dz_pl_$id",
+                    title = title,
+                    creatorName = creator,
+                    artworkUrl = art?.takeIf { it.startsWith("http") },
+                    trackCount = nbTracks,
+                    providerId = PROVIDER_ID,
+                )
+            }.distinctBy { it.id }.take(limit)
+            return Result.success(items)
         }
 
         private fun JsonElement.asObj(): JsonObject? = this as? JsonObject

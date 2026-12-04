@@ -83,6 +83,7 @@ class LocalAudioMetadataExtractor(
         knownFileName: String? = null,
         knownFileSize: Long = 0L,
         nowMs: Long = System.currentTimeMillis(),
+        fallbackCoverBytes: ByteArray? = null,
     ): Result<LocalTrackEntity> = withContext(Dispatchers.IO) {
         runCatching {
             val (queriedName, queriedSize) = queryDisplayNameAndSize(uri)
@@ -108,8 +109,10 @@ class LocalAudioMetadataExtractor(
                     ?.coerceAtLeast(0L)
                     ?: 0L
                 val picBytes = runCatching { retriever.embeddedPicture }.getOrNull()
-                if (picBytes != null && picBytes.isNotEmpty()) {
-                    artworkPath = saveCompressedArtwork(uri.toString(), picBytes)
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: fallbackCoverBytes?.takeIf { it.isNotEmpty() }
+                if (picBytes != null) {
+                    artworkPath = saveHdArtwork(uri.toString(), picBytes)
                 }
             } finally {
                 runCatching { retriever.release() }
@@ -157,30 +160,88 @@ class LocalAudioMetadataExtractor(
         return name to size
     }
 
-    private fun saveCompressedArtwork(uriKey: String, bytes: ByteArray): String? = runCatching {
+    /**
+     * Ekstraksi ulang cover art HD (v3.6.0) untuk meng-upgrade lagu lokal lama yang masih memakai cache 300-512px.
+     */
+    suspend fun extractHdArtworkOnly(uri: Uri): String? = withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(appContext, uri)
+            val picBytes = runCatching { retriever.embeddedPicture }.getOrNull()
+                ?.takeIf { it.isNotEmpty() } ?: return@withContext null
+            saveHdArtwork(uri.toString(), picBytes)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    /**
+     * Mupa v3.6.0 True HD Artwork Pipeline:
+     * - Jika gambar tertanam asli sudah <= 1400px & <= 700KB (JPEG/PNG/WebP), simpan byte mentah 100% tanpa re-encode!
+     * - Jika lebih besar, downscale presisi ke 1200px (bukan lompat kelipatan 2 ke 300px!) dengan JPEG kualitas 94%.
+     */
+    private fun saveHdArtwork(uriKey: String, bytes: ByteArray): String? = runCatching {
         val hash = MessageDigest.getInstance("SHA-256")
             .digest(uriKey.toByteArray())
             .joinToString("") { "%02x".format(it) }
             .take(24)
-        val outFile = File(artworkCacheDir, "art_$hash.jpg")
-        if (outFile.exists() && outFile.length() > 128L) return outFile.absolutePath
+        val outFile = File(artworkCacheDir, "art_hd_$hash.jpg")
+        if (outFile.exists() && outFile.length() > 256L) return outFile.absolutePath
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+        val rawW = bounds.outWidth
+        val rawH = bounds.outHeight
+        if (rawW <= 0 || rawH <= 0) return null
+        val maxDim = maxOf(rawW, rawH)
+
+        // Passthrough mentah untuk gambar HD wajar (0% kehilangan ketajaman)
+        val isJpegOrPng = bytes.size >= 4 && (
+            (bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()) ||
+                (bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() && bytes[2] == 0x4E.toByte())
+            )
+        if (maxDim <= 1400 && bytes.size <= 750_000 && isJpegOrPng) {
+            FileOutputStream(outFile).use { stream -> stream.write(bytes) }
+            return outFile.absolutePath
+        }
+
+        // Decode dengan inSampleSize konservatif agar resolusi >= 1200px sebelum scaling halus
         var sample = 1
-        while (maxDim / sample > 512) {
+        while (maxDim / (sample * 2) >= HD_TARGET_PX) {
             sample *= 2
         }
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
+        val finalBitmap = try {
+            val curMax = maxOf(decoded.width, decoded.height)
+            if (curMax > HD_TARGET_PX) {
+                val scale = HD_TARGET_PX.toFloat() / curMax.toFloat()
+                val dstW = (decoded.width * scale).toInt().coerceAtLeast(1)
+                val dstH = (decoded.height * scale).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(decoded, dstW, dstH, true)
+            } else {
+                decoded
+            }
+        } catch (_: Throwable) {
+            decoded
+        }
         try {
             FileOutputStream(outFile).use { stream ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 84, stream)
+                finalBitmap.compress(Bitmap.CompressFormat.JPEG, 94, stream)
             }
         } finally {
-            bitmap.recycle()
+            if (finalBitmap !== decoded) finalBitmap.recycle()
+            decoded.recycle()
         }
         outFile.absolutePath
     }.getOrNull()
+
+    companion object {
+        private const val HD_TARGET_PX = 1200
+    }
 }

@@ -66,6 +66,51 @@ typealias CatalogProvider = StreamingCatalogProvider
 typealias StreamProvider = StreamingAudioProvider
 
 /**
+ * Model ringan rilisan Album/EP/Single lintas modul (v3.6.0 — YouTube Music, Audius, Deezer, iTunes).
+ */
+data class RemoteAlbumItem(
+    val id: String,
+    val title: String,
+    val artistName: String,
+    val artworkUrl: String? = null,
+    val releaseType: String = "Album",
+    val releaseYear: String? = null,
+    val trackCount: Int = 0,
+)
+
+/**
+ * Model ringan Playlist Publik Komunitas (v3.6.0 — Deezer, YouTube Music, Audius).
+ */
+data class RemotePublicPlaylistItem(
+    val id: String,
+    val title: String,
+    val creatorName: String,
+    val artworkUrl: String? = null,
+    val trackCount: Int = 0,
+    val providerId: String = "",
+)
+
+/**
+ * Kapabilitas opsional penyedia katalog untuk pencarian Album/EP dan Playlist Publik beserta daftar lagunya.
+ */
+interface ExtendedCollectionCatalogProvider {
+    suspend fun searchRemoteAlbums(query: String, limit: Int = 18): Result<List<RemoteAlbumItem>> =
+        Result.success(emptyList())
+
+    suspend fun getRemoteAlbumTracks(
+        albumId: String,
+        fallbackTitle: String = "",
+        fallbackArtworkUrl: String? = null,
+    ): Result<List<Track>> = Result.success(emptyList())
+
+    suspend fun searchPublicPlaylists(query: String, limit: Int = 14): Result<List<RemotePublicPlaylistItem>> =
+        Result.success(emptyList())
+
+    suspend fun getPublicPlaylistTracks(playlistId: String): Result<List<Track>> =
+        Result.success(emptyList())
+}
+
+/**
  * Instrumentasi latensi lokal khusus debug (TIDAK pernah mengirim data ke mana pun).
  * Mencatat time-to-first-result (katalog) dan time-to-audio (resolusi stream) di memori.
  */

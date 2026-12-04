@@ -108,6 +108,9 @@ interface LocalTrackDao {
     @Query("UPDATE local_tracks SET playCount = playCount + 1, lastPlayedEpochMs = :nowMs WHERE uriString = :uriString")
     suspend fun recordPlay(uriString: String, nowMs: Long)
 
+    @Query("UPDATE local_tracks SET artworkCachePath = :artworkPath WHERE uriString = :uriString")
+    suspend fun updateArtworkPath(uriString: String, artworkPath: String)
+
     @Query("UPDATE local_tracks SET isMissing = :missing WHERE uriString = :uriString")
     suspend fun markMissing(uriString: String, missing: Boolean)
 

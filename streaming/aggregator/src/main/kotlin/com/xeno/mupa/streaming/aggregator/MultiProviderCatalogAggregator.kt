@@ -1,12 +1,16 @@
 package com.xeno.mupa.streaming.aggregator
 
 import com.xeno.mupa.core.model.Artist
+import com.xeno.mupa.core.model.MupaTasteClassifier
+import com.xeno.mupa.core.model.MupaTasteSignalHolder
 import com.xeno.mupa.core.model.SmartQueueFilter
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.aggregator.providers.DeezerCatalogProvider
 import com.xeno.mupa.streaming.aggregator.providers.ItunesCatalogProvider
 import com.xeno.mupa.streaming.api.CatalogProvider
+import com.xeno.mupa.streaming.api.ExtendedCollectionCatalogProvider
 import com.xeno.mupa.streaming.api.MupaStreamingDiagnostics
+import com.xeno.mupa.streaming.api.RemotePublicPlaylistItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -63,6 +67,7 @@ data class RichSearchBundle(
     val smartSuggestions: List<String> = emptyList(),
     val correctedQuery: String? = null,
     val isMaxMode: Boolean = false,
+    val publicPlaylists: List<RemotePublicPlaylistItem> = emptyList(),
 )
 
 /**
@@ -156,6 +161,7 @@ class MultiProviderCatalogAggregator(
     private val richSearchCache = SwrCache<String, RichSearchBundle>(ttlMs = 5 * 60_000L)
     private val artistProfileCache = SwrCache<String, ArtistProfileBundle>(ttlMs = 10 * 60_000L)
     private val releaseTracksCache = SwrCache<String, List<Track>>(ttlMs = 15 * 60_000L)
+    private val playlistTracksCache = SwrCache<String, List<Track>>(ttlMs = 15 * 60_000L)
 
     /** Sinyal konsensus & posisi teratas lintas provider resmi per kunci lagu agar lagu populer selalu di puncak. */
     private data class TrackConsensusSignal(
@@ -389,6 +395,7 @@ class MultiProviderCatalogAggregator(
         richSearchCache.clear()
         artistProfileCache.clear()
         releaseTracksCache.clear()
+        playlistTracksCache.clear()
     }
 
     fun resetCircuitBreakers() {
@@ -566,7 +573,8 @@ class MultiProviderCatalogAggregator(
     ): List<Track> {
         if (tracks.isEmpty()) return emptyList()
         val normQuery = query.trim().lowercase()
-        val queryWantsAlt = ALT_QUERY_HINTS.any { normQuery.contains(it) }
+        val isPhonkQuery = MupaTasteClassifier.isPhonkSceneQuery(normQuery)
+        val queryWantsAlt = isPhonkQuery || ALT_QUERY_HINTS.any { normQuery.contains(it) }
 
         val filtered = when (filter) {
             SearchSmartFilter.ALL_VERSIONS -> tracks
@@ -583,20 +591,25 @@ class MultiProviderCatalogAggregator(
                 val clean = tracks.filter { t ->
                     val lt = t.title.lowercase()
                     val la = t.artistName.lowercase()
-                    val isBootleg = UNOFFICIAL_BOOTLEG_KEYWORDS.any { lt.contains(it) || la.contains(it) }
+                    val isPhonkTrack = isPhonkQuery || MupaTasteClassifier.isPhonkOrOfficialVariantTitle(t.title)
+                    val isBootleg = UNOFFICIAL_BOOTLEG_KEYWORDS.any { kw ->
+                        if (isPhonkTrack && (kw == "sped up" || kw == "slowed down")) false
+                        else lt.contains(kw) || la.contains(kw)
+                    }
                     if (isBootleg && !queryWantsAlt) return@filter false
-                    if (!queryWantsAlt && SmartQueueFilter.isAlternateVersionTitle(t.title)) return@filter false
-                    if (!queryWantsAlt && t.id.startsWith("au_") && lt.contains(" - ")) return@filter false
-                    // Saring unggahan cover/parodi berformat "Judul - ArtisAsli (versi ...)" oleh uploader lain
+                    if (!queryWantsAlt && !isPhonkTrack && SmartQueueFilter.isAlternateVersionTitle(t.title)) return@filter false
+                    if (!queryWantsAlt && !isPhonkTrack && t.id.startsWith("au_") && lt.contains(" - ")) return@filter false
+                    // Saring unggahan cover/parodi berformat "Judul - ArtisAsli (versi ...)" oleh uploader lain (kecuali varian Phonk/Montagem/Movie Ver.)
                     val normArtist = SmartQueueFilter.normalizeArtist(t.artistName)
                     val isDashParodyUpload = !queryWantsAlt &&
+                        !isPhonkTrack &&
                         lt.contains(" - ") &&
                         !normQuery.contains("-") &&
                         (lt.contains("version") || lt.contains("cover") || lt.contains("cat") ||
                             lt.contains("edit") || (normArtist.isNotEmpty() && !lt.contains(normArtist)))
                     if (isDashParodyUpload) return@filter false
                     val textRel = textRelevanceScore(t, normQuery)
-                    textRel >= 22
+                    textRel >= if (isPhonkQuery) 12 else 22
                 }
                 val baseList = if (clean.size >= 4) {
                     clean
@@ -604,18 +617,29 @@ class MultiProviderCatalogAggregator(
                     tracks.filter { t ->
                         val lt = t.title.lowercase()
                         val la = t.artistName.lowercase()
-                        queryWantsAlt || UNOFFICIAL_BOOTLEG_KEYWORDS.none { lt.contains(it) || la.contains(it) }
+                        val isPhonkTrack = isPhonkQuery || MupaTasteClassifier.isPhonkOrOfficialVariantTitle(t.title)
+                        queryWantsAlt || isPhonkTrack || UNOFFICIAL_BOOTLEG_KEYWORDS.none { lt.contains(it) || la.contains(it) }
                     }.ifEmpty { tracks }
                 }
-                // Deduplikasi pintar: gabungkan variasi judul ganda ("Judul" vs "Judul (Official Audio)") dari artis sama agar hasil super rapi!
+                // Deduplikasi pintar: gabungkan duplikat identik, NAMUN pertahankan varian EP resmi Phonk/Slowed/Ultra Slowed/Sped Up!
                 val deduped = LinkedHashMap<String, Track>(baseList.size)
                 for (t in baseList) {
-                    val coreTitle = t.title.lowercase()
+                    val lt = t.title.lowercase()
+                    val variantTag = when {
+                        lt.contains("ultra slowed") -> "#ultraslowed"
+                        lt.contains("super slowed") -> "#superslowed"
+                        lt.contains("slowed") -> "#slowed"
+                        lt.contains("sped up") -> "#spedup"
+                        lt.contains("hardtekk") -> "#hardtekk"
+                        lt.contains("movie ver") -> "#moviever"
+                        else -> ""
+                    }
+                    val coreTitle = lt
                         .replace(Regex("""\s*[\(\[][^\)\]]*[\)\]]"""), "")
-                        .replace(Regex("""\s*-\s*(?:remastered|single version|album version|radio edit|official).*$"""), "")
+                        .replace(Regex("""\s*-\s*(?:remastered|single version|album version|radio edit|official|ultra\s+slowed|super\s+slowed|slowed|sped\s+up).*$"""), "")
                         .replace(Regex("""[^a-z0-9]+"""), "")
                     val coreArtist = SmartQueueFilter.normalizeArtist(t.artistName).replace(" ", "")
-                    val dedupeKey = if (coreTitle.isNotEmpty() && coreArtist.isNotEmpty()) "$coreTitle|$coreArtist" else t.id
+                    val dedupeKey = if (coreTitle.isNotEmpty() && coreArtist.isNotEmpty()) "$coreTitle$variantTag|$coreArtist" else t.id
                     val prev = deduped[dedupeKey]
                     if (prev == null) {
                         deduped[dedupeKey] = t
@@ -650,6 +674,7 @@ class MultiProviderCatalogAggregator(
 
         val deezer = orderedProviders.filterIsInstance<DeezerCatalogProvider>().firstOrNull()
         val itunes = orderedProviders.filterIsInstance<ItunesCatalogProvider>().firstOrNull()
+        val extendedProviders = orderedProviders.filterIsInstance<ExtendedCollectionCatalogProvider>()
         val normQ = SmartQueueFilter.normalizeArtist(trimmed)
 
         val lock = Any()
@@ -657,6 +682,7 @@ class MultiProviderCatalogAggregator(
         var latestArtists: List<Artist> = emptyList()
         var liveAutocomplete: List<String> = emptyList()
         val rawReleases = mutableListOf<CatalogRelease>()
+        val rawPublicPlaylists = mutableListOf<RemotePublicPlaylistItem>()
         var fetchedTopArtistId: String? = null
 
         fun buildSnapshot(): RichSearchBundle {
@@ -723,8 +749,16 @@ class MultiProviderCatalogAggregator(
                 rawReleases + deriveReleasesFromTracks(filteredTracks),
                 normQ,
                 topArtist?.name,
-                limit = if (maxMode) 36 else 24,
+                limit = if (maxMode) 65 else 45,
             )
+            val mergedPlaylists = rawPublicPlaylists
+                .distinctBy { "${it.title.trim().lowercase()}|${it.creatorName.trim().lowercase()}" }
+                .sortedWith(
+                    compareByDescending<RemotePublicPlaylistItem> { it.title.lowercase().contains(normQ) }
+                        .thenByDescending { !it.artworkUrl.isNullOrBlank() }
+                        .thenByDescending { it.trackCount },
+                )
+                .take(if (maxMode) 28 else 18)
 
             // Saran pintar ala Spotify: gabungkan live YouTube Music autocomplete + artis/lagu teratas
             val suggestions = LinkedHashSet<String>()
@@ -749,6 +783,7 @@ class MultiProviderCatalogAggregator(
                 smartSuggestions = suggestions.take(7),
                 correctedQuery = corrected,
                 isMaxMode = maxMode,
+                publicPlaylists = mergedPlaylists,
             )
         }
 
@@ -837,7 +872,7 @@ class MultiProviderCatalogAggregator(
             if (itunes != null) {
                 launch(Dispatchers.IO) {
                     val albums = withTimeoutOrNull(perProviderTimeoutMs) {
-                        itunes.searchAlbums(trimmed, limit = 14).getOrDefault(emptyList())
+                        itunes.searchAlbums(trimmed, limit = 16).getOrDefault(emptyList())
                     }.orEmpty()
                     if (albums.isNotEmpty()) {
                         val snap = synchronized(lock) {
@@ -848,10 +883,103 @@ class MultiProviderCatalogAggregator(
                     }
                 }
             }
+
+            // 5. Mupa v3.6.0: Album & EP dari YouTube Music (InnerTube) + Audius secara paralel (kunci katalog Phonk/Montagem/Anime!)
+            extendedProviders.forEach { ext ->
+                launch(Dispatchers.IO) {
+                    val remoteAlbums = withTimeoutOrNull(perProviderTimeoutMs) {
+                        ext.searchRemoteAlbums(trimmed, limit = 18).getOrDefault(emptyList())
+                    }.orEmpty()
+                    if (remoteAlbums.isNotEmpty()) {
+                        val mapped = remoteAlbums.map { a ->
+                            CatalogRelease(
+                                id = a.id,
+                                title = a.title,
+                                artistName = a.artistName,
+                                artworkUrl = a.artworkUrl,
+                                releaseType = a.releaseType,
+                                releaseYear = a.releaseYear,
+                                trackCount = a.trackCount,
+                            )
+                        }
+                        val snap = synchronized(lock) {
+                            rawReleases.addAll(mapped)
+                            buildSnapshot()
+                        }
+                        send(snap)
+                    }
+                }
+                // 6. Mupa v3.6.0: Playlist Publik Komunitas (Deezer + YouTube Music + Audius) ala Spotify!
+                launch(Dispatchers.IO) {
+                    val pls = withTimeoutOrNull(perProviderTimeoutMs) {
+                        ext.searchPublicPlaylists(trimmed, limit = 14).getOrDefault(emptyList())
+                    }.orEmpty()
+                    if (pls.isNotEmpty()) {
+                        val snap = synchronized(lock) {
+                            rawPublicPlaylists.addAll(pls)
+                            buildSnapshot()
+                        }
+                        send(snap)
+                    }
+                }
+            }
+
+            // 7. Search Intent Router — Ekspansi otomatis Phonk/Montagem/Hardtekk EP & Cari lewat Potongan Lirik (LRCLIB)
+            if (MupaTasteClassifier.isPhonkSceneQuery(trimmed)) {
+                val subQuery = when {
+                    trimmed.contains("montagem", true) -> "montagem slowed ep"
+                    trimmed.contains("hardtekk", true) -> "hardtekk phonk"
+                    else -> "brazilian phonk montagem"
+                }
+                extendedProviders.take(2).forEach { ext ->
+                    launch(Dispatchers.IO) {
+                        val extraAlbums = withTimeoutOrNull(4_000L) {
+                            ext.searchRemoteAlbums(subQuery, limit = 12).getOrDefault(emptyList())
+                        }.orEmpty()
+                        if (extraAlbums.isNotEmpty()) {
+                            val mapped = extraAlbums.map { a ->
+                                CatalogRelease(
+                                    id = a.id,
+                                    title = a.title,
+                                    artistName = a.artistName,
+                                    artworkUrl = a.artworkUrl,
+                                    releaseType = a.releaseType,
+                                    releaseYear = a.releaseYear,
+                                    trackCount = a.trackCount,
+                                )
+                            }
+                            val snap = synchronized(lock) {
+                                rawReleases.addAll(mapped)
+                                buildSnapshot()
+                            }
+                            send(snap)
+                        }
+                    }
+                }
+            }
+
+            val wordCount = trimmed.split(Regex("""\s+""")).count { it.length >= 2 }
+            if (wordCount >= 4 && suggestHttpClient != null) {
+                launch(Dispatchers.IO) {
+                    val lyricMatchQuery = withTimeoutOrNull(2_400L) { resolveTrackFromLyricsSnippet(trimmed) }
+                    if (!lyricMatchQuery.isNullOrBlank()) {
+                        val rescued = withTimeoutOrNull(3_800L) {
+                            searchTracksMerged(lyricMatchQuery, limit = 8).getOrDefault(emptyList())
+                        }.orEmpty()
+                        if (rescued.isNotEmpty()) {
+                            val snap = synchronized(lock) {
+                                latestRawTracks = (rescued + latestRawTracks).distinctBy { it.id }
+                                buildSnapshot()
+                            }
+                            send(snap)
+                        }
+                    }
+                }
+            }
         }
 
         val finalBundle = synchronized(lock) { buildSnapshot() }
-        if (finalBundle.tracks.isNotEmpty() || finalBundle.artists.isNotEmpty() || finalBundle.releases.isNotEmpty()) {
+        if (finalBundle.tracks.isNotEmpty() || finalBundle.artists.isNotEmpty() || finalBundle.releases.isNotEmpty() || finalBundle.publicPlaylists.isNotEmpty()) {
             richSearchCache.put(normKey, finalBundle)
             send(finalBundle)
         }
@@ -1108,6 +1236,7 @@ class MultiProviderCatalogAggregator(
 
         val deezer = orderedProviders.filterIsInstance<DeezerCatalogProvider>().firstOrNull()
         val itunes = orderedProviders.filterIsInstance<ItunesCatalogProvider>().firstOrNull()
+        val extended = orderedProviders.filterIsInstance<ExtendedCollectionCatalogProvider>()
 
         val direct = when {
             release.id.startsWith("dz_album_") && deezer != null -> {
@@ -1120,6 +1249,25 @@ class MultiProviderCatalogAggregator(
                     itunes.getAlbumTracks(release.id).getOrNull()
                 }.orEmpty()
             }
+            release.id.startsWith("yt_album_") || release.id.startsWith("au_album_") -> {
+                val targetPrefix = if (release.id.startsWith("yt_album_")) "innertube" else "audius"
+                val provider = orderedProviders.firstOrNull { it.providerId == targetPrefix } as? ExtendedCollectionCatalogProvider
+                    ?: extended.firstOrNull()
+                withTimeoutOrNull(perProviderTimeoutMs) {
+                    provider?.getRemoteAlbumTracks(release.id, release.title, release.artworkUrl)?.getOrNull()
+                }.orEmpty()
+            }
+            release.id.startsWith("dz_pl_") || release.id.startsWith("yt_pl_") || release.id.startsWith("au_pl_") -> {
+                getPublicPlaylistTracks(
+                    RemotePublicPlaylistItem(
+                        id = release.id,
+                        title = release.title,
+                        creatorName = release.artistName,
+                        artworkUrl = release.artworkUrl,
+                        trackCount = release.trackCount,
+                    ),
+                )
+            }
             else -> emptyList()
         }
         val resolved = when {
@@ -1131,6 +1279,56 @@ class MultiProviderCatalogAggregator(
             releaseTracksCache.put(release.id, resolved)
         }
         resolved
+    }
+
+    /**
+     * Mupa v3.6.0: Memuat daftar lagu lengkap untuk Playlist Publik Komunitas (Deezer / YouTube Music / Audius).
+     */
+    suspend fun getPublicPlaylistTracks(playlist: RemotePublicPlaylistItem): List<Track> = coroutineScope {
+        val cached = playlistTracksCache.get(playlist.id)
+        if (cached != null && !cached.isStale) {
+            return@coroutineScope cached.value
+        }
+        val targetProviderId = when {
+            playlist.id.startsWith("dz_pl_") -> DeezerCatalogProvider.PROVIDER_ID
+            playlist.id.startsWith("yt_pl_") -> "innertube"
+            playlist.id.startsWith("au_pl_") -> "audius"
+            else -> playlist.providerId
+        }
+        val provider = orderedProviders.firstOrNull { it.providerId == targetProviderId } as? ExtendedCollectionCatalogProvider
+        val tracks = withTimeoutOrNull(perProviderTimeoutMs + 1_500L) {
+            provider?.getPublicPlaylistTracks(playlist.id)?.getOrNull()
+        }.orEmpty()
+        val resolved = tracks.ifEmpty {
+            searchTracksMerged(playlist.title, limit = 25).getOrDefault(emptyList())
+        }
+        if (resolved.isNotEmpty()) {
+            playlistTracksCache.put(playlist.id, resolved)
+        }
+        resolved
+    }
+
+    /**
+     * Search Engine 2.0: Cari lagu lewat potongan lirik via LRCLIB public API (mis. ketik 4+ kata lirik).
+     */
+    private suspend fun resolveTrackFromLyricsSnippet(snippet: String): String? = withContext(Dispatchers.IO) {
+        val client = suggestHttpClient ?: return@withContext null
+        runCatching {
+            val encoded = java.net.URLEncoder.encode(snippet, "UTF-8")
+            val req = Request.Builder()
+                .url("https://lrclib.net/api/search?q=$encoded")
+                .header("Accept", "application/json")
+                .header("User-Agent", "Mupa/3.6 (Android)")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val body = resp.body?.string().orEmpty()
+                val title = Regex(""""trackName"\s*:\s*"([^"]+)"""").find(body)?.groupValues?.get(1)
+                val artist = Regex(""""artistName"\s*:\s*"([^"]+)"""").find(body)?.groupValues?.get(1)
+                if (!title.isNullOrBlank() && !artist.isNullOrBlank()) "$title $artist" else null
+            }
+        }.getOrNull()
     }
 
     private fun artistMatchScore(artistName: String, normQuery: String): Int {
@@ -1204,9 +1402,9 @@ class MultiProviderCatalogAggregator(
             if (existing == null) {
                 map[key] = rel
             } else {
-                // Utamakan rilisan ber-ID resmi Deezer/iTunes yang punya tracklist lengkap & tahun rilis
-                val existingOfficial = existing.id.startsWith("dz_album_") || existing.id.startsWith("it_album_")
-                val incomingOfficial = rel.id.startsWith("dz_album_") || rel.id.startsWith("it_album_")
+                // Utamakan rilisan ber-ID resmi Deezer/iTunes/YouTube Music/Audius yang punya tracklist lengkap & tahun rilis
+                val existingOfficial = existing.id.startsWith("dz_album_") || existing.id.startsWith("it_album_") || existing.id.startsWith("yt_album_") || existing.id.startsWith("au_album_")
+                val incomingOfficial = rel.id.startsWith("dz_album_") || rel.id.startsWith("it_album_") || rel.id.startsWith("yt_album_") || rel.id.startsWith("au_album_")
                 val base = if (incomingOfficial && !existingOfficial) rel else existing
                 val other = if (base === existing) rel else existing
                 map[key] = base.copy(
@@ -1422,7 +1620,9 @@ class MultiProviderCatalogAggregator(
         }
 
         // 4. Penalti versi alternatif/parodi/cover/re-upload bila pengguna TIDAK mengetik kata tersebut
-        val queryWantsAlt = ALT_QUERY_HINTS.any { cleanQuery.contains(it) }
+        val isPhonkOrVariant = MupaTasteClassifier.isPhonkSceneQuery(cleanQuery) ||
+            MupaTasteClassifier.isPhonkOrOfficialVariantTitle(track.title)
+        val queryWantsAlt = isPhonkOrVariant || ALT_QUERY_HINTS.any { cleanQuery.contains(it) }
         if (!queryWantsAlt) {
             // Deteksi re-upload/parodi berformat "blue - yung kai (spinning cat version)" oleh uploader bukan artis asli
             if (rawTitle.contains(" - ") && !cleanQuery.contains("-")) {
@@ -1476,7 +1676,21 @@ class MultiProviderCatalogAggregator(
             else -> 0
         }
 
-        return textScore + dzPopBonus + consensusBonus + positionBonus
+        // Mupa v3.6.0: Taste-Boosted Re-Ranking tie-breaker halus (+12% untuk artis/scene favorit pengguna)
+        var tasteBonus = 0
+        val favArtists = MupaTasteSignalHolder.topArtistNamesLower
+        if (favArtists.isNotEmpty() && favArtists.any { track.artistName.contains(it, ignoreCase = true) }) {
+            tasteBonus += 24
+        }
+        val favScenes = MupaTasteSignalHolder.topSceneNames
+        if (favScenes.isNotEmpty()) {
+            val trackScene = MupaTasteClassifier.classifyScene(track.title, track.artistName, track.albumTitle)
+            if (trackScene.name in favScenes) {
+                tasteBonus += 14
+            }
+        }
+
+        return textScore + dzPopBonus + consensusBonus + positionBonus + tasteBonus
     }
 
     private fun artistPopularityBonus(artist: Artist): Int {
@@ -1499,10 +1713,11 @@ class MultiProviderCatalogAggregator(
 
     companion object {
         private val ALT_QUERY_HINTS = listOf(
-            "phonk", "funk", "slowed", "sped", "speed", "remix", "dj",
+            "phonk", "montagem", "krushfunk", "hardtekk", "hardstyle", "automotivo",
+            "funk", "slowed", "sped", "speed", "remix", "dj",
             "reverb", "nightcore", "bass", "live", "cover", "acoustic",
             "karaoke", "instrumental", "edit", "mashup", "koplo",
-            "parody", "lofi", "lo-fi", "piano", "guitar", "version",
+            "parody", "lofi", "lo-fi", "piano", "guitar", "version", "movie ver",
         )
         private val UNOFFICIAL_BOOTLEG_KEYWORDS = listOf(
             "karaoke", "tribute", "type beat", "ringtone", "8d audio",

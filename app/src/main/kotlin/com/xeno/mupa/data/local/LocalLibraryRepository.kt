@@ -14,13 +14,17 @@ import com.xeno.mupa.data.local.db.PlaylistTrackCrossRef
 import com.xeno.mupa.data.local.db.UserPlaylistDao
 import com.xeno.mupa.data.local.db.UserPlaylistEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -54,9 +58,17 @@ class LocalLibraryRepository @Inject constructor(
     private val playlistDao: UserPlaylistDao,
 ) {
     private val extractor = LocalAudioMetadataExtractor(appContext)
+    private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _importProgress = MutableStateFlow(LocalImportProgress())
     val importProgress: StateFlow<LocalImportProgress> = _importProgress.asStateFlow()
+
+    init {
+        // Mupa v3.6.0: Upgrade otomatis cover art lokal lama (300-512px) ke True HD (1200px / passthrough) di background
+        backgroundScope.launch {
+            upgradeLegacyLowResArtworkAsync()
+        }
+    }
 
     val localTracksFlow: Flow<List<Track>> = trackDao.observeAvailableTracks()
         .map { entities -> entities.map { it.toDomainTrack() } }
@@ -163,8 +175,8 @@ class LocalLibraryRepository @Inject constructor(
             ?: return@withContext LocalImportSummary(failedCount = 1)
 
         val folderName = rootDoc.name ?: "Folder Musik"
-        val audioDocs = mutableListOf<DocumentFile>()
-        collectAudioDocuments(rootDoc, audioDocs, maxDepth = 4)
+        val audioDocs = mutableListOf<Pair<DocumentFile, ByteArray?>>()
+        collectAudioDocumentsWithCover(rootDoc, audioDocs, maxDepth = 4)
 
         _importProgress.value = LocalImportProgress(isRunning = true, processed = 0, total = audioDocs.size)
 
@@ -179,7 +191,7 @@ class LocalLibraryRepository @Inject constructor(
         var failed = 0
         val toInsert = mutableListOf<LocalTrackEntity>()
 
-        audioDocs.forEachIndexed { idx, doc ->
+        audioDocs.forEachIndexed { idx, (doc, folderCoverBytes) ->
             val docUri = doc.uri
             val uriStr = docUri.toString()
             if (uriStr in existingUris) {
@@ -190,6 +202,7 @@ class LocalLibraryRepository @Inject constructor(
                     folderTreeUri = treeUri.toString(),
                     knownFileName = doc.name,
                     knownFileSize = doc.length(),
+                    fallbackCoverBytes = folderCoverBytes,
                 ).fold(
                     onSuccess = { entity ->
                         if (LocalImportRules.isDuplicate(
@@ -383,21 +396,61 @@ class LocalLibraryRepository @Inject constructor(
         }
     }
 
-    private fun collectAudioDocuments(
+    private suspend fun upgradeLegacyLowResArtworkAsync() {
+        runCatching {
+            val all = trackDao.getAllAvailableTracks()
+            for (entity in all) {
+                val oldPath = entity.artworkCachePath
+                // Lewati jika sudah memakai cache True HD v3.6 (`art_hd_`) dan filenya masih ada
+                if (!oldPath.isNullOrBlank() && oldPath.contains("art_hd_") && File(oldPath).exists()) {
+                    continue
+                }
+                val newPath = extractor.extractHdArtworkOnly(Uri.parse(entity.uriString))
+                if (!newPath.isNullOrBlank() && newPath != oldPath) {
+                    trackDao.updateArtworkPath(entity.uriString, newPath)
+                    if (!oldPath.isNullOrBlank() && !oldPath.contains("art_hd_")) {
+                        runCatching { File(oldPath).delete() }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun collectAudioDocumentsWithCover(
         dir: DocumentFile,
-        out: MutableList<DocumentFile>,
+        out: MutableList<Pair<DocumentFile, ByteArray?>>,
         maxDepth: Int,
         depth: Int = 0,
     ) {
         if (depth > maxDepth) return
         val children = runCatching { dir.listFiles() }.getOrDefault(emptyArray())
+        val folderCoverDoc = children.firstOrNull { child ->
+            child.isFile && child.name?.lowercase() in FOLDER_COVER_NAMES
+        }
+        val folderCoverBytes = folderCoverDoc?.let { doc ->
+            runCatching {
+                appContext.contentResolver.openInputStream(doc.uri)?.use { stream ->
+                    val raw = stream.readBytes()
+                    if (raw.size in 256..4_000_000) raw else null
+                }
+            }.getOrNull()
+        }
         for (child in children) {
             if (child.isDirectory) {
-                collectAudioDocuments(child, out, maxDepth, depth + 1)
+                collectAudioDocumentsWithCover(child, out, maxDepth, depth + 1)
             } else if (child.isFile && LocalImportRules.isSupportedAudioFileName(child.name)) {
-                out.add(child)
+                out.add(child to folderCoverBytes)
             }
         }
+    }
+
+    companion object {
+        private val FOLDER_COVER_NAMES = setOf(
+            "cover.jpg", "cover.jpeg", "cover.png",
+            "folder.jpg", "folder.jpeg", "folder.png",
+            "front.jpg", "front.jpeg", "front.png",
+            "album.jpg", "album.jpeg", "album.png",
+        )
     }
 
     private fun findFileByName(

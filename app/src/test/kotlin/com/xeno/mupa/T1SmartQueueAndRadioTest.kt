@@ -222,4 +222,24 @@ class T1SmartQueueAndRadioTest {
         // Lagu yang selaras (galau & chill) tetap masuk
         assertTrue(ids.containsAll(listOf("m1", "m2", "m3", "m4")))
     }
+
+    @Test
+    fun mupaTasteClassifierPreservesPhonkMontagemAndAnimeOfficialVariants() {
+        // Varian resmi EP Phonk/Montagem/Anime TIDAK boleh ditolak sebagai spam
+        assertFalse(SmartQueueFilter.isAlternateVersionTitle("MONTAGEM POLYCHROME - Ultra Slowed"))
+        assertFalse(SmartQueueFilter.isAlternateVersionTitle("FUNK ABNORMAL - SLOWED"))
+        assertFalse(SmartQueueFilter.isAlternateVersionTitle("Sparkle - movie ver."))
+        // Tapi karaoke / 1 hour tetap ditolak
+        assertTrue(SmartQueueFilter.isAlternateVersionTitle("MONTAGEM POLYCHROME Karaoke 1 Hour"))
+        assertTrue(SmartQueueFilter.isAlternateVersionTitle("blue (Slowed + Reverb)"))
+
+        assertEquals(
+            com.xeno.mupa.core.model.MusicScene.BRAZILIAN_FUNK_MONTAGEM,
+            com.xeno.mupa.core.model.MupaTasteClassifier.classifyScene("MONTAGEM FEARLESS - Ultra Slowed", "NTLXSQ?"),
+        )
+        assertEquals(
+            com.xeno.mupa.core.model.MusicScene.JP_ANIME,
+            com.xeno.mupa.core.model.MupaTasteClassifier.classifyScene("Sparkle - movie ver.", "RADWIMPS"),
+        )
+    }
 }

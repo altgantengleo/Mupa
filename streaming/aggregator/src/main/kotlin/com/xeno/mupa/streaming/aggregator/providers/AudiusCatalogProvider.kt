@@ -4,6 +4,9 @@ import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.api.CatalogProvider
+import com.xeno.mupa.streaming.api.ExtendedCollectionCatalogProvider
+import com.xeno.mupa.streaming.api.RemoteAlbumItem
+import com.xeno.mupa.streaming.api.RemotePublicPlaylistItem
 import com.xeno.mupa.streaming.api.StreamingError
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -28,7 +31,7 @@ import java.net.URLEncoder
 class AudiusCatalogProvider(
     private val httpClient: OkHttpClient,
     private val baseUrl: String = "https://discoveryprovider.audius.co/v1",
-) : CatalogProvider {
+) : CatalogProvider, ExtendedCollectionCatalogProvider {
 
     override val providerId: String = PROVIDER_ID
     override val catalogPriority: Int = 35
@@ -64,6 +67,47 @@ class AudiusCatalogProvider(
 
     override suspend fun getTrendingArtists(limit: Int): Result<List<Artist>> =
         Result.success(emptyList())
+
+    override suspend fun searchRemoteAlbums(query: String, limit: Int): Result<List<RemoteAlbumItem>> =
+        withContext(Dispatchers.IO) {
+            val cleaned = query.trim()
+            if (cleaned.isEmpty()) return@withContext Result.success(emptyList())
+            val encoded = URLEncoder.encode(cleaned, "UTF-8")
+            val url = "$baseUrl/playlists/search?query=$encoded&type=album&app_name=Mupa"
+            fetchJson(url).fold(
+                onSuccess = { parseCollectionsAsAlbums(it, limit.coerceIn(1, 20)) },
+                onFailure = { Result.failure(it) },
+            )
+        }
+
+    override suspend fun getRemoteAlbumTracks(
+        albumId: String,
+        fallbackTitle: String,
+        fallbackArtworkUrl: String?,
+    ): Result<List<Track>> = getPublicPlaylistTracks(albumId.removePrefix("au_album_"))
+
+    override suspend fun searchPublicPlaylists(query: String, limit: Int): Result<List<RemotePublicPlaylistItem>> =
+        withContext(Dispatchers.IO) {
+            val cleaned = query.trim()
+            if (cleaned.isEmpty()) return@withContext Result.success(emptyList())
+            val encoded = URLEncoder.encode(cleaned, "UTF-8")
+            val url = "$baseUrl/playlists/search?query=$encoded&app_name=Mupa"
+            fetchJson(url).fold(
+                onSuccess = { parseCollectionsAsPlaylists(it, limit.coerceIn(1, 14)) },
+                onFailure = { Result.failure(it) },
+            )
+        }
+
+    override suspend fun getPublicPlaylistTracks(playlistId: String): Result<List<Track>> =
+        withContext(Dispatchers.IO) {
+            val rawId = playlistId.removePrefix("au_pl_").removePrefix("au_album_").trim()
+            if (rawId.isEmpty()) return@withContext Result.success(emptyList())
+            val url = "$baseUrl/playlists/$rawId/tracks?app_name=Mupa"
+            fetchJson(url).fold(
+                onSuccess = { parseTracksResponse(it, limit = 50) },
+                onFailure = { Result.failure(it) },
+            )
+        }
 
     private fun fetchJson(url: String): Result<String> {
         val req = Request.Builder()
@@ -112,8 +156,8 @@ class AudiusCatalogProvider(
                     ?: "Artis Tidak Diketahui"
                 val durationSec = obj["duration"]?.asInt() ?: 0
                 val artworkObj = obj["artwork"]?.asObj()
-                val artwork = artworkObj?.get("480x480")?.asStr()
-                    ?: artworkObj?.get("1000x1000")?.asStr()
+                val artwork = artworkObj?.get("1000x1000")?.asStr()
+                    ?: artworkObj?.get("480x480")?.asStr()
                     ?: artworkObj?.get("150x150")?.asStr()
                 Track(
                     id = "au_$id",
@@ -143,8 +187,8 @@ class AudiusCatalogProvider(
                 val id = obj["id"]?.asStr()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 val name = obj["name"]?.asStr()?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 val picObj = obj["profile_picture"]?.asObj()
-                val pic = picObj?.get("480x480")?.asStr()
-                    ?: picObj?.get("1000x1000")?.asStr()
+                val pic = picObj?.get("1000x1000")?.asStr()
+                    ?: picObj?.get("480x480")?.asStr()
                     ?: picObj?.get("150x150")?.asStr()
                 Artist(
                     id = "au_artist_$id",
@@ -154,6 +198,56 @@ class AudiusCatalogProvider(
                 )
             }.distinctBy { it.name.lowercase() }.take(limit)
             return Result.success(artists)
+        }
+
+        fun parseCollectionsAsAlbums(rawJson: String, limit: Int = 18): Result<List<RemoteAlbumItem>> {
+            val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }
+                .getOrElse { return Result.failure(StreamingError.ParseError("JSON album Audius tidak valid", it)) }
+            val data = root["data"]?.asArr().orEmpty()
+            val items = data.mapNotNull { el ->
+                val obj = el.asObj() ?: return@mapNotNull null
+                val id = obj["id"]?.asStr()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val name = obj["playlist_name"]?.asStr()?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val userName = obj["user"]?.asObj()?.get("name")?.asStr()?.trim().orEmpty().ifBlank { "Audius" }
+                val artObj = obj["artwork"]?.asObj()
+                val art = artObj?.get("1000x1000")?.asStr() ?: artObj?.get("480x480")?.asStr()
+                val trackCnt = obj["track_count"]?.asInt() ?: obj["playlist_contents"]?.asArr()?.size ?: 0
+                RemoteAlbumItem(
+                    id = "au_album_$id",
+                    title = name,
+                    artistName = userName,
+                    artworkUrl = art?.takeIf { it.startsWith("http") },
+                    releaseType = if (trackCnt in 2..6) "EP" else "Album",
+                    trackCount = trackCnt,
+                )
+            }.distinctBy { it.id }.take(limit)
+            return Result.success(items)
+        }
+
+        fun parseCollectionsAsPlaylists(rawJson: String, limit: Int = 14): Result<List<RemotePublicPlaylistItem>> {
+            val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }
+                .getOrElse { return Result.failure(StreamingError.ParseError("JSON playlist Audius tidak valid", it)) }
+            val data = root["data"]?.asArr().orEmpty()
+            val items = data.mapNotNull { el ->
+                val obj = el.asObj() ?: return@mapNotNull null
+                val isAlbum = obj["is_album"]?.asStr()?.equals("true", true) == true
+                if (isAlbum) return@mapNotNull null
+                val id = obj["id"]?.asStr()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val name = obj["playlist_name"]?.asStr()?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val userName = obj["user"]?.asObj()?.get("name")?.asStr()?.trim().orEmpty().ifBlank { "Audius" }
+                val artObj = obj["artwork"]?.asObj()
+                val art = artObj?.get("1000x1000")?.asStr() ?: artObj?.get("480x480")?.asStr()
+                val trackCnt = obj["track_count"]?.asInt() ?: obj["playlist_contents"]?.asArr()?.size ?: 0
+                RemotePublicPlaylistItem(
+                    id = "au_pl_$id",
+                    title = name,
+                    creatorName = userName,
+                    artworkUrl = art?.takeIf { it.startsWith("http") },
+                    trackCount = trackCnt,
+                    providerId = PROVIDER_ID,
+                )
+            }.distinctBy { it.id }.take(limit)
+            return Result.success(items)
         }
 
         private fun JsonElement.asObj(): JsonObject? = this as? JsonObject

@@ -74,6 +74,11 @@ object SmartQueueFilter {
         """(?i)(?:\blive\b|\bacoustic\b|\bcover\b|\bremix\b|\blyrics?\b|\blirik\b|\binstrumental\b|\bkaraoke\b|\bslowed\b|sped\s*up|\breverb\b|\b8d\b|\bnightcore\b|\bver(?:sion)?\.?\b|official\s+(?:video|audio|mv|lyric)|full\s+album|\bmix\b|\bmegamix\b|non\s*-?\s*stop|\b\d+\s*(?:hour|hours|hr|jam)\b)""",
     )
 
+    // Mupa v3.6.0: Di scene Phonk/Montagem/Funk/Hardtekk/Anime, varian Slowed/Ultra Slowed/Sped Up/Movie Ver. adalah rilisan EP resmi!
+    private val hardSpamRegex = Regex(
+        """(?i)(?:\bkaraoke\b|\bringtone\b|\b8d\b|official\s+(?:video|lyric)|full\s+album|\bmegamix\b|non\s*-?\s*stop|\b\d+\s*(?:hour|hours|hr|jam)\b|\btribute\b|\bparody\b)""",
+    )
+
     fun normalizeTitle(rawTitle: String): String {
         var out = bracketSuffixRegex.replace(rawTitle, " ")
         out = dashSuffixRegex.replace(out, " ")
@@ -89,8 +94,12 @@ object SmartQueueFilter {
     fun normalizedTrackKey(track: Track): String =
         "${normalizeTitle(track.title)}|${normalizeArtist(track.artistName)}"
 
-    fun isAlternateVersionTitle(title: String): Boolean =
-        alternateVersionRegex.containsMatchIn(title)
+    fun isAlternateVersionTitle(title: String): Boolean {
+        if (MupaTasteClassifier.isPhonkOrOfficialVariantTitle(title)) {
+            return hardSpamRegex.containsMatchIn(title)
+        }
+        return alternateVersionRegex.containsMatchIn(title)
+    }
 
     fun isValidDuration(durationMs: Long): Boolean =
         durationMs <= 0L || durationMs in MIN_DURATION_MS..MAX_DURATION_MS
@@ -460,4 +469,110 @@ object MupaVibeEngine {
 
         return score
     }
+}
+
+/**
+ * Taksonomi 11 Scene/Genre Mupa v3.6.0 untuk Taste Profile Engine, Mupa Wrapped DNA,
+ * kartu eksplorasi personal (#phonk, #montagem, #anime, dll.), dan Search Intent Router.
+ */
+enum class MusicScene(
+    val label: String,
+    val tag: String,
+    val searchQuery: String,
+    val energyWeight: Int,
+    val valenceWeight: Int,
+) {
+    PHONK_DRIFT("Phonk & Drift", "#phonk", "phonk", 94, 52),
+    BRAZILIAN_FUNK_MONTAGEM("Funk & Montagem", "#montagem", "montagem phonk", 96, 62),
+    HARDTEKK_HARDSTYLE("Hardtekk & Hardstyle", "#hardtekk", "hardtekk hardstyle", 98, 55),
+    JP_ANIME("J-Pop & Anime", "#anime", "anime ost jpop", 72, 68),
+    KPOP("K-Pop", "#kpop", "kpop hits", 80, 78),
+    INDO_GALAU_INDIE("Indo Galau & Indie", "#indogalau", "lagu galau indie indonesia", 32, 26),
+    CHILL_LOFI("Chill & Lo-Fi", "#chill", "chill lofi beats", 24, 58),
+    HIPHOP_TRAP("Hip-Hop & Trap", "#hiphop", "hip hop trap", 76, 56),
+    EDM_ELECTRONIC("EDM & Electronic", "#edm", "edm electronic", 88, 76),
+    ROCK_METAL("Rock & Metal", "#rock", "rock metal", 86, 46),
+    GLOBAL_POP("Pop Global", "#pop", "pop hits", 66, 72),
+}
+
+/**
+ * Klasifikasi scene musik murni Kotlin (0 dependensi Android) + imunitas varian Phonk/Montagem/Anime.
+ */
+object MupaTasteClassifier {
+    private val jpScriptRegex = Regex("""[\u3040-\u309F\u30A0-\u30FF]""")
+    private val krScriptRegex = Regex("""[\uAC00-\uD7AF\u1100-\u11FF]""")
+
+    private val montagemFunkRegex = Regex(
+        """(?i)(?:\bmontagem\b|\bkrushfunk\b|\bautomotivo\b|\bfunk\s+(?:abnormal|do|de|da|rave|mandela|brazil|br)\b|\bmt?g\b|\bbatid[aã]o\b|\bvoce\s+na\s+mira\b|\btiki\s+tiki\b|\bslxughter\b|\bzxkai\b|\bdj\s+(?:fku|v12|tuff|vgk|joh4n|k3yve|mh|samir)\b|\bntlxsq\b|\bnisvanis\b|\bavenxir\b)""",
+    )
+    private val phonkDriftRegex = Regex(
+        """(?i)(?:\bphonk\b|\bdrift\s*phonk\b|\bmemphis\b|\bkordhell\b|\bdvrst\b|\blxst\s*cxntury\b|\bplayaphonk\b|\bmoondeity\b|\bkslv\b|\bhensonn\b|\bsxmpra\b|\binterworld\b|\bmutilator\b|\beclipser\b|\bpinky\s+smash\b|\bmetamorphosis\b|\bclose\s+eyes\b|\bsahara\b|\bmurder\s+in\s+my\s+mind\b|\bghost!\b)""",
+    )
+    private val hardtekkRegex = Regex(
+        """(?i)(?:\bhardtekk\b|\bhardstyle\b|\buptempo\b|\bgabber\b|\bmegalovania\b|\bzyzz\b|\btekk\b|\bfrenchcore\b|\brawstyle\b)""",
+    )
+    private val jpAnimeRegex = Regex(
+        """(?i)(?:\byoasobi\b|\bado\b|kenshi\s+yonezu|\baimer\b|\blisa\b|\bradwimps\b|\bvaundy\b|official\s+hige|king\s+gnu|fujii\s+kaze|creepy\s+nuts|mrs\.?\s*green\s+apple|\byuuri\b|back\s+number|\bimase\b|\banime\b|\bost\b|\bj-?pop\b|\bj-?rock\b|\bsparkle\b|\bsuzume\b|\byoru\s+ni\b|\bmovie\s+ver\b)""",
+    )
+    private val kpopRegex = Regex(
+        """(?i)(?:\bbts\b|\bblackpink\b|\bnewjeans\b|\baespa\b|\bive\b|le\s+sserafim|\btwice\b|stray\s+kids|\bseventeen\b|\benhypen\b|\btxt\b|\bitzy\b|\billit\b|\bbabymonster\b|\bjungkook\b|\btaeyeon\b|\bexo\b|\bnct\b|red\s+velvet|\bbigbang\b|\bday6\b|\bk-?pop\b)""",
+    )
+    private val indoGalauRegex = Regex(
+        """(?i)(?:\bjuicy\s+luicy\b|\blantas\b|\btulus\b|\bhindia\b|\bnadin\s+amizah\b|\bpamungkas\b|\bfiersa\s+besari\b|\bmahalini\b|\btiara\s+andini\b|\blyodra\b|\bbernadya\b|\bsal\s+priadi\b|\bfeb[iy]\s+putri\b|\byura\s+yunita\b|\brizky\s+febian\b|\bsheila\s+on\s+7\b|\bdewa\s*19\b|\bfor\s+revenge\b|\bgalau\b|\brindu\b|\bhujan\b|\bluka\b|\bsepi\b|\bpergi\b|\bkenangan\b|\bsedih\b|\bpatah\b)""",
+    )
+    private val chillLofiRegex = Regex(
+        """(?i)(?:\blo-?fi\b|\bchill\b|\bambient\b|\bsleep\b|\bstudy\b|\bcoffee\b|\bsenja\b|\bjazz\b|\br&b\b|\bsoul\b|\bacoustic\b|\bpiano\b|\byung\s+kai\b|\blaufey\b|\bkeshi\b|\bjoji\b|\bfrank\s+ocean\b)""",
+    )
+    private val hiphopTrapRegex = Regex(
+        """(?i)(?:\bhip-?hop\b|\btrap\b|\bdrill\b|\brap\b|\btravis\s+scott\b|\bplayboi\s+carti\b|\bkendrick\b|\bdrake\b|\bmetro\s+boomin\b|\b21\s+savage\b|\bfuture\b|\byoung\s+thug\b|\beminem\b|\bjuice\s+wrld\b|\bxxxtentacion\b)""",
+    )
+    private val edmRegex = Regex(
+        """(?i)(?:\bedm\b|\bhouse\b|\btechno\b|\bdubstep\b|\btrance\b|\bdrum\s+and\s+bass\b|\bdnb\b|\belectronic\b|\balan\s+walker\b|\bmarshmello\b|\bavicii\b|\bmartin\s+garrix\b|\bskrillex\b|\bcalvin\s+harris\b)""",
+    )
+    private val rockMetalRegex = Regex(
+        """(?i)(?:\brock\b|\bmetal\b|\bpunk\b|\bgrunge\b|\blinkin\s+park\b|\bbring\s+me\s+the\s+horizon\b|\bmetallica\b|\bnirvana\b|\bradiohead\b|\barctic\s+monkeys\b|\bgreen\s+day\b|\bmy\s+chemical\b|\bslipknot\b)""",
+    )
+    private val phonkOfficialVariantRegex = Regex(
+        """(?i)(?:\bmontagem\b|\bphonk\b|\bfunk\b|\bkrushfunk\b|\bhardtekk\b|\bhardstyle\b|\bautomotivo\b|\bmovie\s+ver\b|\b(?:ultra|super)\s+slowed\b)""",
+    )
+
+    fun isPhonkOrOfficialVariantTitle(title: String): Boolean =
+        phonkOfficialVariantRegex.containsMatchIn(title)
+
+    fun isPhonkSceneQuery(query: String): Boolean =
+        montagemFunkRegex.containsMatchIn(query) ||
+            phonkDriftRegex.containsMatchIn(query) ||
+            hardtekkRegex.containsMatchIn(query) ||
+            phonkOfficialVariantRegex.containsMatchIn(query)
+
+    fun classifyScene(title: String, artist: String, album: String? = null): MusicScene {
+        val blob = "$title $artist ${album.orEmpty()}"
+        return when {
+            montagemFunkRegex.containsMatchIn(blob) -> MusicScene.BRAZILIAN_FUNK_MONTAGEM
+            phonkDriftRegex.containsMatchIn(blob) -> MusicScene.PHONK_DRIFT
+            hardtekkRegex.containsMatchIn(blob) -> MusicScene.HARDTEKK_HARDSTYLE
+            jpScriptRegex.containsMatchIn(blob) || jpAnimeRegex.containsMatchIn(blob) -> MusicScene.JP_ANIME
+            krScriptRegex.containsMatchIn(blob) || kpopRegex.containsMatchIn(blob) -> MusicScene.KPOP
+            indoGalauRegex.containsMatchIn(blob) -> MusicScene.INDO_GALAU_INDIE
+            chillLofiRegex.containsMatchIn(blob) -> MusicScene.CHILL_LOFI
+            hiphopTrapRegex.containsMatchIn(blob) -> MusicScene.HIPHOP_TRAP
+            rockMetalRegex.containsMatchIn(blob) -> MusicScene.ROCK_METAL
+            edmRegex.containsMatchIn(blob) -> MusicScene.EDM_ELECTRONIC
+            else -> MusicScene.GLOBAL_POP
+        }
+    }
+}
+
+/**
+ * Snapshot ringan profil selera pengguna lintas modul (diisi oleh ListeningStatsRepository, dibaca Search/Radio).
+ */
+object MupaTasteSignalHolder {
+    @Volatile
+    var topSceneNames: Set<String> = emptySet()
+
+    @Volatile
+    var topArtistNamesLower: Set<String> = emptySet()
+
+    @Volatile
+    var prefersSlowedOrSpedUp: Boolean = false
 }

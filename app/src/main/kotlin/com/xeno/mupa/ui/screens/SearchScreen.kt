@@ -135,9 +135,11 @@ import com.xeno.mupa.data.favorites.FavoritesRepository
 import com.xeno.mupa.data.offline.OfflineDownloadRepository
 import com.xeno.mupa.data.playlists.MupaUserPlaylist
 import com.xeno.mupa.data.playlists.UserPlaylistStore
+import com.xeno.mupa.data.stats.ListeningStatsRepository
 import com.xeno.mupa.streaming.aggregator.CatalogRelease
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
 import com.xeno.mupa.streaming.aggregator.SearchSmartFilter
+import com.xeno.mupa.streaming.api.RemotePublicPlaylistItem
 import com.xeno.mupa.ui.components.MupaAddToPlaylistSheet
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -154,8 +156,9 @@ import javax.inject.Inject
 enum class SearchScope(val label: String) {
     ALL("Semua"),
     SONGS("Lagu"),
-    ARTISTS("Artis"),
     ALBUMS("Album"),
+    PLAYLISTS("Playlist"),
+    ARTISTS("Artis"),
 }
 
 private enum class SearchViewLayer {
@@ -178,6 +181,8 @@ data class SearchUiState(
     val correctedQuery: String? = null,
     val artists: List<Artist> = emptyList(),
     val releases: List<CatalogRelease> = emptyList(),
+    val publicPlaylists: List<RemotePublicPlaylistItem> = emptyList(),
+    val personalSceneTags: List<String> = listOf("#phonk", "#montagem", "#anime", "#indogalau", "#chill"),
     val openArtist: Artist? = null,
     val artistTopTracks: List<Track> = emptyList(),
     val artistReleases: List<CatalogRelease> = emptyList(),
@@ -218,12 +223,12 @@ private data class ExploreGenreItem(
 )
 
 private val ExploreGenres = listOf(
-    ExploreGenreItem("chill", "Santai", "Akustik & lo-fi", "chill acoustic lofi", Color(0xFF1F2729), Color(0xFF15181C), Icons.Rounded.Headphones),
-    ExploreGenreItem("galau", "Galau", "Pop & balada", "lagu pop galau indonesia", Color(0xFF281F25), Color(0xFF16151B), Icons.Rounded.Nightlight),
-    ExploreGenreItem("phonk", "Phonk & Drift", "Bass & viral", "phonk drift funk", Color(0xFF2B201F), Color(0xFF171519), Icons.Rounded.Whatshot),
-    ExploreGenreItem("indie", "Indie Lokal", "Band & alternatif", "indie indonesia terbaik", Color(0xFF28231D), Color(0xFF16161B), Icons.Rounded.MusicNote),
-    ExploreGenreItem("energi", "Energi", "Workout & hype", "electronic workout hype hits", Color(0xFF21202C), Color(0xFF15151C), Icons.Rounded.Bolt),
-    ExploreGenreItem("kpop", "K-Pop & J-Pop", "Populer Asia & global", "kpop jpop global hits", Color(0xFF1E242E), Color(0xFF15161C), Icons.Rounded.Public),
+    ExploreGenreItem("phonk", "Phonk & Drift", "Bass, drift & slowed", "phonk drift", Color(0xFF2B201F), Color(0xFF171519), Icons.Rounded.Whatshot),
+    ExploreGenreItem("montagem", "Funk & Montagem", "Brazilian phonk & EP", "montagem phonk funk", Color(0xFF281F26), Color(0xFF16151B), Icons.Rounded.Bolt),
+    ExploreGenreItem("anime", "J-Pop & Anime", "OST, Yoasobi & Radwimps", "anime ost jpop", Color(0xFF1E242E), Color(0xFF15161C), Icons.Rounded.Public),
+    ExploreGenreItem("galau", "Indo Galau", "Pop & balada Indonesia", "lagu pop galau indonesia", Color(0xFF272125), Color(0xFF16151B), Icons.Rounded.Nightlight),
+    ExploreGenreItem("chill", "Santai & Lo-Fi", "Akustik & chill beats", "chill acoustic lofi", Color(0xFF1F2729), Color(0xFF15181C), Icons.Rounded.Headphones),
+    ExploreGenreItem("indie", "Indie & K-Pop", "Alternatif & populer Asia", "indie kpop hits", Color(0xFF26231D), Color(0xFF16161B), Icons.Rounded.MusicNote),
 )
 
 @HiltViewModel
@@ -235,6 +240,7 @@ class SearchViewModel @Inject constructor(
     private val favoritesRepository: FavoritesRepository,
     private val userPlaylistStore: UserPlaylistStore,
     private val offlineDownloadRepository: OfflineDownloadRepository,
+    private val listeningStatsRepository: ListeningStatsRepository,
 ) : ViewModel() {
 
     private val recentStoreFile = File(appContext.filesDir, "mupa_recent_searches.json")
@@ -279,6 +285,16 @@ class SearchViewModel @Inject constructor(
             offlineDownloadRepository.activeProgress.collect { map ->
                 _uiState.update { it.copy(downloadProgress = map) }
             }
+        }
+        viewModelScope.launch {
+            listeningStatsRepository.stats
+                .map { it.tasteProfile.sceneTags }
+                .distinctUntilChanged()
+                .collect { tags ->
+                    if (tags.isNotEmpty()) {
+                        _uiState.update { it.copy(personalSceneTags = tags) }
+                    }
+                }
         }
         viewModelScope.launch {
             userPlaylistStore.playlists.collect { pls ->
@@ -372,6 +388,7 @@ class SearchViewModel @Inject constructor(
                     smartSuggestions = emptyList(),
                     artists = emptyList(),
                     releases = emptyList(),
+                    publicPlaylists = emptyList(),
                     isLoading = false,
                     isMaxSearchMode = false,
                     isLoadingMaxSearch = false,
@@ -446,6 +463,7 @@ class SearchViewModel @Inject constructor(
                     topArtist = null,
                     artists = emptyList(),
                     releases = emptyList(),
+                    publicPlaylists = emptyList(),
                     isLoading = false,
                     hasSearched = false,
                 )
@@ -763,6 +781,7 @@ class SearchViewModel @Inject constructor(
                             correctedQuery = bundle.correctedQuery,
                             artists = bundle.artists,
                             releases = bundle.releases,
+                            publicPlaylists = bundle.publicPlaylists,
                             isLoading = false,
                             isMaxSearchMode = maxMode || bundle.isMaxMode,
                             hasSearched = true,
@@ -1154,7 +1173,7 @@ private fun SearchMainResultsView(
                 placeholder = if (uiState.source == AudioSourceType.LOCAL) {
                     "Cari di pustaka lokal..."
                 } else {
-                    "Judul lagu, artis, atau album..."
+                    "Judul lagu, artis, album, atau lirik..."
                 },
                 onValueChange = onQueryChange,
                 onSubmit = { onSubmitQuery(uiState.query) },
@@ -1359,6 +1378,35 @@ private fun SearchMainResultsView(
                                         artist = artist,
                                         onClick = { onOpenArtist(artist) },
                                     )
+                                }
+                            }
+                        }
+                    }
+
+                    // 2.5. Tagar Scene Personal (berbasis Taste Profile on-device, seperti #phonk #montagem #anime)
+                    if (uiState.personalSceneTags.isNotEmpty()) {
+                        item(key = "personal_scene_tags") {
+                            Column(
+                                modifier = Modifier.padding(top = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                MupaSectionHeader(
+                                    title = "Scene Untukmu",
+                                    subtitle = "Dibentuk otomatis dari seleramu di perangkat",
+                                )
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    items(
+                                        items = uiState.personalSceneTags,
+                                        key = { "scene_tag_$it" },
+                                    ) { tag ->
+                                        MupaFilterChip(
+                                            label = tag,
+                                            selected = false,
+                                            onClick = { onSubmitQuery(tag.removePrefix("#")) },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1712,8 +1760,10 @@ private fun SearchMainResultsView(
                             if (uiState.releases.isNotEmpty()) {
                                 item(key = "releases_header") {
                                     MupaSectionHeader(
-                                        title = "Rilisan & Album",
-                                        subtitle = if (topArtist != null) "Album, EP & single terkait ${topArtist.name}" else "Album, EP & single",
+                                        title = "Album & EP (${uiState.releases.size})",
+                                        subtitle = if (topArtist != null) "Album, EP & single terkait ${topArtist.name}" else "Deezer · iTunes · YouTube Music · Audius",
+                                        actionText = if (uiState.releases.size > 6) "Semua" else null,
+                                        onActionClick = if (uiState.releases.size > 6) ({ onSelectScope(SearchScope.ALBUMS) }) else null,
                                         modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
                                     )
                                 }
@@ -1723,12 +1773,49 @@ private fun SearchMainResultsView(
                                         contentPadding = PaddingValues(vertical = 2.dp),
                                     ) {
                                         items(
-                                            items = uiState.releases.take(12),
+                                            items = uiState.releases.take(20),
                                             key = { "rel_${it.id}" },
                                         ) { release ->
                                             ReleaseCardCompact(
                                                 release = release,
                                                 onClick = { onOpenRelease(release) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 4.5. Segmen Playlist Publik Komunitas (Deezer + YouTube Music + Audius) ala Spotify!
+                            if (uiState.publicPlaylists.isNotEmpty()) {
+                                item(key = "public_playlists_header") {
+                                    MupaSectionHeader(
+                                        title = "Playlist Publik (${uiState.publicPlaylists.size})",
+                                        subtitle = "Kurasi komunitas siap putar penuh",
+                                        actionText = if (uiState.publicPlaylists.size > 4) "Semua" else null,
+                                        onActionClick = if (uiState.publicPlaylists.size > 4) ({ onSelectScope(SearchScope.PLAYLISTS) }) else null,
+                                        modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
+                                    )
+                                }
+                                item(key = "public_playlists_carousel") {
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        contentPadding = PaddingValues(vertical = 2.dp),
+                                    ) {
+                                        items(
+                                            items = uiState.publicPlaylists.take(12),
+                                            key = { "pl_${it.id}" },
+                                        ) { pl ->
+                                            val asRelease = CatalogRelease(
+                                                id = pl.id,
+                                                title = pl.title,
+                                                artistName = pl.creatorName,
+                                                artworkUrl = pl.artworkUrl,
+                                                releaseType = "Playlist",
+                                                trackCount = pl.trackCount,
+                                            )
+                                            ReleaseCardCompact(
+                                                release = asRelease,
+                                                onClick = { onOpenRelease(asRelease) },
                                             )
                                         }
                                     }
@@ -1854,11 +1941,18 @@ private fun SearchMainResultsView(
                                     MupaEmptyState(
                                         icon = Icons.Rounded.Album,
                                         title = "Rilisan / album tidak ditemukan",
-                                        subtitle = "Belum ada album atau single yang cocok untuk \"${uiState.query}\".",
+                                        subtitle = "Belum ada album atau EP yang cocok untuk \"${uiState.query}\".",
                                         modifier = Modifier.padding(top = 16.dp),
                                     )
                                 }
                             } else {
+                                item(key = "albums_count_header") {
+                                    MupaSectionHeader(
+                                        title = "Album & EP",
+                                        subtitle = "${uiState.releases.size} rilisan dari 4 sumber katalog",
+                                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                                    )
+                                }
                                 items(
                                     items = uiState.releases,
                                     key = { "sr_rel_${it.id}" },
@@ -1866,6 +1960,44 @@ private fun SearchMainResultsView(
                                     ReleaseListRow(
                                         release = release,
                                         onClick = { onOpenRelease(release) },
+                                    )
+                                }
+                            }
+                        }
+
+                        SearchScope.PLAYLISTS -> {
+                            if (uiState.publicPlaylists.isEmpty()) {
+                                item(key = "playlists_empty") {
+                                    MupaEmptyState(
+                                        icon = Icons.Rounded.LibraryMusic,
+                                        title = "Playlist publik tidak ditemukan",
+                                        subtitle = "Coba cari genre seperti phonk, montagem, anime, atau galau.",
+                                        modifier = Modifier.padding(top = 16.dp),
+                                    )
+                                }
+                            } else {
+                                item(key = "playlists_count_header") {
+                                    MupaSectionHeader(
+                                        title = "Playlist Publik",
+                                        subtitle = "${uiState.publicPlaylists.size} playlist komunitas siap dibuka",
+                                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                                    )
+                                }
+                                items(
+                                    items = uiState.publicPlaylists,
+                                    key = { "sr_pl_${it.id}" },
+                                ) { pl ->
+                                    val asRelease = CatalogRelease(
+                                        id = pl.id,
+                                        title = pl.title,
+                                        artistName = pl.creatorName,
+                                        artworkUrl = pl.artworkUrl,
+                                        releaseType = "Playlist",
+                                        trackCount = pl.trackCount,
+                                    )
+                                    ReleaseListRow(
+                                        release = asRelease,
+                                        onClick = { onOpenRelease(asRelease) },
                                     )
                                 }
                             }

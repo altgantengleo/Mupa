@@ -3,6 +3,9 @@ package com.xeno.mupa.data.stats
 import android.content.Context
 import androidx.compose.runtime.Immutable
 import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.MupaTasteClassifier
+import com.xeno.mupa.core.model.MupaTasteSignalHolder
+import com.xeno.mupa.core.model.MusicScene
 import com.xeno.mupa.core.model.Track
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -53,6 +56,30 @@ data class TrackListeningStat(
 )
 
 @Immutable
+data class GenreAffinity(
+    val scene: MusicScene,
+    val percentage: Int,
+    val score: Float = 0f,
+)
+
+@Immutable
+data class TasteProfileSnapshot(
+    val topGenres: List<GenreAffinity> = emptyList(),
+    val energyScore: Int = 60,
+    val moodValence: Int = 55,
+    val prefersSlowedOrSpedUp: Boolean = false,
+    val tasteSignature: String = "Penjelajah Lintas Genre",
+    val sceneTags: List<String> = listOf("#phonk", "#montagem", "#anime", "#indogalau"),
+    val skippedTrackIds: Set<String> = emptySet(),
+)
+
+@Serializable
+private data class TasteNegativeSignals(
+    val skippedTrackIds: List<String> = emptyList(),
+    val skippedSceneCounts: Map<String, Int> = emptyMap(),
+)
+
+@Immutable
 data class ListeningStatsSnapshot(
     val dailyMinutesLast7Days: List<DayListeningStat> = emptyList(),
     val totalPlays: Int = 0,
@@ -79,6 +106,8 @@ data class ListeningStatsSnapshot(
     val personaTitle: String = "Penjelajah Nada",
     val personaTagline: String = "Setiap lagu punya cerita tersendiri di telingamu.",
     val personaAuraArgb: List<Long> = listOf(0xFFFF5A3C, 0xFFFFB067, 0xFF7C3AED),
+    // v3.6 On-Device Taste Profile Engine (selera genre, energi, suasana, skip persisten)
+    val tasteProfile: TasteProfileSnapshot = TasteProfileSnapshot(),
 )
 
 /**
@@ -91,11 +120,14 @@ class ListeningStatsRepository @Inject constructor(
     @ApplicationContext appContext: Context,
 ) {
     private val storeFile = File(appContext.filesDir, "mupa_listening_stats.json")
+    private val signalsFile = File(appContext.filesDir, "mupa_taste_signals.json")
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
 
     private val events = mutableListOf<PlayEventRecord>()
+    private val skippedTrackIds = LinkedHashSet<String>()
+    private val skippedSceneCounts = HashMap<String, Int>()
 
     private val _stats = MutableStateFlow(computeSnapshot(emptyList()))
     val stats: StateFlow<ListeningStatsSnapshot> = _stats.asStateFlow()
@@ -172,7 +204,41 @@ class ListeningStatsRepository @Inject constructor(
         }
     }
 
+    /**
+     * Mupa v3.6.0: Mencatat skip cepat (< 15 dtk) secara persisten agar Taste Profile & Radio makin paham apa yang tidak disukai.
+     */
+    fun recordQuickSkip(track: Track) {
+        synchronized(lock) {
+            skippedTrackIds.add(track.id)
+            while (skippedTrackIds.size > 60) {
+                val oldest = skippedTrackIds.firstOrNull() ?: break
+                skippedTrackIds.remove(oldest)
+            }
+            val scene = MupaTasteClassifier.classifyScene(track.title, track.artistName, track.albumTitle)
+            skippedSceneCounts[scene.name] = ((skippedSceneCounts[scene.name] ?: 0) + 1).coerceAtMost(50)
+            val copy = events.toList()
+            _stats.value = computeSnapshot(copy)
+            persistSignalsAsync(
+                TasteNegativeSignals(
+                    skippedTrackIds = skippedTrackIds.toList(),
+                    skippedSceneCounts = skippedSceneCounts.toMap(),
+                ),
+            )
+        }
+    }
+
     private fun loadFromDisk() {
+        runCatching {
+            if (signalsFile.exists()) {
+                val parsedSig = json.decodeFromString<TasteNegativeSignals>(signalsFile.readText())
+                synchronized(lock) {
+                    skippedTrackIds.clear()
+                    skippedTrackIds.addAll(parsedSig.skippedTrackIds.takeLast(60))
+                    skippedSceneCounts.clear()
+                    skippedSceneCounts.putAll(parsedSig.skippedSceneCounts)
+                }
+            }
+        }
         runCatching {
             if (!storeFile.exists()) return
             val parsed = json.decodeFromString<List<PlayEventRecord>>(storeFile.readText())
@@ -180,6 +246,19 @@ class ListeningStatsRepository @Inject constructor(
                 events.clear()
                 events.addAll(parsed.takeLast(MAX_EVENTS))
                 _stats.value = computeSnapshot(events.toList())
+            }
+        }
+    }
+
+    private fun persistSignalsAsync(signals: TasteNegativeSignals) {
+        ioScope.launch {
+            runCatching {
+                val tmp = File(signalsFile.parentFile, "${signalsFile.name}.tmp")
+                tmp.writeText(json.encodeToString(signals))
+                if (!tmp.renameTo(signalsFile)) {
+                    signalsFile.writeText(json.encodeToString(signals))
+                    tmp.delete()
+                }
             }
         }
     }
@@ -392,6 +471,82 @@ class ListeningStatsRepository @Inject constructor(
             )
         }
 
+        // Mupa v3.6.0: On-Device Taste Profile Engine (belajar genre, energi, suasana, & preferensi versi)
+        val sceneScores = HashMap<MusicScene, Float>()
+        var variantCount = 0
+        for (rec in records) {
+            val scene = MupaTasteClassifier.classifyScene(rec.title, rec.artistName, rec.albumTitle)
+            // Bobot: durasi dengar nyata + bonus tuntas (>= 90 dtk), penalti jika cepat di-skip (< 15 dtk)
+            val baseWeight = when {
+                rec.durationSec >= 90 -> 2.4f + (rec.durationSec / 90f).coerceAtMost(4.0f)
+                rec.durationSec >= 25 -> 1.2f
+                rec.durationSec in 1..14 -> 0.25f
+                else -> 0.8f
+            }
+            sceneScores[scene] = (sceneScores[scene] ?: 0f) + baseWeight
+            val lowerT = rec.title.lowercase()
+            if (lowerT.contains("slowed") || lowerT.contains("sped up") || lowerT.contains("hardtekk")) {
+                variantCount++
+            }
+        }
+        // Terapkan penalti ringan dari skip cepat persisten
+        for ((sceneName, skipCnt) in skippedSceneCounts) {
+            val sc = runCatching { MusicScene.valueOf(sceneName) }.getOrNull() ?: continue
+            val cur = sceneScores[sc] ?: continue
+            sceneScores[sc] = (cur - skipCnt * 0.65f).coerceAtLeast(0.1f)
+        }
+        val totalSceneScore = sceneScores.values.sum().coerceAtLeast(0.01f)
+        val topGenres = sceneScores.entries
+            .sortedByDescending { it.value }
+            .take(5)
+            .map { (scene, sc) ->
+                GenreAffinity(
+                    scene = scene,
+                    percentage = ((sc / totalSceneScore) * 100f).toInt().coerceIn(1, 100),
+                    score = sc,
+                )
+            }
+        val energyScore = if (topGenres.isEmpty()) {
+            62
+        } else {
+            val weighted = topGenres.sumOf { (it.scene.energyWeight * it.score).toDouble() } /
+                topGenres.sumOf { it.score.toDouble() }.coerceAtLeast(0.01)
+            weighted.toInt().coerceIn(10, 99)
+        }
+        val moodValence = if (topGenres.isEmpty()) {
+            54
+        } else {
+            val weighted = topGenres.sumOf { (it.scene.valenceWeight * it.score).toDouble() } /
+                topGenres.sumOf { it.score.toDouble() }.coerceAtLeast(0.01)
+            weighted.toInt().coerceIn(10, 99)
+        }
+        val prefersSlowed = records.isNotEmpty() && (variantCount.toFloat() / records.size.toFloat()) >= 0.16f
+        val tasteSignature = when {
+            topGenres.isEmpty() -> "Penjelajah Lintas Genre"
+            topGenres.size >= 2 -> "${topGenres[0].scene.label.substringBefore(" &")} × ${topGenres[1].scene.label.substringBefore(" &")}"
+            else -> "Pecinta ${topGenres[0].scene.label}"
+        }
+        val sceneTags = buildList {
+            topGenres.take(4).forEach { add(it.scene.tag) }
+            listOf("#phonk", "#montagem", "#anime", "#indogalau", "#chill").forEach { fallback ->
+                if (fallback !in this && size < 5) add(fallback)
+            }
+        }
+        val tasteProfile = TasteProfileSnapshot(
+            topGenres = topGenres,
+            energyScore = energyScore,
+            moodValence = moodValence,
+            prefersSlowedOrSpedUp = prefersSlowed,
+            tasteSignature = tasteSignature,
+            sceneTags = sceneTags,
+            skippedTrackIds = skippedTrackIds.toSet(),
+        )
+
+        // Sinkronkan sinyal ringan ke MupaTasteSignalHolder untuk Search Engine 2.0 tie-breaker
+        MupaTasteSignalHolder.topSceneNames = topGenres.take(3).map { it.scene.name }.toSet()
+        MupaTasteSignalHolder.topArtistNamesLower = topArtists.map { it.artistName.lowercase() }.toSet()
+        MupaTasteSignalHolder.prefersSlowedOrSpedUp = prefersSlowed
+
         return ListeningStatsSnapshot(
             dailyMinutesLast7Days = dailyStats,
             totalPlays = totalPlays,
@@ -417,6 +572,7 @@ class ListeningStatsRepository @Inject constructor(
             personaTitle = personaTitle,
             personaTagline = personaTagline,
             personaAuraArgb = personaAura,
+            tasteProfile = tasteProfile,
         )
     }
 

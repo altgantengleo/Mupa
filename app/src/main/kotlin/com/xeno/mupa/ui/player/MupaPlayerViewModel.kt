@@ -666,7 +666,7 @@ class MupaPlayerViewModel @Inject constructor(
                 candidates = initialTracks.drop(1),
                 existingQueue = listOf(initialTracks.first()),
                 recentTrackIds = _uiState.value.recentPlayedIds.toSet(),
-                skippedTrackIds = quickSkippedTrackIds.toSet(),
+                skippedTrackIds = quickSkippedTrackIds.toSet() + listeningStatsRepository.stats.value.tasteProfile.skippedTrackIds,
                 trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
             )
             playQueue(listOf(initialTracks.first()) + cleaned, 0, source)
@@ -680,7 +680,7 @@ class MupaPlayerViewModel @Inject constructor(
                         seed = page.tracks.firstOrNull(),
                         candidates = page.tracks.drop(1),
                         recentTrackIds = _uiState.value.recentPlayedIds.toSet(),
-                        skippedTrackIds = quickSkippedTrackIds.toSet(),
+                        skippedTrackIds = quickSkippedTrackIds.toSet() + listeningStatsRepository.stats.value.tasteProfile.skippedTrackIds,
                         trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
                     )
                     val full = listOfNotNull(page.tracks.firstOrNull()) + filtered
@@ -973,7 +973,7 @@ class MupaPlayerViewModel @Inject constructor(
                 candidates = combinedRaw,
                 existingQueue = current.queue,
                 recentTrackIds = current.recentPlayedIds.toSet(),
-                skippedTrackIds = quickSkippedTrackIds.toSet(),
+                skippedTrackIds = quickSkippedTrackIds.toSet() + listeningStatsRepository.stats.value.tasteProfile.skippedTrackIds,
                 trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
             )
             if (filtered.isNotEmpty()) {
@@ -1205,7 +1205,7 @@ class MupaPlayerViewModel @Inject constructor(
                 candidates = rawCandidates,
                 existingQueue = snapshot.queue,
                 recentTrackIds = snapshot.recentPlayedIds.toSet(),
-                skippedTrackIds = quickSkippedTrackIds.toSet(),
+                skippedTrackIds = quickSkippedTrackIds.toSet() + listeningStatsRepository.stats.value.tasteProfile.skippedTrackIds,
                 trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
             ).take(5)
 
@@ -1263,6 +1263,7 @@ class MupaPlayerViewModel @Inject constructor(
                 val oldest = quickSkippedTrackIds.firstOrNull() ?: break
                 quickSkippedTrackIds.remove(oldest)
             }
+            listeningStatsRepository.recordQuickSkip(currentTrack)
         }
         val nextIdx = state.currentIndex + 1
         if (nextIdx in state.queue.indices) {

@@ -596,11 +596,35 @@ class HomeViewModel @Inject constructor(
                     } else {
                         rawHero
                     }
+                    // Mupa v3.6.0: Rak adaptif berbasis Taste Profile on-device ("Sesuai Seleramu · [Top Genre]")
+                    val topTaste = listeningStatsRepository.stats.value.tasteProfile.topGenres.firstOrNull()
+                    val tasteShelf = if (source == AudioSourceType.STREAMING && topTaste != null && mood == HomeMood.FOR_YOU) {
+                        val tasteTracks = runCatching {
+                            musicSource.searchTracks(topTaste.scene.searchQuery, AudioSourceType.STREAMING)
+                                .getOrDefault(emptyList())
+                                .take(14)
+                        }.getOrDefault(emptyList())
+                        if (tasteTracks.size >= 3) {
+                            Playlist(
+                                id = "shelf_taste_${topTaste.scene.name.lowercase()}",
+                                title = "Sesuai Seleramu · ${topTaste.scene.label}",
+                                subtitle = "${topTaste.scene.tag} (${topTaste.percentage}% di DNA seleramu)",
+                                tracks = tasteTracks,
+                                isSystemGenerated = true,
+                            )
+                        } else {
+                            null
+                        }
+                    } else {
+                        null
+                    }
                     // Hingga 6 shelf dinamis di bawah Hero (mendukung Beranda Lokal yang kaya & bisa di-scroll)
-                    val nonHeroShelves = raw
-                        .filterNot { it.id == "shelf_mix_mupa" }
-                        .filter { it.tracks.isNotEmpty() }
-                        .take(6)
+                    val nonHeroShelves = buildList {
+                        tasteShelf?.let { add(it) }
+                        raw.filterNot { it.id == "shelf_mix_mupa" }
+                            .filter { it.tracks.isNotEmpty() }
+                            .forEach { add(it) }
+                    }.take(6)
 
                     val allPool = buildList {
                         adjustedHero?.tracks?.let { addAll(it) }

@@ -5,6 +5,8 @@ import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.api.AudioQualityPreference
+import com.xeno.mupa.streaming.api.RemoteAlbumItem
+import com.xeno.mupa.streaming.api.RemotePublicPlaylistItem
 import com.xeno.mupa.streaming.api.StreamingError
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -480,6 +482,215 @@ object InnerTubeParser {
             else -> null
         }
         return walkDesc(root)
+    }
+
+    /**
+     * Mupa v3.6.0: Parse hasil pencarian Album / EP / Single YouTube Music (browseId MPREb_...).
+     */
+    fun parseSearchAlbums(rawJson: String, limit: Int = 18): Result<List<RemoteAlbumItem>> {
+        val root = runCatching { tolerantJson.parseToJsonElement(rawJson).jsonObject }
+            .getOrElse { return Result.failure(StreamingError.ParseError("JSON album InnerTube tidak valid", it)) }
+        val out = mutableListOf<RemoteAlbumItem>()
+        fun walk(node: JsonElement) {
+            if (out.size >= limit) return
+            when (node) {
+                is JsonObject -> {
+                    node["musicResponsiveListItemRenderer"]?.asObjectOrNull()?.let { r ->
+                        parseAlbumListRenderer(r)?.let { out.add(it) }
+                    }
+                    node["musicTwoRowItemRenderer"]?.asObjectOrNull()?.let { r ->
+                        parseAlbumTwoRowRenderer(r)?.let { out.add(it) }
+                    }
+                    for (v in node.values) {
+                        if (out.size >= limit) break
+                        walk(v)
+                    }
+                }
+                is JsonArray -> {
+                    for (v in node) {
+                        if (out.size >= limit) break
+                        walk(v)
+                    }
+                }
+                else -> Unit
+            }
+        }
+        walk(root)
+        return Result.success(out.distinctBy { it.id }.take(limit))
+    }
+
+    private fun parseAlbumListRenderer(renderer: JsonObject): RemoteAlbumItem? {
+        val browseId = renderer["navigationEndpoint"]?.asObjectOrNull()
+            ?.get("browseEndpoint")?.asObjectOrNull()
+            ?.get("browseId")?.asStringOrNull()
+            ?: return null
+        if (!browseId.startsWith("MPREb_") && !browseId.startsWith("OLAK5uy_")) return null
+
+        val cols = renderer["flexColumns"]?.asArrayOrNull().orEmpty()
+        val title = cols.getOrNull(0)?.asObjectOrNull()
+            ?.get("musicResponsiveListItemFlexColumnRenderer")?.asObjectOrNull()
+            ?.get("text")?.let { extractRunsText(it) }?.trim()
+            ?.takeIf { it.isNotBlank() } ?: return null
+
+        val subRuns = cols.getOrNull(1)?.asObjectOrNull()
+            ?.get("musicResponsiveListItemFlexColumnRenderer")?.asObjectOrNull()
+            ?.get("text")?.let { extractRunsList(it) }.orEmpty()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != "•" && it != "·" }
+
+        val typeToken = subRuns.firstOrNull {
+            it.equals("Album", true) || it.equals("EP", true) || it.equals("Single", true)
+        } ?: "Album"
+        val yearToken = subRuns.firstOrNull { Regex("""^\d{4}$""").matches(it) }
+        val artist = subRuns.firstOrNull {
+            !it.equals("Album", true) && !it.equals("EP", true) && !it.equals("Single", true) &&
+                !Regex("""^\d{4}$""").matches(it)
+        } ?: "Artis Tidak Diketahui"
+
+        val art = upscaleArtworkUrl(extractBestThumbnail(renderer))
+        return RemoteAlbumItem(
+            id = "yt_album_$browseId",
+            title = title,
+            artistName = artist,
+            artworkUrl = art,
+            releaseType = typeToken,
+            releaseYear = yearToken,
+        )
+    }
+
+    private fun parseAlbumTwoRowRenderer(renderer: JsonObject): RemoteAlbumItem? {
+        val browseId = renderer["navigationEndpoint"]?.asObjectOrNull()
+            ?.get("browseEndpoint")?.asObjectOrNull()
+            ?.get("browseId")?.asStringOrNull()
+            ?: return null
+        if (!browseId.startsWith("MPREb_") && !browseId.startsWith("OLAK5uy_")) return null
+
+        val title = renderer["title"]?.let { extractRunsText(it) }?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        val subRuns = renderer["subtitle"]?.let { extractRunsList(it) }.orEmpty()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != "•" && it != "·" }
+        val typeToken = subRuns.firstOrNull {
+            it.equals("Album", true) || it.equals("EP", true) || it.equals("Single", true)
+        } ?: "Album"
+        val yearToken = subRuns.firstOrNull { Regex("""^\d{4}$""").matches(it) }
+        val artist = subRuns.firstOrNull {
+            !it.equals("Album", true) && !it.equals("EP", true) && !it.equals("Single", true) &&
+                !Regex("""^\d{4}$""").matches(it)
+        } ?: "Artis Tidak Diketahui"
+        val art = upscaleArtworkUrl(extractBestThumbnail(renderer))
+        return RemoteAlbumItem(
+            id = "yt_album_$browseId",
+            title = title,
+            artistName = artist,
+            artworkUrl = art,
+            releaseType = typeToken,
+            releaseYear = yearToken,
+        )
+    }
+
+    /**
+     * Mupa v3.6.0: Parse hasil pencarian Playlist Publik Komunitas YouTube Music (browseId VL...).
+     */
+    fun parseSearchPlaylists(rawJson: String, limit: Int = 14): Result<List<RemotePublicPlaylistItem>> {
+        val root = runCatching { tolerantJson.parseToJsonElement(rawJson).jsonObject }
+            .getOrElse { return Result.failure(StreamingError.ParseError("JSON playlist InnerTube tidak valid", it)) }
+        val out = mutableListOf<RemotePublicPlaylistItem>()
+        fun walk(node: JsonElement) {
+            if (out.size >= limit) return
+            when (node) {
+                is JsonObject -> {
+                    node["musicResponsiveListItemRenderer"]?.asObjectOrNull()?.let { r ->
+                        val browseId = r["navigationEndpoint"]?.asObjectOrNull()
+                            ?.get("browseEndpoint")?.asObjectOrNull()
+                            ?.get("browseId")?.asStringOrNull()
+                        if (browseId != null && (browseId.startsWith("VL") || browseId.startsWith("PL"))) {
+                            val cols = r["flexColumns"]?.asArrayOrNull().orEmpty()
+                            val title = cols.getOrNull(0)?.asObjectOrNull()
+                                ?.get("musicResponsiveListItemFlexColumnRenderer")?.asObjectOrNull()
+                                ?.get("text")?.let { extractRunsText(it) }?.trim()
+                            val subRuns = cols.getOrNull(1)?.asObjectOrNull()
+                                ?.get("musicResponsiveListItemFlexColumnRenderer")?.asObjectOrNull()
+                                ?.get("text")?.let { extractRunsList(it) }.orEmpty()
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() && it != "•" && it != "·" && !it.equals("Playlist", true) }
+                            val creator = subRuns.firstOrNull { !it.contains("views", true) && !it.contains("lagu", true) && !it.contains("songs", true) }
+                                ?: "Komunitas"
+                            val countHint = subRuns.firstNotNullOfOrNull { s ->
+                                Regex("""(\d+)\s*(?:songs|tracks|lagu)""", RegexOption.IGNORE_CASE).find(s)?.groupValues?.get(1)?.toIntOrNull()
+                            } ?: 0
+                            if (!title.isNullOrBlank()) {
+                                val normalizedBrowse = if (browseId.startsWith("VL")) browseId else "VL$browseId"
+                                out.add(
+                                    RemotePublicPlaylistItem(
+                                        id = "yt_pl_$normalizedBrowse",
+                                        title = title,
+                                        creatorName = creator,
+                                        artworkUrl = upscaleArtworkUrl(extractBestThumbnail(r)),
+                                        trackCount = countHint,
+                                        providerId = "innertube",
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    for (v in node.values) {
+                        if (out.size >= limit) break
+                        walk(v)
+                    }
+                }
+                is JsonArray -> {
+                    for (v in node) {
+                        if (out.size >= limit) break
+                        walk(v)
+                    }
+                }
+                else -> Unit
+            }
+        }
+        walk(root)
+        return Result.success(out.distinctBy { it.id }.take(limit))
+    }
+
+    /**
+     * Ekstrak header artwork & artist fallback dari halaman /browse Album/EP YouTube Music.
+     */
+    fun parseBrowseAlbumTracks(
+        rawJson: String,
+        fallbackTitle: String,
+        fallbackArtworkUrl: String?,
+        limit: Int = 50,
+    ): Result<List<Track>> {
+        val base = parseSearchTracks(rawJson, limit).getOrElse { return Result.failure(it) }
+        val root = runCatching { tolerantJson.parseToJsonElement(rawJson).jsonObject }.getOrNull()
+        val headerArt = root?.let { r ->
+            var found: String? = null
+            fun findHeaderThumb(el: JsonElement) {
+                if (found != null) return
+                when (el) {
+                    is JsonObject -> {
+                        val header = el["musicResponsiveHeaderRenderer"]?.asObjectOrNull()
+                            ?: el["musicDetailHeaderRenderer"]?.asObjectOrNull()
+                        if (header != null) {
+                            found = upscaleArtworkUrl(extractBestThumbnail(header))
+                            return
+                        }
+                        el.values.forEach(::findHeaderThumb)
+                    }
+                    is JsonArray -> el.forEach(::findHeaderThumb)
+                    else -> Unit
+                }
+            }
+            findHeaderThumb(r)
+            found
+        } ?: fallbackArtworkUrl
+
+        val enriched = base.map { t ->
+            t.copy(
+                albumTitle = t.albumTitle?.takeIf { it.isNotBlank() } ?: fallbackTitle.takeIf { it.isNotBlank() },
+                artworkUrl = t.artworkUrl?.takeIf { it.isNotBlank() && !it.contains("hqdefault") } ?: headerArt ?: t.artworkUrl,
+            )
+        }
+        return Result.success(enriched)
     }
 
     private fun extractRunsList(element: JsonElement): List<String> {
