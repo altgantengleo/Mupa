@@ -8,6 +8,7 @@ import com.xeno.mupa.core.model.SearchRegion
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.UserPreferences
 import com.xeno.mupa.data.playlists.MupaUserPlaylist
+import com.xeno.mupa.data.stats.BackupPlayEventRecord
 import com.xeno.mupa.playback.eq.EqPreset
 import com.xeno.mupa.playback.eq.FiveBandEqualizerProcessor
 import kotlinx.serialization.Serializable
@@ -58,6 +59,9 @@ data class MupaBackupPayload(
     val eqGainsDb: List<Float> = EqPreset.FLAT.gainsDb,
     val favoriteTracks: List<BackupTrackItem> = emptyList(),
     val playlists: List<BackupPlaylistItem> = emptyList(),
+    val listeningEvents: List<BackupPlayEventRecord> = emptyList(),
+    val statsOnlyImport: Boolean = false,
+    val replaceExistingStats: Boolean = false,
 )
 
 /**
@@ -80,11 +84,12 @@ object MupaBackupCodec {
         eqGainsDb: List<Float>,
         playlists: List<MupaUserPlaylist> = emptyList(),
         favoriteTracks: List<Track> = emptyList(),
+        listeningEvents: List<BackupPlayEventRecord> = emptyList(),
         nowEpochMs: Long = System.currentTimeMillis(),
     ): String {
         val payload = MupaBackupPayload(
             app = "mupa",
-            schemaVersion = 2,
+            schemaVersion = 3,
             exportedAtEpochMs = nowEpochMs,
             favoriteArtistIds = preferences.favoriteArtistIds.sorted(),
             followedArtistIds = preferences.followedArtistIds.sorted(),
@@ -115,6 +120,7 @@ object MupaBackupCodec {
                     tracks = pl.tracks.map { it.toBackupItem() },
                 )
             },
+            listeningEvents = listeningEvents,
         )
         return json.encodeToString(payload)
     }
@@ -131,6 +137,9 @@ object MupaBackupCodec {
         val eqGainsDb: List<Float>,
         val favoriteTracks: List<Track> = emptyList(),
         val playlists: List<RestoredPlaylist> = emptyList(),
+        val listeningEvents: List<BackupPlayEventRecord> = emptyList(),
+        val statsOnlyImport: Boolean = false,
+        val replaceExistingStats: Boolean = false,
     )
 
     fun importJson(rawJson: String): Result<RestoredBackup> {
@@ -144,7 +153,7 @@ object MupaBackupCodec {
         val payload = runCatching { json.decodeFromString<MupaBackupPayload>(cleaned) }
             .getOrElse { return Result.failure(IllegalArgumentException("Format JSON cadangan tidak valid.", it)) }
 
-        if (!payload.app.equals("mupa", ignoreCase = true) || payload.schemaVersion !in 1..2) {
+        if (!payload.app.equals("mupa", ignoreCase = true) || payload.schemaVersion !in 1..3) {
             return Result.failure(IllegalArgumentException("Berkas bukan cadangan Mupa yang didukung."))
         }
 
@@ -205,6 +214,9 @@ object MupaBackupCodec {
                 eqGainsDb = gains,
                 favoriteTracks = restoredFavTracks,
                 playlists = restoredPlaylists,
+                listeningEvents = payload.listeningEvents.filter { it.trackId.isNotBlank() && it.title.isNotBlank() },
+                statsOnlyImport = payload.statsOnlyImport,
+                replaceExistingStats = payload.replaceExistingStats,
             ),
         )
     }

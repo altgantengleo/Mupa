@@ -293,6 +293,9 @@ class LocalLibraryRepository @Inject constructor(
             trackDao.purgeMissing()
         }
 
+        // Jalankan ulang detektor cover art HD 4-tier untuk lagu yang masih belum terdeteksi covernya
+        upgradeLegacyLowResArtworkAsync()
+
         val summary = LocalImportSummary(
             importedCount = totalImported,
             skippedDuplicateCount = totalSkipped,
@@ -305,6 +308,60 @@ class LocalLibraryRepository @Inject constructor(
             message = buildSummaryMessage(summary),
         )
         summary
+    }
+
+    /**
+     * Mupa v3.6.1: Menghapus 1 folder SAF dari daftar terhubung + AUTO-RESET seluruh lagu & cache cover
+     * yang berasal dari folder tersebut (TIDAK pernah menghapus file audio asli di penyimpanan perangkat).
+     */
+    suspend fun removeLocalFolder(treeUriString: String): Int = withContext(Dispatchers.IO) {
+        val folderTracks = trackDao.getTracksByFolder(treeUriString)
+        folderTracks.forEach { entity ->
+            entity.artworkCachePath?.takeIf { it.isNotBlank() }?.let { p ->
+                runCatching { File(p).delete() }
+            }
+        }
+        trackDao.deleteByFolder(treeUriString)
+        folderDao.deleteByUri(treeUriString)
+        runCatching {
+            appContext.contentResolver.releasePersistableUriPermission(
+                Uri.parse(treeUriString),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
+        _importProgress.value = LocalImportProgress(
+            isRunning = false,
+            message = "Folder dihapus & ${folderTracks.size} lagu otomatis direset dari pustaka.",
+        )
+        folderTracks.size
+    }
+
+    /**
+     * Mupa v3.6.1: Reset total pustaka lokal (hapus seluruh folder SAF, daftar lagu lokal di Room,
+     * dan bersihkan cache cover lokal agar bisa mulai bersih; file asli di HP 100% aman).
+     */
+    suspend fun resetAllLocalLibrary(): Int = withContext(Dispatchers.IO) {
+        val allTracks = trackDao.getAllTracksIncludingMissing()
+        val allFolders = folderDao.getAllFolders()
+        trackDao.deleteAll()
+        folderDao.deleteAll()
+        runCatching {
+            val artDir = File(appContext.filesDir, "local_artwork")
+            if (artDir.exists()) artDir.listFiles()?.forEach { it.delete() }
+        }
+        allFolders.forEach { folder ->
+            runCatching {
+                appContext.contentResolver.releasePersistableUriPermission(
+                    Uri.parse(folder.treeUriString),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+        }
+        _importProgress.value = LocalImportProgress(
+            isRunning = false,
+            message = "Pustaka lokal direset bersih (${allFolders.size} folder · ${allTracks.size} lagu dilepas).",
+        )
+        allTracks.size
     }
 
     /**
@@ -399,13 +456,28 @@ class LocalLibraryRepository @Inject constructor(
     private suspend fun upgradeLegacyLowResArtworkAsync() {
         runCatching {
             val all = trackDao.getAllAvailableTracks()
+            val folderCoverCache = HashMap<String, ByteArray?>()
             for (entity in all) {
                 val oldPath = entity.artworkCachePath
                 // Lewati jika sudah memakai cache True HD v3.6 (`art_hd_`) dan filenya masih ada
                 if (!oldPath.isNullOrBlank() && oldPath.contains("art_hd_") && File(oldPath).exists()) {
                     continue
                 }
-                val newPath = extractor.extractHdArtworkOnly(Uri.parse(entity.uriString))
+                val fallbackCover = entity.folderTreeUri?.let { treeStr ->
+                    folderCoverCache.getOrPut(treeStr) {
+                        runCatching {
+                            val root = DocumentFile.fromTreeUri(appContext, Uri.parse(treeStr))
+                                ?: return@runCatching null
+                            findFolderCoverBytes(root)
+                        }.getOrNull()
+                    }
+                }
+                val newPath = extractor.extractHdArtworkOnly(
+                    uri = Uri.parse(entity.uriString),
+                    knownFileName = entity.originalFileName,
+                    knownFileSize = entity.fileSizeBytes,
+                    fallbackCoverBytes = fallbackCover,
+                )
                 if (!newPath.isNullOrBlank() && newPath != oldPath) {
                     trackDao.updateArtworkPath(entity.uriString, newPath)
                     if (!oldPath.isNullOrBlank() && !oldPath.contains("art_hd_")) {
@@ -416,6 +488,22 @@ class LocalLibraryRepository @Inject constructor(
         }
     }
 
+    private fun findFolderCoverBytes(dir: DocumentFile): ByteArray? {
+        val children = runCatching { dir.listFiles() }.getOrDefault(emptyArray())
+        val coverDoc = children.firstOrNull { child ->
+            child.isFile && child.name?.lowercase() in FOLDER_COVER_NAMES
+        } ?: children.firstOrNull { child ->
+            val n = child.name?.lowercase().orEmpty()
+            child.isFile && (n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png") || n.endsWith(".webp"))
+        } ?: return null
+        return runCatching {
+            appContext.contentResolver.openInputStream(coverDoc.uri)?.use { stream ->
+                val raw = stream.readBytes()
+                if (raw.size in 256..4_000_000) raw else null
+            }
+        }.getOrNull()
+    }
+
     private fun collectAudioDocumentsWithCover(
         dir: DocumentFile,
         out: MutableList<Pair<DocumentFile, ByteArray?>>,
@@ -424,17 +512,7 @@ class LocalLibraryRepository @Inject constructor(
     ) {
         if (depth > maxDepth) return
         val children = runCatching { dir.listFiles() }.getOrDefault(emptyArray())
-        val folderCoverDoc = children.firstOrNull { child ->
-            child.isFile && child.name?.lowercase() in FOLDER_COVER_NAMES
-        }
-        val folderCoverBytes = folderCoverDoc?.let { doc ->
-            runCatching {
-                appContext.contentResolver.openInputStream(doc.uri)?.use { stream ->
-                    val raw = stream.readBytes()
-                    if (raw.size in 256..4_000_000) raw else null
-                }
-            }.getOrNull()
-        }
+        val folderCoverBytes = findFolderCoverBytes(dir)
         for (child in children) {
             if (child.isDirectory) {
                 collectAudioDocumentsWithCover(child, out, maxDepth, depth + 1)

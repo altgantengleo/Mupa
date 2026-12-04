@@ -708,6 +708,7 @@ class MupaAppViewModel @Inject constructor(
                 eqGainsDb = eqGainsDb,
                 playlists = playlists,
                 favoriteTracks = favoriteTracks,
+                listeningEvents = listeningStatsRepository.exportPlayEventsForBackup(),
             )
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -748,11 +749,23 @@ class MupaAppViewModel @Inject constructor(
             }
             MupaBackupCodec.importJson(raw).fold(
                 onSuccess = { restored ->
-                    applyRestoredBackup(restored)
-                    onRestoreEq(restored.eqPreset, restored.eqGainsDb)
-                    postTransientSettingsStatus(
-                        "Pulih: ${restored.playlists.size} playlist, ${restored.favoriteTracks.size} favorit, & pengaturan.",
-                    )
+                    if (restored.listeningEvents.isNotEmpty()) {
+                        listeningStatsRepository.restorePlayEventsFromBackup(
+                            incoming = restored.listeningEvents,
+                            replaceExisting = restored.replaceExistingStats,
+                        )
+                    }
+                    if (!restored.statsOnlyImport) {
+                        applyRestoredBackup(restored)
+                        onRestoreEq(restored.eqPreset, restored.eqGainsDb)
+                        postTransientSettingsStatus(
+                            "Pulih: ${restored.playlists.size} playlist, ${restored.favoriteTracks.size} favorit, ${restored.listeningEvents.size} riwayat putar.",
+                        )
+                    } else {
+                        postTransientSettingsStatus(
+                            "Statistik dengar dipulihkan (${restored.listeningEvents.size} riwayat putar).",
+                        )
+                    }
                 },
                 onFailure = { err ->
                     postTransientSettingsStatus(err.message ?: "Berkas cadangan tidak valid.")

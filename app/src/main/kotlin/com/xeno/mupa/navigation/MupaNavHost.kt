@@ -349,6 +349,8 @@ fun MupaNavHost(
                 onImportLocalFiles = launchFileImport,
                 onImportLocalFolder = launchFolderImport,
                 onRescanFolders = vm::rescanFolders,
+                onRemoveFolder = vm::removeFolder,
+                onResetLocalLibrary = vm::resetLocalLibrary,
                 onRemoveLocalTrack = vm::removeLocalTrack,
                 onToggleFavoriteTrack = vm::toggleLocalFavorite,
                 onCreatePlaylist = vm::createPlaylist,

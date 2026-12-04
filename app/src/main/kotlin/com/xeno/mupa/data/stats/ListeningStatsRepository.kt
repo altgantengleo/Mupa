@@ -24,6 +24,18 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Serializable
+data class BackupPlayEventRecord(
+    val trackId: String,
+    val title: String,
+    val artistName: String,
+    val albumTitle: String? = null,
+    val artworkUrl: String? = null,
+    val sourceType: String = AudioSourceType.STREAMING.name,
+    val startedAtMs: Long,
+    val durationSec: Int = 180,
+)
+
+@Serializable
 private data class PlayEventRecord(
     val trackId: String,
     val title: String,
@@ -224,6 +236,53 @@ class ListeningStatsRepository @Inject constructor(
                     skippedSceneCounts = skippedSceneCounts.toMap(),
                 ),
             )
+        }
+    }
+
+    fun exportPlayEventsForBackup(): List<BackupPlayEventRecord> = synchronized(lock) {
+        events.map { e ->
+            BackupPlayEventRecord(
+                trackId = e.trackId,
+                title = e.title,
+                artistName = e.artistName,
+                albumTitle = e.albumTitle,
+                artworkUrl = e.artworkUrl,
+                sourceType = e.sourceType,
+                startedAtMs = e.startedAtMs,
+                durationSec = e.durationSec,
+            )
+        }
+    }
+
+    fun restorePlayEventsFromBackup(
+        incoming: List<BackupPlayEventRecord>,
+        replaceExisting: Boolean = false,
+    ) {
+        if (incoming.isEmpty()) return
+        val mapped = incoming.map { e ->
+            PlayEventRecord(
+                trackId = e.trackId,
+                title = e.title,
+                artistName = e.artistName,
+                albumTitle = e.albumTitle,
+                artworkUrl = e.artworkUrl,
+                sourceType = e.sourceType,
+                startedAtMs = e.startedAtMs,
+                durationSec = e.durationSec.coerceIn(0, 14_400),
+            )
+        }
+        synchronized(lock) {
+            if (replaceExisting) {
+                events.clear()
+            }
+            events.addAll(mapped)
+            events.sortBy { it.startedAtMs }
+            if (events.size > MAX_EVENTS) {
+                events.subList(0, events.size - MAX_EVENTS).clear()
+            }
+            val copy = events.toList()
+            _stats.value = computeSnapshot(copy)
+            persistAsync(copy)
         }
     }
 

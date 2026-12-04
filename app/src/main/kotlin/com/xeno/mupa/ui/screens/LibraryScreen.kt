@@ -580,6 +580,14 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch { localLibraryRepository.rescanFolders() }
     }
 
+    fun removeFolder(treeUriString: String) {
+        viewModelScope.launch { localLibraryRepository.removeLocalFolder(treeUriString) }
+    }
+
+    fun resetLocalLibrary() {
+        viewModelScope.launch { localLibraryRepository.resetAllLocalLibrary() }
+    }
+
     fun removeLocalTrack(trackId: String) {
         viewModelScope.launch { localLibraryRepository.removeTrackFromLibrary(trackId) }
     }
@@ -660,6 +668,8 @@ fun LibraryScreen(
     onImportLocalFiles: () -> Unit,
     onImportLocalFolder: () -> Unit,
     onRescanFolders: () -> Unit,
+    onRemoveFolder: (String) -> Unit = {},
+    onResetLocalLibrary: () -> Unit = {},
     onRemoveLocalTrack: (String) -> Unit,
     onToggleFavoriteTrack: (String) -> Unit,
     onCreatePlaylist: (String) -> Unit,
@@ -2118,10 +2128,85 @@ fun LibraryScreen(
                                 )
                             }
                             if (uiState.connectedFolders.isNotEmpty()) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = "FOLDER TERHUBUNG (${uiState.connectedFolders.size})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    uiState.connectedFolders.forEach { folder ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(MupaRadii.Tile)
+                                                .background(MaterialTheme.colorScheme.surfaceContainer)
+                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Tile)
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CreateNewFolder,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = folder.displayName,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = "${folder.trackCount} lagu · hapus untuk auto-reset",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { onRemoveFolder(folder.treeUriString) },
+                                                modifier = Modifier.size(34.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "Hapus folder ${folder.displayName}",
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(19.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    MupaSecondaryButton(
+                                        text = "Pindai Ulang",
+                                        icon = Icons.Rounded.Refresh,
+                                        onClick = onRescanFolders,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    MupaSecondaryButton(
+                                        text = "Reset Lokal",
+                                        icon = Icons.Rounded.DeleteOutline,
+                                        onClick = onResetLocalLibrary,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            } else if (uiState.tracks.isNotEmpty()) {
                                 MupaSecondaryButton(
-                                    text = "Pindai Ulang Folder",
-                                    icon = Icons.Rounded.Refresh,
-                                    onClick = onRescanFolders,
+                                    text = "Reset Pustaka Lokal",
+                                    icon = Icons.Rounded.DeleteOutline,
+                                    onClick = onResetLocalLibrary,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }

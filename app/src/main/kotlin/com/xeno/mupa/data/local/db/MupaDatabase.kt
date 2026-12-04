@@ -114,8 +114,17 @@ interface LocalTrackDao {
     @Query("UPDATE local_tracks SET isMissing = :missing WHERE uriString = :uriString")
     suspend fun markMissing(uriString: String, missing: Boolean)
 
+    @Query("SELECT * FROM local_tracks WHERE folderTreeUri = :folderTreeUri")
+    suspend fun getTracksByFolder(folderTreeUri: String): List<LocalTrackEntity>
+
     @Query("DELETE FROM local_tracks WHERE uriString = :uriString")
     suspend fun deleteByUri(uriString: String)
+
+    @Query("DELETE FROM local_tracks WHERE folderTreeUri = :folderTreeUri")
+    suspend fun deleteByFolder(folderTreeUri: String)
+
+    @Query("DELETE FROM local_tracks")
+    suspend fun deleteAll()
 
     @Query("DELETE FROM local_tracks WHERE isMissing = 1")
     suspend fun purgeMissing()
@@ -134,6 +143,9 @@ interface LocalFolderDao {
 
     @Query("DELETE FROM local_folders WHERE treeUriString = :treeUriString")
     suspend fun deleteByUri(treeUriString: String)
+
+    @Query("DELETE FROM local_folders")
+    suspend fun deleteAll()
 }
 
 @Dao
