@@ -7,10 +7,12 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tanh
 
 enum class EqPreset(
     val label: String,
@@ -47,6 +49,9 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
     private var gainsDb: FloatArray = floatArrayOf(0f, 0f, 0f, 0f, 0f)
 
     @Volatile
+    private var volumeBoostPercent: Int = MIN_VOLUME_BOOST_PERCENT
+
+    @Volatile
     private var coeffs: Array<BiquadCoeffs> = computeAllCoeffs(48_000, floatArrayOf(0f, 0f, 0f, 0f, 0f))
 
     private var sampleRateHz: Int = 48_000
@@ -63,6 +68,7 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
         val clone = FiveBandEqualizerProcessor()
         clone.setEnabled(enabled)
         clone.setBandGains(gainsDb.toList())
+        clone.setVolumeBoostPercent(volumeBoostPercent)
         syncedClones.add(clone)
         return clone
     }
@@ -86,9 +92,18 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
         syncedClones.forEach { it.setBandGains(snapshot) }
     }
 
+    fun setVolumeBoostPercent(percent: Int) {
+        val clamped = percent.coerceIn(MIN_VOLUME_BOOST_PERCENT, MAX_VOLUME_BOOST_PERCENT)
+        volumeBoostPercent = clamped
+        syncedClones.forEach { it.setVolumeBoostPercent(clamped) }
+    }
+
+    fun currentVolumeBoostPercent(): Int = volumeBoostPercent
+
     fun currentGains(): List<Float> = gainsDb.toList()
 
-    fun isFlatOrDisabled(): Boolean = !enabled || gainsDb.all { kotlin.math.abs(it) < 0.05f }
+    fun isFlatOrDisabled(): Boolean =
+        !enabled || (gainsDb.all { abs(it) < 0.05f } && volumeBoostPercent <= MIN_VOLUME_BOOST_PERCENT)
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
@@ -113,6 +128,14 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
         }
 
         val activeCoeffs = coeffs
+        val hasEqBands = gainsDb.any { abs(it) >= 0.05f }
+        val boostPct = volumeBoostPercent
+        // 100% = 1.0x (0 dB), 200% = 2.5x (~+8 dB) dengan soft-knee tanh limiter agar kencang tanpa pecah
+        val boostGain = if (boostPct > MIN_VOLUME_BOOST_PERCENT) {
+            1.0 + ((boostPct - MIN_VOLUME_BOOST_PERCENT) / 100.0) * 1.5
+        } else {
+            1.0
+        }
         val channels = channelCount
         val totalSamples = remaining / 2
 
@@ -120,18 +143,30 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
             val ch = i % channels
             var x = inputBuffer.short.toDouble() / 32768.0
 
-            val chZ1 = z1[ch]
-            val chZ2 = z2[ch]
-            for (b in 0 until BAND_COUNT) {
-                val c = activeCoeffs[b]
-                val y = c.b0 * x + chZ1[b]
-                chZ1[b] = c.b1 * x - c.a1 * y + chZ2[b]
-                chZ2[b] = c.b2 * x - c.a2 * y
-                x = y
+            if (hasEqBands) {
+                val chZ1 = z1[ch]
+                val chZ2 = z2[ch]
+                for (b in 0 until BAND_COUNT) {
+                    val c = activeCoeffs[b]
+                    val y = c.b0 * x + chZ1[b]
+                    chZ1[b] = c.b1 * x - c.a1 * y + chZ2[b]
+                    chZ2[b] = c.b2 * x - c.a2 * y
+                    x = y
+                }
             }
 
-            // Soft-limit untuk mencegah hard clipping saat boost tinggi
-            val limited = x.coerceIn(-0.9999, 0.9999)
+            if (boostGain > 1.0) {
+                x *= boostGain
+            }
+
+            // Soft-knee limiter di atas 0.78: sinyal normal tetap transparan, puncak boost 200% halus tanpa distorsi kasar
+            val absX = abs(x)
+            val limited = if (absX > 0.78) {
+                val sign = if (x >= 0.0) 1.0 else -1.0
+                sign * (0.78 + 0.219 * tanh((absX - 0.78) / 0.22))
+            } else {
+                x
+            }
             val pcm = (limited * 32767.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
             output.putShort(pcm.toShort())
         }
@@ -156,6 +191,8 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
         const val BAND_COUNT = 5
         const val MIN_GAIN_DB = -12f
         const val MAX_GAIN_DB = 12f
+        const val MIN_VOLUME_BOOST_PERCENT = 100
+        const val MAX_VOLUME_BOOST_PERCENT = 200
         val BAND_FREQUENCIES_HZ = listOf(60, 250, 1000, 4000, 12000)
         val BAND_LABELS = listOf("60Hz", "250Hz", "1kHz", "4kHz", "12kHz")
 

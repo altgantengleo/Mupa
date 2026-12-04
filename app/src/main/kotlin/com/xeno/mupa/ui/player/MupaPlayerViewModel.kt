@@ -369,11 +369,18 @@ class MupaPlayerViewModel @Inject constructor(
                     }
                 }
         }
-        // v3.0 Kecepatan putar permanen (bebas bentrok, persist antar-lagu & sesi)
+        // v3.0+ Kecepatan putar (pitch tetap 1.0x) & Volume Boost 100-200% permanen antar-sesi
         runCatching {
-            val savedSpeed = appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
-                .getFloat("playback_speed", 1.0f)
-                .coerceIn(0.75f, 2.0f)
+            val prefs = appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
+            val savedSpeed = prefs.getFloat("playback_speed", 1.0f).coerceIn(0.50f, 2.0f)
+            val savedBoost = prefs.getInt("volume_boost_percent", 100).coerceIn(
+                FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT,
+                FiveBandEqualizerProcessor.MAX_VOLUME_BOOST_PERCENT,
+            )
+            if (savedBoost > 100) {
+                equalizerProcessor.setVolumeBoostPercent(savedBoost)
+                _uiState.update { it.copy(volumeBoostPercent = savedBoost) }
+            }
             if (savedSpeed != 1.0f) {
                 _uiState.update { it.copy(playbackSpeed = savedSpeed) }
                 viewModelScope.launch {
@@ -1527,8 +1534,25 @@ class MupaPlayerViewModel @Inject constructor(
         _uiState.update { it.copy(eqPreset = EqPreset.CUSTOM, eqGainsDb = current) }
     }
 
+    fun setVolumeBoostPercent(percent: Int) {
+        val clamped = percent.coerceIn(
+            FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT,
+            FiveBandEqualizerProcessor.MAX_VOLUME_BOOST_PERCENT,
+        )
+        equalizerProcessor.setVolumeBoostPercent(clamped)
+        _uiState.update { it.copy(volumeBoostPercent = clamped) }
+        runCatching {
+            appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putInt("volume_boost_percent", clamped)
+                .apply()
+        }
+    }
+
     fun resetEq() {
         selectEqPreset(EqPreset.FLAT)
+        setVolumeBoostPercent(FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT)
+        setPlaybackSpeed(1.0f)
     }
 
     fun fetchLyricsForCurrentTrack(forceRefresh: Boolean = false) {
@@ -1723,7 +1747,7 @@ class MupaPlayerViewModel @Inject constructor(
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.75f, 2.0f)
+        val clamped = ((speed * 20f).toInt() / 20f).coerceIn(0.50f, 2.0f)
         _uiState.update { it.copy(playbackSpeed = clamped) }
         runCatching {
             appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
@@ -1732,6 +1756,7 @@ class MupaPlayerViewModel @Inject constructor(
                 .apply()
         }
         withController { ctrl ->
+            // Pitch selalu dikunci di 1.0f (Sonic time-stretching Media3 menjaga nada vokal tetap natural)
             ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(clamped, 1f)
         }
     }

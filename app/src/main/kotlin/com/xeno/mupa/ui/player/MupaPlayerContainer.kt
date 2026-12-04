@@ -203,6 +203,8 @@ fun MupaPlayerOverlayHost(
     onResetLyricsOffset: () -> Unit,
     onCycleSleepTimer: () -> Unit,
     onCyclePlaybackSpeed: () -> Unit = {},
+    onSetPlaybackSpeed: (Float) -> Unit = {},
+    onVolumeBoostChange: (Int) -> Unit = {},
     onSelectEqPreset: (com.xeno.mupa.playback.eq.EqPreset) -> Unit,
     onEqBandChange: (Int, Float) -> Unit,
     onResetEq: () -> Unit,
@@ -1454,6 +1456,10 @@ fun MupaPlayerOverlayHost(
                         onBandGainChange = onEqBandChange,
                         onReset = onResetEq,
                         onClose = onCloseOverlay,
+                        volumeBoostPercent = playerState.volumeBoostPercent,
+                        onVolumeBoostChange = onVolumeBoostChange,
+                        playbackSpeed = playerState.playbackSpeed,
+                        onPlaybackSpeedChange = onSetPlaybackSpeed,
                     )
                     else -> Unit
                 }
@@ -1692,6 +1698,8 @@ internal fun FullNowPlayingContent(
     onResetLyricsOffset: () -> Unit,
     onCycleSleepTimer: () -> Unit,
     onCyclePlaybackSpeed: () -> Unit = {},
+    onSetPlaybackSpeed: (Float) -> Unit = {},
+    onVolumeBoostChange: (Int) -> Unit = {},
     onOpenArtist: (com.xeno.mupa.core.model.Artist) -> Unit = {},
     trackTransitionDir: Int = 1,
     fullPlayerStyle: FullPlayerStyle = FullPlayerStyle.MUPA_AURA,

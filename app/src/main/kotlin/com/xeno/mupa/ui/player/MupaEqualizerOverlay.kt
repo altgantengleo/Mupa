@@ -53,6 +53,10 @@ fun MupaEqualizerOverlay(
     onBandGainChange: (Int, Float) -> Unit,
     onReset: () -> Unit,
     onClose: () -> Unit,
+    volumeBoostPercent: Int = FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT,
+    onVolumeBoostChange: (Int) -> Unit = {},
+    playbackSpeed: Float = 1.0f,
+    onPlaybackSpeedChange: (Float) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val appearance = LocalMupaAppearance.current
@@ -143,12 +147,136 @@ fun MupaEqualizerOverlay(
             }
         }
 
+        // Volume Boost 100% - 200% (Soft-Limiter Preamp)
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text(
+                        text = "Penguat Volume",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = if (volumeBoostPercent > 100) "Soft-limiter aktif · lebih lantang tanpa pecah" else "Normal (100% · tanpa penguatan)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = "$volumeBoostPercent%",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (volumeBoostPercent > 100) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Slider(
+                value = volumeBoostPercent.toFloat(),
+                onValueChange = { raw ->
+                    val stepped = ((raw / 5f).roundToInt() * 5).coerceIn(
+                        FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT,
+                        FiveBandEqualizerProcessor.MAX_VOLUME_BOOST_PERCENT,
+                    )
+                    onVolumeBoostChange(stepped)
+                },
+                valueRange = FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT.toFloat()..FiveBandEqualizerProcessor.MAX_VOLUME_BOOST_PERCENT.toFloat(),
+                colors = SliderDefaults.colors(
+                    thumbColor = MaterialTheme.colorScheme.primary,
+                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(100, 125, 150, 175, 200).forEach { pct ->
+                    FilterChip(
+                        selected = volumeBoostPercent == pct,
+                        onClick = { onVolumeBoostChange(pct) },
+                        label = { Text("$pct%") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MupaPalette.LogoCharcoal,
+                        ),
+                    )
+                }
+            }
+        }
+
+        // Kecepatan Putar (0.50x - 2.00x) dengan Pitch Terjaga (1.0x)
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text(
+                        text = "Kecepatan Putar",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Pitch tetap terjaga (nada vokal natural)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                val speedLabel = if (playbackSpeed % 0.25f == 0f) {
+                    "${playbackSpeed.toString().removeSuffix(".0")}×"
+                } else {
+                    String.format(java.util.Locale.US, "%.2f×", playbackSpeed)
+                }
+                Text(
+                    text = speedLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (kotlin.math.abs(playbackSpeed - 1.0f) > 0.01f) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+            Slider(
+                value = playbackSpeed,
+                onValueChange = { raw ->
+                    val stepped = ((raw * 20f).roundToInt() / 20f).coerceIn(0.50f, 2.0f)
+                    onPlaybackSpeedChange(stepped)
+                },
+                valueRange = 0.50f..2.00f,
+                colors = SliderDefaults.colors(
+                    thumbColor = MaterialTheme.colorScheme.primary,
+                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(0.75f to "0.75×", 1.0f to "1×", 1.25f to "1.25×", 1.5f to "1.5×", 2.0f to "2×").forEach { (spd, lbl) ->
+                    FilterChip(
+                        selected = kotlin.math.abs(playbackSpeed - spd) < 0.02f,
+                        onClick = { onPlaybackSpeedChange(spd) },
+                        label = { Text(lbl) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MupaPalette.LogoCharcoal,
+                        ),
+                    )
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(4.dp))
         OutlinedButton(
             onClick = onReset,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("Reset ke Flat (0 dB)")
+            Text("Reset Semua (Flat · 100% · 1×)")
         }
     }
 }

@@ -305,6 +305,8 @@ class MainActivity : ComponentActivity() {
                     onResetLyricsOffset = playerViewModel::resetLyricsOffset,
                     onCycleSleepTimer = playerViewModel::cycleSleepTimer,
                     onCyclePlaybackSpeed = playerViewModel::cyclePlaybackSpeed,
+                    onSetPlaybackSpeed = playerViewModel::setPlaybackSpeed,
+                    onVolumeBoostChange = playerViewModel::setVolumeBoostPercent,
                     onSelectEqPreset = playerViewModel::selectEqPreset,
                     onEqBandChange = playerViewModel::updateEqBand,
                     onResetEq = playerViewModel::resetEq,

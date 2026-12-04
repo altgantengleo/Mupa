@@ -83,6 +83,7 @@ data class MupaPlayerUiState(
     val lyricsOffsetMs: Long = 0L,
     val eqPreset: EqPreset = EqPreset.FLAT,
     val eqGainsDb: List<Float> = EqPreset.FLAT.gainsDb,
+    val volumeBoostPercent: Int = 100,
     val activeOverlay: PlayerOverlayPane = PlayerOverlayPane.NONE,
     val isCinemaMode: Boolean = false,
     val sleepTimerMinutes: Int? = null,
