@@ -3,32 +3,23 @@ package com.xeno.mupa.ui.wrapped
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.RectF
-import android.graphics.Shader
+import android.graphics.Path as AndroidPath
 import android.graphics.Typeface
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.EaseInOutSine
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,19 +35,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,8 +54,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,13 +64,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -88,20 +85,32 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import coil3.request.allowHardware
 import coil3.request.crossfade
+import coil3.toBitmap
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
+import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
+import com.xeno.mupa.core.designsystem.theme.UltraDynamicExtractor
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.data.stats.ListeningStatsSnapshot
 import kotlinx.coroutines.Dispatchers
@@ -111,21 +120,99 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Calendar
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.max
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
-private const val WRAPPED_SLIDE_COUNT = 7
-private const val SLIDE_DURATION_MS = 6_800L
+private const val BEAT_COUNT = 6
+private const val BEAT_DURATION_MS = 6_400L
+
+private val ObsidianCanvas = Color(0xFF0A0A0C)
+private val DotInk = Color(0xFF1A1A20)
+private val EditorialCream = Color(0xFFF4F2EC)
+private val EditorialMuted = Color(0x8CF4F2EC)
+private val PaperBg = Color(0xFFEEECE6)
+private val PaperInk = Color(0xFF17171B)
+private val PaperMuted = Color(0xFF62605A)
+
+private val EditorialEase = CubicBezierEasing(0.18f, 0f, 0f, 1f)
+
+private fun easeOutCubic(t: Float): Float {
+    val c = 1f - t.coerceIn(0f, 1f)
+    return 1f - c * c * c
+}
+
+private fun stagger(progress: Float, index: Int, count: Int, window: Float = 0.52f): Float {
+    if (count <= 1) return progress.coerceIn(0f, 1f)
+    val start = index * (1f - window) / (count - 1)
+    return ((progress - start) / window).coerceIn(0f, 1f)
+}
+
+private fun Modifier.staggeredRise(
+    progress: () -> Float,
+    index: Int,
+    count: Int,
+    riseDp: Float = 26f,
+): Modifier = graphicsLayer {
+    val e = easeOutCubic(stagger(progress(), index, count))
+    alpha = e
+    translationY = (1f - e) * riseDp.dp.toPx()
+}
 
 /**
- * Mupa Wrapped 3.3 — Pengalaman Story Interaktif Layar Penuh (7 Slide Sinematik):
- * - 100% data lokal di perangkat (tanpa login, tanpa kunci tunggu tanggal 3 / minimal 10 lagu).
- * - Living 4-Orb Holographic Aurora Canvas yang berubah palet per slide.
- * - Radar 24 Jam Circadian, Top Artis & Lagu + Putar Langsung, Ritme Mingguan & Rekor Obsesi,
- *   Aura Warna Musik (Eksplorasi vs Loyalitas), dan Kartu Kolektor 3D Holografik yang bisa di-share PNG!
+ * Tiled 1-draw dot matrix shader (zero overdraw, matte print texture ala Swiss editorial).
+ */
+private fun Modifier.mupaDotMatrix(
+    dotColor: Color = DotInk,
+    spacing: Dp = 18.dp,
+    radius: Dp = 1.15.dp,
+): Modifier = drawWithCache {
+    val step = spacing.toPx().roundToInt().coerceAtLeast(6)
+    val tile = ImageBitmap(step, step)
+    androidx.compose.ui.graphics.Canvas(tile).drawCircle(
+        center = Offset(step / 2f, step / 2f),
+        radius = radius.toPx(),
+        paint = androidx.compose.ui.graphics.Paint().apply {
+            color = dotColor
+            isAntiAlias = true
+        },
+    )
+    val shaderBrush = ShaderBrush(ImageShader(tile, TileMode.Repeated, TileMode.Repeated))
+    onDrawBehind {
+        drawRect(brush = shaderBrush)
+    }
+}
+
+/**
+ * Bentuk tepi sobekan struk kertas thermal (zigzag fisik di atas dan bawah).
+ */
+private object ZigzagReceiptShape : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val toothW = with(density) { 18.dp.toPx() }
+        val toothH = with(density) { 8.dp.toPx() }
+        val teeth = (size.width / toothW).roundToInt().coerceAtLeast(8)
+        val step = size.width / teeth
+        val path = Path().apply {
+            moveTo(0f, toothH)
+            for (i in 0 until teeth) {
+                lineTo(i * step + step / 2f, 0f)
+                lineTo((i + 1) * step, toothH)
+            }
+            lineTo(size.width, size.height - toothH)
+            for (i in teeth downTo 1) {
+                lineTo(i * step - step / 2f, size.height)
+                lineTo((i - 1) * step, size.height - toothH)
+            }
+            close()
+        }
+        return Outline.Generic(path)
+    }
+}
+
+/**
+ * Mupa Kilas Balik (Wrapped) — Desain Editorial Kinetik Tanpa AI Slop:
+ * - Matte obsidian + tekstur dot-matrix + watermark tipografi raksasa bergerak di belakang layar.
+ * - Warna aksen diekstrak langsung dari sampul album #1 pengguna lewat Android Palette (fallback Ember Coral).
+ * - Koreografi baris-demi-baris, angka odometer mekanis, piringan vinyl keluar dari sampul, dan Struk Thermal Sobekan
+ *   dengan barcode asli yang bisa dibagikan jadi PNG 1080×1720.
  */
 @Composable
 fun MupaWrappedStoryDialog(
@@ -139,79 +226,119 @@ fun MupaWrappedStoryDialog(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val yearLabel = remember { Calendar.getInstance().get(Calendar.YEAR).toString() }
 
-    var currentSlide by remember { mutableIntStateOf(0) }
-    var slideDirection by remember { mutableIntStateOf(1) }
+    var currentBeat by remember { mutableIntStateOf(0) }
     var isPaused by remember { mutableStateOf(false) }
-    var isSharingCard by remember { mutableStateOf(false) }
-    val slideProgress = remember { Animatable(0f) }
+    var isSharingReceipt by remember { mutableStateOf(false) }
+    val beatBarProgress = remember { Animatable(0f) }
+    val beatEnterAnim = remember { Animatable(0f) }
 
-    val personaColors = remember(stats.personaAuraArgb) {
-        val raw = stats.personaAuraArgb.map { Color(it) }
-        if (raw.size >= 3) raw else listOf(Color(0xFFFF5A3C), Color(0xFFFFB067), Color(0xFF7C3AED))
-    }
-
-    // Palet warna sinematik per slide (morph halus 750ms)
-    val slidePalette = remember(currentSlide, personaColors) {
-        when (currentSlide) {
-            0 -> Triple(personaColors[0], personaColors[1], personaColors[2])
-            1 -> Triple(Color(0xFF38BDF8), Color(0xFF818CF8), Color(0xFFF43F5E))
-            2 -> Triple(Color(0xFFFF5A3C), Color(0xFFF59E0B), Color(0xFFEC4899))
-            3 -> Triple(Color(0xFF10B981), Color(0xFF06B6D4), Color(0xFF6366F1))
-            4 -> Triple(Color(0xFFF97316), Color(0xFFEF4444), Color(0xFFA855F7))
-            5 -> Triple(personaColors[2], personaColors[0], personaColors[1])
-            else -> Triple(personaColors[0], Color(0xFF38BDF8), personaColors[2])
-        }
-    }
-
-    val c1 by animateColorAsState(slidePalette.first, MupaMotion.standardTween(750), label = "wrC1")
-    val c2 by animateColorAsState(slidePalette.second, MupaMotion.standardTween(750), label = "wrC2")
-    val c3 by animateColorAsState(slidePalette.third, MupaMotion.standardTween(750), label = "wrC3")
-
-    // Auto-advance untuk slide 0..5; slide terakhir (Kartu Kolektor) berhenti agar user bebas tilt & share
-    LaunchedEffect(currentSlide, isPaused) {
-        if (currentSlide >= WRAPPED_SLIDE_COUNT - 1) {
-            slideProgress.snapTo(1f)
+    // Ekstrak warna editorial asli dari cover lagu/artis #1 pengguna (bukan warna pelangi acak!)
+    var extractedAccent by remember { mutableStateOf(MupaPalette.LogoCoral) }
+    val heroArtUrl = stats.topTracks.firstOrNull()?.track?.artworkUrl
+        ?: stats.topArtists.firstOrNull()?.artworkUrl
+    LaunchedEffect(heroArtUrl) {
+        if (heroArtUrl.isNullOrBlank()) {
+            extractedAccent = MupaPalette.LogoCoral
             return@LaunchedEffect
         }
-        if (slideProgress.value >= 0.99f) slideProgress.snapTo(0f)
-        while (!isPaused && slideProgress.value < 1f) {
+        val picked = withContext(Dispatchers.IO) {
+            runCatching {
+                val loader = SingletonImageLoader.get(context)
+                val req = ImageRequest.Builder(context)
+                    .data(heroArtUrl)
+                    .size(160)
+                    .allowHardware(false)
+                    .build()
+                val bmp = loader.execute(req).image?.toBitmap() ?: return@runCatching null
+                val pal = UltraDynamicExtractor.extractFromBitmap(bmp)
+                if (pal.glowIntensity > 0.08f) pal.glow1 else MupaPalette.LogoCoral
+            }.getOrNull()
+        }
+        if (picked != null) extractedAccent = picked
+    }
+
+    val activeAccent by animateColorAsState(
+        targetValue = when (currentBeat) {
+            0 -> MupaPalette.LogoCoral
+            5 -> PaperBg
+            else -> extractedAccent
+        },
+        animationSpec = MupaMotion.standardTween(620),
+        label = "wrappedEditorialAccent",
+    )
+
+    // Clock kontinu untuk watermark tipografi latar (dibaca di drawBehind saja -> 0 rekomposisi!)
+    var clockNanos by remember { mutableLongStateOf(System.nanoTime()) }
+    LaunchedEffect(isPaused) {
+        while (true) {
+            if (!isPaused) {
+                withInfiniteAnimationFrameNanos { clockNanos = it }
+            } else {
+                delay(60L)
+            }
+        }
+    }
+
+    // Animasi masuk koreografi setiap beat
+    LaunchedEffect(currentBeat) {
+        beatEnterAnim.snapTo(0f)
+        beatEnterAnim.animateTo(1f, tween(durationMillis = 820, easing = EditorialEase))
+    }
+
+    // Auto-advance beat 0..4; beat 5 (Struk Kertas) berhenti agar pengguna leluasa membaca & membagikan struk
+    LaunchedEffect(currentBeat, isPaused) {
+        if (currentBeat >= BEAT_COUNT - 1) {
+            beatBarProgress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        if (beatBarProgress.value >= 0.99f) beatBarProgress.snapTo(0f)
+        while (!isPaused && beatBarProgress.value < 1f) {
             val stepMs = 40L
             delay(stepMs)
-            val next = (slideProgress.value + stepMs.toFloat() / SLIDE_DURATION_MS).coerceAtMost(1f)
-            slideProgress.snapTo(next)
+            val next = (beatBarProgress.value + stepMs.toFloat() / BEAT_DURATION_MS).coerceAtMost(1f)
+            beatBarProgress.snapTo(next)
             if (next >= 1f) {
-                slideDirection = 1
-                currentSlide = (currentSlide + 1).coerceAtMost(WRAPPED_SLIDE_COUNT - 1)
-                slideProgress.snapTo(0f)
+                currentBeat = (currentBeat + 1).coerceAtMost(BEAT_COUNT - 1)
+                beatBarProgress.snapTo(0f)
                 break
             }
         }
     }
 
-    fun goNext() {
+    fun nextBeat() {
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        if (currentSlide < WRAPPED_SLIDE_COUNT - 1) {
-            slideDirection = 1
-            currentSlide++
-            scope.launch { slideProgress.snapTo(0f) }
+        if (currentBeat < BEAT_COUNT - 1) {
+            currentBeat++
+            scope.launch { beatBarProgress.snapTo(0f) }
         } else {
             onDismiss()
         }
     }
 
-    fun goPrev() {
+    fun prevBeat() {
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        if (currentSlide > 0) {
-            slideDirection = -1
-            currentSlide--
-            scope.launch { slideProgress.snapTo(0f) }
+        if (currentBeat > 0) {
+            currentBeat--
+            scope.launch { beatBarProgress.snapTo(0f) }
         } else {
-            scope.launch { slideProgress.snapTo(0f) }
+            scope.launch { beatBarProgress.snapTo(0f) }
         }
     }
 
-    val yearLabel = remember { Calendar.getInstance().get(Calendar.YEAR).toString() }
+    val watermarkWord = remember(currentBeat, stats, yearLabel) {
+        when (currentBeat) {
+            0 -> yearLabel
+            1 -> stats.favoriteWeekdayLabel.uppercase()
+            2 -> (stats.topArtists.firstOrNull()?.artistName ?: "ARTIS").uppercase().take(12)
+            3 -> (stats.topTracks.firstOrNull()?.track?.title ?: "LAGU").uppercase().take(12)
+            4 -> "TOP 05"
+            else -> "MUPA"
+        }
+    }
+
+    val textMeasurer = rememberTextMeasurer()
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -220,74 +347,53 @@ fun MupaWrappedStoryDialog(
             decorFitsSystemWindows = false,
         ),
     ) {
-        val infinite = rememberInfiniteTransition(label = "wrappedAurora")
-        val drift by infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 12_000, easing = EaseInOutSine),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "wrappedDrift",
-        )
-
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF05060A))
+                .background(ObsidianCanvas)
+                .mupaDotMatrix()
                 .drawBehind {
-                    val w = size.width
-                    val h = size.height
-                    val maxDim = max(w, h)
-                    val ang = (drift - 0.5f) * PI.toFloat()
-                    val dx1 = sin(ang) * w * 0.14f
-                    val dy1 = cos(ang * 1.3f) * h * 0.08f
-                    val dx2 = -sin(ang * 1.1f) * w * 0.13f
-                    val dy2 = -cos(ang) * h * 0.07f
-
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(c1.copy(alpha = 0.52f), c1.copy(alpha = 0.12f), Color.Transparent),
-                            center = Offset(w * 0.16f + dx1, h * 0.12f + dy1),
-                            radius = maxDim * 0.78f,
-                        ),
-                    )
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(c2.copy(alpha = 0.44f), c2.copy(alpha = 0.10f), Color.Transparent),
-                            center = Offset(w * 0.88f + dx2, h * 0.82f + dy2),
-                            radius = maxDim * 0.74f,
-                        ),
-                    )
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(c3.copy(alpha = 0.30f), Color.Transparent),
-                            center = Offset(w * 0.52f - dx1 * 0.5f, h * 0.46f + dy1 * 0.5f),
-                            radius = maxDim * 0.62f,
-                        ),
-                    )
+                    // Sapuan warna aksen tipis editorial di tepi atas (bukan bola pelangi!)
                     drawRect(
                         brush = Brush.verticalGradient(
-                            0.0f to Color.Black.copy(alpha = 0.42f),
-                            0.25f to Color.Transparent,
-                            0.78f to Color.Transparent,
-                            1.0f to Color.Black.copy(alpha = 0.55f),
+                            0.0f to activeAccent.copy(alpha = if (currentBeat == 5) 0.08f else 0.22f),
+                            0.42f to Color.Transparent,
+                            1.0f to Color.Black.copy(alpha = 0.45f),
                         ),
                     )
+
+                    // Watermark tipografi raksasa bergerak pelan di belakang konten (0 rekomposisi)
+                    val sec = ((clockNanos % 1_000_000_000_000L) / 1_000_000_000.0).toFloat()
+                    val layoutResult = textMeasurer.measure(
+                        text = watermarkWord,
+                        style = TextStyle(
+                            fontSize = 112.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = (-4).sp,
+                            color = Color.White.copy(alpha = 0.032f),
+                        ),
+                        maxLines = 1,
+                    )
+                    val rowH = layoutResult.size.height * 0.92f
+                    val scrollOffset = (sec * 22f) % rowH.coerceAtLeast(1f)
+                    var y = -rowH + scrollOffset
+                    while (y < size.height + rowH) {
+                        drawText(
+                            textLayoutResult = layoutResult,
+                            topLeft = Offset(x = -12f, y = y),
+                        )
+                        y += rowH
+                    }
                 }
-                .pointerInput(currentSlide) {
+                .pointerInput(currentBeat) {
                     detectTapGestures(
                         onPress = {
                             isPaused = true
                             tryAwaitRelease()
                             isPaused = false
                         },
-                        onTap = { offset ->
-                            if (offset.x < size.width * 0.30f) {
-                                goPrev()
-                            } else {
-                                goNext()
-                            }
+                        onTap = { pos ->
+                            if (pos.x < size.width * 0.30f) prevBeat() else nextBeat()
                         },
                     )
                 },
@@ -297,179 +403,138 @@ fun MupaWrappedStoryDialog(
                     .fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .padding(horizontal = 24.dp, vertical = 14.dp),
             ) {
-                // 1. Segmented Story Progress Bars
+                // 1. Segmented Progress Hairlines
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    for (i in 0 until WRAPPED_SLIDE_COUNT) {
+                    for (i in 0 until BEAT_COUNT) {
                         val fill = when {
-                            i < currentSlide -> 1f
-                            i == currentSlide -> slideProgress.value
+                            i < currentBeat -> 1f
+                            i == currentBeat -> beatBarProgress.value
                             else -> 0f
                         }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(3.dp)
+                                .height(2.5.dp)
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.22f)),
+                                .background(Color.White.copy(alpha = 0.16f)),
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxHeight()
                                     .fillMaxWidth(fill.coerceIn(0f, 1f))
-                                    .clip(CircleShape)
-                                    .background(Color.White),
+                                    .background(EditorialCream),
                             )
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                // 2. Top Story Header (Brand + Slide Label + Close)
+                // 2. Minimal Monospace Top Strip
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.14f))
-                                .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = MupaPalette.LogoCream,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = "MUPA WRAPPED $yearLabel",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = 1.4.sp,
-                                ),
-                                color = Color.White,
-                            )
-                            Text(
-                                text = "${currentSlide + 1} / $WRAPPED_SLIDE_COUNT · ${if (isPaused) "Dijeda" else "Ketuk sisi untuk lanjut"}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.65f),
-                            )
-                        }
-                    }
-
+                    Text(
+                        text = "MUPA // KILAS BALIK $yearLabel · 0${currentBeat + 1}/0$BEAT_COUNT",
+                        style = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 1.2.sp,
+                        ),
+                        color = EditorialMuted,
+                    )
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.12f)),
+                        modifier = Modifier.size(34.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Tutup Mupa Wrapped",
-                            tint = Color.White,
-                            modifier = Modifier.size(19.dp),
+                            contentDescription = "Tutup Kilas Balik",
+                            tint = EditorialCream,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
 
-                // 3. Animated Story Slide Body
+                // 3. Choreographed Editorial Beat Body
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth()
-                        .padding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.CenterStart,
                 ) {
                     AnimatedContent(
-                        targetState = currentSlide,
+                        targetState = currentBeat,
                         transitionSpec = {
-                            val dir = slideDirection
-                            (fadeIn(MupaMotion.standardTween(320)) +
-                                slideInHorizontally(MupaMotion.emphasizedTween(340)) { it / 6 * dir })
-                                .togetherWith(
-                                    fadeOut(MupaMotion.standardTween(220)) +
-                                        slideOutHorizontally(MupaMotion.standardTween(240)) { -it / 8 * dir },
-                                )
+                            fadeIn(tween(240)) togetherWith fadeOut(tween(180))
                         },
-                        label = "wrappedSlideContent",
-                    ) { slide ->
-                        when (slide) {
-                            0 -> SlideIntroTotalMinutes(
+                        label = "wrappedEditorialBeat",
+                    ) { beat ->
+                        val p = { beatEnterAnim.value }
+                        when (beat) {
+                            0 -> BeatOpeningEditorial(
                                 stats = stats,
                                 displayName = displayName,
                                 avatarFile = avatarFile,
                                 initials = initials,
-                                accent = c1,
+                                accent = activeAccent,
+                                enterProgress = p,
                             )
-                            1 -> SlidePersonaAndRadar24h(
+                            1 -> BeatTimeRhythmEditorial(
                                 stats = stats,
-                                accent1 = c1,
-                                accent2 = c2,
+                                accent = activeAccent,
+                                enterProgress = p,
                             )
-                            2 -> SlideTopArtists(
+                            2 -> BeatTopArtistsEditorial(
                                 stats = stats,
-                                accent = c1,
+                                accent = activeAccent,
+                                enterProgress = p,
                             )
-                            3 -> SlideTopSongs(
+                            3 -> BeatHeroTrackVinylEditorial(
                                 stats = stats,
-                                accent = c1,
-                                onPlayTrack = { track ->
-                                    onPlayTrack(track)
-                                    Toast.makeText(context, "Memutar ${track.title}", Toast.LENGTH_SHORT).show()
+                                accent = activeAccent,
+                                enterProgress = p,
+                                onPlayTrack = { t ->
+                                    onPlayTrack(t)
+                                    Toast.makeText(context, "Memutar ${t.title}", Toast.LENGTH_SHORT).show()
                                 },
                             )
-                            4 -> SlideWeeklyRhythmAndObsession(
+                            4 -> BeatTopTracksAndObsessionEditorial(
                                 stats = stats,
-                                accent = c1,
+                                accent = activeAccent,
+                                enterProgress = p,
+                                onPlayTrack = { t ->
+                                    onPlayTrack(t)
+                                    Toast.makeText(context, "Memutar ${t.title}", Toast.LENGTH_SHORT).show()
+                                },
                             )
-                            5 -> SlideAudioAuraSphere(
-                                stats = stats,
-                                c1 = c1,
-                                c2 = c2,
-                                c3 = c3,
-                            )
-                            else -> SlideCollectorCard(
+                            else -> BeatThermalReceiptEditorial(
                                 stats = stats,
                                 displayName = displayName,
-                                avatarFile = avatarFile,
-                                initials = initials,
                                 yearLabel = yearLabel,
-                                c1 = c1,
-                                c2 = c2,
-                                c3 = c3,
-                                isSharing = isSharingCard,
-                                onShareCard = {
-                                    if (!isSharingCard) {
-                                        isSharingCard = true
+                                enterProgress = p,
+                                isSharing = isSharingReceipt,
+                                onShareReceipt = {
+                                    if (!isSharingReceipt) {
+                                        isSharingReceipt = true
                                         scope.launch {
-                                            val ok = shareWrappedCollectorCardPng(
+                                            val ok = shareThermalReceiptPng(
                                                 context = context,
                                                 stats = stats,
                                                 displayName = displayName,
                                                 yearLabel = yearLabel,
-                                                c1 = c1,
-                                                c2 = c2,
-                                                c3 = c3,
                                             )
-                                            isSharingCard = false
+                                            isSharingReceipt = false
                                             if (!ok) {
-                                                Toast.makeText(context, "Gagal menyiapkan kartu bagikan", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, "Gagal menyiapkan struk PNG", Toast.LENGTH_SHORT).show()
                                             }
                                         }
                                     }
@@ -483,40 +548,52 @@ fun MupaWrappedStoryDialog(
     }
 }
 
+/**
+ * Angka odometer bergulir vertikal halus per digit (tanpa bounce/overshoot).
+ */
 @Composable
-private fun SlideIntroTotalMinutes(
+private fun MupaOdometerNumber(
+    targetNumber: Int,
+    style: TextStyle,
+    color: Color,
+    progress: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    val value = (targetNumber * easeOutCubic(progress())).roundToInt()
+    Text(
+        text = value.toString(),
+        style = style.copy(fontFeatureSettings = TABULAR_NUMS_FEATURE),
+        color = color,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun BeatOpeningEditorial(
     stats: ListeningStatsSnapshot,
     displayName: String,
     avatarFile: File?,
     initials: String,
     accent: Color,
+    enterProgress: () -> Float,
 ) {
     val context = LocalContext.current
-    val countAnim = remember { Animatable(0f) }
-    LaunchedEffect(stats.totalMinutes, stats.totalPlays) {
-        countAnim.snapTo(0f)
-        countAnim.animateTo(1f, tween(durationMillis = 1_050, easing = EaseInOutSine))
-    }
-
-    val animatedMinutes = (stats.totalMinutes * countAnim.value).roundToInt()
-    val animatedPlays = (stats.totalPlays * countAnim.value).roundToInt()
-
     Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
+        // Avatar bersih tanpa ring pelangi
         Box(
             modifier = Modifier
-                .size(86.dp)
+                .size(72.dp)
+                .staggeredRise(enterProgress, 0, 4, riseDp = 18f)
                 .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(accent, Color(0xFFFFB067))))
-                .border(2.dp, Color.White.copy(alpha = 0.55f), CircleShape),
+                .background(MupaPalette.Surface2),
             contentAlignment = Alignment.Center,
         ) {
             if (avatarFile != null) {
                 AsyncImage(
-                    model = ImageRequest.Builder(context).data(avatarFile).size(256).crossfade(160).build(),
+                    model = ImageRequest.Builder(context).data(avatarFile).size(256).crossfade(140).build(),
                     contentDescription = displayName,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -524,543 +601,130 @@ private fun SlideIntroTotalMinutes(
             } else {
                 Text(
                     text = initials,
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Black),
-                    color = MupaPalette.LogoCharcoal,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
+                    color = EditorialCream,
                 )
             }
         }
 
         Text(
-            text = "Hai, ${displayName.ifBlank { "Pendengar Mupa" }}",
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = Color.White.copy(alpha = 0.82f),
+            text = "Hai, ${displayName.ifBlank { "Pendengar" }}.\nIni catatan musikmu.",
+            style = TextStyle(
+                fontSize = 34.sp,
+                lineHeight = 38.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-1.2).sp,
+            ),
+            color = EditorialCream,
+            modifier = Modifier.staggeredRise(enterProgress, 1, 4),
         )
 
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = if (stats.totalMinutes > 0) "$animatedMinutes" else "$animatedPlays",
-                style = MaterialTheme.typography.displayLarge.copy(
-                    fontSize = 72.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = (-2).sp,
-                ),
-                color = Color.White,
-            )
-            Text(
-                text = if (stats.totalMinutes > 0) "MENIT BERSAMA MUSIK" else "KALI PUTAR LAGU",
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.8.sp,
-                ),
-                color = accent,
-            )
+        Column(
+            modifier = Modifier.staggeredRise(enterProgress, 2, 4),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                MupaOdometerNumber(
+                    targetNumber = if (stats.totalMinutes > 0) stats.totalMinutes else stats.totalPlays,
+                    style = TextStyle(
+                        fontSize = 72.sp,
+                        lineHeight = 72.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = (-3).sp,
+                    ),
+                    color = accent,
+                    progress = enterProgress,
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = if (stats.totalMinutes > 0) "menit." else "putar.",
+                    style = TextStyle(
+                        fontSize = 32.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-1).sp,
+                    ),
+                    color = EditorialCream,
+                    modifier = Modifier.padding(bottom = 10.dp),
+                )
+            }
         }
+
+        HorizontalDivider(
+            color = Color.White.copy(alpha = 0.14f),
+            modifier = Modifier.staggeredRise(enterProgress, 3, 4, riseDp = 12f),
+        )
 
         Text(
             text = if (stats.totalPlays > 0) {
-                "Kamu sudah memutar $animatedPlays sesi lagu dari ${stats.uniqueTrackCount} judul dan ${stats.uniqueArtistCount} artis unik."
+                "${stats.totalPlays} SESI PUTAR  ·  ${stats.uniqueTrackCount} JUDUL  ·  ${stats.uniqueArtistCount} ARTIS"
             } else {
-                "Mulai putar lagu favoritmu di Mupa — setiap detik akan langsung terekam secara lokal di perangkatmu."
+                "BELUM ADA RIWAYAT · PUTAR LAGU UNTUK MULAI MEREKAM"
             },
-            style = MaterialTheme.typography.bodyLarge,
-            color = Color.White.copy(alpha = 0.78f),
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 12.dp),
+            style = TextStyle(
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                letterSpacing = 0.8.sp,
+                fontFeatureSettings = TABULAR_NUMS_FEATURE,
+            ),
+            color = EditorialMuted,
+            modifier = Modifier.staggeredRise(enterProgress, 3, 4),
         )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            WrappedGlassMiniStat(
-                label = "Total Putar",
-                value = "${stats.totalPlays}",
-                modifier = Modifier.weight(1f),
-            )
-            WrappedGlassMiniStat(
-                label = "Lagu Unik",
-                value = "${stats.uniqueTrackCount}",
-                modifier = Modifier.weight(1f),
-            )
-            WrappedGlassMiniStat(
-                label = "Artis Unik",
-                value = "${stats.uniqueArtistCount}",
-                modifier = Modifier.weight(1f),
-            )
-        }
     }
 }
 
 @Composable
-private fun SlidePersonaAndRadar24h(
-    stats: ListeningStatsSnapshot,
-    accent1: Color,
-    accent2: Color,
-) {
-    val reveal = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        reveal.snapTo(0f)
-        reveal.animateTo(1f, tween(950, easing = EaseInOutSine))
-    }
-
-    val peakLabel = String.format("%02d:00", stats.peakHour)
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .clip(MupaRadii.Pill)
-                .background(Color.White.copy(alpha = 0.12f))
-                .border(1.dp, Color.White.copy(alpha = 0.25f), MupaRadii.Pill)
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(Icons.Rounded.Schedule, contentDescription = null, tint = accent1, modifier = Modifier.size(15.dp))
-            Text(
-                text = "RADAR 24 JAM · PUNCAK $peakLabel",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.sp),
-                color = Color.White,
-            )
-        }
-
-        // Custom 24-Hour Circadian Soundwave Clock Canvas
-        Box(
-            modifier = Modifier.size(230.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val cx = size.width / 2f
-                val cy = size.height / 2f
-                val innerR = size.minDimension * 0.23f
-                val maxBarLen = size.minDimension * 0.22f
-                val maxVal = (stats.hourlyMinutes.maxOrNull() ?: 1).coerceAtLeast(1).toFloat()
-
-                // Ring referensi kaca
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.10f),
-                    radius = innerR,
-                    center = Offset(cx, cy),
-                    style = Stroke(width = 1.5f),
-                )
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.06f),
-                    radius = innerR + maxBarLen,
-                    center = Offset(cx, cy),
-                    style = Stroke(width = 1f),
-                )
-
-                for (hour in 0 until 24) {
-                    val angleRad = ((hour / 24.0) * 2.0 * PI - PI / 2.0)
-                    val value = stats.hourlyMinutes.getOrElse(hour) { 0 }.toFloat()
-                    val ratio = (value / maxVal).coerceIn(0.08f, 1f) * reveal.value
-                    val isPeak = hour == stats.peakHour && value > 0f
-                    val len = maxBarLen * ratio
-
-                    val start = Offset(
-                        x = cx + (cos(angleRad) * (innerR + 4f)).toFloat(),
-                        y = cy + (sin(angleRad) * (innerR + 4f)).toFloat(),
-                    )
-                    val end = Offset(
-                        x = cx + (cos(angleRad) * (innerR + 4f + len)).toFloat(),
-                        y = cy + (sin(angleRad) * (innerR + 4f + len)).toFloat(),
-                    )
-                    drawLine(
-                        color = when {
-                            isPeak -> Color.White
-                            value > 0f -> androidx.compose.ui.graphics.lerp(accent2, accent1, ratio)
-                            else -> Color.White.copy(alpha = 0.16f)
-                        },
-                        start = start,
-                        end = end,
-                        strokeWidth = if (isPeak) 10f else 6.5f,
-                        cap = StrokeCap.Round,
-                    )
-                }
-            }
-
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = peakLabel,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
-                    color = Color.White,
-                )
-                Text(
-                    text = stats.dominantTimeOfDay,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = accent1,
-                )
-            }
-        }
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(MupaRadii.ArtworkLarge)
-                .background(Color.White.copy(alpha = 0.08f))
-                .border(1.dp, Color.White.copy(alpha = 0.22f), MupaRadii.ArtworkLarge)
-                .padding(18.dp),
-        ) {
-            Text(
-                text = "PERSONA MUSIKMU",
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold),
-                color = accent1,
-            )
-            Text(
-                text = stats.personaTitle,
-                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Black),
-                color = Color.White,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = stats.personaTagline,
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.78f),
-                textAlign = TextAlign.Center,
-            )
-        }
-    }
-}
-
-@Composable
-private fun SlideTopArtists(
+private fun BeatTimeRhythmEditorial(
     stats: ListeningStatsSnapshot,
     accent: Color,
+    enterProgress: () -> Float,
 ) {
-    val context = LocalContext.current
-    val top = stats.topArtists.firstOrNull()
-    val totalPlays = stats.totalPlays.coerceAtLeast(1)
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(
-            text = "ARTIS #1 YANG MENGUASAI HARIMU",
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp),
-            color = accent,
-        )
-
-        if (top != null) {
-            val sharePct = ((top.playCount.toFloat() / totalPlays) * 100f).roundToInt().coerceIn(1, 100)
-            Box(
-                modifier = Modifier
-                    .size(146.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.20f))
-                    .border(2.5.dp, accent.copy(alpha = 0.85f), CircleShape)
-                    .padding(6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.10f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (!top.artworkUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context).data(top.artworkUrl).size(384).crossfade(180).build(),
-                            contentDescription = top.artistName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Icon(Icons.Rounded.Person, contentDescription = null, tint = Color.White, modifier = Modifier.size(54.dp))
-                    }
-                }
-            }
-
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = top.artistName,
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Black),
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "${top.playCount}× diputar · $sharePct% dari seluruh waktumu",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.78f),
-                )
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(MupaRadii.ArtworkLarge)
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .border(1.dp, Color.White.copy(alpha = 0.18f), MupaRadii.ArtworkLarge)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                val maxCount = top.playCount.coerceAtLeast(1).toFloat()
-                stats.topArtists.take(5).forEachIndexed { idx, artist ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            text = "#${idx + 1}",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Black),
-                            color = if (idx == 0) accent else Color.White.copy(alpha = 0.55f),
-                            modifier = Modifier.width(28.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = artist.artistName,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Text(
-                                    text = "${artist.playCount}×",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White.copy(alpha = 0.70f),
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(5.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.12f)),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .fillMaxWidth((artist.playCount / maxCount).coerceIn(0.12f, 1f))
-                                        .clip(CircleShape)
-                                        .background(if (idx == 0) accent else Color.White.copy(alpha = 0.65f)),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            Text(
-                text = "Belum ada artis teratas—putar beberapa lagu dulu untuk membuka podium artismu!",
-                style = MaterialTheme.typography.bodyLarge,
-                color = Color.White.copy(alpha = 0.75f),
-                textAlign = TextAlign.Center,
-            )
-        }
-    }
-}
-
-@Composable
-private fun SlideTopSongs(
-    stats: ListeningStatsSnapshot,
-    accent: Color,
-    onPlayTrack: (Track) -> Unit,
-) {
-    val context = LocalContext.current
-    val anthem = stats.topTracks.firstOrNull()
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Text(
-            text = "LAGU ANTHEM #1 MILIKMU",
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp),
-            color = accent,
-        )
-
-        if (anthem != null) {
-            Box(
-                modifier = Modifier
-                    .size(152.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Color.White.copy(alpha = 0.10f))
-                    .border(1.5.dp, Color.White.copy(alpha = 0.40f), RoundedCornerShape(24.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (!anthem.track.artworkUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context).data(anthem.track.artworkUrl).size(512).crossfade(180).build(),
-                        contentDescription = anthem.track.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(56.dp))
-                }
-            }
-
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = anthem.track.title,
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Black),
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "${anthem.track.artistName} · Diputar ${anthem.playCount}×",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.76f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            // 1-Tap Play Anthem right inside Mupa Wrapped!
-            Row(
-                modifier = Modifier
-                    .clip(MupaRadii.Pill)
-                    .background(Color.White)
-                    .clickable { onPlayTrack(anthem.track) }
-                    .padding(horizontal = 18.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color(0xFF0E1016), modifier = Modifier.size(18.dp))
-                Text(
-                    text = "Putar Anthem Ini",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = Color(0xFF0E1016),
-                )
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(MupaRadii.ArtworkLarge)
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .border(1.dp, Color.White.copy(alpha = 0.18f), MupaRadii.ArtworkLarge)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                stats.topTracks.take(5).forEachIndexed { idx, item ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onPlayTrack(item.track) }
-                            .padding(vertical = 3.dp, horizontal = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            text = "${idx + 1}",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Black),
-                            color = if (idx == 0) accent else Color.White.copy(alpha = 0.52f),
-                            modifier = Modifier.width(20.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = item.track.title,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = item.track.artistName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.62f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Text(
-                            text = "${item.playCount}×",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = if (idx == 0) accent else Color.White.copy(alpha = 0.72f),
-                        )
-                    }
-                }
-            }
-        } else {
-            Text(
-                text = "Putar lagu favoritmu untuk melihat daftar Top 5 Anthem Mupa Wrapped!",
-                style = MaterialTheme.typography.bodyLarge,
-                color = Color.White.copy(alpha = 0.75f),
-                textAlign = TextAlign.Center,
-            )
-        }
-    }
-}
-
-@Composable
-private fun SlideWeeklyRhythmAndObsession(
-    stats: ListeningStatsSnapshot,
-    accent: Color,
-) {
-    val barReveal = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        barReveal.snapTo(0f)
-        barReveal.animateTo(1f, tween(850, easing = EaseInOutSine))
-    }
-
-    val dayLabels = remember { listOf("Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min") }
+    val peakHourText = String.format("%02d:00", stats.peakHour)
+    val dayNames = remember { listOf("SEN", "SEL", "RAB", "KAM", "JUM", "SAB", "MIN") }
     val maxDay = (stats.weekdayMinutes.maxOrNull() ?: 1).coerceAtLeast(1)
-    val peakIdx = stats.weekdayMinutes.indices.maxByOrNull { stats.weekdayMinutes[it] } ?: 5
+    val peakDayIdx = stats.weekdayMinutes.indices.maxByOrNull { stats.weekdayMinutes[it] } ?: 5
+    val maxHour = (stats.hourlyMinutes.maxOrNull() ?: 1).coerceAtLeast(1)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(26.dp),
     ) {
-        Text(
-            text = "RITME MINGGUAN & REKOR",
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp),
-            color = accent,
-        )
-
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier.staggeredRise(enterProgress, 0, 4),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             Text(
-                text = stats.favoriteWeekdayLabel,
-                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Black),
-                color = Color.White,
+                text = "WAKTU PALING AKTIF",
+                style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, letterSpacing = 1.4.sp),
+                color = EditorialMuted,
             )
             Text(
-                text = "adalah hari paling musik dalam minggumu",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.76f),
+                text = "${stats.favoriteWeekdayLabel},\nsekitar jam $peakHourText.",
+                style = TextStyle(
+                    fontSize = 38.sp,
+                    lineHeight = 42.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-1.4).sp,
+                ),
+                color = EditorialCream,
             )
         }
 
-        // Animated 7-day vertical glass bar chart
+        // Swiss Editorial 7-Day Hairline Bar Chart (tanpa kotak kaca generik!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(145.dp)
-                .clip(MupaRadii.ArtworkLarge)
-                .background(Color.White.copy(alpha = 0.08f))
-                .border(1.dp, Color.White.copy(alpha = 0.18f), MupaRadii.ArtworkLarge)
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .height(142.dp)
+                .staggeredRise(enterProgress, 1, 4),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
-            dayLabels.forEachIndexed { idx, label ->
+            dayNames.forEachIndexed { idx, label ->
                 val mins = stats.weekdayMinutes.getOrElse(idx) { 0 }
-                val frac = ((mins.toFloat() / maxDay.toFloat()).coerceIn(0.10f, 1f)) * barReveal.value
-                val isPeak = idx == peakIdx && mins > 0
+                val frac = ((mins.toFloat() / maxDay.toFloat()).coerceIn(0.06f, 1f)) * easeOutCubic(enterProgress())
+                val isPeak = idx == peakDayIdx && mins > 0
                 Column(
                     modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Bottom,
                 ) {
                     Box(
                         modifier = Modifier
@@ -1070,84 +734,95 @@ private fun SlideWeeklyRhythmAndObsession(
                     ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth(0.68f)
+                                .fillMaxWidth(0.72f)
                                 .fillMaxHeight(frac)
-                                .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
-                                .background(
-                                    if (isPeak) {
-                                        Brush.verticalGradient(listOf(Color.White, accent))
-                                    } else {
-                                        Brush.verticalGradient(
-                                            listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.18f)),
-                                        )
-                                    },
-                                ),
+                                .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                                .background(if (isPeak) accent else Color.White.copy(alpha = 0.22f)),
                         )
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (isPeak) FontWeight.Bold else FontWeight.Medium,
+                        style = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            fontWeight = if (isPeak) FontWeight.Bold else FontWeight.Normal,
                         ),
-                        color = if (isPeak) Color.White else Color.White.copy(alpha = 0.62f),
+                        color = if (isPeak) EditorialCream else EditorialMuted,
+                    )
+                }
+            }
+        }
+
+        // Strip 24-Jam Needle Barcode (presisi jam 00..23)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .staggeredRise(enterProgress, 2, 4),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp),
+            ) {
+                val p = easeOutCubic(enterProgress())
+                val stepX = size.width / 24f
+                for (h in 0 until 24) {
+                    val v = stats.hourlyMinutes.getOrElse(h) { 0 }.toFloat()
+                    val ratio = (v / maxHour.toFloat()).coerceIn(0.10f, 1f) * p
+                    val x = h * stepX + stepX / 2f
+                    val isPeak = h == stats.peakHour && v > 0f
+                    drawLine(
+                        color = if (isPeak) accent else Color.White.copy(alpha = if (v > 0f) 0.45f else 0.14f),
+                        start = Offset(x, size.height),
+                        end = Offset(x, size.height * (1f - ratio)),
+                        strokeWidth = if (isPeak) 6f else 3f,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                listOf("00:00", "06:00", "12:00", "18:00", "23:00").forEach { tick ->
+                    Text(
+                        text = tick,
+                        style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 10.sp),
+                        color = EditorialMuted,
                     )
                 }
             }
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .staggeredRise(enterProgress, 3, 4),
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(MupaRadii.Card)
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .border(1.dp, Color.White.copy(alpha = 0.18f), MupaRadii.Card)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-                    Text("Rekor Streak", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.72f))
-                }
+            Column {
                 Text(
-                    text = "${stats.longestStreakDays} Hari",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
-                    color = Color.White,
+                    text = "STREAK TERPANJANG",
+                    style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 10.sp, letterSpacing = 1.sp),
+                    color = EditorialMuted,
                 )
                 Text(
-                    text = "Aktif beruntun",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.58f),
+                    text = "${stats.longestStreakDays} hari berturut-turut",
+                    style = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Bold),
+                    color = EditorialCream,
                 )
             }
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(MupaRadii.Card)
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .border(1.dp, Color.White.copy(alpha = 0.18f), MupaRadii.Card)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-                    Text("Momen Obsesi", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.72f))
-                }
+            Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = stats.obsessionTrack?.track?.title ?: "—",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    text = "DOMINAN",
+                    style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 10.sp, letterSpacing = 1.sp),
+                    color = EditorialMuted,
                 )
                 Text(
-                    text = if (stats.obsessionSingleDayPlays > 0) "${stats.obsessionSingleDayPlays}× dalam 1 hari" else "Belum tercatat",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = stats.dominantTimeOfDay,
+                    style = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Bold),
                     color = accent,
                 )
             }
@@ -1156,435 +831,579 @@ private fun SlideWeeklyRhythmAndObsession(
 }
 
 @Composable
-private fun SlideAudioAuraSphere(
+private fun BeatTopArtistsEditorial(
     stats: ListeningStatsSnapshot,
-    c1: Color,
-    c2: Color,
-    c3: Color,
+    accent: Color,
+    enterProgress: () -> Float,
 ) {
-    val gaugeAnim = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        gaugeAnim.snapTo(0f)
-        gaugeAnim.animateTo(1f, tween(900, easing = EaseInOutSine))
-    }
-    val infinite = rememberInfiniteTransition(label = "auraSphere")
-    val pulse by infinite.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.06f,
-        animationSpec = infiniteRepeatable(tween(2_800, easing = EaseInOutSine), RepeatMode.Reverse),
-        label = "auraPulse",
-    )
+    val context = LocalContext.current
+    val top = stats.topArtists.firstOrNull()
+    val totalPlays = stats.totalPlays.coerceAtLeast(1)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        Text(
+            text = "ARTIS TERATAS",
+            style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, letterSpacing = 1.4.sp),
+            color = EditorialMuted,
+            modifier = Modifier.staggeredRise(enterProgress, 0, 5),
+        )
+
+        if (top != null) {
+            val pct = ((top.playCount.toFloat() / totalPlays) * 100f).roundToInt().coerceIn(1, 100)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .staggeredRise(enterProgress, 1, 5),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(104.dp)
+                        .clip(CircleShape)
+                        .background(MupaPalette.Surface2),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (!top.artworkUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context).data(top.artworkUrl).size(360).crossfade(160).build(),
+                            contentDescription = top.artistName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(Icons.Rounded.Person, contentDescription = null, tint = EditorialCream, modifier = Modifier.size(44.dp))
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "#01",
+                        style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                        color = accent,
+                    )
+                    Text(
+                        text = top.artistName,
+                        style = TextStyle(
+                            fontSize = 30.sp,
+                            lineHeight = 33.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = (-1).sp,
+                        ),
+                        color = EditorialCream,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${top.playCount}× putar · $pct% dari seluruh waktumu",
+                        style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+                        color = EditorialMuted,
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.14f),
+                modifier = Modifier.staggeredRise(enterProgress, 2, 5, riseDp = 8f),
+            )
+
+            // Baris #02 - #05 bersih editorial tanpa kotak berat
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                stats.topArtists.drop(1).take(4).forEachIndexed { i, artist ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .staggeredRise(enterProgress, (i + 2).coerceAtMost(4), 5, riseDp = 16f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                text = "0${i + 2}",
+                                style = TextStyle(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 13.sp,
+                                    fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                                ),
+                                color = EditorialMuted,
+                            )
+                            Text(
+                                text = artist.artistName,
+                                style = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
+                                color = EditorialCream,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            text = "${artist.playCount}×",
+                            style = TextStyle(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                            ),
+                            color = EditorialMuted,
+                        )
+                    }
+                }
+            }
+        } else {
+            Text(
+                text = "Putar beberapa lagu dulu supaya daftar artis teratasmu muncul di sini.",
+                style = TextStyle(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold),
+                color = EditorialCream,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BeatHeroTrackVinylEditorial(
+    stats: ListeningStatsSnapshot,
+    accent: Color,
+    enterProgress: () -> Float,
+    onPlayTrack: (Track) -> Unit,
+) {
+    val context = LocalContext.current
+    val hero = stats.topTracks.firstOrNull()
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
+    ) {
+        Text(
+            text = "LAGU YANG TAK BERHENTI KAMU PUTAR",
+            style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, letterSpacing = 1.4.sp),
+            color = EditorialMuted,
+            modifier = Modifier.staggeredRise(enterProgress, 0, 4),
+        )
+
+        if (hero != null) {
+            // Cover album + piringan vinyl hitam bergaris mengintip keluar secara fisik dari balik sampul
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(216.dp)
+                    .staggeredRise(enterProgress, 1, 4, riseDp = 22f),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                // Piringan vinyl meluncur keluar ke kanan mengikuti enterProgress
+                Canvas(
+                    modifier = Modifier
+                        .size(196.dp)
+                        .graphicsLayer {
+                            val slide = easeOutCubic(stagger(enterProgress(), 1, 3, window = 0.65f))
+                            translationX = 96.dp.toPx() * slide + 10.dp.toPx()
+                            rotationZ = slide * 38f
+                        },
+                ) {
+                    val r = size.minDimension / 2f
+                    val c = Offset(r, r)
+                    drawCircle(color = Color(0xFF141418), radius = r, center = c)
+                    drawCircle(color = Color.White.copy(alpha = 0.08f), radius = r * 0.84f, center = c, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5f))
+                    drawCircle(color = Color.White.copy(alpha = 0.06f), radius = r * 0.66f, center = c, style = androidx.compose.ui.graphics.drawscope.Stroke(1.2f))
+                    drawCircle(color = accent, radius = r * 0.34f, center = c)
+                    drawCircle(color = ObsidianCanvas, radius = r * 0.09f, center = c)
+                }
+
+                // Sampul album depan (tegas, bersih, tanpa border norak)
+                Box(
+                    modifier = Modifier
+                        .size(204.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(MupaPalette.Surface2),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (!hero.track.artworkUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context).data(hero.track.artworkUrl).size(512).crossfade(160).build(),
+                            contentDescription = hero.track.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = EditorialCream, modifier = Modifier.size(64.dp))
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.staggeredRise(enterProgress, 2, 4),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = hero.track.title,
+                    style = TextStyle(
+                        fontSize = 32.sp,
+                        lineHeight = 35.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = (-1.1).sp,
+                    ),
+                    color = EditorialCream,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = hero.track.artistName,
+                    style = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Medium),
+                    color = EditorialMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .staggeredRise(enterProgress, 3, 4),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    MupaOdometerNumber(
+                        targetNumber = hero.playCount,
+                        style = TextStyle(fontSize = 44.sp, fontWeight = FontWeight.Black, letterSpacing = (-1.5).sp),
+                        color = accent,
+                        progress = enterProgress,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "kali diputar",
+                        style = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Medium),
+                        color = EditorialMuted,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .clip(MupaRadii.Pill)
+                        .background(EditorialCream)
+                        .clickable { onPlayTrack(hero.track) }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = ObsidianCanvas, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "Putar",
+                        style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                        color = ObsidianCanvas,
+                    )
+                }
+            }
+        } else {
+            Text(
+                text = "Belum ada lagu teratas — putar lagu favoritmu dulu.",
+                style = TextStyle(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold),
+                color = EditorialCream,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BeatTopTracksAndObsessionEditorial(
+    stats: ListeningStatsSnapshot,
+    accent: Color,
+    enterProgress: () -> Float,
+    onPlayTrack: (Track) -> Unit,
+) {
+    val context = LocalContext.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         Text(
-            text = "AURA WARNA MUSIKMU",
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp),
-            color = c1,
+            text = "TOP 05 LAGU",
+            style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, letterSpacing = 1.4.sp),
+            color = EditorialMuted,
+            modifier = Modifier.staggeredRise(enterProgress, 0, 6),
         )
 
-        // Holographic Breathing Audio Aura Orb
-        Box(
-            modifier = Modifier.size(196.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = pulse
-                        scaleY = pulse
-                    },
-            ) {
-                val r = size.minDimension * 0.48f
-                val center = Offset(size.width / 2f, size.height / 2f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(c1.copy(alpha = 0.85f), c2.copy(alpha = 0.42f), Color.Transparent),
-                        center = Offset(center.x - r * 0.25f, center.y - r * 0.22f),
-                        radius = r * 1.15f,
-                    ),
-                    radius = r,
-                    center = center,
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(c3.copy(alpha = 0.72f), c1.copy(alpha = 0.18f), Color.Transparent),
-                        center = Offset(center.x + r * 0.28f, center.y + r * 0.24f),
-                        radius = r * 1.05f,
-                    ),
-                    radius = r * 0.92f,
-                    center = center,
-                )
-                drawCircle(
-                    brush = Brush.linearGradient(
-                        listOf(Color.White.copy(alpha = 0.70f), Color.White.copy(alpha = 0.08f), c2.copy(alpha = 0.48f)),
-                    ),
-                    radius = r * 0.86f,
-                    center = center,
-                    style = Stroke(width = 2.5f),
-                )
-            }
-            Text(
-                text = stats.personaTitle,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black),
-                color = Color.White,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 24.dp),
-            )
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(MupaRadii.ArtworkLarge)
-                .background(Color.White.copy(alpha = 0.08f))
-                .border(1.dp, Color.White.copy(alpha = 0.20f), MupaRadii.ArtworkLarge)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            WrappedGaugeRow(
-                label = "Skor Eksplorasi (Ragam Lagu Baru)",
-                percent = stats.explorationScore,
-                progress = (stats.explorationScore / 100f) * gaugeAnim.value,
-                color = c2,
-            )
-            WrappedGaugeRow(
-                label = "Skor Loyalitas (Kesetiaan ke Favorit)",
-                percent = stats.loyaltyScore,
-                progress = (stats.loyaltyScore / 100f) * gaugeAnim.value,
-                color = c1,
-            )
-        }
-    }
-}
-
-@Composable
-private fun WrappedGaugeRow(
-    label: String,
-    percent: Int,
-    progress: Float,
-    color: Color,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(text = label, style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.85f))
-            Text(
-                text = "$percent%",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Black),
-                color = color,
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.14f)),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(progress.coerceIn(0.05f, 1f))
-                    .clip(CircleShape)
-                    .background(Brush.horizontalGradient(listOf(color.copy(alpha = 0.78f), Color.White))),
-            )
-        }
-    }
-}
-
-@Composable
-private fun SlideCollectorCard(
-    stats: ListeningStatsSnapshot,
-    displayName: String,
-    avatarFile: File?,
-    initials: String,
-    yearLabel: String,
-    c1: Color,
-    c2: Color,
-    c3: Color,
-    isSharing: Boolean,
-    onShareCard: () -> Unit,
-) {
-    val context = LocalContext.current
-    var targetTiltX by remember { mutableFloatStateOf(0f) }
-    var targetTiltY by remember { mutableFloatStateOf(0f) }
-    val tiltX by animateFloatAsState(targetTiltX, MupaMotion.standardTween(140), label = "cardTiltX")
-    val tiltY by animateFloatAsState(targetTiltY, MupaMotion.standardTween(140), label = "cardTiltY")
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(
-            text = "KARTU KOLEKTOR · GESER UNTUK EFEK 3D",
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp),
-            color = Color.White.copy(alpha = 0.76f),
-        )
-
-        // 3D Interactive Holographic Liquid Glass Collector Card
-        val cardShape = RoundedCornerShape(28.dp)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer {
-                    rotationX = tiltX
-                    rotationY = tiltY
-                    cameraDistance = 14f * density
-                }
-                .pointerInput(Unit) {
-                    detectDragGestures(
-                        onDragEnd = {
-                            targetTiltX = 0f
-                            targetTiltY = 0f
-                        },
-                        onDragCancel = {
-                            targetTiltX = 0f
-                            targetTiltY = 0f
-                        },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            targetTiltY = (targetTiltY + dragAmount.x * 0.08f).coerceIn(-12f, 12f)
-                            targetTiltX = (targetTiltX - dragAmount.y * 0.08f).coerceIn(-12f, 12f)
-                        },
-                    )
-                }
-                .clip(cardShape)
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(
-                            c1.copy(alpha = 0.34f),
-                            Color(0xFF0E111B).copy(alpha = 0.90f),
-                            c3.copy(alpha = 0.32f),
-                        ),
-                    ),
-                )
-                .drawBehind {
-                    // Holographic specular shimmer mengikuti kemiringan 3D kartu
-                    val shimmerX = size.width * (0.5f + tiltY / 24f)
-                    val shimmerY = size.height * (0.35f - tiltX / 24f)
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.24f), c2.copy(alpha = 0.12f), Color.Transparent),
-                            center = Offset(shimmerX, shimmerY),
-                            radius = size.width * 0.78f,
-                        ),
-                    )
-                }
-                .border(
-                    width = 1.4.dp,
-                    brush = Brush.linearGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.85f),
-                            c1.copy(alpha = 0.45f),
-                            c2.copy(alpha = 0.45f),
-                            Color.White.copy(alpha = 0.65f),
-                        ),
-                    ),
-                    shape = cardShape,
-                )
-                .padding(20.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                // Header kartu (Avatar + Nama + Persona)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            stats.topTracks.take(5).forEachIndexed { idx, item ->
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .staggeredRise(enterProgress, (idx + 1).coerceAtMost(5), 6, riseDp = 16f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onPlayTrack(item.track) }
+                        .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    Text(
+                        text = "0${idx + 1}",
+                        style = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                        ),
+                        color = if (idx == 0) accent else EditorialMuted,
+                        modifier = Modifier.width(24.dp),
+                    )
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(Brush.linearGradient(listOf(c1, c2)))
-                            .border(1.5.dp, Color.White.copy(alpha = 0.6f), CircleShape),
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MupaPalette.Surface2),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (avatarFile != null) {
+                        if (!item.track.artworkUrl.isNullOrBlank()) {
                             AsyncImage(
-                                model = ImageRequest.Builder(context).data(avatarFile).size(192).crossfade(150).build(),
-                                contentDescription = displayName,
+                                model = ImageRequest.Builder(context).data(item.track.artworkUrl).size(160).crossfade(140).build(),
+                                contentDescription = item.track.title,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         } else {
-                            Text(
-                                text = initials,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black),
-                                color = MupaPalette.LogoCharcoal,
-                            )
+                            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = EditorialMuted, modifier = Modifier.size(18.dp))
                         }
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = displayName.ifBlank { "Pendengar Mupa" },
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black),
-                            color = Color.White,
+                            text = item.track.title,
+                            style = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
+                            color = EditorialCream,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "${stats.personaTitle} · Wrapped $yearLabel",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = c1,
+                            text = item.track.artistName,
+                            style = TextStyle(fontSize = 13.sp),
+                            color = EditorialMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Text(
-                        text = "MUPA",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 1.6.sp,
+                        text = "${item.playCount}×",
+                        style = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = TABULAR_NUMS_FEATURE,
                         ),
-                        color = Color.White.copy(alpha = 0.72f),
+                        color = if (idx == 0) accent else EditorialMuted,
                     )
-                }
-
-                // 2 Kolom Top 3 Artis & Top 3 Lagu
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(
-                            text = "TOP ARTIS",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.sp),
-                            color = Color.White.copy(alpha = 0.58f),
-                        )
-                        if (stats.topArtists.isEmpty()) {
-                            Text("—", color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall)
-                        } else {
-                            stats.topArtists.take(3).forEachIndexed { idx, artist ->
-                                Text(
-                                    text = "${idx + 1}. ${artist.artistName}",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(
-                            text = "TOP LAGU",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.sp),
-                            color = Color.White.copy(alpha = 0.58f),
-                        )
-                        if (stats.topTracks.isEmpty()) {
-                            Text("—", color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall)
-                        } else {
-                            stats.topTracks.take(3).forEachIndexed { idx, track ->
-                                Text(
-                                    text = "${idx + 1}. ${track.track.title}",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Ringkasan angka bawah
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column {
-                        Text("MENIT", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.56f))
-                        Text(
-                            text = "${stats.totalMinutes}",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black),
-                            color = Color.White,
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("PUTAR", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.56f))
-                        Text(
-                            text = "${stats.totalPlays}×",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black),
-                            color = Color.White,
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text("STREAK", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.56f))
-                        Text(
-                            text = "${stats.longestStreakDays} hr",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black),
-                            color = c1,
-                        )
-                    }
                 }
             }
         }
 
-        // 1-Tap Share Collector Card PNG
+        val obs = stats.obsessionTrack
+        if (obs != null && stats.obsessionSingleDayPlays >= 2) {
+            HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+            Column(
+                modifier = Modifier.staggeredRise(enterProgress, 5, 6),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = "REKOR DALAM SATU HARI",
+                    style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 10.sp, letterSpacing = 1.2.sp),
+                    color = accent,
+                )
+                Text(
+                    text = "\"${obs.track.title}\" pernah kamu putar ${stats.obsessionSingleDayPlays}× dalam sehari.",
+                    style = TextStyle(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
+                    color = EditorialCream,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BeatThermalReceiptEditorial(
+    stats: ListeningStatsSnapshot,
+    displayName: String,
+    yearLabel: String,
+    enterProgress: () -> Float,
+    isSharing: Boolean,
+    onShareReceipt: () -> Unit,
+) {
+    val peakHourText = String.format("%02d:00", stats.peakHour)
+    val receiptMono = TextStyle(
+        fontFamily = FontFamily.Monospace,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        color = PaperInk,
+        fontFeatureSettings = TABULAR_NUMS_FEATURE,
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        // Kertas struk thermal sobekan zigzag meluncur halus dari bawah
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    val e = easeOutCubic(enterProgress())
+                    translationY = (1f - e) * 140.dp.toPx()
+                    alpha = e
+                }
+                .clip(ZigzagReceiptShape)
+                .background(PaperBg)
+                .padding(horizontal = 20.dp, vertical = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "MUPA AUDIO RECEIPT",
+                    style = receiptMono.copy(fontSize = 16.sp, fontWeight = FontWeight.Black, letterSpacing = 1.4.sp),
+                )
+                Text(
+                    text = "ORDER #$yearLabel-${stats.totalPlays.toString().padStart(4, '0')} · ${displayName.ifBlank { "GUEST" }.uppercase().take(18)}",
+                    style = receiptMono.copy(fontSize = 11.sp, color = PaperMuted),
+                )
+            }
+
+            ReceiptDashedLine()
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("QTY  ITEM", style = receiptMono.copy(fontSize = 11.sp, color = PaperMuted, fontWeight = FontWeight.Bold))
+                Text("PLAYS", style = receiptMono.copy(fontSize = 11.sp, color = PaperMuted, fontWeight = FontWeight.Bold))
+            }
+
+            if (stats.topTracks.isEmpty()) {
+                Text("01   BELUM ADA DATA LAGU", style = receiptMono)
+            } else {
+                stats.topTracks.take(5).forEachIndexed { idx, t ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(
+                                text = "0${idx + 1}   ${t.track.title.uppercase()}",
+                                style = receiptMono.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "     ${t.track.artistName}",
+                                style = receiptMono.copy(fontSize = 11.sp, color = PaperMuted),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            text = "${t.playCount}x",
+                            style = receiptMono.copy(fontWeight = FontWeight.Bold),
+                        )
+                    }
+                }
+            }
+
+            ReceiptDashedLine()
+
+            ReceiptKeyValRow("TOTAL TIME", "${stats.totalMinutes} MIN", receiptMono)
+            ReceiptKeyValRow("TOP ARTIST", (stats.topArtists.firstOrNull()?.artistName ?: "-").uppercase().take(18), receiptMono)
+            ReceiptKeyValRow("PEAK TIME", "${stats.favoriteWeekdayLabel.uppercase()} $peakHourText", receiptMono)
+            ReceiptKeyValRow("STREAK", "${stats.longestStreakDays} DAYS", receiptMono)
+
+            ReceiptDashedLine()
+
+            // Barcode deterministik asli
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .padding(horizontal = 12.dp),
+            ) {
+                var seed = (stats.totalPlays * 7919 + stats.totalMinutes * 104729 + 0x4D555041)
+                var x = 0f
+                while (x < size.width) {
+                    seed = seed * 1664525 + 1013904223
+                    val barW = ((seed ushr 24) % 4 + 1) * 2.2f
+                    val gapW = ((seed ushr 16) % 3 + 1) * 2.0f
+                    if (x + barW <= size.width) {
+                        drawRect(color = PaperInk, topLeft = Offset(x, 0f), size = Size(barW, size.height))
+                    }
+                    x += barW + gapW
+                }
+            }
+
+            Text(
+                text = "THANK YOU FOR LISTENING · MUPA",
+                style = receiptMono.copy(fontSize = 10.sp, color = PaperMuted, letterSpacing = 1.sp),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        // Tombol Bagikan Struk PNG
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(MupaRadii.Pill)
-                .background(Color.White)
-                .clickable(enabled = !isSharing, onClick = onShareCard)
+                .background(EditorialCream)
+                .clickable(enabled = !isSharing, onClick = onShareReceipt)
                 .padding(horizontal = 20.dp, vertical = 13.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Rounded.Share, contentDescription = null, tint = Color(0xFF0E1016), modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.Share, contentDescription = null, tint = ObsidianCanvas, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = if (isSharing) "Menyiapkan Kartu PNG..." else "Bagikan Kartu Mupa Wrapped",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = Color(0xFF0E1016),
+                text = if (isSharing) "Menyiapkan Struk PNG..." else "Bagikan Struk Musik (PNG)",
+                style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                color = ObsidianCanvas,
             )
         }
     }
 }
 
 @Composable
-private fun WrappedGlassMiniStat(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .clip(MupaRadii.Card)
-            .background(Color.White.copy(alpha = 0.09f))
-            .border(1.dp, Color.White.copy(alpha = 0.20f), MupaRadii.Card)
-            .padding(vertical = 12.dp, horizontal = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+private fun ReceiptDashedLine() {
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(1.dp),
     ) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
-            color = Color.White,
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.68f),
-            maxLines = 1,
-        )
+        var x = 0f
+        while (x < size.width) {
+            drawLine(
+                color = PaperMuted.copy(alpha = 0.45f),
+                start = Offset(x, 0f),
+                end = Offset((x + 8f).coerceAtMost(size.width), 0f),
+                strokeWidth = 2f,
+            )
+            x += 14f
+        }
+    }
+}
+
+@Composable
+private fun ReceiptKeyValRow(key: String, value: String, style: TextStyle) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(text = key, style = style.copy(color = PaperMuted))
+        Text(text = value, style = style.copy(fontWeight = FontWeight.Bold))
     }
 }
 
 /**
- * Kartu banner Holografik Mupa Wrapped di halaman Akun (1 ketukan untuk buka story layar penuh).
+ * Banner Editorial Mupa Kilas Balik di tab Akun (bersih, matte dot-matrix, zero rainbow AI slop).
  */
 @Composable
 fun MupaWrappedBannerCard(
@@ -1592,217 +1411,226 @@ fun MupaWrappedBannerCard(
     onOpenWrapped: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val aura = remember(stats.personaAuraArgb) {
-        val raw = stats.personaAuraArgb.map { Color(it) }
-        if (raw.size >= 3) raw else listOf(Color(0xFFFF5A3C), Color(0xFFFFB067), Color(0xFF7C3AED))
-    }
     val year = remember { Calendar.getInstance().get(Calendar.YEAR) }
-    val shape = MupaRadii.ArtworkLarge
+    val shape = MupaRadii.Card
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        aura[0].copy(alpha = 0.32f),
-                        aura[2].copy(alpha = 0.24f),
-                        Color(0xFF10131C).copy(alpha = 0.88f),
-                    ),
-                ),
-            )
-            .border(
-                width = 1.15.dp,
-                brush = Brush.linearGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.55f),
-                        aura[0].copy(alpha = 0.45f),
-                        aura[1].copy(alpha = 0.35f),
-                        Color.White.copy(alpha = 0.35f),
-                    ),
-                ),
-                shape = shape,
-            )
+            .background(Color(0xFF131317))
+            .mupaDotMatrix(dotColor = Color(0xFF22222A), spacing = 14.dp, radius = 1.dp)
+            .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
             .clickable(onClick = onOpenWrapped)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(aura[0], aura[1]))),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.AutoAwesome,
-                contentDescription = "Mupa Wrapped",
-                tint = Color(0xFF121218),
-                modifier = Modifier.size(22.dp),
-            )
-        }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
-                text = "Mupa Wrapped $year",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black),
-                color = Color.White,
+                text = "KILAS BALIK · $year",
+                style = TextStyle(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.4.sp,
+                ),
+                color = MupaPalette.LogoCoral,
+            )
+            Text(
+                text = "Struk & Rekap Musikmu",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = EditorialCream,
             )
             Text(
                 text = if (stats.totalPlays > 0) {
-                    "${stats.personaTitle} · ${stats.totalMinutes} mnt · ${stats.topArtists.firstOrNull()?.artistName ?: "${stats.totalPlays} putar"}"
+                    "${stats.totalMinutes} menit · ${stats.topArtists.firstOrNull()?.artistName ?: "${stats.totalPlays} putar"}"
                 } else {
-                    "Kilas balik story interaktif · Aura, Radar 24 Jam & Kartu 3D"
+                    "Riwayat lokal, top lagu, ritme jam & struk audio"
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.78f),
+                color = EditorialMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Row(
+        Spacer(modifier = Modifier.width(12.dp))
+        Box(
             modifier = Modifier
-                .clip(MupaRadii.Pill)
-                .background(Color.White.copy(alpha = 0.16f))
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(MupaPalette.LogoCoral),
+            contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = "Buka",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                color = Color.White,
-            )
             Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(16.dp),
+                imageVector = Icons.Rounded.ArrowForward,
+                contentDescription = "Buka Kilas Balik",
+                tint = MupaPalette.LogoCharcoal,
+                modifier = Modifier.size(19.dp),
             )
         }
     }
 }
 
 /**
- * Merender Kartu Kolektor Mupa Wrapped beresolusi tinggi (1080×1520 PNG) ke cacheDir/wrapped/
- * dan langsung membuka Android Share Sheet lewat FileProvider.
+ * Merender Struk Kertas Thermal Sobekan Zigzag 1080×1720 PNG dan langsung membuka Android Share Sheet.
  */
-private suspend fun shareWrappedCollectorCardPng(
+private suspend fun shareThermalReceiptPng(
     context: Context,
     stats: ListeningStatsSnapshot,
     displayName: String,
     yearLabel: String,
-    c1: Color,
-    c2: Color,
-    c3: Color,
 ): Boolean = runCatching {
     val file = withContext(Dispatchers.Default) {
         val w = 1080
-        val h = 1520
+        val h = 1720
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bmp)
 
-        // Background gradient
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                0f, 0f, w.toFloat(), h.toFloat(),
-                intArrayOf(0xFF0A0B12.toInt(), c3.copy(alpha = 0.65f).toArgb(), 0xFF07080D.toInt()),
-                floatArrayOf(0f, 0.48f, 1f),
-                Shader.TileMode.CLAMP,
-            )
+        // Latar belakang obsidian + dot grid tipis
+        canvas.drawColor(0xFF0A0A0C.toInt())
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1A1A20.toInt() }
+        var gx = 24f
+        while (gx < w) {
+            var gy = 24f
+            while (gy < h) {
+                canvas.drawCircle(gx, gy, 2.2f, dotPaint)
+                gy += 36f
+            }
+            gx += 36f
         }
-        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
 
-        // Glowing orb accent
-        val orbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = android.graphics.RadialGradient(
-                w * 0.20f, h * 0.16f, w * 0.68f,
-                intArrayOf(c1.copy(alpha = 0.52f).toArgb(), 0x00000000),
-                null,
-                Shader.TileMode.CLAMP,
-            )
+        // Kertas struk sobekan zigzag di tengah
+        val left = 100f
+        val right = w - 100f
+        val top = 110f
+        val bottom = h - 110f
+        val teeth = 20
+        val step = (right - left) / teeth
+        val toothH = 22f
+        val paperPath = AndroidPath().apply {
+            moveTo(left, top + toothH)
+            for (i in 0 until teeth) {
+                lineTo(left + i * step + step / 2f, top)
+                lineTo(left + (i + 1) * step, top + toothH)
+            }
+            lineTo(right, bottom - toothH)
+            for (i in teeth downTo 1) {
+                lineTo(left + i * step - step / 2f, bottom)
+                lineTo(left + (i - 1) * step, bottom - toothH)
+            }
+            close()
         }
-        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), orbPaint)
+        val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFEEECE6.toInt() }
+        canvas.drawPath(paperPath, paperPaint)
 
-        // Glass card panel
-        val cardRect = RectF(72f, 110f, w - 72f, h - 110f)
-        val cardFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xCC111420.toInt()
-        }
-        canvas.drawRoundRect(cardRect, 56f, 56f, cardFill)
-        val cardBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 4f
-            shader = LinearGradient(
-                cardRect.left, cardRect.top, cardRect.right, cardRect.bottom,
-                intArrayOf(0xCCFFFFFF.toInt(), c1.toArgb(), c2.toArgb(), 0xAAFFFFFF.toInt()),
-                null,
-                Shader.TileMode.CLAMP,
-            )
-        }
-        canvas.drawRoundRect(cardRect, 56f, 56f, cardBorder)
-
-        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
+        val monoBold = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        val monoReg = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+        val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF17171B.toInt()
             textSize = 44f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = monoBold
+            textAlign = Paint.Align.CENTER
         }
-        val bigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
-            textSize = 94f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF62605A.toInt()
+            textSize = 27f
+            typeface = monoReg
+            textAlign = Paint.Align.CENTER
         }
-        val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = c1.toArgb()
-            textSize = 34f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        val rowBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF17171B.toInt()
+            textSize = 31f
+            typeface = monoBold
         }
-        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xAAFFFFFF.toInt()
-            textSize = 30f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        val rowMuted = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF62605A.toInt()
+            textSize = 26f
+            typeface = monoReg
         }
-        val itemPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
-            textSize = 36f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        val rowRight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF17171B.toInt()
+            textSize = 31f
+            typeface = monoBold
+            textAlign = Paint.Align.RIGHT
+        }
+        val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x8862605A.toInt()
+            strokeWidth = 3f
         }
 
-        val left = 132f
-        canvas.drawText("MUPA WRAPPED $yearLabel", left, 212f, accentPaint)
-        canvas.drawText(displayName.ifBlank { "Pendengar Mupa" }.take(24), left, 276f, titlePaint)
-        canvas.drawText(stats.personaTitle, left, 330f, labelPaint)
+        val cx = w / 2f
+        val xL = left + 64f
+        val xR = right - 64f
 
-        canvas.drawText("${stats.totalMinutes} MENIT", left, 470f, bigPaint)
-        canvas.drawText("${stats.totalPlays} putar · ${stats.uniqueTrackCount} lagu unik · Rekor ${stats.longestStreakDays} hari", left, 526f, labelPaint)
-
-        canvas.drawText("TOP ARTIS", left, 640f, accentPaint)
-        var y = 700f
-        if (stats.topArtists.isEmpty()) {
-            canvas.drawText("Belum ada data artis", left, y, itemPaint)
-        } else {
-            stats.topArtists.take(5).forEachIndexed { i, a ->
-                canvas.drawText("${i + 1}. ${a.artistName.take(28)} (${a.playCount}×)", left, y, itemPaint)
-                y += 54f
+        fun drawDash(y: Float) {
+            var dx = xL
+            while (dx < xR) {
+                canvas.drawLine(dx, y, (dx + 16f).coerceAtMost(xR), y, dashPaint)
+                dx += 26f
             }
         }
 
-        canvas.drawText("TOP LAGU", left, 1020f, accentPaint)
-        y = 1080f
+        canvas.drawText("MUPA AUDIO RECEIPT", cx, top + 118f, headerPaint)
+        canvas.drawText(
+            "ORDER #$yearLabel-${stats.totalPlays.toString().padStart(4, '0')} · ${displayName.ifBlank { "GUEST" }.uppercase().take(18)}",
+            cx,
+            top + 166f,
+            subPaint,
+        )
+        drawDash(top + 210f)
+
+        var y = top + 276f
         if (stats.topTracks.isEmpty()) {
-            canvas.drawText("Belum ada data lagu", left, y, itemPaint)
+            canvas.drawText("01  BELUM ADA DATA LAGU", xL, y, rowBold)
         } else {
-            stats.topTracks.take(5).forEachIndexed { i, t ->
-                canvas.drawText("${i + 1}. ${t.track.title.take(28)} (${t.playCount}×)", left, y, itemPaint)
-                y += 54f
+            stats.topTracks.take(5).forEachIndexed { idx, t ->
+                canvas.drawText("0${idx + 1}  ${t.track.title.uppercase().take(22)}", xL, y, rowBold)
+                canvas.drawText("${t.playCount}x", xR, y, rowRight)
+                canvas.drawText("    ${t.track.artistName.take(28)}", xL, y + 36f, rowMuted)
+                y += 108f
             }
         }
 
-        canvas.drawText("mupa · pure kotlin music player", left, h - 160f, labelPaint)
+        val summaryTop = (y + 36f).coerceAtLeast(top + 860f)
+        drawDash(summaryTop)
+        val peakHourText = String.format("%02d:00", stats.peakHour)
+        val rows = listOf(
+            "TOTAL TIME" to "${stats.totalMinutes} MIN",
+            "TOTAL PLAYS" to "${stats.totalPlays}x",
+            "TOP ARTIST" to (stats.topArtists.firstOrNull()?.artistName ?: "-").uppercase().take(18),
+            "PEAK TIME" to "${stats.favoriteWeekdayLabel.uppercase()} $peakHourText",
+            "STREAK" to "${stats.longestStreakDays} DAYS",
+        )
+        var sy = summaryTop + 66f
+        rows.forEach { (k, v) ->
+            canvas.drawText(k, xL, sy, rowMuted)
+            canvas.drawText(v, xR, sy, rowRight)
+            sy += 58f
+        }
+
+        drawDash(sy + 14f)
+
+        // Deterministic Barcode
+        val barTop = sy + 54f
+        val barH = 104f
+        val barPaint = Paint().apply { color = 0xFF17171B.toInt() }
+        var seed = (stats.totalPlays * 7919 + stats.totalMinutes * 104729 + 0x4D555041)
+        var bx = xL + 16f
+        while (bx < xR - 16f) {
+            seed = seed * 1664525 + 1013904223
+            val bw = ((seed ushr 24) % 4 + 1) * 5.2f
+            val gw = ((seed ushr 16) % 3 + 1) * 4.5f
+            if (bx + bw <= xR - 16f) {
+                canvas.drawRect(bx, barTop, bx + bw, barTop + barH, barPaint)
+            }
+            bx += bw + gw
+        }
+
+        canvas.drawText("THANK YOU FOR LISTENING · MUPA", cx, bottom - 68f, subPaint)
 
         val dir = File(context.cacheDir, "wrapped").apply { mkdirs() }
-        val out = File(dir, "mupa_wrapped_$yearLabel.png")
+        val out = File(dir, "mupa_receipt_$yearLabel.png")
         FileOutputStream(out).use { fos ->
             bmp.compress(Bitmap.CompressFormat.PNG, 95, fos)
         }
@@ -1814,10 +1642,10 @@ private suspend fun shareWrappedCollectorCardPng(
     val shareIntent = Intent(Intent.ACTION_SEND).apply {
         type = "image/png"
         putExtra(Intent.EXTRA_STREAM, uri)
-        putExtra(Intent.EXTRA_TEXT, "Mupa Wrapped $yearLabel — ${stats.personaTitle} (${stats.totalMinutes} menit mendengarkan)!")
+        putExtra(Intent.EXTRA_TEXT, "Struk Musik Mupa $yearLabel — ${stats.totalMinutes} menit mendengarkan!")
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    val chooser = Intent.createChooser(shareIntent, "Bagikan Mupa Wrapped").apply {
+    val chooser = Intent.createChooser(shareIntent, "Bagikan Struk Musik Mupa").apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     context.startActivity(chooser)

@@ -313,6 +313,8 @@ class MainActivity : ComponentActivity() {
                     onRemoveQueueItem = playerViewModel::removeQueueItem,
                     onClearUpcomingQueue = playerViewModel::clearUpcomingQueue,
                     onOptimizeQueueByBpm = playerViewModel::optimizeQueueByBpm,
+                    onToggleSmartPicker = playerViewModel::toggleSmartPicker,
+                    onClearManualQueue = playerViewModel::clearManualQueue,
                     onRescanLocalFolders = appViewModel::rescanLocalFolders,
                     onClearAudioCache = appViewModel::clearAudioCache,
                     onClearImageAndLyricsCache = appViewModel::clearImageAndLyricsCache,

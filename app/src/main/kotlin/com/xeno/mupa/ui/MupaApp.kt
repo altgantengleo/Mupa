@@ -144,6 +144,8 @@ fun MupaApp(
     onRemoveQueueItem: (Int) -> Unit,
     onClearUpcomingQueue: () -> Unit = {},
     onOptimizeQueueByBpm: () -> Unit = {},
+    onToggleSmartPicker: () -> Unit = {},
+    onClearManualQueue: () -> Unit = {},
     onRescanLocalFolders: () -> Unit = {},
     onClearAudioCache: () -> Unit = {},
     onClearImageAndLyricsCache: () -> Unit = {},
@@ -547,6 +549,8 @@ fun MupaApp(
                         onRemoveQueueItem = onRemoveQueueItem,
                         onClearUpcomingQueue = onClearUpcomingQueue,
                         onOptimizeQueueByBpm = onOptimizeQueueByBpm,
+                        onToggleSmartPicker = onToggleSmartPicker,
+                        onClearManualQueue = onClearManualQueue,
                         onOpenArtist = { artist ->
                             pendingPlayerArtistToOpen = artist
                             navController.navigateToTopLevel(MupaTopLevelDestination.SEARCH)

@@ -104,6 +104,8 @@ class MupaPlayerViewModel @Inject constructor(
     private var lyricsFetchJob: Job? = null
     private var udExtractJob: Job? = null
     private var radioLoadJob: Job? = null
+    private var smartPickerJob: Job? = null
+    private val dismissedSmartPickIds = LinkedHashSet<String>()
     private var preResolveJob: Job? = null
     private var udPrewarmJob: Job? = null
     private var bpmAnalyzeJob: Job? = null
@@ -173,9 +175,12 @@ class MupaPlayerViewModel @Inject constructor(
                 _uiState.update {
                     val updatedRecent = (it.recentPlayedIds.filterNot { id -> id == track.id } + track.id)
                         .takeLast(SmartQueueFilter.RECENT_HISTORY_LIMIT)
+                    val delta = (idx - it.currentIndex).coerceAtLeast(0)
+                    val remainingManual = (it.manualQueueCount - delta).coerceAtLeast(0)
                     it.copy(
                         currentIndex = idx,
                         currentTrack = track,
+                        manualQueueCount = remainingManual,
                         recentPlayedIds = updatedRecent,
                         positionMs = ctrl.currentPosition.coerceAtLeast(0L),
                         bufferedPositionMs = ctrl.bufferedPosition.coerceAtLeast(0L),
@@ -731,6 +736,10 @@ class MupaPlayerViewModel @Inject constructor(
                 continuationToken = null,
                 radioPlaylistId = null,
                 isLoadingMoreQueue = false,
+                manualQueueCount = 0,
+                smartPickIds = emptySet(),
+                isSmartPickerEnabled = false,
+                isSmartPickerLoading = false,
                 isShuffleEnabled = false,
                 shuffleSeed = 0L,
                 originalQueueOrder = tracks,
@@ -891,10 +900,11 @@ class MupaPlayerViewModel @Inject constructor(
         }
     }
 
-    /** Muat lanjutan radio otomatis saat sisa antrean <= 3 (untuk sumber tak berujung). */
+    /** Muat lanjutan radio otomatis saat sisa antrean <= 3 (untuk Radio & Smart Autoplay playlist). */
     fun maybeLoadMoreRadioQueue() {
         val state = _uiState.value
-        if (!state.queueSource.isInfinite || state.isLoadingMoreQueue) return
+        val allowInfinite = state.queueSource.isInfinite || state.isSmartPickerEnabled
+        if (!allowInfinite || state.isLoadingMoreQueue) return
         val remaining = (state.queue.size - 1) - state.currentIndex
         if (remaining > 3) return
         val seedTrack = state.queue.lastOrNull() ?: state.currentTrack ?: return
@@ -1040,6 +1050,12 @@ class MupaPlayerViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Spotify-style Dual-Layer Queue:
+     * - playNext: sisipkan di posisi paling atas zona "Antrean Berikutnya" (currentIndex + 1).
+     * - addToQueue: sisipkan di ujung zona "Antrean Berikutnya" (currentIndex + 1 + manualQueueCount),
+     *   SEBELUM sisa playlist/radio, sehingga lagu yang kamu antrekan pasti diputar duluan!
+     */
     fun playNext(track: Track) {
         val state = _uiState.value
         if (state.queue.isEmpty() || state.currentTrack == null) {
@@ -1052,7 +1068,13 @@ class MupaPlayerViewModel @Inject constructor(
             val idx = indexOfFirst { it.id == state.currentTrack.id }
             if (idx >= 0) add(idx + 1, track) else add(track)
         }
-        _uiState.update { it.copy(queue = newQueue, originalQueueOrder = newOrig) }
+        _uiState.update {
+            it.copy(
+                queue = newQueue,
+                originalQueueOrder = newOrig,
+                manualQueueCount = it.manualQueueCount + 1,
+            )
+        }
         withController { ctrl ->
             syncUpcomingControllerItems(ctrl, newQueue, state.currentIndex)
         }
@@ -1065,13 +1087,152 @@ class MupaPlayerViewModel @Inject constructor(
             playQueue(listOf(track), 0)
             return
         }
-        val newQueue = state.queue + track
-        val newOrig = state.originalQueueOrder + track
-        _uiState.update { it.copy(queue = newQueue, originalQueueOrder = newOrig) }
+        val insertIdx = (state.currentIndex + 1 + state.manualQueueCount).coerceIn(0, state.queue.size)
+        val newQueue = state.queue.toMutableList().apply { add(insertIdx, track) }
+        val newOrig = state.originalQueueOrder.toMutableList().apply {
+            val idx = indexOfFirst { it.id == state.currentTrack.id }
+            if (idx >= 0) {
+                add((idx + 1 + state.manualQueueCount).coerceIn(0, size), track)
+            } else {
+                add(track)
+            }
+        }
+        _uiState.update {
+            it.copy(
+                queue = newQueue,
+                originalQueueOrder = newOrig,
+                manualQueueCount = it.manualQueueCount + 1,
+            )
+        }
         withController { ctrl ->
-            ctrl.addMediaItem(toMediaItems(listOf(track)).first())
+            syncUpcomingControllerItems(ctrl, newQueue, state.currentIndex)
         }
         persistCurrentQueue()
+    }
+
+    /** Hapus hanya zona prioritas "Antrean Berikutnya" tanpa menghapus sisa playlist/radio. */
+    fun clearManualQueue() {
+        val state = _uiState.value
+        val count = state.manualQueueCount
+        if (count <= 0 || state.queue.isEmpty()) return
+        val start = (state.currentIndex + 1).coerceIn(0, state.queue.size)
+        val end = (start + count).coerceIn(start, state.queue.size)
+        if (start >= end) {
+            _uiState.update { it.copy(manualQueueCount = 0) }
+            return
+        }
+        val removedIds = state.queue.subList(start, end).map { it.id }.toSet()
+        val newQueue = state.queue.toMutableList().apply { subList(start, end).clear() }
+        val newOrig = state.originalQueueOrder.filterNot { it.id in removedIds }
+        _uiState.update {
+            it.copy(
+                queue = newQueue,
+                originalQueueOrder = newOrig.ifEmpty { newQueue },
+                manualQueueCount = 0,
+            )
+        }
+        withController { ctrl ->
+            syncUpcomingControllerItems(ctrl, newQueue, state.currentIndex)
+        }
+        persistCurrentQueue()
+    }
+
+    /**
+     * Spotify-style Smart Shuffle / Pilihan Pintar (100% Gratis):
+     * - Aktif: mengambil kandidat lagu terkait nyata dari grafik rekomendasi YouTube Music & katalog
+     *   berdasarkan lagu aktif, lalu menyisipkan 1 Pilihan Pintar setiap 2 lagu di zona konteks
+     *   (tanpa mengganggu zona prioritas Antrean Berikutnya).
+     * - Nonaktif: mencabut bersih seluruh lagu Pilihan Pintar yang belum diputar.
+     */
+    fun toggleSmartPicker() {
+        val state = _uiState.value
+        if (state.queue.isEmpty() || state.currentTrack == null) return
+        if (state.isSmartPickerEnabled) {
+            smartPickerJob?.cancel()
+            val curIdx = state.currentIndex
+            val smartIds = state.smartPickIds
+            val head = state.queue.take((curIdx + 1).coerceIn(1, state.queue.size))
+            val tail = state.queue.drop(head.size).filterNot { it.id in smartIds }
+            val cleaned = head + tail
+            _uiState.update {
+                it.copy(
+                    queue = cleaned,
+                    originalQueueOrder = it.originalQueueOrder.filterNot { t -> t.id in smartIds }.ifEmpty { cleaned },
+                    smartPickIds = emptySet(),
+                    isSmartPickerEnabled = false,
+                    isSmartPickerLoading = false,
+                )
+            }
+            withController { ctrl ->
+                syncUpcomingControllerItems(ctrl, cleaned, curIdx)
+            }
+            persistCurrentQueue()
+            return
+        }
+
+        _uiState.update { it.copy(isSmartPickerEnabled = true, isSmartPickerLoading = true) }
+        smartPickerJob?.cancel()
+        smartPickerJob = viewModelScope.launch {
+            val seed = _uiState.value.currentTrack ?: return@launch
+            val relatedFromCatalog = runCatching {
+                catalogAggregator.getSeedRelatedRadioTracks(seed, limit = 12)
+            }.getOrDefault(emptyList())
+            val ytNext = runCatching {
+                radioProvider.getRadioNext(seedTrack = seed, continuationToken = null, playlistId = null).getOrNull()?.tracks.orEmpty()
+            }.getOrDefault(emptyList())
+
+            val snapshot = _uiState.value
+            if (!snapshot.isSmartPickerEnabled) return@launch
+            val rawCandidates = (relatedFromCatalog + ytNext)
+                .filterNot { it.id in dismissedSmartPickIds }
+
+            val picked = SmartQueueFilter.filterAndOrderRadioCandidates(
+                seed = snapshot.currentTrack ?: seed,
+                candidates = rawCandidates,
+                existingQueue = snapshot.queue,
+                recentTrackIds = snapshot.recentPlayedIds.toSet(),
+            ).take(5)
+
+            if (picked.isEmpty()) {
+                _uiState.update { it.copy(isSmartPickerLoading = false) }
+                return@launch
+            }
+
+            // Sisipkan 1 Pilihan Pintar tiap 2 lagu di zona konteks (SESUDAH manualQueueCount!)
+            val curIdx = snapshot.currentIndex
+            val manualEnd = (curIdx + 1 + snapshot.manualQueueCount).coerceIn(curIdx + 1, snapshot.queue.size)
+            val prefix = snapshot.queue.take(manualEnd)
+            val contextTail = snapshot.queue.drop(manualEnd)
+            val woven = ArrayList<Track>(prefix.size + contextTail.size + picked.size)
+            woven.addAll(prefix)
+            var pickCursor = 0
+            if (contextTail.isEmpty()) {
+                woven.addAll(picked)
+            } else {
+                contextTail.forEachIndexed { idx, track ->
+                    woven.add(track)
+                    if ((idx + 1) % 2 == 0 && pickCursor < picked.size) {
+                        woven.add(picked[pickCursor++])
+                    }
+                }
+                while (pickCursor < picked.size) {
+                    woven.add(picked[pickCursor++])
+                }
+            }
+
+            val addedIds = picked.map { it.id }.toSet()
+            _uiState.update {
+                it.copy(
+                    queue = woven,
+                    smartPickIds = it.smartPickIds + addedIds,
+                    isSmartPickerLoading = false,
+                )
+            }
+            withController { ctrl ->
+                syncUpcomingControllerItems(ctrl, woven, curIdx)
+            }
+            persistCurrentQueue()
+        }
     }
 
     fun skipNext() {
@@ -1205,14 +1366,23 @@ class MupaPlayerViewModel @Inject constructor(
         val state = _uiState.value
         if (state.queue.isEmpty()) return
         val next = !state.isShuffleEnabled
+        val manualEnd = (state.currentIndex + 1 + state.manualQueueCount).coerceIn(state.currentIndex + 1, state.queue.size)
+        val lockedPrefix = state.queue.take(manualEnd)
+        val contextTail = state.queue.drop(manualEnd)
         if (next) {
             val seed = System.nanoTime()
             val original = state.originalQueueOrder.ifEmpty { state.queue }
-            val shuffled = SmartShuffleEngine.shuffleUpcoming(
-                queue = state.queue,
-                currentIndex = state.currentIndex,
-                seed = seed,
-            )
+            // Spotify-style: zona prioritas "Antrean Berikutnya" TIDAK ikut teracak!
+            val shuffledTail = if (contextTail.size >= 2) {
+                SmartShuffleEngine.shuffleUpcoming(
+                    queue = listOf(lockedPrefix.last()) + contextTail,
+                    currentIndex = 0,
+                    seed = seed,
+                ).drop(1)
+            } else {
+                contextTail
+            }
+            val shuffled = lockedPrefix + shuffledTail
             _uiState.update {
                 it.copy(
                     queue = shuffled,
@@ -1222,7 +1392,7 @@ class MupaPlayerViewModel @Inject constructor(
                 )
             }
             withController { ctrl ->
-                ctrl.shuffleModeEnabled = false // Urutan acak deterministik dikelola langsung di daftar antrean
+                ctrl.shuffleModeEnabled = false
                 syncUpcomingControllerItems(ctrl, shuffled, state.currentIndex)
             }
         } else {
@@ -1680,6 +1850,11 @@ class MupaPlayerViewModel @Inject constructor(
                 val rIdx = indexOfFirst { it.id == removed.id }
                 if (rIdx >= 0) removeAt(rIdx)
             }
+            val wasManual = index in (state.currentIndex + 1)..(state.currentIndex + state.manualQueueCount)
+            val updatedManualCount = if (wasManual) (state.manualQueueCount - 1).coerceAtLeast(0) else state.manualQueueCount
+            if (removed.id in state.smartPickIds) {
+                dismissedSmartPickIds.add(removed.id)
+            }
             removedOk = true
             finalQueue = mutable
             finalCurrentIndex = newIndex
@@ -1688,6 +1863,8 @@ class MupaPlayerViewModel @Inject constructor(
                 originalQueueOrder = updatedOrig.ifEmpty { mutable },
                 currentIndex = newIndex,
                 currentTrack = nextTrack,
+                manualQueueCount = updatedManualCount,
+                smartPickIds = state.smartPickIds - removed.id,
                 durationMs = nextTrack.durationMs.coerceAtLeast(0L),
             )
         }
@@ -1717,6 +1894,10 @@ class MupaPlayerViewModel @Inject constructor(
                 queue = kept,
                 originalQueueOrder = kept,
                 currentIndex = curIdx.coerceIn(0, kept.lastIndex),
+                manualQueueCount = 0,
+                smartPickIds = emptySet(),
+                isSmartPickerEnabled = false,
+                isSmartPickerLoading = false,
             )
         }
         withController { ctrl ->

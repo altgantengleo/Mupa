@@ -100,6 +100,12 @@ fun MupaQueueOverlay(
     superCrossfadeStatusLabel: String? = null,
     isOptimizingQueueBpm: Boolean = false,
     onOptimizeQueueByBpm: () -> Unit = {},
+    manualQueueCount: Int = 0,
+    smartPickIds: Set<String> = emptySet(),
+    isSmartPickerEnabled: Boolean = false,
+    isSmartPickerLoading: Boolean = false,
+    onToggleSmartPicker: () -> Unit = {},
+    onClearManualQueue: () -> Unit = {},
     onSelectIndex: (Int) -> Unit,
     onMoveItem: (Int, Int) -> Unit,
     onRemoveItem: (Int) -> Unit,
@@ -384,6 +390,72 @@ fun MupaQueueOverlay(
             }
         }
 
+        // Spotify-style Smart Picker & Antrean Prioritas strip (100% Gratis)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(MupaRadii.Pill)
+                    .background(
+                        if (isSmartPickerEnabled) primaryAccent.copy(alpha = 0.18f)
+                        else MaterialTheme.colorScheme.surfaceContainer,
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (isSmartPickerEnabled) primaryAccent.copy(alpha = 0.55f)
+                        else MaterialTheme.colorScheme.outlineVariant,
+                        shape = MupaRadii.Pill,
+                    )
+                    .clickable(onClick = onToggleSmartPicker)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(
+                            if (isSmartPickerEnabled) primaryAccent
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        ),
+                )
+                Text(
+                    text = when {
+                        isSmartPickerLoading -> "Mencari lagu..."
+                        isSmartPickerEnabled -> "Pilihan Pintar · Aktif"
+                        else -> "Pilihan Pintar"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isSmartPickerEnabled) primaryAccent else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+
+            if (manualQueueCount > 0) {
+                Row(
+                    modifier = Modifier
+                        .clip(MupaRadii.Pill)
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
+                        .clickable(onClick = onClearManualQueue)
+                        .padding(horizontal = 11.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        text = "Prioritas ($manualQueueCount) · Hapus",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
         // Header Berikutnya + Susun Tempo + Bersihkan
         Row(
             modifier = Modifier
@@ -525,15 +597,18 @@ fun MupaQueueOverlay(
                 itemsIndexed(
                     items = localUpcoming,
                     key = { _, entry -> entry.stableKey },
-                ) { _, entry ->
+                ) { listIdx, entry ->
                     val track = entry.track
+                    val isManualPriority = listIdx < manualQueueCount
+                    val isSmartPick = !isManualPriority && track.id in smartPickIds
                     val currentQueueIdx by rememberUpdatedState(entry.originalQueueIndex)
                     val disp = TrackDisplayRules.formatTrack(track, stripArtistName)
                     val trackBpm = trackBpms[track.id]
-                    val subtitleText = if (trackBpm != null) {
-                        "${disp.subtitle} · ${trackBpm.roundToInt()} BPM"
-                    } else {
-                        disp.subtitle
+                    val subtitleText = buildString {
+                        append(disp.subtitle)
+                        if (trackBpm != null) append(" · ${trackBpm.roundToInt()} BPM")
+                        if (isManualPriority) append(" · Antrean Berikutnya")
+                        else if (isSmartPick) append(" · Pilihan Pintar")
                     }
                     val isDraggingThis = draggingKey == entry.stableKey
                     val elevationDp by animateDpAsState(
