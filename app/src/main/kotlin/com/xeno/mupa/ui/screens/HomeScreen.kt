@@ -97,6 +97,7 @@ import coil3.request.allowHardware
 import coil3.request.crossfade
 import coil3.toBitmap
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
 import com.xeno.mupa.core.designsystem.component.MupaChipRow
 import com.xeno.mupa.core.designsystem.component.MupaCoverCard
@@ -885,54 +886,6 @@ fun HomeScreen(
         ) {
             when {
                 isCloudOffline -> {
-                    item(key = "home_instant_offline_pill") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(
-                                    start = MupaSpacing.ScreenHorizontal,
-                                    end = MupaSpacing.ScreenHorizontal,
-                                    top = topInset + 10.dp,
-                                    bottom = 4.dp,
-                                )
-                                .clip(MupaRadii.Pill)
-                                .background(Color(0xFFEF4444).copy(alpha = 0.16f))
-                                .border(1.dp, Color(0xFFF87171).copy(alpha = 0.45f), MupaRadii.Pill)
-                                .padding(horizontal = 14.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.WifiOff,
-                                    contentDescription = null,
-                                    tint = Color(0xFFFCA5A5),
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = "Mode Awan · Tidak ada koneksi internet",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color(0xFFFEE2E2),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Text(
-                                text = "Ke Lokal",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .clip(MupaRadii.Pill)
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
-                                    .clickable { onToggleSource?.invoke(AudioSourceType.LOCAL) }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
-                        }
-                    }
                     if (heroPages.isNotEmpty()) {
                         item(key = "home_hero_carousel") {
                             HomeEdgeToEdgeHeroCarousel(
@@ -971,9 +924,11 @@ fun HomeScreen(
                     }
                     item(key = "home_no_internet_notice") {
                         HomeNoInternetNotice(
+                            onSwitchToLocal = { onToggleSource?.invoke(AudioSourceType.LOCAL) },
+                            onRetry = onRetry,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = MupaSpacing.ScreenHorizontal, vertical = 28.dp),
+                                .padding(horizontal = MupaSpacing.ScreenHorizontal, vertical = 12.dp),
                         )
                     }
                 }
@@ -1429,33 +1384,96 @@ fun HomeScreen(
 }
 
 @Composable
-private fun HomeNoInternetNotice(modifier: Modifier = Modifier) {
+private fun HomeNoInternetNotice(
+    onSwitchToLocal: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier
+            .mupaThemeCardSurface(shape = MupaRadii.ArtworkLarge)
+            .padding(horizontal = 20.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(64.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
-            contentAlignment = Alignment.Center,
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.WifiOff,
-                contentDescription = "Tidak ada internet",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(30.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFEF4444).copy(alpha = 0.14f))
+                    .border(1.dp, Color(0xFFF87171).copy(alpha = 0.34f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.WifiOff,
+                    contentDescription = "Tidak ada internet",
+                    tint = Color(0xFFFCA5A5),
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = "Kamu sedang offline",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "Mode Awan butuh internet. Beralih ke Ponsel untuk putar lagu lokal & unduhan offline.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
-        Text(
-            text = "Tidak ada internet",
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(MupaRadii.Pill)
+                    .background(MaterialTheme.colorScheme.primary)
+                    .clickable(onClick = onSwitchToLocal)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Pindah ke Ponsel",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(MupaRadii.Pill)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
+                    .clickable(onClick = onRetry)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Coba Lagi",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
     }
 }
 

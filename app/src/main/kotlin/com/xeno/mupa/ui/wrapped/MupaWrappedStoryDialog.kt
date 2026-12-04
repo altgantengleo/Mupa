@@ -11,6 +11,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.animation.fadeIn
@@ -20,6 +21,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -65,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -79,7 +82,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -120,10 +122,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Calendar
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private const val BEAT_COUNT = 6
-private const val BEAT_DURATION_MS = 6_400L
+private const val BEAT_DURATION_MS = 6_600L
 
 private val ObsidianCanvas = Color(0xFF0A0A0C)
 private val DotInk = Color(0xFF1A1A20)
@@ -151,15 +155,14 @@ private fun Modifier.staggeredRise(
     index: Int,
     count: Int,
     riseDp: Float = 26f,
+    dragX: () -> Float = { 0f },
 ): Modifier = graphicsLayer {
     val e = easeOutCubic(stagger(progress(), index, count))
     alpha = e
     translationY = (1f - e) * riseDp.dp.toPx()
+    translationX = dragX() * (0.28f + index * 0.05f)
 }
 
-/**
- * Tiled 1-draw dot matrix shader (zero overdraw, matte print texture ala Swiss editorial).
- */
 private fun Modifier.mupaDotMatrix(
     dotColor: Color = DotInk,
     spacing: Dp = 18.dp,
@@ -181,9 +184,6 @@ private fun Modifier.mupaDotMatrix(
     }
 }
 
-/**
- * Bentuk tepi sobekan struk kertas thermal (zigzag fisik di atas dan bawah).
- */
 private object ZigzagReceiptShape : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val toothW = with(density) { 18.dp.toPx() }
@@ -208,11 +208,10 @@ private object ZigzagReceiptShape : Shape {
 }
 
 /**
- * Mupa Kilas Balik (Wrapped) — Desain Editorial Kinetik Tanpa AI Slop:
- * - Matte obsidian + tekstur dot-matrix + watermark tipografi raksasa bergerak di belakang layar.
- * - Warna aksen diekstrak langsung dari sampul album #1 pengguna lewat Android Palette (fallback Ember Coral).
- * - Koreografi baris-demi-baris, angka odometer mekanis, piringan vinyl keluar dari sampul, dan Struk Thermal Sobekan
- *   dengan barcode asli yang bisa dibagikan jadi PNG 1080×1720.
+ * Mupa Kilas Balik (Wrapped) v3.4 — Editorial Kinetik + Auto-Play Soundtrack + Interaksi Sentuh:
+ * - Langsung memutar lagu teratas (#1) sebagai soundtrack pembuka begitu story dibuka!
+ * - Geser horizontal (swipe + live parallax) atau ketuk sisi layar untuk navigasi antar-beat, tahan untuk jeda.
+ * - Bar hari interaktif di Beat 2, piringan vinyl bisa diputar sentuh di Beat 4, serta efek print struk thermal di Beat 6.
  */
 @Composable
 fun MupaWrappedStoryDialog(
@@ -233,8 +232,20 @@ fun MupaWrappedStoryDialog(
     var isSharingReceipt by remember { mutableStateOf(false) }
     val beatBarProgress = remember { Animatable(0f) }
     val beatEnterAnim = remember { Animatable(0f) }
+    val dragOffsetX = remember { Animatable(0f) }
 
-    // Ekstrak warna editorial asli dari cover lagu/artis #1 pengguna (bukan warna pelangi acak!)
+    // Soundtrack pembuka: otomatis putar lagu #1 (atau lagu terakhir diputar) begitu Kilas Balik dibuka!
+    val soundtrackTrack = remember(stats) {
+        stats.topTracks.firstOrNull()?.track ?: stats.recentlyPlayed.firstOrNull()
+    }
+    var activeSoundtrack by remember(soundtrackTrack) { mutableStateOf(soundtrackTrack) }
+    LaunchedEffect(soundtrackTrack?.id) {
+        if (soundtrackTrack != null) {
+            onPlayTrack(soundtrackTrack)
+        }
+    }
+
+    // Ekstrak warna editorial asli dari cover lagu/artis #1 lewat OKLab UltraDynamicExtractor
     var extractedAccent by remember { mutableStateOf(MupaPalette.LogoCoral) }
     val heroArtUrl = stats.topTracks.firstOrNull()?.track?.artworkUrl
         ?: stats.topArtists.firstOrNull()?.artworkUrl
@@ -269,7 +280,6 @@ fun MupaWrappedStoryDialog(
         label = "wrappedEditorialAccent",
     )
 
-    // Clock kontinu untuk watermark tipografi latar (dibaca di drawBehind saja -> 0 rekomposisi!)
     var clockNanos by remember { mutableLongStateOf(System.nanoTime()) }
     LaunchedEffect(isPaused) {
         while (true) {
@@ -281,13 +291,11 @@ fun MupaWrappedStoryDialog(
         }
     }
 
-    // Animasi masuk koreografi setiap beat
     LaunchedEffect(currentBeat) {
         beatEnterAnim.snapTo(0f)
         beatEnterAnim.animateTo(1f, tween(durationMillis = 820, easing = EditorialEase))
     }
 
-    // Auto-advance beat 0..4; beat 5 (Struk Kertas) berhenti agar pengguna leluasa membaca & membagikan struk
     LaunchedEffect(currentBeat, isPaused) {
         if (currentBeat >= BEAT_COUNT - 1) {
             beatBarProgress.snapTo(1f)
@@ -334,7 +342,7 @@ fun MupaWrappedStoryDialog(
             2 -> (stats.topArtists.firstOrNull()?.artistName ?: "ARTIS").uppercase().take(12)
             3 -> (stats.topTracks.firstOrNull()?.track?.title ?: "LAGU").uppercase().take(12)
             4 -> "TOP 05"
-            else -> "MUPA"
+            else -> "KOVA"
         }
     }
 
@@ -353,7 +361,6 @@ fun MupaWrappedStoryDialog(
                 .background(ObsidianCanvas)
                 .mupaDotMatrix()
                 .drawBehind {
-                    // Sapuan warna aksen tipis editorial di tepi atas (bukan bola pelangi!)
                     drawRect(
                         brush = Brush.verticalGradient(
                             0.0f to activeAccent.copy(alpha = if (currentBeat == 5) 0.08f else 0.22f),
@@ -361,8 +368,6 @@ fun MupaWrappedStoryDialog(
                             1.0f to Color.Black.copy(alpha = 0.45f),
                         ),
                     )
-
-                    // Watermark tipografi raksasa bergerak pelan di belakang konten (0 rekomposisi)
                     val sec = ((clockNanos % 1_000_000_000_000L) / 1_000_000_000.0).toFloat()
                     val layoutResult = textMeasurer.measure(
                         text = watermarkWord,
@@ -380,10 +385,34 @@ fun MupaWrappedStoryDialog(
                     while (y < size.height + rowH) {
                         drawText(
                             textLayoutResult = layoutResult,
-                            topLeft = Offset(x = -12f, y = y),
+                            topLeft = Offset(x = -12f + dragOffsetX.value * 0.16f, y = y),
                         )
                         y += rowH
                     }
+                }
+                .pointerInput(currentBeat) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { isPaused = true },
+                        onHorizontalDrag = { _, dragAmount ->
+                            scope.launch {
+                                val nextX = (dragOffsetX.value + dragAmount).coerceIn(-160f, 160f)
+                                dragOffsetX.snapTo(nextX)
+                            }
+                        },
+                        onDragEnd = {
+                            isPaused = false
+                            val dx = dragOffsetX.value
+                            scope.launch {
+                                dragOffsetX.animateTo(0f, tween(220, easing = EditorialEase))
+                            }
+                            if (dx <= -68f) nextBeat()
+                            else if (dx >= 68f) prevBeat()
+                        },
+                        onDragCancel = {
+                            isPaused = false
+                            scope.launch { dragOffsetX.animateTo(0f, tween(180)) }
+                        },
+                    )
                 }
                 .pointerInput(currentBeat) {
                     detectTapGestures(
@@ -442,12 +471,12 @@ fun MupaWrappedStoryDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "MUPA // KILAS BALIK $yearLabel · 0${currentBeat + 1}/0$BEAT_COUNT",
+                        text = "MUPA BY KOVA // $yearLabel · 0${currentBeat + 1}/0$BEAT_COUNT",
                         style = TextStyle(
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 1.2.sp,
+                            letterSpacing = 1.1.sp,
                         ),
                         color = EditorialMuted,
                     )
@@ -479,6 +508,7 @@ fun MupaWrappedStoryDialog(
                         label = "wrappedEditorialBeat",
                     ) { beat ->
                         val p = { beatEnterAnim.value }
+                        val dx = { dragOffsetX.value }
                         when (beat) {
                             0 -> BeatOpeningEditorial(
                                 stats = stats,
@@ -487,31 +517,38 @@ fun MupaWrappedStoryDialog(
                                 initials = initials,
                                 accent = activeAccent,
                                 enterProgress = p,
+                                dragX = dx,
                             )
                             1 -> BeatTimeRhythmEditorial(
                                 stats = stats,
                                 accent = activeAccent,
                                 enterProgress = p,
+                                dragX = dx,
                             )
                             2 -> BeatTopArtistsEditorial(
                                 stats = stats,
                                 accent = activeAccent,
                                 enterProgress = p,
+                                dragX = dx,
                             )
                             3 -> BeatHeroTrackVinylEditorial(
                                 stats = stats,
                                 accent = activeAccent,
                                 enterProgress = p,
+                                dragX = dx,
+                                clockNanosProvider = { clockNanos },
                                 onPlayTrack = { t ->
+                                    activeSoundtrack = t
                                     onPlayTrack(t)
-                                    Toast.makeText(context, "Memutar ${t.title}", Toast.LENGTH_SHORT).show()
                                 },
                             )
                             4 -> BeatTopTracksAndObsessionEditorial(
                                 stats = stats,
                                 accent = activeAccent,
                                 enterProgress = p,
+                                dragX = dx,
                                 onPlayTrack = { t ->
+                                    activeSoundtrack = t
                                     onPlayTrack(t)
                                     Toast.makeText(context, "Memutar ${t.title}", Toast.LENGTH_SHORT).show()
                                 },
@@ -543,14 +580,55 @@ fun MupaWrappedStoryDialog(
                         }
                     }
                 }
+
+                // 4. Live Soundtrack Strip di bagian bawah (menampilkan lagu pembuka yang sedang diputar)
+                val playingTrack = activeSoundtrack
+                if (playingTrack != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MupaRadii.Pill)
+                            .background(Color.White.copy(alpha = 0.06f))
+                            .border(1.dp, Color.White.copy(alpha = 0.10f), MupaRadii.Pill)
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        // 3-bar equalizer minimalis berbasis clockNanos (0 rekomposisi)
+                        Canvas(modifier = Modifier.size(width = 14.dp, height = 12.dp)) {
+                            val t = ((clockNanos % 1_000_000_000_000L) / 1_000_000_000.0).toFloat()
+                            val barW = size.width / 5f
+                            for (i in 0..2) {
+                                val wave = (0.35f + 0.65f * abs(sin(t * (4.2f + i * 1.1f) + i * 1.3f)))
+                                val h = size.height * wave
+                                drawLine(
+                                    color = activeAccent,
+                                    start = Offset(x = barW * (i * 2 + 0.5f), y = size.height),
+                                    end = Offset(x = barW * (i * 2 + 0.5f), y = size.height - h),
+                                    strokeWidth = barW,
+                                    cap = StrokeCap.Round,
+                                )
+                            }
+                        }
+                        Text(
+                            text = "${playingTrack.title} — ${playingTrack.artistName}",
+                            style = TextStyle(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                            ),
+                            color = EditorialCream.copy(alpha = 0.82f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
             }
         }
     }
 }
 
-/**
- * Angka odometer bergulir vertikal halus per digit (tanpa bounce/overshoot).
- */
 @Composable
 private fun MupaOdometerNumber(
     targetNumber: Int,
@@ -576,17 +654,17 @@ private fun BeatOpeningEditorial(
     initials: String,
     accent: Color,
     enterProgress: () -> Float,
+    dragX: () -> Float,
 ) {
     val context = LocalContext.current
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
-        // Avatar bersih tanpa ring pelangi
         Box(
             modifier = Modifier
                 .size(72.dp)
-                .staggeredRise(enterProgress, 0, 4, riseDp = 18f)
+                .staggeredRise(enterProgress, 0, 4, riseDp = 18f, dragX = dragX)
                 .clip(CircleShape)
                 .background(MupaPalette.Surface2),
             contentAlignment = Alignment.Center,
@@ -616,11 +694,11 @@ private fun BeatOpeningEditorial(
                 letterSpacing = (-1.2).sp,
             ),
             color = EditorialCream,
-            modifier = Modifier.staggeredRise(enterProgress, 1, 4),
+            modifier = Modifier.staggeredRise(enterProgress, 1, 4, dragX = dragX),
         )
 
         Column(
-            modifier = Modifier.staggeredRise(enterProgress, 2, 4),
+            modifier = Modifier.staggeredRise(enterProgress, 2, 4, dragX = dragX),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Row(verticalAlignment = Alignment.Bottom) {
@@ -651,7 +729,7 @@ private fun BeatOpeningEditorial(
 
         HorizontalDivider(
             color = Color.White.copy(alpha = 0.14f),
-            modifier = Modifier.staggeredRise(enterProgress, 3, 4, riseDp = 12f),
+            modifier = Modifier.staggeredRise(enterProgress, 3, 4, riseDp = 12f, dragX = dragX),
         )
 
         Text(
@@ -667,7 +745,7 @@ private fun BeatOpeningEditorial(
                 fontFeatureSettings = TABULAR_NUMS_FEATURE,
             ),
             color = EditorialMuted,
-            modifier = Modifier.staggeredRise(enterProgress, 3, 4),
+            modifier = Modifier.staggeredRise(enterProgress, 3, 4, dragX = dragX),
         )
     }
 }
@@ -677,53 +755,71 @@ private fun BeatTimeRhythmEditorial(
     stats: ListeningStatsSnapshot,
     accent: Color,
     enterProgress: () -> Float,
+    dragX: () -> Float,
 ) {
+    val haptic = LocalHapticFeedback.current
     val peakHourText = String.format("%02d:00", stats.peakHour)
-    val dayNames = remember { listOf("SEN", "SEL", "RAB", "KAM", "JUM", "SAB", "MIN") }
+    val dayShort = remember { listOf("SEN", "SEL", "RAB", "KAM", "JUM", "SAB", "MIN") }
+    val dayFull = remember { listOf("Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu") }
     val maxDay = (stats.weekdayMinutes.maxOrNull() ?: 1).coerceAtLeast(1)
     val peakDayIdx = stats.weekdayMinutes.indices.maxByOrNull { stats.weekdayMinutes[it] } ?: 5
+    var inspectedDayIdx by remember { mutableIntStateOf(peakDayIdx) }
     val maxHour = (stats.hourlyMinutes.maxOrNull() ?: 1).coerceAtLeast(1)
+
+    val inspectedMinutes = stats.weekdayMinutes.getOrElse(inspectedDayIdx) { 0 }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(26.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
         Column(
-            modifier = Modifier.staggeredRise(enterProgress, 0, 4),
+            modifier = Modifier.staggeredRise(enterProgress, 0, 4, dragX = dragX),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                text = "WAKTU PALING AKTIF",
-                style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, letterSpacing = 1.4.sp),
+                text = "WAKTU PALING AKTIF · KETUK BAR HARI",
+                style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 10.sp, letterSpacing = 1.3.sp),
                 color = EditorialMuted,
             )
             Text(
-                text = "${stats.favoriteWeekdayLabel},\nsekitar jam $peakHourText.",
+                text = "${dayFull[inspectedDayIdx]},\n${if (inspectedDayIdx == peakDayIdx) "sekitar jam $peakHourText." else "$inspectedMinutes menit."}",
                 style = TextStyle(
-                    fontSize = 38.sp,
-                    lineHeight = 42.sp,
+                    fontSize = 36.sp,
+                    lineHeight = 40.sp,
                     fontWeight = FontWeight.Black,
-                    letterSpacing = (-1.4).sp,
+                    letterSpacing = (-1.3).sp,
                 ),
                 color = EditorialCream,
             )
         }
 
-        // Swiss Editorial 7-Day Hairline Bar Chart (tanpa kotak kaca generik!)
+        // Bar 7-hari interaktif (ketuk bar mana pun untuk highlight & cek menit!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(142.dp)
-                .staggeredRise(enterProgress, 1, 4),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .staggeredRise(enterProgress, 1, 4, dragX = dragX),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
-            dayNames.forEachIndexed { idx, label ->
+            dayShort.forEachIndexed { idx, label ->
                 val mins = stats.weekdayMinutes.getOrElse(idx) { 0 }
-                val frac = ((mins.toFloat() / maxDay.toFloat()).coerceIn(0.06f, 1f)) * easeOutCubic(enterProgress())
-                val isPeak = idx == peakDayIdx && mins > 0
+                val targetFrac = ((mins.toFloat() / maxDay.toFloat()).coerceIn(0.08f, 1f)) * easeOutCubic(enterProgress())
+                val isSelected = idx == inspectedDayIdx
+                val barScale by animateFloatAsState(
+                    targetValue = if (isSelected) 1.0f else 0.82f,
+                    animationSpec = MupaMotion.emphasizedTween(200),
+                    label = "dayBarScale_$idx",
+                )
                 Column(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            inspectedDayIdx = idx
+                        }
+                        .padding(top = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
@@ -734,10 +830,16 @@ private fun BeatTimeRhythmEditorial(
                     ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth(0.72f)
-                                .fillMaxHeight(frac)
+                                .fillMaxWidth(0.76f * barScale)
+                                .fillMaxHeight(targetFrac)
                                 .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
-                                .background(if (isPeak) accent else Color.White.copy(alpha = 0.22f)),
+                                .background(
+                                    when {
+                                        isSelected -> accent
+                                        idx == peakDayIdx && mins > 0 -> EditorialCream.copy(alpha = 0.55f)
+                                        else -> Color.White.copy(alpha = 0.22f)
+                                    },
+                                ),
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
@@ -746,19 +848,18 @@ private fun BeatTimeRhythmEditorial(
                         style = TextStyle(
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.sp,
-                            fontWeight = if (isPeak) FontWeight.Bold else FontWeight.Normal,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                         ),
-                        color = if (isPeak) EditorialCream else EditorialMuted,
+                        color = if (isSelected) accent else EditorialMuted,
                     )
                 }
             }
         }
 
-        // Strip 24-Jam Needle Barcode (presisi jam 00..23)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .staggeredRise(enterProgress, 2, 4),
+                .staggeredRise(enterProgress, 2, 4, dragX = dragX),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Canvas(
@@ -799,7 +900,7 @@ private fun BeatTimeRhythmEditorial(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .staggeredRise(enterProgress, 3, 4),
+                .staggeredRise(enterProgress, 3, 4, dragX = dragX),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column {
@@ -835,6 +936,7 @@ private fun BeatTopArtistsEditorial(
     stats: ListeningStatsSnapshot,
     accent: Color,
     enterProgress: () -> Float,
+    dragX: () -> Float,
 ) {
     val context = LocalContext.current
     val top = stats.topArtists.firstOrNull()
@@ -848,7 +950,7 @@ private fun BeatTopArtistsEditorial(
             text = "ARTIS TERATAS",
             style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, letterSpacing = 1.4.sp),
             color = EditorialMuted,
-            modifier = Modifier.staggeredRise(enterProgress, 0, 5),
+            modifier = Modifier.staggeredRise(enterProgress, 0, 5, dragX = dragX),
         )
 
         if (top != null) {
@@ -856,7 +958,7 @@ private fun BeatTopArtistsEditorial(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .staggeredRise(enterProgress, 1, 5),
+                    .staggeredRise(enterProgress, 1, 5, dragX = dragX),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
             ) {
@@ -906,16 +1008,15 @@ private fun BeatTopArtistsEditorial(
 
             HorizontalDivider(
                 color = Color.White.copy(alpha = 0.14f),
-                modifier = Modifier.staggeredRise(enterProgress, 2, 5, riseDp = 8f),
+                modifier = Modifier.staggeredRise(enterProgress, 2, 5, riseDp = 8f, dragX = dragX),
             )
 
-            // Baris #02 - #05 bersih editorial tanpa kotak berat
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 stats.topArtists.drop(1).take(4).forEachIndexed { i, artist ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .staggeredRise(enterProgress, (i + 2).coerceAtMost(4), 5, riseDp = 16f),
+                            .staggeredRise(enterProgress, (i + 2).coerceAtMost(4), 5, riseDp = 16f, dragX = dragX),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -968,51 +1069,73 @@ private fun BeatHeroTrackVinylEditorial(
     stats: ListeningStatsSnapshot,
     accent: Color,
     enterProgress: () -> Float,
+    dragX: () -> Float,
+    clockNanosProvider: () -> Long,
     onPlayTrack: (Track) -> Unit,
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val hero = stats.topTracks.firstOrNull()
+    val interactiveSpin = remember { Animatable(0f) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
         Text(
-            text = "LAGU YANG TAK BERHENTI KAMU PUTAR",
-            style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, letterSpacing = 1.4.sp),
+            text = "LAGU #1 · KETUK PIRINGAN UNTUK PUTAR",
+            style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 10.sp, letterSpacing = 1.3.sp),
             color = EditorialMuted,
-            modifier = Modifier.staggeredRise(enterProgress, 0, 4),
+            modifier = Modifier.staggeredRise(enterProgress, 0, 4, dragX = dragX),
         )
 
         if (hero != null) {
-            // Cover album + piringan vinyl hitam bergaris mengintip keluar secara fisik dari balik sampul
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(216.dp)
-                    .staggeredRise(enterProgress, 1, 4, riseDp = 22f),
+                    .staggeredRise(enterProgress, 1, 4, riseDp = 22f, dragX = dragX)
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onPlayTrack(hero.track)
+                        scope.launch {
+                            interactiveSpin.animateTo(
+                                targetValue = interactiveSpin.value + 360f,
+                                animationSpec = tween(720, easing = EditorialEase),
+                            )
+                        }
+                    },
                 contentAlignment = Alignment.CenterStart,
             ) {
-                // Piringan vinyl meluncur keluar ke kanan mengikuti enterProgress
+                // Piringan vinyl terus berputar pelan (33 RPM feel) + bonus putaran interaktif saat diketuk!
                 Canvas(
                     modifier = Modifier
                         .size(196.dp)
                         .graphicsLayer {
                             val slide = easeOutCubic(stagger(enterProgress(), 1, 3, window = 0.65f))
+                            val sec = ((clockNanosProvider() % 1_000_000_000_000L) / 1_000_000_000.0).toFloat()
                             translationX = 96.dp.toPx() * slide + 10.dp.toPx()
-                            rotationZ = slide * 38f
+                            rotationZ = sec * 26f + interactiveSpin.value
                         },
                 ) {
                     val r = size.minDimension / 2f
                     val c = Offset(r, r)
                     drawCircle(color = Color(0xFF141418), radius = r, center = c)
-                    drawCircle(color = Color.White.copy(alpha = 0.08f), radius = r * 0.84f, center = c, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5f))
+                    drawCircle(color = Color.White.copy(alpha = 0.09f), radius = r * 0.84f, center = c, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5f))
                     drawCircle(color = Color.White.copy(alpha = 0.06f), radius = r * 0.66f, center = c, style = androidx.compose.ui.graphics.drawscope.Stroke(1.2f))
+                    // Refleksi cahaya vinyl agar rotasi terlihat nyata!
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.14f),
+                        start = Offset(c.x - r * 0.72f, c.y - r * 0.45f),
+                        end = Offset(c.x - r * 0.32f, c.y - r * 0.20f),
+                        strokeWidth = 4f,
+                        cap = StrokeCap.Round,
+                    )
                     drawCircle(color = accent, radius = r * 0.34f, center = c)
                     drawCircle(color = ObsidianCanvas, radius = r * 0.09f, center = c)
                 }
 
-                // Sampul album depan (tegas, bersih, tanpa border norak)
                 Box(
                     modifier = Modifier
                         .size(204.dp)
@@ -1034,7 +1157,7 @@ private fun BeatHeroTrackVinylEditorial(
             }
 
             Column(
-                modifier = Modifier.staggeredRise(enterProgress, 2, 4),
+                modifier = Modifier.staggeredRise(enterProgress, 2, 4, dragX = dragX),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
@@ -1061,7 +1184,7 @@ private fun BeatHeroTrackVinylEditorial(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .staggeredRise(enterProgress, 3, 4),
+                    .staggeredRise(enterProgress, 3, 4, dragX = dragX),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -1085,14 +1208,17 @@ private fun BeatHeroTrackVinylEditorial(
                     modifier = Modifier
                         .clip(MupaRadii.Pill)
                         .background(EditorialCream)
-                        .clickable { onPlayTrack(hero.track) }
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onPlayTrack(hero.track)
+                        }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = ObsidianCanvas, modifier = Modifier.size(18.dp))
                     Text(
-                        text = "Putar",
+                        text = "Putar Ulang",
                         style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold),
                         color = ObsidianCanvas,
                     )
@@ -1113,6 +1239,7 @@ private fun BeatTopTracksAndObsessionEditorial(
     stats: ListeningStatsSnapshot,
     accent: Color,
     enterProgress: () -> Float,
+    dragX: () -> Float,
     onPlayTrack: (Track) -> Unit,
 ) {
     val context = LocalContext.current
@@ -1121,10 +1248,10 @@ private fun BeatTopTracksAndObsessionEditorial(
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         Text(
-            text = "TOP 05 LAGU",
-            style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, letterSpacing = 1.4.sp),
+            text = "TOP 05 LAGU · KETUK UNTUK PUTAR",
+            style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 10.sp, letterSpacing = 1.3.sp),
             color = EditorialMuted,
-            modifier = Modifier.staggeredRise(enterProgress, 0, 6),
+            modifier = Modifier.staggeredRise(enterProgress, 0, 6, dragX = dragX),
         )
 
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1132,7 +1259,7 @@ private fun BeatTopTracksAndObsessionEditorial(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .staggeredRise(enterProgress, (idx + 1).coerceAtMost(5), 6, riseDp = 16f)
+                        .staggeredRise(enterProgress, (idx + 1).coerceAtMost(5), 6, riseDp = 16f, dragX = dragX)
                         .clip(RoundedCornerShape(10.dp))
                         .clickable { onPlayTrack(item.track) }
                         .padding(vertical = 2.dp),
@@ -1202,7 +1329,7 @@ private fun BeatTopTracksAndObsessionEditorial(
         if (obs != null && stats.obsessionSingleDayPlays >= 2) {
             HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
             Column(
-                modifier = Modifier.staggeredRise(enterProgress, 5, 6),
+                modifier = Modifier.staggeredRise(enterProgress, 5, 6, dragX = dragX),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
@@ -1245,14 +1372,19 @@ private fun BeatThermalReceiptEditorial(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Kertas struk thermal sobekan zigzag meluncur halus dari bawah
+        // Efek thermal printer: kertas dicetak turun secara halus + meluncur ke tempatnya
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .drawWithContent {
+                    val reveal = easeOutCubic(enterProgress())
+                    clipRect(top = 0f, bottom = size.height * reveal.coerceIn(0.02f, 1f)) {
+                        this@drawWithContent.drawContent()
+                    }
+                }
                 .graphicsLayer {
                     val e = easeOutCubic(enterProgress())
-                    translationY = (1f - e) * 140.dp.toPx()
-                    alpha = e
+                    translationY = (1f - e) * 44.dp.toPx()
                 }
                 .clip(ZigzagReceiptShape)
                 .background(PaperBg)
@@ -1321,7 +1453,6 @@ private fun BeatThermalReceiptEditorial(
 
             ReceiptDashedLine()
 
-            // Barcode deterministik asli
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1342,14 +1473,13 @@ private fun BeatThermalReceiptEditorial(
             }
 
             Text(
-                text = "THANK YOU FOR LISTENING · MUPA",
+                text = "THANK YOU FOR LISTENING · MUPA BY KOVA",
                 style = receiptMono.copy(fontSize = 10.sp, color = PaperMuted, letterSpacing = 1.sp),
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
 
-        // Tombol Bagikan Struk PNG
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1402,9 +1532,6 @@ private fun ReceiptKeyValRow(key: String, value: String, style: TextStyle) {
     }
 }
 
-/**
- * Banner Editorial Mupa Kilas Balik di tab Akun (bersih, matte dot-matrix, zero rainbow AI slop).
- */
 @Composable
 fun MupaWrappedBannerCard(
     stats: ListeningStatsSnapshot,
@@ -1472,9 +1599,6 @@ fun MupaWrappedBannerCard(
     }
 }
 
-/**
- * Merender Struk Kertas Thermal Sobekan Zigzag 1080×1720 PNG dan langsung membuka Android Share Sheet.
- */
 private suspend fun shareThermalReceiptPng(
     context: Context,
     stats: ListeningStatsSnapshot,
@@ -1487,7 +1611,6 @@ private suspend fun shareThermalReceiptPng(
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bmp)
 
-        // Latar belakang obsidian + dot grid tipis
         canvas.drawColor(0xFF0A0A0C.toInt())
         val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1A1A20.toInt() }
         var gx = 24f
@@ -1500,7 +1623,6 @@ private suspend fun shareThermalReceiptPng(
             gx += 36f
         }
 
-        // Kertas struk sobekan zigzag di tengah
         val left = 100f
         val right = w - 100f
         val top = 110f
@@ -1611,7 +1733,6 @@ private suspend fun shareThermalReceiptPng(
 
         drawDash(sy + 14f)
 
-        // Deterministic Barcode
         val barTop = sy + 54f
         val barH = 104f
         val barPaint = Paint().apply { color = 0xFF17171B.toInt() }
@@ -1627,7 +1748,7 @@ private suspend fun shareThermalReceiptPng(
             bx += bw + gw
         }
 
-        canvas.drawText("THANK YOU FOR LISTENING · MUPA", cx, bottom - 68f, subPaint)
+        canvas.drawText("THANK YOU FOR LISTENING · MUPA BY KOVA", cx, bottom - 68f, subPaint)
 
         val dir = File(context.cacheDir, "wrapped").apply { mkdirs() }
         val out = File(dir, "mupa_receipt_$yearLabel.png")
@@ -1642,7 +1763,7 @@ private suspend fun shareThermalReceiptPng(
     val shareIntent = Intent(Intent.ACTION_SEND).apply {
         type = "image/png"
         putExtra(Intent.EXTRA_STREAM, uri)
-        putExtra(Intent.EXTRA_TEXT, "Struk Musik Mupa $yearLabel — ${stats.totalMinutes} menit mendengarkan!")
+        putExtra(Intent.EXTRA_TEXT, "Struk Musik Mupa by KOVA $yearLabel — ${stats.totalMinutes} menit mendengarkan!")
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     val chooser = Intent.createChooser(shareIntent, "Bagikan Struk Musik Mupa").apply {

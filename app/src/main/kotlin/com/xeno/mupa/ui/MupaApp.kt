@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -207,6 +208,7 @@ fun MupaApp(
     var searchScrollToTopSignal by remember { mutableIntStateOf(0) }
     var libraryScrollToTopSignal by remember { mutableIntStateOf(0) }
     var accountScrollToTopSignal by remember { mutableIntStateOf(0) }
+    var lastNavReselectElapsedMs by remember { mutableLongStateOf(0L) }
     var pendingPlayerArtistToOpen by remember { mutableStateOf<com.xeno.mupa.core.model.Artist?>(null) }
 
     val playerSheetState = rememberMupaPlayerSheetState()
@@ -576,11 +578,15 @@ fun MupaApp(
                             }
                         },
                         onReselectDestination = { destination ->
-                            when (destination) {
-                                MupaTopLevelDestination.HOME -> homeScrollToTopSignal += 1
-                                MupaTopLevelDestination.SEARCH -> searchScrollToTopSignal += 1
-                                MupaTopLevelDestination.LIBRARY -> libraryScrollToTopSignal += 1
-                                MupaTopLevelDestination.ACCOUNT -> accountScrollToTopSignal += 1
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (now - lastNavReselectElapsedMs >= 420L) {
+                                lastNavReselectElapsedMs = now
+                                when (destination) {
+                                    MupaTopLevelDestination.HOME -> homeScrollToTopSignal += 1
+                                    MupaTopLevelDestination.SEARCH -> searchScrollToTopSignal += 1
+                                    MupaTopLevelDestination.LIBRARY -> libraryScrollToTopSignal += 1
+                                    MupaTopLevelDestination.ACCOUNT -> accountScrollToTopSignal += 1
+                                }
                             }
                         },
                         modifier = Modifier

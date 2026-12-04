@@ -106,39 +106,45 @@ import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
 import java.io.File
 
 /**
- * v2.6 Silky Slow Scroll-to-Top saat mengetuk ulang tab bottom bar aktif.
- * Menggantikan `animateScrollToItem(0)` bawaan Compose yang terlalu cepat/mendadak dengan
- * luncuran ease-out tenang (~520..760ms, nol overshoot).
+ * v3.4 Flagship Silky Scroll-to-Top (setara iOS UIScrollView scrollsToTop):
+ * - Satu loop kontinu berbasis `withFrameNanos` yang membaca posisi & offset nyata tiap frame (60/120Hz),
+ *   sehingga item bervariasi tinggi (seperti Hero 420dp di Beranda) meluncur mulus tanpa jeda tengah,
+ *   tanpa loncatan 2-tahap, dan tanpa overshoot.
  */
 suspend fun LazyListState.mupaSmoothScrollToTop() {
     if (firstVisibleItemIndex == 0 && firstVisibleItemScrollOffset == 0) return
-    val visible = layoutInfo.visibleItemsInfo
-    val avgItemPx = if (visible.isNotEmpty()) {
-        (visible.sumOf { it.size }.toFloat() / visible.size.toFloat()).coerceAtLeast(96f)
-    } else {
-        180f
+    if (firstVisibleItemIndex > 12) {
+        scrollToItem(index = 8, scrollOffset = 0)
     }
-    if (firstVisibleItemIndex > 14) {
-        scrollToItem(index = 10, scrollOffset = 0)
+    scroll {
+        var lastFrameNanos = 0L
+        var safetyFrames = 0
+        while ((firstVisibleItemIndex > 0 || firstVisibleItemScrollOffset > 0) && safetyFrames++ < 220) {
+            val frameNanos = androidx.compose.runtime.withFrameNanos { it }
+            val dtSec = if (lastFrameNanos == 0L) {
+                0.016f
+            } else {
+                ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0.004f, 0.033f)
+            }
+            lastFrameNanos = frameNanos
+
+            val visible = layoutInfo.visibleItemsInfo
+            val avgPx = if (visible.isNotEmpty()) {
+                (visible.sumOf { it.size }.toFloat() / visible.size.toFloat()).coerceAtLeast(120f)
+            } else {
+                260f
+            }
+            val approxRemainingPx = (firstVisibleItemIndex * avgPx + firstVisibleItemScrollOffset).coerceAtLeast(1f)
+            // Kurva redaman eksponensial halus: cepat di awal, melambat sangat lembut mendekati puncak 0px
+            val desiredStep = (approxRemainingPx * (1f - kotlin.math.exp(-9.5f * dtSec)))
+                .coerceAtLeast(3.5f * (dtSec / 0.016f))
+                .coerceAtMost(approxRemainingPx)
+            val consumed = scrollBy(-desiredStep)
+            if (kotlin.math.abs(consumed) < 0.25f) break
+        }
     }
-    val distancePx = (firstVisibleItemIndex * avgItemPx + firstVisibleItemScrollOffset).coerceAtLeast(1f)
-    val durationMs = (460 + (distancePx / 16f).toInt()).coerceIn(520, 760)
-    animateScrollBy(
-        value = -(distancePx * 1.12f),
-        animationSpec = tween(
-            durationMillis = durationMs,
-            easing = CubicBezierEasing(0.18f, 0.90f, 0.26f, 1f),
-        ),
-    )
     if (firstVisibleItemIndex != 0 || firstVisibleItemScrollOffset != 0) {
-        val remPx = (firstVisibleItemIndex * avgItemPx + firstVisibleItemScrollOffset).coerceAtLeast(1f)
-        animateScrollBy(
-            value = -remPx * 1.05f,
-            animationSpec = tween(
-                durationMillis = 220,
-                easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
-            ),
-        )
+        scrollToItem(0, 0)
     }
 }
 

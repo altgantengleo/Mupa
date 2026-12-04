@@ -234,9 +234,9 @@ fun AccountScreen(
     val sinceLabel = remember(listeningStats.firstEventEpochMs) {
         if (listeningStats.firstEventEpochMs > 0L) {
             val fmt = SimpleDateFormat("MMM yyyy", Locale("id", "ID"))
-            "Sejak ${fmt.format(Date(listeningStats.firstEventEpochMs))}"
+            "Mupa by KOVA · Sejak ${fmt.format(Date(listeningStats.firstEventEpochMs))}"
         } else {
-            "Mode Tamu · Lokal di perangkat"
+            "Mupa by KOVA · Lokal di perangkat"
         }
     }
     val sourceTracksLabel = if (preferences.activeSource == AudioSourceType.LOCAL) "Lagu Lokal" else "Lagu"
@@ -1183,7 +1183,7 @@ fun SettingsScreen(
                                     } else {
                                         "Performa perangkat"
                                     }
-                                    SettingsCategory.ABOUT -> "v${BuildConfig.VERSION_NAME} · Pembaruan GitHub & LARP"
+                                    SettingsCategory.ABOUT -> "Mupa by KOVA · v${BuildConfig.VERSION_NAME} & Pembaruan"
                                 }
                                 SettingsCategoryBox(
                                     title = cat.title,
@@ -2459,12 +2459,12 @@ fun SettingsScreen(
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        text = "Mupa v${BuildConfig.VERSION_NAME}",
+                                        text = "Mupa by KOVA · v${BuildConfig.VERSION_NAME}",
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
                                     Text(
-                                        text = "Lisensi GNU GPL-3.0 · 100% Pure Kotlin Open Source",
+                                        text = "Dikembangkan oleh KOVA · Lisensi GNU GPL-3.0 · 100% Pure Kotlin",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 2,
