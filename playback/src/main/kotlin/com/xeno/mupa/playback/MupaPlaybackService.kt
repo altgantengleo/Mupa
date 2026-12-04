@@ -132,6 +132,15 @@ private class MupaResilientBitmapLoader(
         return future
     }
 
+    private val diskCoverDir: java.io.File by lazy {
+        java.io.File(context.cacheDir, "hyperisland_covers").apply { mkdirs() }
+    }
+
+    private fun diskCacheFileFor(key: String): java.io.File {
+        val hex = key.hashCode().toUInt().toString(16) + "_" + key.length
+        return java.io.File(diskCoverDir, "cov_$hex.jpg")
+    }
+
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
         val key = uri.toString()
         cache.get(key)?.takeIf { !it.isRecycled }?.let { cached ->
@@ -142,19 +151,60 @@ private class MupaResilientBitmapLoader(
             val bmp = runCatching {
                 when (uri.scheme?.lowercase()) {
                     "http", "https" -> {
-                        val req = okhttp3.Request.Builder().url(key).get().build()
-                        okHttpClient.newCall(req).execute().use { resp ->
-                            if (!resp.isSuccessful) return@use null
-                            val bytes = resp.body?.bytes() ?: return@use null
-                            decodeScaledBitmap(bytes, maxDim = 512)
+                        val diskFile = diskCacheFileFor(key)
+                        val fromNet = runCatching {
+                            val req = okhttp3.Request.Builder().url(key).get().build()
+                            okHttpClient.newCall(req).execute().use { resp ->
+                                if (!resp.isSuccessful) return@use null
+                                val bytes = resp.body?.bytes() ?: return@use null
+                                decodeScaledBitmap(bytes, maxDim = 512)?.also { decoded ->
+                                    runCatching {
+                                        java.io.FileOutputStream(diskFile).use { fos ->
+                                            decoded.compress(Bitmap.CompressFormat.JPEG, 86, fos)
+                                        }
+                                    }
+                                }
+                            }
+                        }.getOrNull()
+                        fromNet ?: diskFile.takeIf { it.exists() && it.length() > 0L }?.let { f ->
+                            decodeScaledBitmap(f.readBytes(), maxDim = 512)
                         }
                     }
                     "file" -> uri.path?.let { p ->
                         val bytes = java.io.File(p).takeIf { it.exists() }?.readBytes() ?: return@let null
                         decodeScaledBitmap(bytes, maxDim = 512)
                     }
-                    "content" -> context.contentResolver.openInputStream(uri)?.use { ins ->
-                        decodeScaledBitmap(ins.readBytes(), maxDim = 512)
+                    null, "" -> {
+                        // Path file lokal/offline langsung tanpa skema file:// (mis. /data/user/0/.../cover.jpg)
+                        val file = java.io.File(key)
+                        if (file.exists() && file.isFile) {
+                            decodeScaledBitmap(file.readBytes(), maxDim = 512)
+                        } else {
+                            null
+                        }
+                    }
+                    "content" -> {
+                        val direct = runCatching {
+                            context.contentResolver.openInputStream(uri)?.use { ins ->
+                                decodeScaledBitmap(ins.readBytes(), maxDim = 512)
+                            }
+                        }.getOrNull()
+                        val thumb = direct ?: if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                            runCatching {
+                                context.contentResolver.loadThumbnail(uri, android.util.Size(512, 512), null)
+                            }.getOrNull()
+                        } else {
+                            null
+                        }
+                        thumb ?: runCatching {
+                            val retriever = android.media.MediaMetadataRetriever()
+                            try {
+                                retriever.setDataSource(context, uri)
+                                retriever.embeddedPicture?.let { pic -> decodeScaledBitmap(pic, maxDim = 512) }
+                            } finally {
+                                runCatching { retriever.release() }
+                            }
+                        }.getOrNull()
                     }
                     else -> null
                 }
