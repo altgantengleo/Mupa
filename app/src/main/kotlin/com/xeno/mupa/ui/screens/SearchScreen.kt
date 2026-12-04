@@ -218,12 +218,12 @@ private data class ExploreGenreItem(
 )
 
 private val ExploreGenres = listOf(
-    ExploreGenreItem("chill", "Santai", "Akustik & lo-fi", "chill acoustic lofi", Color(0xFF225B58), Color(0xFF15292B), Icons.Rounded.Headphones),
-    ExploreGenreItem("galau", "Galau", "Pop & balada", "lagu pop galau indonesia", Color(0xFF6B2D4A), Color(0xFF281725), Icons.Rounded.Nightlight),
-    ExploreGenreItem("phonk", "Phonk & Drift", "Bass & viral", "phonk drift funk", Color(0xFF8C3123), Color(0xFF2B1718), Icons.Rounded.Whatshot),
-    ExploreGenreItem("indie", "Indie Lokal", "Band & alternatif", "indie indonesia terbaik", Color(0xFF7B4C1D), Color(0xFF292017), Icons.Rounded.MusicNote),
-    ExploreGenreItem("energi", "Energi", "Workout & hype", "electronic workout hype hits", Color(0xFF3F3578), Color(0xFF1C1A32), Icons.Rounded.Bolt),
-    ExploreGenreItem("kpop", "K-Pop & Hits", "Populer global", "kpop global hits", Color(0xFF2A4D7C), Color(0xFF182233), Icons.Rounded.AutoAwesome),
+    ExploreGenreItem("chill", "Santai", "Akustik & lo-fi", "chill acoustic lofi", Color(0xFF1F2729), Color(0xFF15181C), Icons.Rounded.Headphones),
+    ExploreGenreItem("galau", "Galau", "Pop & balada", "lagu pop galau indonesia", Color(0xFF281F25), Color(0xFF16151B), Icons.Rounded.Nightlight),
+    ExploreGenreItem("phonk", "Phonk & Drift", "Bass & viral", "phonk drift funk", Color(0xFF2B201F), Color(0xFF171519), Icons.Rounded.Whatshot),
+    ExploreGenreItem("indie", "Indie Lokal", "Band & alternatif", "indie indonesia terbaik", Color(0xFF28231D), Color(0xFF16161B), Icons.Rounded.MusicNote),
+    ExploreGenreItem("energi", "Energi", "Workout & hype", "electronic workout hype hits", Color(0xFF21202C), Color(0xFF15151C), Icons.Rounded.Bolt),
+    ExploreGenreItem("kpop", "K-Pop & J-Pop", "Populer Asia & global", "kpop jpop global hits", Color(0xFF1E242E), Color(0xFF15161C), Icons.Rounded.Public),
 )
 
 @HiltViewModel
@@ -1547,13 +1547,13 @@ private fun SearchMainResultsView(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    imageVector = Icons.Rounded.Search,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
-                                    text = "Pencarian Cerdas · Menampilkan hasil terbaik untuk \"$corrected\"",
+                                    text = "Menampilkan hasil untuk \"$corrected\"",
                                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 2,

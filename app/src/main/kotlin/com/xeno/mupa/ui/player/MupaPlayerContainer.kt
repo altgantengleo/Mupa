@@ -78,7 +78,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Favorite
@@ -1303,7 +1303,7 @@ fun MupaPlayerOverlayHost(
                 ) {
                     // Ganti cepat gaya Full Player langsung dari titik 3 (Mupa Aura <-> Full Bleed)
                     FullPlayerMenuActionRow(
-                        icon = Icons.Rounded.AutoAwesome,
+                        icon = Icons.Rounded.Layers,
                         title = "Gaya",
                         badgeText = fullPlayerStyle.displayName,
                         active = isFullBleedMode,

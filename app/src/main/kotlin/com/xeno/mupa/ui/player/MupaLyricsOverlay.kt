@@ -575,11 +575,19 @@ fun MupaSyncedLyricsList(
                     null
                 }
 
-                // Cek jeda instrumental panjang setelah baris aktif (>= 7.5 detik)
+                // v3.5 Fix titik 3 prematur: hanya tampil saat vokal baris aktif BENAR-BENAR sudah selesai
+                // dan masih ada jeda instrumental panjang (>= 5.5 detik) sebelum baris berikutnya mulai.
                 val nextLineTs = lines.getOrNull(index + 1)?.timestampMs
+                val vocalEndMs = if (line.wordTimings.isNotEmpty()) {
+                    line.wordTimings.maxOf { it.endMs }
+                } else {
+                    val estDuration = (line.text.trim().length * 105L).coerceIn(2_800L, 7_200L)
+                    line.timestampMs + estDuration
+                }
                 val hasLongInterludeAfter = isActive && nextLineTs != null &&
-                    (nextLineTs - line.timestampMs) >= 7_500L &&
-                    activeLineProgress >= 0.68f
+                    (nextLineTs - vocalEndMs) >= 5_500L &&
+                    liveEffectivePosMs >= (vocalEndMs + 500L) &&
+                    liveEffectivePosMs <= (nextLineTs - 700L)
 
                 Column(
                     modifier = Modifier.fillMaxWidth(),

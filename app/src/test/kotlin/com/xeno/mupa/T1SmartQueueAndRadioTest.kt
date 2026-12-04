@@ -193,4 +193,33 @@ class T1SmartQueueAndRadioTest {
         assertEquals(987654321L, loaded.shuffleSeed)
         assertEquals(listOf("IpFX2vq8HKw"), loaded.recentTrackIds)
     }
+
+    @Test
+    fun mupaVibeEnginePreventsSadToPhonkWhiplashAndPenalizesQuickSkippedTracks() {
+        val sadSeed = Track("s1", "Hujan Rindu", "Nadin Amizah", durationMs = 220_000L)
+        val candidates = listOf(
+            Track("p1", "Drift Phonk Turbo", "Kordhell", durationMs = 190_000L),
+            Track("h1", "Happy Party Dance", "DJ Summer", durationMs = 205_000L),
+            Track("m1", "Sepi di Malam", "Tulus", durationMs = 230_000L),
+            Track("m2", "Senja Tenang", "Pamungkas", durationMs = 215_000L),
+            Track("m3", "Luka Lama", "Hindia", durationMs = 240_000L),
+            Track("m4", "Patah Hati", "Fiersa Besari", durationMs = 225_000L),
+            Track("skip1", "Kenangan Hujan", "Ardhito", durationMs = 210_000L),
+        )
+
+        val filtered = SmartQueueFilter.filterAndOrderRadioCandidates(
+            seed = sadSeed,
+            candidates = candidates,
+            skippedTrackIds = setOf("skip1"),
+        )
+
+        val ids = filtered.map { it.id }
+        // Lagu phonk/party harus tersingkir karena sudah ada >= 4 kandidat galau/chill yang selaras
+        assertFalse("Drift Phonk must not whiplash after a sad seed", "p1" in ids)
+        assertFalse("Happy Party must not whiplash after a sad seed", "h1" in ids)
+        // Lagu yang di-skip cepat (< 15 dtk) tidak muncul lagi di antrean segar
+        assertFalse("Quick-skipped track must be excluded when fresh tracks exist", "skip1" in ids)
+        // Lagu yang selaras (galau & chill) tetap masuk
+        assertTrue(ids.containsAll(listOf("m1", "m2", "m3", "m4")))
+    }
 }

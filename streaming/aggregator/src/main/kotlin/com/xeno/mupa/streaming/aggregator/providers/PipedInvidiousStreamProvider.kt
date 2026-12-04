@@ -1,0 +1,215 @@
+package com.xeno.mupa.streaming.aggregator.providers
+
+import com.xeno.mupa.core.domain.ResolvedStream
+import com.xeno.mupa.streaming.api.AudioQualityPreference
+import com.xeno.mupa.streaming.api.StreamLookupRequest
+import com.xeno.mupa.streaming.api.StreamingAudioProvider
+import com.xeno.mupa.streaming.api.StreamingError
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+/**
+ * Jaring pengaman audio stream global v3.5 berbasis multi-instance publik Piped & Invidious.
+ * Aktif otomatis bila InnerTube + NewPipe terkena rate-limit/geo-block/HTTP 403,
+ * dengan prioritas audio/mp4 (AAC-LC aman Android 16) dan rotasi instance sehat.
+ */
+class PipedInvidiousStreamProvider(
+    baseClient: OkHttpClient,
+) : StreamingAudioProvider {
+
+    override val providerId: String = "piped_invidious"
+    override val priority: Int = 15
+    override val supportsDirectTrackId: Boolean = true
+
+    private val client: OkHttpClient = baseClient.newBuilder()
+        .connectTimeout(4_500, TimeUnit.MILLISECONDS)
+        .readTimeout(5_500, TimeUnit.MILLISECONDS)
+        .callTimeout(7_000, TimeUnit.MILLISECONDS)
+        .build()
+
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    override suspend fun resolveAudio(request: StreamLookupRequest): Result<ResolvedStream> =
+        withContext(Dispatchers.IO) {
+            val directId = extractYouTubeVideoId(request.trackId)
+            val videoId = directId ?: searchVideoIdViaPiped(request.title, request.artistName)
+                ?: return@withContext Result.failure(
+                    StreamingError.Unavailable("Video ID tidak ditemukan di Piped/Invidious"),
+                )
+
+            // 1. Coba Piped API instances
+            for (host in PIPED_INSTANCES) {
+                val stream = fetchFromPiped(host, videoId, request.quality)
+                if (stream != null) return@withContext Result.success(stream)
+            }
+
+            // 2. Coba Invidious API instances
+            for (host in INVIDIOUS_INSTANCES) {
+                val stream = fetchFromInvidious(host, videoId, request.quality)
+                if (stream != null) return@withContext Result.success(stream)
+            }
+
+            Result.failure(StreamingError.Network("Seluruh instance fallback Piped/Invidious tidak merespons"))
+        }
+
+    private fun extractYouTubeVideoId(rawId: String): String? {
+        val cleaned = rawId.removePrefix("yt_").removePrefix("it_").trim()
+        return if (YT_ID_REGEX.matches(cleaned)) cleaned else null
+    }
+
+    private fun searchVideoIdViaPiped(title: String, artist: String): String? {
+        val q = listOf(artist.trim(), title.trim()).filter { it.isNotBlank() }.joinToString(" ")
+        if (q.isBlank()) return null
+        val encoded = URLEncoder.encode(q, "UTF-8")
+        for (host in PIPED_INSTANCES) {
+            val hit = runCatching {
+                val req = Request.Builder()
+                    .url("$host/search?q=$encoded&filter=music_songs")
+                    .header("User-Agent", USER_AGENT)
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val body = resp.body?.string().orEmpty()
+                    val root = json.parseToJsonElement(body).jsonObject
+                    val items = root["items"]?.jsonArray ?: return@use null
+                    items.firstNotNullOfOrNull { el ->
+                        val url = el.jsonObject["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val idx = url.indexOf("v=")
+                        if (idx >= 0) {
+                            url.substring(idx + 2).take(11).takeIf { YT_ID_REGEX.matches(it) }
+                        } else {
+                            null
+                        }
+                    }
+                }
+            }.getOrNull()
+            if (hit != null) return hit
+        }
+        return null
+    }
+
+    private fun fetchFromPiped(
+        host: String,
+        videoId: String,
+        quality: AudioQualityPreference,
+    ): ResolvedStream? = runCatching {
+        val req = Request.Builder()
+            .url("$host/streams/$videoId")
+            .header("User-Agent", USER_AGENT)
+            .get()
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            val body = resp.body?.string().orEmpty()
+            val root = json.parseToJsonElement(body).jsonObject
+            val audioStreams = root["audioStreams"]?.jsonArray ?: return@use null
+            pickBestAudioCandidate(
+                candidates = audioStreams.mapNotNull { parsePipedAudioItem(it.jsonObject) },
+                quality = quality,
+            )
+        }
+    }.getOrNull()
+
+    private fun fetchFromInvidious(
+        host: String,
+        videoId: String,
+        quality: AudioQualityPreference,
+    ): ResolvedStream? = runCatching {
+        val req = Request.Builder()
+            .url("$host/api/v1/videos/$videoId?fields=adaptiveFormats")
+            .header("User-Agent", USER_AGENT)
+            .get()
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            val body = resp.body?.string().orEmpty()
+            val root = json.parseToJsonElement(body).jsonObject
+            val formats = root["adaptiveFormats"]?.jsonArray ?: return@use null
+            pickBestAudioCandidate(
+                candidates = formats.mapNotNull { parseInvidiousAudioItem(it.jsonObject) },
+                quality = quality,
+            )
+        }
+    }.getOrNull()
+
+    private data class AudioCandidate(
+        val url: String,
+        val mimeType: String,
+        val bitrateBps: Int,
+    )
+
+    private fun parsePipedAudioItem(obj: JsonObject): AudioCandidate? {
+        val url = obj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") } ?: return null
+        val mime = obj["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (!mime.startsWith("audio/", ignoreCase = true)) return null
+        val bitrate = obj["bitrate"]?.jsonPrimitive?.intOrNull ?: 128_000
+        return AudioCandidate(url = url, mimeType = mime.substringBefore(';').trim(), bitrateBps = bitrate)
+    }
+
+    private fun parseInvidiousAudioItem(obj: JsonObject): AudioCandidate? {
+        val url = obj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") } ?: return null
+        val type = obj["type"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (!type.startsWith("audio/", ignoreCase = true)) return null
+        val bitrate = obj["bitrate"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+            ?: obj["bitrate"]?.jsonPrimitive?.intOrNull
+            ?: 128_000
+        return AudioCandidate(url = url, mimeType = type.substringBefore(';').trim(), bitrateBps = bitrate)
+    }
+
+    private fun pickBestAudioCandidate(
+        candidates: List<AudioCandidate>,
+        quality: AudioQualityPreference,
+    ): ResolvedStream? {
+        if (candidates.isEmpty()) return null
+        val chosen = when (quality) {
+            AudioQualityPreference.LOW -> {
+                // Hemat data: utamakan AAC ~48-80kbps
+                candidates.minByOrNull { c ->
+                    val aacPenalty = if (c.mimeType.contains("mp4", true)) 0 else 40_000
+                    kotlin.math.abs(c.bitrateBps - 56_000) + aacPenalty
+                }
+            }
+            else -> {
+                // Stabilitas Android 16: beri bonus kuat ke audio/mp4 (AAC-LC) >= 90kbps dibanding WebM Opus
+                candidates.maxByOrNull { c ->
+                    val aacBonus = if (c.mimeType.contains("mp4", true) && c.bitrateBps >= 90_000) 60_000 else 0
+                    c.bitrateBps + aacBonus
+                }
+            }
+        } ?: return null
+
+        return ResolvedStream(
+            url = chosen.url,
+            mimeType = chosen.mimeType,
+            bitrateKbps = (chosen.bitrateBps / 1000).coerceAtLeast(32),
+            expiresAtEpochMs = System.currentTimeMillis() + 3_600_000L,
+            headers = mapOf("User-Agent" to USER_AGENT),
+        )
+    }
+
+    private companion object {
+        val YT_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
+        const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+        val PIPED_INSTANCES = listOf(
+            "https://pipedapi.kavin.rocks",
+            "https://pipedapi.adminforge.de",
+            "https://api.piped.private.coffee",
+        )
+        val INVIDIOUS_INSTANCES = listOf(
+            "https://inv.nadeko.net",
+            "https://yewtu.be",
+        )
+    }
+}

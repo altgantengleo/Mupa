@@ -100,6 +100,8 @@ object SmartQueueFilter {
         candidates: List<Track>,
         existingQueue: List<Track> = emptyList(),
         recentTrackIds: Set<String> = emptySet(),
+        skippedTrackIds: Set<String> = emptySet(),
+        trackBpms: Map<String, Float> = emptyMap(),
     ): List<Track> {
         val seenIds = HashSet<String>()
         val seenKeys = HashSet<String>()
@@ -115,6 +117,7 @@ object SmartQueueFilter {
 
         val freshCandidates = mutableListOf<Track>()
         val recentCandidates = mutableListOf<Track>()
+        val skippedCandidates = mutableListOf<Track>()
 
         for (candidate in candidates) {
             if (candidate.title.isBlank()) continue
@@ -124,23 +127,46 @@ object SmartQueueFilter {
             val key = normalizedTrackKey(candidate)
             if (!seenIds.add(candidate.id) || !seenKeys.add(key)) continue
 
-            if (candidate.id in recentTrackIds) {
-                recentCandidates.add(candidate)
-            } else {
-                freshCandidates.add(candidate)
+            when {
+                candidate.id in skippedTrackIds -> skippedCandidates.add(candidate)
+                candidate.id in recentTrackIds -> recentCandidates.add(candidate)
+                else -> freshCandidates.add(candidate)
             }
         }
 
         // Hindari mengulang 20 lagu terakhir bila kandidat segar sudah cukup (>= 3)
-        val combined = if (freshCandidates.size >= 3) {
-            freshCandidates
+        val combined = when {
+            freshCandidates.size >= 3 -> freshCandidates
+            freshCandidates.size + recentCandidates.size >= 2 -> freshCandidates + recentCandidates
+            else -> freshCandidates + recentCandidates + skippedCandidates
+        }
+
+        // Mupa v3.5.0: MupaVibeEngine guardrail — cegah lompatan suasana ekstrem (Sad <-> Happy/Phonk)
+        val vibeOrdered = if (seed != null && combined.size > 1) {
+            val seedBpm = trackBpms[seed.id]
+            val scored = combined.mapIndexed { idx, cand ->
+                val score = MupaVibeEngine.compatibilityScore(
+                    seed = seed,
+                    candidate = cand,
+                    seedBpm = seedBpm,
+                    candidateBpm = trackBpms[cand.id],
+                )
+                Triple(cand, score, idx)
+            }
+            val nonWhiplash = scored.filter { it.second > MupaVibeEngine.SEVERE_WHIPLASH_THRESHOLD }
+            val pool = if (nonWhiplash.size >= 4) nonWhiplash else scored
+            // Urutkan berdasarkan keselarasan vibe (bucket 15 poin agar urutan asli penyedia tetap dihargai saat sama-sama selaras)
+            pool.sortedWith(
+                compareByDescending<Triple<Track, Int, Int>> { it.second / 15 }
+                    .thenBy { it.third },
+            ).map { it.first }
         } else {
-            freshCandidates + recentCandidates
+            combined
         }
 
         val trailingArtists = existingQueue.takeLast(MAX_CONSECUTIVE_SAME_ARTIST)
             .map { normalizeArtist(it.artistName) }
-        return softenArtistStreaks(combined, trailingArtists, MAX_CONSECUTIVE_SAME_ARTIST)
+        return softenArtistStreaks(vibeOrdered, trailingArtists, MAX_CONSECUTIVE_SAME_ARTIST)
     }
 
     /**
@@ -285,5 +311,153 @@ object SmartShuffleEngine {
             initialTrailingArtists = emptyList(),
             maxConsecutive = 1,
         )
+    }
+}
+
+/**
+ * Klasifikasi suasana (Vibe) lagu untuk menjaga koherensi Radio & Pilihan Pintar Mupa v3.5.0.
+ */
+enum class TrackVibe {
+    MELANCHOLIC,
+    CHILL_ACOUSTIC,
+    WARM_POP,
+    UPBEAT_HAPPY,
+    HIGH_ENERGY,
+    JP_ANIME,
+    KPOP,
+    NEUTRAL,
+}
+
+/**
+ * MupaVibeEngine (v3.5.0) — Mesin keselarasan suasana murni Kotlin (0 dependensi Android):
+ * - Menganalisis sinyal leksikal judul/artis/album, aksara Jepang/Korea, dan BPM lokal (bila tersedia).
+ * - Mencegah whiplash ekstrem (mis. lagu galau/ballad tiba-tiba lompat ke phonk/party/high-energy).
+ */
+object MupaVibeEngine {
+    const val SEVERE_WHIPLASH_THRESHOLD: Int = -45
+
+    private val jpScriptRegex = Regex("""[\u3040-\u309F\u30A0-\u30FF]""")
+    private val krScriptRegex = Regex("""[\uAC00-\uD7AF\u1100-\u11FF]""")
+
+    private val jpArtistOrTagRegex = Regex(
+        """(?i)(?:\byoasobi\b|\bado\b|kenshi\s+yonezu|\baimer\b|\blisa\b|\bradwimps\b|\bvaundy\b|official\s+hige|king\s+gnu|fujii\s+kaze|creepy\s+nuts|mrs\.?\s*green\s+apple|\byuuri\b|back\s+number|\bimase\b|\banime\b|\bost\b|\bj-?pop\b|\bj-?rock\b)""",
+    )
+    private val kpopArtistOrTagRegex = Regex(
+        """(?i)(?:\bbts\b|\bblackpink\b|\bnewjeans\b|\baespa\b|\bive\b|le\s+sserafim|\btwice\b|stray\s+kids|\bseventeen\b|\benhypen\b|\btxt\b|\bitzy\b|\billit\b|\bbabymonster\b|\bjungkook\b|\btaeyeon\b|\bexo\b|\bnct\b|red\s+velvet|\bbigbang\b|\bday6\b|\bk-?pop\b)""",
+    )
+    private val melancholicRegex = Regex(
+        """(?i)(?:\bsad\b|\bgalau\b|\bballad\b|\bheartbreak\b|\bcry(?:ing)?\b|\btears?\b|\bhujan\b|\brindu\b|\bsepi\b|\bluka\b|\bsedih\b|\bpergi\b|\bhilang\b|\bpatah\b|\bkenangan\b|\bbroken\b|\blonely\b|\bsorry\b|\bgoodbye\b|\bfarewell\b|\bgloom\b|\bsorrow\b|\bmelanchol\w*\b|\bkecewa\b|\bmenangis\b|\bberakhir\b|\bterluka\b)""",
+    )
+    private val chillRegex = Regex(
+        """(?i)(?:\bchill\b|\blo-?fi\b|\bambient\b|\bsleep\b|\bstudy\b|\bcoffee\b|\bsenja\b|\btenang\b|\bsantai\b|\bsoft\b|\bjazz\b|\bpiano\b|\bmidnight\b|\brain\b|\bbreeze\b|\bcalm\b|\bserene\b|\bsoul\b|\br&b\b)""",
+    )
+    private val warmPopRegex = Regex(
+        """(?i)(?:\blove\b|\bcinta\b|\bkasih\b|\bmanis\b|\bindah\b|\bromant\w*\b|\bforever\b|\bheart\b|\bhati\b|\bsweet\b|\bdream\b|\bmimpi\b|\bmoonlight\b|\bsayang\b)""",
+    )
+    private val upbeatHappyRegex = Regex(
+        """(?i)(?:\bhappy\b|\bparty\b|\bdance\b|\bsummer\b|\bgroove\b|\bfunk\b|\bdisco\b|\bsunshine\b|\bweekend\b|\bcelebrat\w*\b|\beuphoria\b|feel\s+good|\bbounce\b|\bjoget\b|\bgoyang\b|\bceria\b|\bupbeat\b)""",
+    )
+    private val highEnergyRegex = Regex(
+        """(?i)(?:\bphonk\b|\bhardstyle\b|\bmetal\b|\brock\b|\brave\b|\btrap\b|\bdrill\b|\bhype\b|\brage\b|\bbeast\b|\bmonster\b|\bbass\b|\bturbo\b|\bdrift\b|\bdubstep\b|\bedm\b|\btechno\b|\bcypher\b|\bpump\b|\bworkout\b|\bgym\b)""",
+    )
+
+    fun classify(track: Track, bpm: Float? = null): TrackVibe {
+        val blob = "${track.title} ${track.artistName} ${track.albumTitle.orEmpty()}"
+        // 1. Cek energi/emosi eksplisit dulu agar ballad Jepang/Korea tetap dikenali lembut vs hype
+        val isMelancholic = melancholicRegex.containsMatchIn(blob)
+        val isHighEnergy = highEnergyRegex.containsMatchIn(blob)
+        val isUpbeat = upbeatHappyRegex.containsMatchIn(blob)
+        val isChill = chillRegex.containsMatchIn(blob)
+
+        if (isMelancholic && !isHighEnergy && !isUpbeat) return TrackVibe.MELANCHOLIC
+        if (isHighEnergy && !isMelancholic && !isChill) return TrackVibe.HIGH_ENERGY
+        if (isUpbeat && !isMelancholic && !isChill) return TrackVibe.UPBEAT_HAPPY
+        if (isChill && !isHighEnergy && !isUpbeat) return TrackVibe.CHILL_ACOUSTIC
+
+        // 2. Cek regional/kultur spesifik (JP/Anime & K-Pop)
+        if (jpScriptRegex.containsMatchIn(blob) || jpArtistOrTagRegex.containsMatchIn(blob)) {
+            return TrackVibe.JP_ANIME
+        }
+        if (krScriptRegex.containsMatchIn(blob) || kpopArtistOrTagRegex.containsMatchIn(blob)) {
+            return TrackVibe.KPOP
+        }
+
+        if (warmPopRegex.containsMatchIn(blob)) return TrackVibe.WARM_POP
+
+        // 3. Fallback berbasis BPM nyata jika tersedia
+        if (bpm != null && bpm > 0f) {
+            return when {
+                bpm < 84f -> TrackVibe.MELANCHOLIC
+                bpm < 102f -> TrackVibe.CHILL_ACOUSTIC
+                bpm >= 134f -> TrackVibe.HIGH_ENERGY
+                bpm >= 116f -> TrackVibe.UPBEAT_HAPPY
+                else -> TrackVibe.WARM_POP
+            }
+        }
+        return TrackVibe.NEUTRAL
+    }
+
+    fun compatibilityScore(
+        seed: Track,
+        candidate: Track,
+        seedBpm: Float? = null,
+        candidateBpm: Float? = null,
+    ): Int {
+        val seedVibe = classify(seed, seedBpm)
+        val candVibe = classify(candidate, candidateBpm)
+
+        var score = when {
+            seedVibe == TrackVibe.NEUTRAL || candVibe == TrackVibe.NEUTRAL -> 0
+            seedVibe == candVibe -> 40
+            // Pasangan sangat selaras
+            (seedVibe == TrackVibe.MELANCHOLIC && candVibe == TrackVibe.CHILL_ACOUSTIC) ||
+                (seedVibe == TrackVibe.CHILL_ACOUSTIC && candVibe == TrackVibe.MELANCHOLIC) -> 28
+            (seedVibe == TrackVibe.UPBEAT_HAPPY && candVibe == TrackVibe.HIGH_ENERGY) ||
+                (seedVibe == TrackVibe.HIGH_ENERGY && candVibe == TrackVibe.UPBEAT_HAPPY) -> 24
+            (seedVibe == TrackVibe.WARM_POP && (candVibe == TrackVibe.CHILL_ACOUSTIC || candVibe == TrackVibe.MELANCHOLIC)) ||
+                (candVibe == TrackVibe.WARM_POP && (seedVibe == TrackVibe.CHILL_ACOUSTIC || seedVibe == TrackVibe.MELANCHOLIC)) -> 14
+            (seedVibe == TrackVibe.WARM_POP && candVibe == TrackVibe.UPBEAT_HAPPY) ||
+                (candVibe == TrackVibe.WARM_POP && seedVibe == TrackVibe.UPBEAT_HAPPY) -> 12
+            // Guardrail Whiplash Ekstrem: Sad/Chill <-> High Energy / Happy Party
+            (seedVibe == TrackVibe.MELANCHOLIC && candVibe == TrackVibe.HIGH_ENERGY) ||
+                (seedVibe == TrackVibe.HIGH_ENERGY && candVibe == TrackVibe.MELANCHOLIC) -> -70
+            (seedVibe == TrackVibe.MELANCHOLIC && candVibe == TrackVibe.UPBEAT_HAPPY) ||
+                (seedVibe == TrackVibe.UPBEAT_HAPPY && candVibe == TrackVibe.MELANCHOLIC) -> -55
+            (seedVibe == TrackVibe.CHILL_ACOUSTIC && candVibe == TrackVibe.HIGH_ENERGY) ||
+                (seedVibe == TrackVibe.HIGH_ENERGY && candVibe == TrackVibe.CHILL_ACOUSTIC) -> -60
+            (seedVibe == TrackVibe.CHILL_ACOUSTIC && candVibe == TrackVibe.UPBEAT_HAPPY) ||
+                (seedVibe == TrackVibe.UPBEAT_HAPPY && candVibe == TrackVibe.CHILL_ACOUSTIC) -> -35
+            else -> 0
+        }
+
+        // Bonus koherensi BPM nyata jika kedua lagu sudah punya BPM terukur
+        if (seedBpm != null && seedBpm > 0f && candidateBpm != null && candidateBpm > 0f) {
+            val delta = kotlin.math.abs(seedBpm - candidateBpm)
+            score += when {
+                delta <= 12f -> 22
+                delta <= 24f -> 8
+                delta >= 45f -> -35
+                else -> 0
+            }
+        }
+
+        // Bonus koherensi aksara/bahasa (JP tetap JP, KR tetap KR)
+        val seedBlob = "${seed.title} ${seed.artistName}"
+        val candBlob = "${candidate.title} ${candidate.artistName}"
+        if (jpScriptRegex.containsMatchIn(seedBlob) && jpScriptRegex.containsMatchIn(candBlob)) {
+            score += 20
+        }
+        if (krScriptRegex.containsMatchIn(seedBlob) && krScriptRegex.containsMatchIn(candBlob)) {
+            score += 20
+        }
+
+        // Bonus ringan artis yang sama (tetap dibatasi softenArtistStreaks maks 2 berurutan)
+        if (SmartQueueFilter.normalizeArtist(seed.artistName) == SmartQueueFilter.normalizeArtist(candidate.artistName) &&
+            seed.artistName.isNotBlank()
+        ) {
+            score += 10
+        }
+
+        return score
     }
 }

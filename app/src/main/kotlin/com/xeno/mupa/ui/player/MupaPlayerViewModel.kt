@@ -106,6 +106,7 @@ class MupaPlayerViewModel @Inject constructor(
     private var radioLoadJob: Job? = null
     private var smartPickerJob: Job? = null
     private val dismissedSmartPickIds = LinkedHashSet<String>()
+    private val quickSkippedTrackIds = LinkedHashSet<String>()
     private var preResolveJob: Job? = null
     private var udPrewarmJob: Job? = null
     private var bpmAnalyzeJob: Job? = null
@@ -658,6 +659,8 @@ class MupaPlayerViewModel @Inject constructor(
                 candidates = initialTracks.drop(1),
                 existingQueue = listOf(initialTracks.first()),
                 recentTrackIds = _uiState.value.recentPlayedIds.toSet(),
+                skippedTrackIds = quickSkippedTrackIds.toSet(),
+                trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
             )
             playQueue(listOf(initialTracks.first()) + cleaned, 0, source)
             maybeLoadMoreRadioQueue()
@@ -670,6 +673,8 @@ class MupaPlayerViewModel @Inject constructor(
                         seed = page.tracks.firstOrNull(),
                         candidates = page.tracks.drop(1),
                         recentTrackIds = _uiState.value.recentPlayedIds.toSet(),
+                        skippedTrackIds = quickSkippedTrackIds.toSet(),
+                        trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
                     )
                     val full = listOfNotNull(page.tracks.firstOrNull()) + filtered
                     if (full.isNotEmpty()) {
@@ -961,6 +966,8 @@ class MupaPlayerViewModel @Inject constructor(
                 candidates = combinedRaw,
                 existingQueue = current.queue,
                 recentTrackIds = current.recentPlayedIds.toSet(),
+                skippedTrackIds = quickSkippedTrackIds.toSet(),
+                trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
             )
             if (filtered.isNotEmpty()) {
                 val newOriginal = current.originalQueueOrder + filtered
@@ -1191,6 +1198,8 @@ class MupaPlayerViewModel @Inject constructor(
                 candidates = rawCandidates,
                 existingQueue = snapshot.queue,
                 recentTrackIds = snapshot.recentPlayedIds.toSet(),
+                skippedTrackIds = quickSkippedTrackIds.toSet(),
+                trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
             ).take(5)
 
             if (picked.isEmpty()) {
@@ -1238,6 +1247,16 @@ class MupaPlayerViewModel @Inject constructor(
     fun skipNext() {
         val state = _uiState.value
         if (state.queue.isEmpty()) return
+        // Mupa v3.5.0: Skip cepat (< 15 dtk) memberi penalti sementara agar tidak direkomendasikan ulang di sesi ini
+        val livePosMs = mediaController?.currentPosition?.coerceAtLeast(0L) ?: state.positionMs
+        val currentTrack = state.currentTrack
+        if (currentTrack != null && livePosMs in 1_000L..14_999L) {
+            quickSkippedTrackIds.add(currentTrack.id)
+            while (quickSkippedTrackIds.size > 40) {
+                val oldest = quickSkippedTrackIds.firstOrNull() ?: break
+                quickSkippedTrackIds.remove(oldest)
+            }
+        }
         val nextIdx = state.currentIndex + 1
         if (nextIdx in state.queue.indices) {
             selectQueueIndex(nextIdx, autoPlay = true)

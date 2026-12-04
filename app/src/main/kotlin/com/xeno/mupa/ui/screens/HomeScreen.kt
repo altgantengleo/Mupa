@@ -694,6 +694,7 @@ fun HomeScreen(
     onImportLocalFiles: () -> Unit = {},
     onImportLocalFolder: () -> Unit = {},
     onToggleSource: ((AudioSourceType) -> Unit)? = null,
+    onPlaySingleRadio: ((Track) -> Unit)? = null,
     continueTrack: Track? = null,
     continueQueue: List<Track> = emptyList(),
     continueIndex: Int = 0,
@@ -1230,7 +1231,14 @@ fun HomeScreen(
                                             title = display.title,
                                             subtitle = display.subtitle,
                                             artworkUrl = track.artworkUrl,
-                                            onClick = { onPlayTrack(uiState.recentlyPlayedTracks, index) },
+                                            onClick = {
+                                                // Mupa v3.5.0: Di mode Streaming, ketuk 1 lagu dari Baru Diputar memulai Radio selaras vibe (bukan mengantrekan seluruh riwayat campur aduk)
+                                                if (uiState.activeSource == AudioSourceType.STREAMING && onPlaySingleRadio != null) {
+                                                    onPlaySingleRadio(track)
+                                                } else {
+                                                    onPlayTrack(uiState.recentlyPlayedTracks, index)
+                                                }
+                                            },
                                         )
                                     }
                                 }
@@ -1260,7 +1268,13 @@ fun HomeScreen(
                                             title = display.title,
                                             subtitle = display.subtitle,
                                             artworkUrl = track.artworkUrl,
-                                            onClick = { onPlayTrack(uiState.onRepeatTracks, index) },
+                                            onClick = {
+                                                if (uiState.activeSource == AudioSourceType.STREAMING && onPlaySingleRadio != null) {
+                                                    onPlaySingleRadio(track)
+                                                } else {
+                                                    onPlayTrack(uiState.onRepeatTracks, index)
+                                                }
+                                            },
                                         )
                                     }
                                 }

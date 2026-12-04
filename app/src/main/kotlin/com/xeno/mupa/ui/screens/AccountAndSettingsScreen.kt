@@ -399,21 +399,12 @@ fun AccountScreen(
             }
         }
 
-        // 2. Kartu Identitas Profil Mupa Personal (Monogram + Edit Nama/Warna)
+        // 2. Kartu Identitas Profil Mupa Personal (Editorial Matte/Glass bersih, tanpa gradien mencolok)
         item(key = "acc_profile_card") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(MupaRadii.ArtworkLarge)
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                accentPair.first.copy(alpha = 0.20f),
-                                MaterialTheme.colorScheme.surfaceContainer,
-                            ),
-                        ),
-                    )
-                    .border(1.dp, accentPair.first.copy(alpha = 0.30f), MupaRadii.ArtworkLarge)
+                    .mupaThemeCardSurface(shape = MupaRadii.ArtworkLarge)
                     .clickable {
                         draftName = preferences.profileDisplayName
                         draftAccent = preferences.profileAccentIndex

@@ -271,6 +271,7 @@ fun MupaNavHost(
                 onImportLocalFiles = launchFileImport,
                 onImportLocalFolder = launchFolderImport,
                 onToggleSource = onActiveSourceChange,
+                onPlaySingleRadio = onPlayFromSearch,
                 continueTrack = continueTrack,
                 continueQueue = continueQueue,
                 continueIndex = continueIndex,

@@ -127,12 +127,13 @@ class LyricsRepository internal constructor(
         youLyPlus: LyricsPlusLyricsProvider,
         lrcRed: LrcRedBetterLyricsProvider,
         netEase: NetEaseLyricsProvider,
+        kugouJp: KugouAndJapanLyricsProvider,
         lrcLib: LrcLibLyricsProvider,
         ytMusic: YouTubeMusicLyricsProvider,
     ) : this(
         cacheDao = cacheDao,
         localProvider = localProvider as LyricsProvider,
-        externalProviders = listOf(youLyPlus, lrcRed, netEase, lrcLib, ytMusic).sortedBy { it.priority },
+        externalProviders = listOf(youLyPlus, lrcRed, netEase, kugouJp, lrcLib, ytMusic).sortedBy { it.priority },
     )
 
     suspend fun getLyrics(
