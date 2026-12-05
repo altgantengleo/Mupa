@@ -1597,16 +1597,17 @@ fun LibraryScreen(
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (uiState.activeSource == AudioSourceType.STREAMING && showSpotifyHeaderBtn) {
-                        IconButton(
-                            onClick = { showSpotifyImport = true },
+                        Box(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFF1DB954).copy(alpha = 0.14f))
-                                .border(1.dp, Color(0xFF34D399).copy(alpha = 0.42f), CircleShape),
+                                .border(1.dp, Color(0xFF34D399).copy(alpha = 0.42f), CircleShape)
+                                .clickable { showSpotifyImport = true },
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.CloudSync,
@@ -1616,13 +1617,14 @@ fun LibraryScreen(
                             )
                         }
                     }
-                    IconButton(
-                        onClick = { showNewPlaylistDialog = true },
+                    Box(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                            .clickable { showNewPlaylistDialog = true },
+                        contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,

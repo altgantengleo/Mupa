@@ -2,6 +2,7 @@ package com.xeno.mupa.data.playlist
 
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
+import com.xeno.mupa.streaming.innertube.InnerTubeProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -13,7 +14,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URLDecoder
 import java.text.Normalizer
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
@@ -36,13 +36,15 @@ data class PublicPlaylistSeed(
 
 /**
  * Mupa v3.8.0 — Import Playlist dari Link Publik (tanpa login, 0 API key):
- * Mendukung link publik Spotify, Deezer, Apple Music, YouTube/YTM, dan SoundCloud.
- * Mencocokkan lagu lintas provider menggunakan skor multi-sinyal (token + artis + durasi + filter versi).
+ * - Mendukung link publik Spotify (termasuk short link spotify.link / spotify.app.link & intl-*),
+ *   YouTube / YouTube Music (langsung via InnerTubeProvider -> 100% akurat tanpa tebak-tebakan!),
+ *   Deezer API publik, Apple Music (serialized-server-data), dan SoundCloud.
  */
 @Singleton
 class PublicPlaylistLinkImporter @Inject constructor(
     private val okHttpClient: OkHttpClient,
     private val catalogAggregator: MultiProviderCatalogAggregator,
+    private val innerTubeProvider: InnerTubeProvider,
 ) {
     private val webClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
@@ -53,17 +55,25 @@ class PublicPlaylistLinkImporter @Inject constructor(
 
     suspend fun importFromText(
         rawText: String,
-        maxTracks: Int = 60,
+        maxTracks: Int = 80,
         onProgress: (done: Int, total: Int, status: String) -> Unit = { _, _, _ -> },
     ): Result<ImportedPlaylistResult> = withContext(Dispatchers.IO) {
         runCatching {
             val extractedUrl = extractFirstUrl(rawText)
-                ?: error("Link tidak ditemukan. Tempel link Spotify, Deezer, Apple Music, YouTube Music, atau SoundCloud.")
-            onProgress(0, 0, "Membaca halaman playlist publik...")
-            val finalUrl = resolveRedirects(extractedUrl)
+                ?: error("Link tidak ditemukan. Tempel link Spotify, YouTube Music, Deezer, Apple Music, atau SoundCloud.")
+            onProgress(0, 0, "Membuka link playlist publik...")
+            val finalUrl = resolveShortLink(extractedUrl)
+            val lower = finalUrl.lowercase()
+
+            // Jalur langsung YouTube / YouTube Music via InnerTubeProvider (tanpa scraping HTML rapuh!)
+            if (lower.contains("youtube.com/") || lower.contains("youtu.be/")) {
+                val ytResult = importYouTubeDirect(finalUrl, maxTracks, onProgress)
+                if (ytResult != null) return@runCatching ytResult
+            }
+
             val (platform, playlistName, seeds) = parseSeedsFromUrl(finalUrl)
             if (seeds.isEmpty()) {
-                error("Tidak menemukan daftar lagu di link $platform tersebut. Pastikan playlist bersifat Publik.")
+                error("Tidak menemukan daftar lagu di link $platform tersebut. Pastikan playlist bersifat Publik (bukan Privat).")
             }
             val limited = seeds.take(maxTracks)
             val total = limited.size
@@ -99,67 +109,113 @@ class PublicPlaylistLinkImporter @Inject constructor(
         }
     }
 
-    private fun extractFirstUrl(raw: String): String? {
-        val m = Regex("""https?://[^\s<>"']+""").find(raw.trim())
-        return m?.value?.trimEnd('.', ',', ')', ']', '!')
+    private suspend fun importYouTubeDirect(
+        url: String,
+        maxTracks: Int,
+        onProgress: (done: Int, total: Int, status: String) -> Unit,
+    ): ImportedPlaylistResult? {
+        val listId = YT_LIST_REGEX.find(url)?.groupValues?.get(1)
+            ?: YT_BROWSE_REGEX.find(url)?.groupValues?.get(1)?.removePrefix("VL")
+            ?: return null
+        if (listId.startsWith("RD")) {
+            error("Link ini adalah Mix dinamis YouTube. Simpan dulu sebagai Playlist publik agar bisa diimpor.")
+        }
+        onProgress(0, 0, "Mengambil lagu dari YouTube Music...")
+        val directTracks: List<Track> = runCatching {
+            innerTubeProvider.getPublicPlaylistTracks(listId).getOrDefault(emptyList()).take(maxTracks)
+        }.getOrDefault(emptyList())
+        if (directTracks.isNotEmpty()) {
+            val pageTitle = runCatching {
+                val html = fetchString("https://www.youtube.com/playlist?list=$listId")
+                Regex("""<meta property="og:title" content="([^"]+)"""").find(html)?.groupValues?.get(1)
+                    ?.unescapeHtml()?.trim()
+            }.getOrNull().orEmpty()
+            return ImportedPlaylistResult(
+                sourcePlatform = "YouTube Music",
+                playlistTitle = pageTitle.ifBlank { "Playlist YouTube" },
+                totalFound = directTracks.size,
+                matchedTracks = directTracks.distinctBy { it.id },
+            )
+        }
+        return null
     }
 
-    private fun resolveRedirects(url: String): String {
+    private fun extractFirstUrl(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("spotify:")) return trimmed
+        val m = Regex("""https?://[^\s<>"']+""").find(trimmed)
+        return m?.value?.trimEnd('.', ',', ')', ']', '!', '"', '\'')
+    }
+
+    private fun resolveShortLink(url: String): String {
         val lower = url.lowercase()
-        val needsResolve = listOf("spotify.link", "spoti.fi", "on.soundcloud.com", "deezer.page.link", "youtu.be")
-            .any { lower.contains(it) }
-        if (!needsResolve) return url
+        val isShort = SHORT_LINK_HOSTS.any { lower.contains(it) }
+        if (!isShort) return url
         return runCatching {
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", DESKTOP_UA)
+                .header("User-Agent", MOBILE_UA)
+                .header("Accept-Language", "en-US,en;q=0.9")
                 .get()
                 .build()
-            webClient.newCall(req).execute().use { resp -> resp.request.url.toString() }
+            webClient.newCall(req).execute().use { resp ->
+                val finalUrl = resp.request.url.toString()
+                if (listOf(SPOTIFY_REGEX, DEEZER_REGEX, YT_LIST_REGEX).any { it.containsMatchIn(finalUrl) }) {
+                    return@use finalUrl
+                }
+                val body = resp.body?.string().orEmpty()
+                SPOTIFY_REGEX.find(body)?.let { return@use "https://open.spotify.com/${it.groupValues[1]}/${it.groupValues[2]}" }
+                DEEZER_REGEX.find(body)?.let { return@use "https://www.deezer.com/${it.groupValues[1]}/${it.groupValues[2]}" }
+                finalUrl
+            }
         }.getOrDefault(url)
     }
 
-    private fun fetchString(url: String): String {
+    private fun fetchString(url: String, mobileUa: Boolean = true): String {
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", DESKTOP_UA)
+            .header("User-Agent", if (mobileUa) MOBILE_UA else DESKTOP_UA)
             .header("Accept-Language", "en-US,en;q=0.9,id;q=0.8")
             .get()
             .build()
         webClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) error("HTTP ${resp.code} saat membaca link")
-            return resp.body?.string().orEmpty()
+            when (resp.code) {
+                in 200..299 -> return resp.body?.string().orEmpty()
+                404 -> error("Playlist tidak ditemukan (404). Pastikan link benar & bersifat Publik.")
+                429 -> error("Server sedang membatasi permintaan (429). Coba lagi 1 menit lagi.")
+                else -> error("Gagal membuka link (HTTP ${resp.code}).")
+            }
         }
     }
 
     private fun parseSeedsFromUrl(url: String): Triple<String, String, List<PublicPlaylistSeed>> {
         val lower = url.lowercase()
         return when {
-            lower.contains("spotify.com/") -> parseSpotify(url)
-            lower.contains("deezer.com/") -> parseDeezer(url)
-            lower.contains("music.apple.com/") -> parseAppleMusic(url)
-            lower.contains("youtube.com/") || lower.contains("youtu.be/") -> parseYouTubePlaylist(url)
-            lower.contains("soundcloud.com/") -> parseSoundCloud(url)
-            else -> error("Platform belum didukung. Gunakan link Spotify, Deezer, Apple Music, YouTube Music, atau SoundCloud.")
+            lower.contains("spotify") -> parseSpotify(url)
+            lower.contains("deezer") -> parseDeezer(url)
+            lower.contains("music.apple.com") -> parseAppleMusic(url)
+            lower.contains("youtube.com") || lower.contains("youtu.be") -> parseYouTubeFallbackHtml(url)
+            lower.contains("soundcloud.com") -> parseSoundCloud(url)
+            else -> error("Platform belum didukung. Gunakan link Spotify, YouTube Music, Deezer, Apple Music, atau SoundCloud.")
         }
     }
 
     private fun parseSpotify(url: String): Triple<String, String, List<PublicPlaylistSeed>> {
-        val m = Regex("""spotify\.com/(?:intl-[a-z-]+/)?(playlist|album)/([A-Za-z0-9]+)""").find(url)
-            ?: error("Format link Spotify tidak dikenali (gunakan link Playlist atau Album).")
+        val m = SPOTIFY_REGEX.find(url)
+            ?: error("Format link Spotify tidak dikenali. Gunakan link Playlist atau Album Spotify.")
         val kind = m.groupValues[1]
         val id = m.groupValues[2]
-        val html = fetchString("https://open.spotify.com/embed/$kind/$id")
-        val nextDataMatch = Regex("""<script id="__NEXT_DATA__"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
+        val html = fetchString("https://open.spotify.com/embed/$kind/$id", mobileUa = true)
+        val nextDataMatch = Regex("""<script[^>]*id="__NEXT_DATA__"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
             .find(html)
-            ?: error("Data publik Spotify tidak ditemukan.")
+            ?: error("Halaman publik Spotify tidak terbaca. Pastikan playlist bersifat Publik.")
         val root = JSONObject(nextDataMatch.groupValues[1])
         val entity = root.optJSONObject("props")
             ?.optJSONObject("pageProps")
             ?.optJSONObject("state")
             ?.optJSONObject("data")
             ?.optJSONObject("entity")
-            ?: error("Playlist Spotify tidak dapat diakses (mungkin privat).")
+            ?: error("Playlist Spotify bersifat Privat atau tidak ditemukan.")
         val title = entity.optString("name").ifBlank { entity.optString("title") }
         val trackList = entity.optJSONArray("trackList") ?: JSONArray()
         val seeds = ArrayList<PublicPlaylistSeed>(trackList.length())
@@ -174,13 +230,17 @@ class PublicPlaylistLinkImporter @Inject constructor(
     }
 
     private fun parseDeezer(url: String): Triple<String, String, List<PublicPlaylistSeed>> {
-        val m = Regex("""deezer\.com/(?:[a-z]{2}/)?(playlist|album)/(\d+)""").find(url)
+        val m = DEEZER_REGEX.find(url)
             ?: error("Format link Deezer tidak dikenali.")
         val kind = m.groupValues[1]
         val id = m.groupValues[2]
-        val json = JSONObject(fetchString("https://api.deezer.com/$kind/$id"))
-        val title = json.optString("title")
-        val data = json.optJSONObject("tracks")?.optJSONArray("data") ?: JSONArray()
+        val info = JSONObject(fetchString("https://api.deezer.com/$kind/$id"))
+        if (info.has("error")) {
+            error("Playlist Deezer tidak ditemukan atau bersifat Privat.")
+        }
+        val title = info.optString("title")
+        val tracksResp = JSONObject(fetchString("https://api.deezer.com/$kind/$id/tracks?limit=100"))
+        val data = tracksResp.optJSONArray("data") ?: info.optJSONObject("tracks")?.optJSONArray("data") ?: JSONArray()
         val seeds = ArrayList<PublicPlaylistSeed>(data.length())
         for (i in 0 until data.length()) {
             val item = data.optJSONObject(i) ?: continue
@@ -193,68 +253,122 @@ class PublicPlaylistLinkImporter @Inject constructor(
     }
 
     private fun parseAppleMusic(url: String): Triple<String, String, List<PublicPlaylistSeed>> {
-        val html = fetchString(url)
-        val title = Regex("""<meta property="og:title" content="([^"]+)"""")
+        val html = fetchString(url.substringBefore('#'), mobileUa = true)
+        var title = Regex("""<meta property="og:title" content="([^"]+)"""")
             .find(html)?.groupValues?.get(1)?.substringBefore(" on Apple Music")?.substringBefore(" - ")
             .orEmpty().unescapeHtml()
         val seeds = ArrayList<PublicPlaylistSeed>()
-        // Coba JSON-LD schema:music-playlist / music-album
-        val ldRegex = Regex("""<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
-        for (match in ldRegex.findAll(html)) {
-            val raw = match.groupValues[1].trim()
+
+        // 1. Jalur utama Mochy v10: <script id="serialized-server-data">
+        val ssdMatch = Regex("""<script[^>]*id="serialized-server-data"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
+            .find(html)
+        if (ssdMatch != null) {
             runCatching {
-                val obj = JSONObject(raw)
-                val tracks = obj.optJSONArray("track") ?: return@runCatching
-                for (i in 0 until tracks.length()) {
-                    val tr = tracks.optJSONObject(i) ?: continue
-                    val name = tr.optString("name").trim()
-                    val artist = when (val ba = tr.opt("byArtist")) {
-                        is JSONObject -> ba.optString("name")
-                        is JSONArray -> ba.optJSONObject(0)?.optString("name").orEmpty()
-                        is String -> ba
-                        else -> ""
-                    }.trim()
-                    if (name.isNotBlank()) seeds += PublicPlaylistSeed(name, artist)
+                val raw = ssdMatch.groupValues[1].trim()
+                val pageData = if (raw.startsWith("[")) {
+                    JSONArray(raw).optJSONObject(0)?.optJSONObject("data")
+                } else {
+                    JSONObject(raw).optJSONArray("data")?.optJSONObject(0)?.optJSONObject("data")
+                }
+                val sections = pageData?.optJSONArray("sections") ?: JSONArray()
+                for (i in 0 until sections.length()) {
+                    val sec = sections.optJSONObject(i) ?: continue
+                    val kind = sec.optString("itemKind")
+                    val items = sec.optJSONArray("items") ?: continue
+                    if (kind == "containerDetailHeaderLockup") {
+                        val headerTitle = items.optJSONObject(0)?.optString("title").orEmpty().trim()
+                        if (headerTitle.isNotBlank()) title = headerTitle
+                    } else if (kind == "trackLockup") {
+                        for (j in 0 until items.length()) {
+                            val obj = items.optJSONObject(j) ?: continue
+                            val t = obj.optString("title").trim()
+                            var a = obj.optString("artistName").trim()
+                            if (a.isBlank()) {
+                                val sub = obj.optJSONArray("subtitleLinks")
+                                if (sub != null) {
+                                    a = (0 until sub.length()).mapNotNull { k ->
+                                        sub.optJSONObject(k)?.optString("title")?.takeIf { it.isNotBlank() }
+                                    }.joinToString(", ")
+                                }
+                            }
+                            val dur = obj.optLong("duration", 0L)
+                            if (t.isNotBlank()) seeds += PublicPlaylistSeed(t, a, dur)
+                        }
+                    }
                 }
             }
         }
-        // Fallback: meta music:song tags atau serialized-server-data
+
+        // 2. Fallback JSON-LD
         if (seeds.isEmpty()) {
-            val trackTitleRx = Regex(""""title":"([^"]{2,100})","subtitleLinks":\[\{"title":"([^"]{1,80})"""")
-            for (m in trackTitleRx.findAll(html)) {
-                val t = m.groupValues[1].unescapeJson()
-                val a = m.groupValues[2].unescapeJson()
-                if (t.isNotBlank()) seeds += PublicPlaylistSeed(t, a)
+            val ldRegex = Regex("""<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
+            for (match in ldRegex.findAll(html)) {
+                runCatching {
+                    val obj = JSONObject(match.groupValues[1].trim())
+                    val tracks = obj.optJSONArray("track") ?: return@runCatching
+                    for (i in 0 until tracks.length()) {
+                        val tr = tracks.optJSONObject(i) ?: continue
+                        val name = tr.optString("name").trim()
+                        val artist = when (val ba = tr.opt("byArtist")) {
+                            is JSONObject -> ba.optString("name")
+                            is JSONArray -> ba.optJSONObject(0)?.optString("name").orEmpty()
+                            is String -> ba
+                            else -> ""
+                        }.trim()
+                        if (name.isNotBlank()) seeds += PublicPlaylistSeed(name, artist)
+                    }
+                }
             }
         }
         return Triple("Apple Music", title, seeds.distinctBy { "${it.title.lowercase()}|${it.artist.lowercase()}" })
     }
 
-    private fun parseYouTubePlaylist(url: String): Triple<String, String, List<PublicPlaylistSeed>> {
-        val listId = Regex("""[?&]list=([A-Za-z0-9_-]+)""").find(url)?.groupValues?.get(1)
-            ?: error("Parameter ?list= tidak ditemukan di link YouTube/YTM.")
-        val html = fetchString("https://www.youtube.com/playlist?list=$listId")
+    private fun parseYouTubeFallbackHtml(url: String): Triple<String, String, List<PublicPlaylistSeed>> {
+        val listId = YT_LIST_REGEX.find(url)?.groupValues?.get(1)
+            ?: YT_BROWSE_REGEX.find(url)?.groupValues?.get(1)?.removePrefix("VL")
+            ?: error("ID playlist YouTube tidak ditemukan pada link tersebut.")
+        val html = fetchString("https://www.youtube.com/playlist?list=$listId", mobileUa = false)
         val title = Regex("""<meta property="og:title" content="([^"]+)"""")
             .find(html)?.groupValues?.get(1).orEmpty().unescapeHtml()
         val seeds = ArrayList<PublicPlaylistSeed>()
-        val itemRx = Regex(
-            """"playlistVideoRenderer":\{"videoId":"[^"]+","thumbnail":\{.*?"title":\{"runs":\[\{"text":"([^"]+)"\}\].*?"shortBylineText":\{"runs":\[\{"text":"([^"]+)"""",
-            RegexOption.DOT_MATCHES_ALL,
-        )
-        for (m in itemRx.findAll(html)) {
-            val rawTitle = m.groupValues[1].unescapeJson()
-            val rawChannel = m.groupValues[2].unescapeJson()
-                .replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
-                .trim()
-            if (rawTitle.isNotBlank()) {
-                seeds += PublicPlaylistSeed(rawTitle, rawChannel)
+        val initMatch = Regex("""var ytInitialData\s*=\s*(\{.*?\});\s*</script>""", RegexOption.DOT_MATCHES_ALL)
+            .find(html)
+        if (initMatch != null) {
+            runCatching {
+                collectYtPlaylistRenderers(JSONObject(initMatch.groupValues[1]), seeds)
             }
         }
         return Triple("YouTube Music", title, seeds.distinctBy { "${it.title.lowercase()}|${it.artist.lowercase()}" })
     }
 
+    private fun collectYtPlaylistRenderers(node: Any?, out: MutableList<PublicPlaylistSeed>) {
+        when (node) {
+            is JSONObject -> {
+                val pvr = node.optJSONObject("playlistVideoRenderer")
+                if (pvr != null) {
+                    val t = pvr.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text").orEmpty().trim()
+                    val a = pvr.optJSONObject("shortBylineText")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text").orEmpty()
+                        .replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
+                        .trim()
+                    val durSec = pvr.optString("lengthSeconds").toLongOrNull() ?: 0L
+                    if (t.isNotBlank()) out += PublicPlaylistSeed(t, a, durSec * 1000L)
+                    return
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    collectYtPlaylistRenderers(node.opt(keys.next()), out)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    collectYtPlaylistRenderers(node.opt(i), out)
+                }
+            }
+        }
+    }
+
     private fun parseSoundCloud(url: String): Triple<String, String, List<PublicPlaylistSeed>> {
-        val html = fetchString(url)
+        val html = fetchString(url, mobileUa = false)
         val title = Regex("""<meta property="og:title" content="([^"]+)"""")
             .find(html)?.groupValues?.get(1).orEmpty().unescapeHtml()
         val seeds = ArrayList<PublicPlaylistSeed>()
@@ -293,7 +407,7 @@ class PublicPlaylistLinkImporter @Inject constructor(
         val candidates = catalogAggregator.searchTracksMerged(query, limit = 10).getOrNull().orEmpty()
         if (candidates.isEmpty()) return null
         return candidates.maxByOrNull { scoreCandidate(seed, it) }
-            ?.takeIf { scoreCandidate(seed, it) >= 0.34 }
+            ?.takeIf { scoreCandidate(seed, it) >= 0.30 }
     }
 
     internal fun scoreCandidate(seed: PublicPlaylistSeed, cand: Track): Double {
@@ -362,11 +476,14 @@ class PublicPlaylistLinkImporter @Inject constructor(
         .replace("&lt;", "<")
         .replace("&gt;", ">")
 
-    private fun String.unescapeJson(): String = runCatching {
-        URLDecoder.decode(this.replace("\\u0026", "&").replace("\\\"", "\""), "UTF-8")
-    }.getOrDefault(this.replace("\\u0026", "&").replace("\\\"", "\""))
-
     companion object {
+        private val SPOTIFY_REGEX = Regex("""(?:open\.spotify\.com/(?:intl-[a-zA-Z-]+/)?(?:embed/)?|spotify:)(playlist|album)[/:]([A-Za-z0-9]{22})""")
+        private val DEEZER_REGEX = Regex("""deezer\.com/(?:[a-z]{2}/)?(playlist|album)/(\d+)""")
+        private val YT_LIST_REGEX = Regex("""[?&]list=([A-Za-z0-9_-]+)""")
+        private val YT_BROWSE_REGEX = Regex("""music\.youtube\.com/(?:browse|playlist)/((?:VL|MPREb_)?[A-Za-z0-9_-]+)""")
+        private val SHORT_LINK_HOSTS = listOf("spotify.link", "spotify.app.link", "spoti.fi", "deezer.page.link", "link.deezer.com", "on.soundcloud.com", "youtu.be")
+        private const val MOBILE_UA =
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
         private const val DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     }
