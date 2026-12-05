@@ -97,6 +97,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -680,6 +681,8 @@ fun MupaPlayerOverlayHost(
         }
         var topMenuOpen by remember { mutableStateOf(false) }
         var showLyricsSourcesSheet by remember { mutableStateOf(false) }
+        var showLyricsTranslation by remember(track.id) { mutableStateOf(false) }
+        var showLyricsRomaji by remember(track.id) { mutableStateOf(false) }
         var showSleepTimerSheet by remember { mutableStateOf(false) }
         LaunchedEffect(showInlineLyrics) {
             if (!showInlineLyrics) showLyricsSourcesSheet = false
@@ -1280,6 +1283,10 @@ fun MupaPlayerOverlayHost(
                     showLyricsSourcesSheet = showLyricsSourcesSheet,
                     onOpenLyricsSourcesSheet = { showLyricsSourcesSheet = true },
                     onDismissLyricsSourcesSheet = { showLyricsSourcesSheet = false },
+                    showLyricsTranslation = showLyricsTranslation,
+                    onToggleLyricsTranslation = { showLyricsTranslation = !showLyricsTranslation },
+                    showLyricsRomaji = showLyricsRomaji,
+                    onToggleLyricsRomaji = { showLyricsRomaji = !showLyricsRomaji },
                     onOpenTopMenu = { topMenuOpen = !topMenuOpen },
                     modifier = Modifier
                         .fillMaxSize()
@@ -1757,6 +1764,10 @@ internal fun FullNowPlayingContent(
     showLyricsSourcesSheet: Boolean = false,
     onOpenLyricsSourcesSheet: () -> Unit = {},
     onDismissLyricsSourcesSheet: () -> Unit = {},
+    showLyricsTranslation: Boolean = false,
+    onToggleLyricsTranslation: () -> Unit = {},
+    showLyricsRomaji: Boolean = false,
+    onToggleLyricsRomaji: () -> Unit = {},
     onOpenTopMenu: () -> Unit = {},
     modifier: Modifier = Modifier,
     renderEmbeddedCover: Boolean = true,
@@ -1813,7 +1824,25 @@ internal fun FullNowPlayingContent(
                             )
                         }
                         if (showInlineLyrics) {
-                            Spacer(modifier = Modifier.width(40.dp))
+                            if (playerState.lyrics.isNotEmpty()) {
+                                IconButton(
+                                    onClick = onToggleLyricsTranslation,
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Translate,
+                                        contentDescription = if (showLyricsTranslation) "Matikan terjemahan lirik" else "Terjemahkan lirik ke Indonesia",
+                                        tint = if (showLyricsTranslation) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MupaPalette.LogoCream.copy(alpha = 0.78f)
+                                        },
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.width(40.dp))
+                            }
                         }
                     }
 
@@ -2010,6 +2039,10 @@ internal fun FullNowPlayingContent(
                     showSourcesSheet = showLyricsSourcesSheet,
                     onOpenSourcesSheet = onOpenLyricsSourcesSheet,
                     onDismissSourcesSheet = onDismissLyricsSourcesSheet,
+                    showTranslation = showLyricsTranslation,
+                    onToggleTranslation = onToggleLyricsTranslation,
+                    showRomaji = showLyricsRomaji,
+                    onToggleRomaji = onToggleLyricsRomaji,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {

@@ -1,9 +1,13 @@
 package com.xeno.mupa.data.recognition
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Build
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -18,6 +22,7 @@ import java.nio.ByteOrder
 import java.util.UUID
 import java.util.zip.CRC32
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.max
@@ -44,9 +49,13 @@ sealed interface SongRecognitionPhase {
 }
 
 /**
- * Mupa v3.8.0 — Pengenal Lagu Bawaan 100% Pure Kotlin (0 API Key, 0 Rust/NDK):
- * Merekam audio mikrofon 16 kHz mono -> Hanning 2048-pt RFFT + 4-band spectral peak spreading
- * -> CRC32 signature -> lookup ke endpoint Shazam v5 secara langsung.
+ * Mupa v3.8.1 — Pengenal Lagu Akurasi Tinggi 100% Pure Kotlin (0 API Key):
+ * 1. Memilih sumber audio RAW (`UNPROCESSED` -> `VOICE_RECOGNITION` -> `MIC`) agar spektrum musik
+ *    tidak dirusak noise-cancellation telepon HyperOS/Android.
+ * 2. DSP pra-FFT: buang transien ketukan 0.35 dtk awal + hapus DC-offset + auto-gain peak normalization
+ *    agar musik dari speaker pelan atau ruangan ramai tetap terbaca tajam.
+ * 3. Sliding 3-window progressive matching (3.8 dtk -> 6.8 dtk -> 10.0 dtk) untuk deteksi super cepat & akurat.
+ * 4. Helper peluncur Google Song Search / Hum-to-Search bawaan Android untuk senandung tanpa lirik.
  */
 object MupaSongRecognizer {
     private const val TARGET_SAMPLE_RATE = 16_000
@@ -54,55 +63,61 @@ object MupaSongRecognizer {
     private const val FFT_OUT = FFT_SIZE / 2 + 1
     private const val RING_SIZE = 256
     private const val MAX_PEAKS = 255
-    private const val FIRST_CHECK_SEC = 4.5
-    private const val MAX_RECORD_SEC = 7.5
+    private const val SKIP_INITIAL_SAMPLES = (TARGET_SAMPLE_RATE * 0.35).toInt()
+    private const val WINDOW_1_SEC = 4.0
+    private const val WINDOW_2_SEC = 7.0
+    private const val MAX_RECORD_SEC = 10.2
 
     private val HANNING = DoubleArray(FFT_SIZE) { i ->
         0.5 * (1.0 - cos(2.0 * PI * (i + 1).toDouble() / 2049.0))
     }
 
     private val USER_AGENTS = listOf(
-        "Dalvik/2.1.0 (Linux; U; Android 13; Pixel 7 Build/TQ3A.230901.001)",
-        "Dalvik/2.1.0 (Linux; U; Android 14; SM-S918B Build/UP1A.231005.007)",
-        "Dalvik/2.1.0 (Linux; U; Android 12; M2102J20SG Build/SKQ1.211006.001)",
+        "Dalvik/2.1.0 (Linux; U; Android 14; Pixel 8 Pro Build/UQ1A.240205.004)",
+        "Dalvik/2.1.0 (Linux; U; Android 14; SM-S928B Build/UP1A.231005.007)",
+        "Dalvik/2.1.0 (Linux; U; Android 13; 2311DRK48G Build/TKQ1.221114.001)",
     )
     private val TIMEZONES = listOf("Asia/Jakarta", "Asia/Tokyo", "Asia/Singapore", "Europe/London")
+
+    fun buildGoogleSongSearchIntent(context: Context): Intent? {
+        val candidates = listOf(
+            Intent("com.google.android.googlequicksearchbox.MUSIC_SEARCH").apply {
+                setPackage("com.google.android.googlequicksearchbox")
+            },
+            Intent("com.google.android.googlequicksearchbox.MUSIC_SEARCH"),
+        )
+        val pm = context.packageManager
+        for (intent in candidates) {
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.resolveActivity(intent, 0)
+            }
+            if (resolved != null) return intent
+        }
+        return null
+    }
 
     @SuppressLint("MissingPermission")
     suspend fun listenAndRecognize(
         onPhase: (SongRecognitionPhase) -> Unit,
     ): RecognizedSongMatch? = withContext(Dispatchers.IO) {
-        val sampleRate = chooseSupportedSampleRate()
-        val minBuf = AudioRecord.getMinBufferSize(
-            sampleRate,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-        ).coerceAtLeast(4096)
-
-        val recorder = runCatching {
-            AudioRecord(
-                MediaRecorder.AudioSource.MIC,
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                minBuf * 2,
-            )
-        }.getOrNull()
-
-        if (recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) {
-            runCatching { recorder?.release() }
+        val (recorder, sampleRate, minBuf) = openBestAudioRecorder() ?: run {
             onPhase(SongRecognitionPhase.Failed("Mikrofon tidak tersedia atau sedang dipakai aplikasi lain."))
             return@withContext null
         }
 
-        val collected16k = ArrayList<Short>(TARGET_SAMPLE_RATE * 8)
-        val readBuf = ShortArray(minBuf / 2)
-        var triedFirstCheck = false
+        val collected16k = ArrayList<Short>(TARGET_SAMPLE_RATE * 11)
+        val readBuf = ShortArray((minBuf / 2).coerceAtLeast(1024))
+        var triedWindow1 = false
+        var triedWindow2 = false
+        var maxPeakSeen = 0
         val startMs = System.currentTimeMillis()
 
         try {
             recorder.startRecording()
-            onPhase(SongRecognitionPhase.Listening(0.15f, 0f, "Mendengarkan musik di sekitar..."))
+            onPhase(SongRecognitionPhase.Listening(0.14f, 0f, "Mendengarkan musik di sekitar..."))
 
             while (currentCoroutineContext().isActive) {
                 val read = recorder.read(readBuf, 0, readBuf.size)
@@ -110,34 +125,45 @@ object MupaSongRecognizer {
 
                 var sumSq = 0.0
                 for (i in 0 until read) {
-                    val v = readBuf[i].toDouble()
-                    sumSq += v * v
+                    val v = readBuf[i].toInt()
+                    val av = abs(v)
+                    if (av > maxPeakSeen) maxPeakSeen = av
+                    sumSq += v.toDouble() * v.toDouble()
                 }
                 val rms = sqrt(sumSq / read) / 32768.0
-                val normAmp = (rms * 5.2).coerceIn(0.05, 1.0).toFloat()
+                val normAmp = (rms * 6.5).coerceIn(0.06, 1.0).toFloat()
 
                 appendResampledTo16k(readBuf, read, sampleRate, collected16k)
                 val elapsedSec = (System.currentTimeMillis() - startMs) / 1000f
-                onPhase(
-                    SongRecognitionPhase.Listening(
-                        amplitude = normAmp,
-                        elapsedSec = elapsedSec,
-                        status = if (elapsedSec < 3.5f) {
-                            "Mendengarkan musik di sekitar..."
-                        } else {
-                            "Menganalisis pola frekuensi..."
-                        },
-                    ),
-                )
+                val statusMsg = when {
+                    elapsedSec < 3.2f -> "Mendengarkan musik di sekitar..."
+                    elapsedSec < 6.5f -> "Mencocokkan sidik jari frekuensi..."
+                    else -> "Analisis mendalam (coba lebih dekat ke speaker)..."
+                }
+                onPhase(SongRecognitionPhase.Listening(normAmp, elapsedSec, statusMsg))
 
-                // Coba pencocokan cepat di 4.5 detik agar responsif
-                if (!triedFirstCheck && collected16k.size >= (TARGET_SAMPLE_RATE * FIRST_CHECK_SEC).toInt()) {
-                    triedFirstCheck = true
-                    val snap = collected16k.toShortArray()
-                    val quickMatch = runCatching { matchPcm16k(snap) }.getOrNull()
-                    if (quickMatch != null) {
-                        onPhase(SongRecognitionPhase.Matched(quickMatch))
-                        return@withContext quickMatch
+                // Window 1 (~4 dtk): deteksi cepat untuk lagu jelas
+                if (!triedWindow1 && collected16k.size >= (TARGET_SAMPLE_RATE * WINDOW_1_SEC).toInt()) {
+                    triedWindow1 = true
+                    val slice = prepareCleanSlice(collected16k, fromIndex = SKIP_INITIAL_SAMPLES)
+                    if (slice.size >= TARGET_SAMPLE_RATE * 2) {
+                        val hit = runCatching { matchPcm16k(slice) }.getOrNull()
+                        if (hit != null) {
+                            onPhase(SongRecognitionPhase.Matched(hit))
+                            return@withContext hit
+                        }
+                    }
+                }
+
+                // Window 2 (~7 dtk): ambil 5 detik terbaru (saat bagian vokal/chorus baru masuk)
+                if (!triedWindow2 && collected16k.size >= (TARGET_SAMPLE_RATE * WINDOW_2_SEC).toInt()) {
+                    triedWindow2 = true
+                    val startIdx = (collected16k.size - TARGET_SAMPLE_RATE * 5).coerceAtLeast(SKIP_INITIAL_SAMPLES)
+                    val slice = prepareCleanSlice(collected16k, fromIndex = startIdx)
+                    val hit = runCatching { matchPcm16k(slice) }.getOrNull()
+                    if (hit != null) {
+                        onPhase(SongRecognitionPhase.Matched(hit))
+                        return@withContext hit
                     }
                 }
 
@@ -153,9 +179,14 @@ object MupaSongRecognizer {
             onPhase(SongRecognitionPhase.Failed("Rekaman terlalu singkat. Coba dekatkan ke sumber suara."))
             return@withContext null
         }
+        if (maxPeakSeen < 180) {
+            onPhase(SongRecognitionPhase.Failed("Suara terlalu pelan atau hening. Dekatkan ponsel ke speaker, atau gunakan tab Nyanyi/Lirik."))
+            return@withContext null
+        }
 
-        onPhase(SongRecognitionPhase.Matching("Mencocokkan sidik jari audio..."))
-        val finalMatch = runCatching { matchPcm16k(collected16k.toShortArray()) }.getOrElse { err ->
+        onPhase(SongRecognitionPhase.Matching("Mencocokkan rekaman penuh..."))
+        val fullClean = prepareCleanSlice(collected16k, fromIndex = SKIP_INITIAL_SAMPLES)
+        val finalMatch = runCatching { matchPcm16k(fullClean) }.getOrElse { err ->
             onPhase(SongRecognitionPhase.Failed(err.message ?: "Gagal menghubungi layanan pengenal lagu."))
             return@withContext null
         }
@@ -164,21 +195,75 @@ object MupaSongRecognizer {
             onPhase(SongRecognitionPhase.Matched(finalMatch))
             finalMatch
         } else {
-            onPhase(SongRecognitionPhase.Failed("Lagu belum dikenali. Pastikan musik terdengar cukup jelas lalu coba lagi."))
+            onPhase(
+                SongRecognitionPhase.Failed(
+                    "Belum cocok dengan rekaman asli. Jika kamu bersenandung atau menyanyi sendiri, coba tab \"Nyanyi / Lirik\" atau Google Hum-to-Search di bawah!",
+                ),
+            )
             null
         }
     }
 
-    private fun chooseSupportedSampleRate(): Int {
-        for (rate in intArrayOf(16_000, 44_100, 48_000)) {
-            val sz = AudioRecord.getMinBufferSize(
-                rate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-            )
-            if (sz > 0) return rate
+    @SuppressLint("MissingPermission")
+    private fun openBestAudioRecorder(): Triple<AudioRecord, Int, Int>? {
+        val sources = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                add(MediaRecorder.AudioSource.UNPROCESSED)
+            }
+            add(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            add(MediaRecorder.AudioSource.MIC)
         }
-        return 16_000
+        val rates = intArrayOf(44_100, 48_000, 16_000)
+        for (src in sources) {
+            for (rate in rates) {
+                val minBuf = AudioRecord.getMinBufferSize(
+                    rate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                )
+                if (minBuf <= 0) continue
+                val rec = runCatching {
+                    AudioRecord(
+                        src,
+                        rate,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        minBuf * 3,
+                    )
+                }.getOrNull()
+                if (rec != null && rec.state == AudioRecord.STATE_INITIALIZED) {
+                    return Triple(rec, rate, minBuf)
+                }
+                runCatching { rec?.release() }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Membuang DC-offset & menormalkan volume puncak rekaman ke ~-3 dBFS agar speaker pelan/jauh
+     * tetap menghasilkan spectral peak yang kuat pada RFFT 2048-pt.
+     */
+    private fun prepareCleanSlice(samples: ArrayList<Short>, fromIndex: Int): ShortArray {
+        val start = fromIndex.coerceIn(0, samples.size)
+        val len = samples.size - start
+        if (len <= 0) return ShortArray(0)
+        var sum = 0.0
+        for (i in start until samples.size) {
+            sum += samples[i].toDouble()
+        }
+        val mean = sum / len
+        var peak = 1.0
+        for (i in start until samples.size) {
+            val v = abs(samples[i].toDouble() - mean)
+            if (v > peak) peak = v
+        }
+        val targetPeak = 23_500.0
+        val gain = if (peak in 120.0..targetPeak) (targetPeak / peak).coerceAtMost(8.0) else 1.0
+        return ShortArray(len) { idx ->
+            val centered = (samples[start + idx].toDouble() - mean) * gain
+            centered.toInt().coerceIn(-32768, 32767).toShort()
+        }
     }
 
     private fun appendResampledTo16k(
@@ -191,15 +276,16 @@ object MupaSongRecognizer {
             for (i in 0 until count) out.add(input[i])
             return
         }
+        // Box-averaged decimation sederhana untuk anti-aliasing sebelum 16 kHz
         val ratio = inputRate.toDouble() / TARGET_SAMPLE_RATE.toDouble()
         val outCount = (count / ratio).toInt().coerceAtLeast(1)
         for (i in 0 until outCount) {
-            val srcPos = i * ratio
-            val i0 = srcPos.toInt().coerceIn(0, count - 1)
-            val i1 = (i0 + 1).coerceIn(0, count - 1)
-            val frac = srcPos - i0
-            val sample = (input[i0] * (1.0 - frac) + input[i1] * frac).toInt().coerceIn(-32768, 32767)
-            out.add(sample.toShort())
+            val srcStart = (i * ratio).toInt().coerceIn(0, count - 1)
+            val srcEnd = (((i + 1) * ratio).toInt()).coerceIn(srcStart + 1, count)
+            var acc = 0L
+            for (k in srcStart until srcEnd) acc += input[k].toLong()
+            val avg = (acc / (srcEnd - srcStart).coerceAtLeast(1)).toInt().coerceIn(-32768, 32767)
+            out.add(avg.toShort())
         }
     }
 

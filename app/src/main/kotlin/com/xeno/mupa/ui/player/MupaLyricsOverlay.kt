@@ -39,7 +39,10 @@ import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -117,8 +120,15 @@ fun MupaInlineLyricsPanel(
     showSourcesSheet: Boolean = false,
     onOpenSourcesSheet: () -> Unit = {},
     onDismissSourcesSheet: () -> Unit = {},
+    showTranslation: Boolean = false,
+    onToggleTranslation: () -> Unit = {},
+    showRomaji: Boolean = false,
+    onToggleRomaji: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val hasCjkOrKorean = remember(playerState.lyrics) {
+        MupaLyricsRomanizer.hasRomanizableScript(playerState.lyrics)
+    }
     val lyricsFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -284,6 +294,87 @@ fun MupaInlineLyricsPanel(
                     }
                 }
 
+                // Toggle Terjemahan ID & Romaji rapi di dalam sheet Sumber Lirik (bukan mengambang di atas teks lirik!)
+                if (playerState.lyrics.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MupaRadii.ArtworkSmall)
+                            .background(Color.White.copy(alpha = 0.05f))
+                            .clickable(onClick = onToggleTranslation)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Translate,
+                            contentDescription = null,
+                            tint = if (showTranslation) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Terjemahan Bahasa Indonesia",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                            )
+                            Text(
+                                text = "Terjemahkan setiap baris lirik secara otomatis",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.58f),
+                            )
+                        }
+                        Switch(
+                            checked = showTranslation,
+                            onCheckedChange = { onToggleTranslation() },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                            ),
+                        )
+                    }
+
+                    if (hasCjkOrKorean) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MupaRadii.ArtworkSmall)
+                                .background(Color.White.copy(alpha = 0.05f))
+                                .clickable(onClick = onToggleRomaji)
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lyrics,
+                                contentDescription = null,
+                                tint = if (showRomaji) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Romaji (Jepang / Korea)",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White,
+                                )
+                                Text(
+                                    text = "Tampilkan pelafalan alfabet di bawah lirik asli",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.58f),
+                                )
+                            }
+                            Switch(
+                                checked = showRomaji,
+                                onCheckedChange = { onToggleRomaji() },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                ),
+                            )
+                        }
+                    }
+                }
+
                 // Kontrol offset halus (-0.25s / reset / +0.25s)
                 if (!playerState.lyricsIsPlain && playerState.lyrics.isNotEmpty()) {
                     Row(
@@ -378,6 +469,8 @@ fun MupaInlineLyricsPanel(
                         offsetMs = playerState.lyricsOffsetMs,
                         isCinemaScale = false,
                         onSeekTo = onSeekTo,
+                        showTranslation = showTranslation,
+                        showRomaji = showRomaji,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -401,6 +494,8 @@ fun MupaSyncedLyricsList(
     offsetMs: Long,
     isCinemaScale: Boolean,
     onSeekTo: (Long) -> Unit,
+    showTranslation: Boolean = false,
+    showRomaji: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -465,24 +560,18 @@ fun MupaSyncedLyricsList(
     val firstLineTs = lines.firstOrNull()?.timestampMs ?: 0L
     val isIntroInstrumental = !isPlain && activeIndex < 0 && firstLineTs > 3_500L
 
-    // Mupa v3.7.0: Deteksi otomatis lirik Jepang (Kana/Kanji) atau Korea (Hangul) untuk tombol 1-tap Romaji
+    // Mupa v3.8.0: Romaji & Terjemahan ID dikontrol dari header atas & sheet Sumber Lirik (kanvas lirik 100% bersih)
     val hasCjkOrKorean = remember(lines) { MupaLyricsRomanizer.hasRomanizableScript(lines) }
-    var showRomaji by remember(lines) { mutableStateOf(false) }
-    val romanizedLines = remember(lines, showRomaji) {
-        if (!showRomaji) emptyList() else lines.map { MupaLyricsRomanizer.romanize(it.text) }
+    val romanizedLines = remember(lines, showRomaji, hasCjkOrKorean) {
+        if (!showRomaji || !hasCjkOrKorean) emptyList() else lines.map { MupaLyricsRomanizer.romanize(it.text) }
     }
 
-    // Mupa v3.8.0: Terjemahan lirik gratis 0-API-key (Indonesia) + Android 15+ 120Hz Refresh Voter
-    var showTranslation by remember(lines) { mutableStateOf(false) }
-    var isTranslating by remember(lines) { mutableStateOf(false) }
     var translatedLines by remember(lines) { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(lines, showTranslation) {
         if (!showTranslation || lines.isEmpty()) return@LaunchedEffect
         if (translatedLines.size == lines.size) return@LaunchedEffect
-        isTranslating = true
         val res = MupaLyricsTranslator.translateLines(lines, targetLang = "id")
         res.onSuccess { translatedLines = it }
-        isTranslating = false
     }
 
     Box(modifier = modifier) {
@@ -752,64 +841,6 @@ fun MupaSyncedLyricsList(
                         )
                     }
                 }
-            }
-        }
-
-        // Baris pill pojok kanan atas: Terjemahan ID (gratis 0-API-key) + Romaji (otomatis untuk Jepang/Korea)
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 6.dp, end = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (hasCjkOrKorean) {
-                Row(
-                    modifier = Modifier
-                        .clip(MupaRadii.Pill)
-                        .background(
-                            if (showRomaji) activeAccentColor.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.45f),
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = if (showRomaji) activeAccentColor.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f),
-                            shape = MupaRadii.Pill,
-                        )
-                        .clickable { showRomaji = !showRomaji }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = if (showRomaji) "Romaji · On" else "Romaji",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (showRomaji) Color.White else Color.White.copy(alpha = 0.78f),
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier
-                    .clip(MupaRadii.Pill)
-                    .background(
-                        if (showTranslation) activeAccentColor.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.45f),
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = if (showTranslation) activeAccentColor.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f),
-                        shape = MupaRadii.Pill,
-                    )
-                    .clickable { showTranslation = !showTranslation }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = when {
-                        isTranslating -> "Terjemahan…"
-                        showTranslation -> "ID · On"
-                        else -> "Terjemahan"
-                    },
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (showTranslation) Color.White else Color.White.copy(alpha = 0.78f),
-                )
             }
         }
 

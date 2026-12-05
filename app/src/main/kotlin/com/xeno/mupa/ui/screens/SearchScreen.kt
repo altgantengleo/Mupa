@@ -2,7 +2,12 @@ package com.xeno.mupa.ui.screens
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -10,13 +15,16 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.style.TextAlign
 import androidx.core.content.ContextCompat
 import com.xeno.mupa.data.recognition.MupaSongRecognizer
 import com.xeno.mupa.data.recognition.SongRecognitionPhase
@@ -3170,24 +3178,143 @@ private fun MupaSongRecognitionSheet(
     onDismiss: () -> Unit,
     onUseMatchedQuery: (String) -> Unit,
 ) {
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    // 0 = Dengarkan Musik (Akustik RAW 3-Window), 1 = Nyanyi / Ucapkan Lirik (Google Speech -> LRCLIB)
+    var activeMode by remember { mutableStateOf(0) }
     var attemptNonce by remember { mutableStateOf(0) }
     var phase by remember { mutableStateOf<SongRecognitionPhase>(SongRecognitionPhase.Idle) }
+    var voicePartialText by remember { mutableStateOf("") }
+    var voiceStatus by remember { mutableStateOf("Nyanyikan atau ucapkan sepenggal lirik / judul...") }
+    var voiceRms by remember { mutableStateOf(0.15f) }
+    var voiceError by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(attemptNonce) {
+    val googleHumIntent = remember(context) {
+        MupaSongRecognizer.buildGoogleSongSearchIntent(context)
+    }
+
+    // Minta fokus audio sementara agar musik Mupa otomatis terjeda dan tidak ikut terekam mikrofon
+    DisposableEffect(Unit) {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+        val focusReq = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                .setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build(),
+                )
+                .build()
+        } else {
+            null
+        }
+        runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && focusReq != null) {
+                am?.requestAudioFocus(focusReq)
+            } else {
+                @Suppress("DEPRECATION")
+                am?.requestAudioFocus(null, android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            }
+        }
+        onDispose {
+            runCatching {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && focusReq != null) {
+                    am?.abandonAudioFocusRequest(focusReq)
+                }
+            }
+        }
+    }
+
+    // Mode 0: Pengenal Akustik RAW + Multi-Window
+    LaunchedEffect(activeMode, attemptNonce) {
+        if (activeMode != 0) return@LaunchedEffect
+        phase = SongRecognitionPhase.Idle
         MupaSongRecognizer.listenAndRecognize { nextPhase ->
             phase = nextPhase
         }
     }
 
-    val ampTarget = when (val p = phase) {
-        is SongRecognitionPhase.Listening -> p.amplitude
-        is SongRecognitionPhase.Matching -> 0.55f
-        else -> 0.15f
+    // Mode 1: Pengenal Suara / Nyanyi Lirik bawaan Google SpeechRecognizer (langsung cari lirik & lagu di Mupa!)
+    DisposableEffect(activeMode, attemptNonce) {
+        if (activeMode != 1) return@DisposableEffect onDispose {}
+        voicePartialText = ""
+        voiceError = null
+        voiceStatus = "Nyanyikan atau ucapkan sepenggal lirik / judul..."
+        voiceRms = 0.15f
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            voiceError = "Layanan pengenal suara belum tersedia di perangkat ini."
+            return@DisposableEffect onDispose {}
+        }
+        val sr = SpeechRecognizer.createSpeechRecognizer(context)
+        sr.setRecognitionListener(
+            object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    voiceStatus = "Silakan nyanyikan atau ucapkan liriknya..."
+                }
+                override fun onBeginningOfSpeech() {
+                    voiceStatus = "Mendengarkan suaramu..."
+                }
+                override fun onRmsChanged(rmsdB: Float) {
+                    voiceRms = ((rmsdB + 2f) / 12f).coerceIn(0.08f, 1.0f)
+                }
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {
+                    voiceStatus = "Mencari lagu yang cocok di Mupa..."
+                }
+                override fun onError(error: Int) {
+                    voiceError = when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                            "Suara belum terdengar jelas. Coba nyanyikan lebih dekat atau pakai Google Hum-to-Search."
+                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                            "Koneksi internet diperlukan untuk mengenali lirik suara."
+                        else -> "Gagal mengenali suara (kode $error). Coba lagi."
+                    }
+                }
+                override fun onResults(results: Bundle?) {
+                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                    val best = matches.firstOrNull { it.isNotBlank() }?.trim()
+                    if (!best.isNullOrBlank()) {
+                        voicePartialText = best
+                        onUseMatchedQuery(best)
+                    } else {
+                        voiceError = "Tidak ada kata/lirik yang tertangkap. Coba ulangi."
+                    }
+                }
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val p = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull { it.isNotBlank() }
+                    if (!p.isNullOrBlank()) voicePartialText = p
+                }
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            },
+        )
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
+        }
+        runCatching { sr.startListening(intent) }.onFailure {
+            voiceError = "Gagal membuka mikrofon suara: ${it.message}"
+        }
+        onDispose {
+            runCatching { sr.stopListening() }
+            runCatching { sr.destroy() }
+        }
+    }
+
+    val ampTarget = if (activeMode == 1) {
+        if (voiceError != null) 0.12f else voiceRms
+    } else {
+        when (val p = phase) {
+            is SongRecognitionPhase.Listening -> p.amplitude
+            is SongRecognitionPhase.Matching -> 0.55f
+            else -> 0.15f
+        }
     }
     val smoothAmp by animateFloatAsState(
         targetValue = ampTarget,
-        animationSpec = tween(140),
+        animationSpec = tween(130),
         label = "shazamAmp",
     )
     val accent = MaterialTheme.colorScheme.primary
@@ -3204,7 +3331,7 @@ private fun MupaSongRecognitionSheet(
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
                 text = "Kenali Lagu",
@@ -3212,120 +3339,229 @@ private fun MupaSongRecognitionSheet(
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
-            when (val current = phase) {
-                is SongRecognitionPhase.Idle,
-                is SongRecognitionPhase.Listening,
-                is SongRecognitionPhase.Matching -> {
-                    Box(
-                        modifier = Modifier.size(152.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val rBase = size.minDimension * 0.28f
-                            for (ring in 1..3) {
-                                val r = rBase + (ring * 18.dp.toPx()) * (0.65f + 0.55f * smoothAmp)
-                                val alpha = ((0.55f - ring * 0.14f) * (0.5f + smoothAmp * 0.6f)).coerceIn(0.08f, 0.7f)
-                                drawCircle(
-                                    color = accent.copy(alpha = alpha),
-                                    radius = r.coerceAtMost(size.minDimension * 0.49f),
-                                    style = Stroke(width = 1.6.dp.toPx()),
+            MupaSegmentedTabs(
+                items = listOf("Dengarkan Musik", "Nyanyi / Lirik"),
+                selectedIndex = activeMode,
+                onSelect = { idx ->
+                    if (activeMode != idx) {
+                        activeMode = idx
+                        attemptNonce++
+                    }
+                },
+                minimal = true,
+            )
+
+            if (activeMode == 0) {
+                when (val current = phase) {
+                    is SongRecognitionPhase.Idle,
+                    is SongRecognitionPhase.Listening,
+                    is SongRecognitionPhase.Matching -> {
+                        Box(
+                            modifier = Modifier.size(148.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val rBase = size.minDimension * 0.28f
+                                for (ring in 1..3) {
+                                    val r = rBase + (ring * 18.dp.toPx()) * (0.65f + 0.55f * smoothAmp)
+                                    val alpha = ((0.55f - ring * 0.14f) * (0.5f + smoothAmp * 0.6f)).coerceIn(0.08f, 0.72f)
+                                    drawCircle(
+                                        color = accent.copy(alpha = alpha),
+                                        radius = r.coerceAtMost(size.minDimension * 0.49f),
+                                        style = Stroke(width = 1.6.dp.toPx()),
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(74.dp)
+                                    .clip(CircleShape)
+                                    .background(accent.copy(alpha = 0.18f))
+                                    .border(1.5.dp, accent.copy(alpha = 0.75f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(34.dp),
                                 )
                             }
                         }
-                        Box(
-                            modifier = Modifier
-                                .size(76.dp)
-                                .clip(CircleShape)
-                                .background(accent.copy(alpha = 0.18f))
-                                .border(1.5.dp, accent.copy(alpha = 0.75f), CircleShape),
-                            contentAlignment = Alignment.Center,
+                        val statusText = when (current) {
+                            is SongRecognitionPhase.Listening -> current.status
+                            is SongRecognitionPhase.Matching -> current.status
+                            else -> "Menyiapkan mikrofon audio mentah..."
+                        }
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+
+                    is SongRecognitionPhase.Matched -> {
+                        val m = current.match
+                        MupaArtworkBox(
+                            artworkUrl = m.artworkUrl,
+                            contentDescription = m.title,
+                            size = 112.dp,
+                            shape = MupaRadii.ArtworkLarge,
+                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.GraphicEq,
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(36.dp),
+                            Text(
+                                text = m.title,
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = listOfNotNull(m.artist.takeIf { it.isNotBlank() }, m.albumTitle).joinToString(" · "),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            MupaSecondaryButton(
+                                text = "Coba Lagi",
+                                onClick = { attemptNonce++ },
+                                modifier = Modifier.weight(1f),
+                            )
+                            MupaPrimaryButton(
+                                text = "Cari di Mupa",
+                                onClick = { onUseMatchedQuery(m.searchQuery) },
+                                modifier = Modifier.weight(1f),
                             )
                         }
                     }
-                    val statusText = when (current) {
-                        is SongRecognitionPhase.Listening -> current.status
-                        is SongRecognitionPhase.Matching -> current.status
-                        else -> "Menyiapkan mikrofon..."
-                    }
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    MupaTextButton(text = "Batal", onClick = onDismiss)
-                }
 
-                is SongRecognitionPhase.Matched -> {
-                    val m = current.match
-                    MupaArtworkBox(
-                        artworkUrl = m.artworkUrl,
-                        contentDescription = m.title,
-                        size = 112.dp,
-                        shape = MupaRadii.ArtworkLarge,
-                    )
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
+                    is SongRecognitionPhase.Failed -> {
                         Text(
-                            text = m.title,
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = listOfNotNull(m.artist.takeIf { it.isNotBlank() }, m.albumTitle).joinToString(" · "),
+                            text = current.message,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            MupaSecondaryButton(
+                                text = "Nyanyi / Lirik",
+                                onClick = {
+                                    activeMode = 1
+                                    attemptNonce++
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            MupaPrimaryButton(
+                                text = "Dengarkan Lagi",
+                                onClick = { attemptNonce++ },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                }
+            } else {
+                // Mode 1: Nyanyi / Ucapkan Lirik (Google SpeechRecognizer -> Pencarian Lirik Mupa)
+                Box(
+                    modifier = Modifier.size(136.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val rBase = size.minDimension * 0.28f
+                        for (ring in 1..3) {
+                            val r = rBase + (ring * 16.dp.toPx()) * (0.65f + 0.55f * smoothAmp)
+                            val alpha = ((0.55f - ring * 0.14f) * (0.5f + smoothAmp * 0.6f)).coerceIn(0.08f, 0.72f)
+                            drawCircle(
+                                color = accent.copy(alpha = alpha),
+                                radius = r.coerceAtMost(size.minDimension * 0.49f),
+                                style = Stroke(width = 1.6.dp.toPx()),
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(72.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.18f))
+                            .border(1.5.dp, accent.copy(alpha = 0.75f), CircleShape)
+                            .clickable { attemptNonce++ },
+                        contentAlignment = Alignment.Center,
                     ) {
-                        MupaSecondaryButton(
-                            text = "Coba Lagi",
-                            onClick = { attemptNonce++ },
-                            modifier = Modifier.weight(1f),
-                        )
-                        MupaPrimaryButton(
-                            text = "Cari di Mupa",
-                            onClick = { onUseMatchedQuery(m.searchQuery) },
-                            modifier = Modifier.weight(1f),
+                        Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = "Ulangi dengarkan lirik",
+                            tint = accent,
+                            modifier = Modifier.size(32.dp),
                         )
                     }
                 }
-
-                is SongRecognitionPhase.Failed -> {
+                if (voicePartialText.isNotBlank()) {
                     Text(
-                        text = current.message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = "“$voicePartialText”",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
                     )
-                    Row(
+                }
+                Text(
+                    text = voiceError ?: voiceStatus,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (voiceError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                if (voiceError != null) {
+                    MupaPrimaryButton(
+                        text = "Coba Lagi",
+                        onClick = { attemptNonce++ },
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        MupaSecondaryButton(
-                            text = "Tutup",
-                            onClick = onDismiss,
-                            modifier = Modifier.weight(1f),
-                        )
-                        MupaPrimaryButton(
-                            text = "Dengarkan Lagi",
-                            onClick = { attemptNonce++ },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                    )
+                }
+            }
+
+            if (googleHumIntent != null) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MupaRadii.Pill)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
+                        .clickable {
+                            runCatching { context.startActivity(googleHumIntent) }
+                            onDismiss()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Buka Google Hum-to-Search (Senandung / Bersiul)",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
