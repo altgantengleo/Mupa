@@ -1099,12 +1099,53 @@ fun LibraryScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
             title = { Text("Playlist Baru", color = MaterialTheme.colorScheme.onSurface) },
             text = {
-                OutlinedTextField(
-                    value = newPlaylistName,
-                    onValueChange = { newPlaylistName = it },
-                    placeholder = { Text("Nama playlist...") },
-                    singleLine = true,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = newPlaylistName,
+                        onValueChange = { newPlaylistName = it },
+                        placeholder = { Text("Nama playlist...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (uiState.activeSource == AudioSourceType.STREAMING) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MupaRadii.ArtworkSmall)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.ArtworkSmall)
+                                .clickable {
+                                    showNewPlaylistDialog = false
+                                    onClearPlaylistImportFeedback()
+                                    showLinkImportDialog = true
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Link,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Impor dari Link Publik",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Spotify, Apple Music, Deezer, YTM, SoundCloud",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
             },
             confirmButton = {
                 MupaPrimaryButton(
@@ -1544,16 +1585,19 @@ fun LibraryScreen(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = "Pustaka",
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (uiState.activeSource == AudioSourceType.STREAMING && showSpotifyHeaderBtn) {
                         IconButton(
@@ -1568,26 +1612,6 @@ fun LibraryScreen(
                                 imageVector = Icons.Rounded.CloudSync,
                                 contentDescription = "Impor dari Spotify",
                                 tint = Color(0xFF34D399),
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
-                    }
-                    if (uiState.activeSource == AudioSourceType.STREAMING) {
-                        IconButton(
-                            onClick = {
-                                onClearPlaylistImportFeedback()
-                                showLinkImportDialog = true
-                            },
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Link,
-                                contentDescription = "Impor playlist dari link publik",
-                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(19.dp),
                             )
                         }
