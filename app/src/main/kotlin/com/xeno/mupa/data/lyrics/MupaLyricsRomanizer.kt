@@ -1,13 +1,30 @@
 package com.xeno.mupa.data.lyrics
 
 import com.xeno.mupa.core.model.LyricsLine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Mupa v3.7.0 — Mesin Romanisasi Instan 100% Offline (0ms, tanpa server/API):
- * - Hangul (Korea): Revised Romanization penuh untuk seluruh 11.172 suku kata Unicode (U+AC00..U+D7A3).
- * - Hiragana & Katakana (Jepang): Hepburn Romaji penuh (digraf, sokuon っ/ッ, chōonpu ー) + kamus Kanji J-Pop/Anime umum.
+ * Mupa v3.9.0 — Mesin Romanisasi Akurat (Opsi A — 0 MB Bloat APK):
+ * - Online Transliterate (`dt=rm`, gratis 0 API key) membaca penuh seluruh Kanji Jepang,
+ *   liaison/batchim Hangul Korea, & Pinyin Mandarin dengan cache memori per lagu.
+ * - Fallback 100% Offline instan untuk Hangul & Kana (termasuk partikel kontekstual).
  */
 object MupaLyricsRomanizer {
+
+    private const val DELIMITER = "\n@@@\n"
+    private const val MAX_BATCH_CHARS = 1_200
+    private val onlineCache = ConcurrentHashMap<String, List<String?>>()
 
     private val hangulInitials = arrayOf(
         "g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss",
@@ -87,7 +104,107 @@ object MupaLyricsRomanizer {
 
     fun containsJapaneseOrKorean(text: String): Boolean = text.any { ch ->
         val c = ch.code
-        c in 0x3040..0x30FF || c in 0xAC00..0xD7A3
+        c in 0x3040..0x30FF || c in 0xAC00..0xD7A3 || c in 0x4E00..0x9FFF
+    }
+
+    /**
+     * Romanisasi akurat penuh via Google Transliterate (`dt=rm`, 0 API key, 0 MB bloat APK).
+     * Mengembalikan pembacaan akurat untuk seluruh Kanji Jepang, Hangul Korea, & Pinyin Mandarin,
+     * dengan fallback otomatis ke mesin offline bila jaringan bermasalah.
+     */
+    suspend fun romanizeLinesOnline(lines: List<LyricsLine>): Result<List<String?>> = withContext(Dispatchers.IO) {
+        if (lines.isEmpty()) return@withContext Result.success(emptyList())
+        val cacheKey = "${lines.size}|${lines.joinToString("\u0001") { it.text }.hashCode()}"
+        onlineCache[cacheKey]?.let { return@withContext Result.success(it) }
+
+        runCatching {
+            val out = MutableList<String?>(lines.size) { null }
+            val targetIndices = lines.indices.filter { containsJapaneseOrKorean(lines[it].text) }
+            if (targetIndices.isEmpty()) {
+                onlineCache[cacheKey] = out
+                return@runCatching out
+            }
+
+            val batches = ArrayList<List<Int>>()
+            var current = ArrayList<Int>()
+            var currentLen = 0
+            for (idx in targetIndices) {
+                val len = lines[idx].text.length + DELIMITER.length
+                if (current.isNotEmpty() && currentLen + len > MAX_BATCH_CHARS) {
+                    batches += current
+                    current = ArrayList()
+                    currentLen = 0
+                }
+                current += idx
+                currentLen += len
+            }
+            if (current.isNotEmpty()) batches += current
+
+            val sem = Semaphore(4)
+            for (batch in batches) {
+                val joined = batch.joinToString(DELIMITER) { lines[it].text.trim() }
+                val raw = runCatching { fetchTransliterationRaw(joined) }.getOrNull()
+                val split = raw
+                    ?.split(Regex("""\s*@@@\s*"""))
+                    ?.map { it.trim() }
+
+                if (split != null && split.size == batch.size) {
+                    batch.forEachIndexed { pos, origIdx ->
+                        val rm = split[pos].takeIf { it.isNotBlank() }
+                        out[origIdx] = rm ?: romanize(lines[origIdx].text)
+                    }
+                } else {
+                    coroutineScope {
+                        batch.map { origIdx ->
+                            async {
+                                sem.withPermit {
+                                    val orig = lines[origIdx].text.trim()
+                                    val rm = runCatching { fetchTransliterationRaw(orig) }
+                                        .getOrNull()
+                                        ?.trim()
+                                        ?.takeIf { it.isNotBlank() }
+                                    origIdx to (rm ?: romanize(orig))
+                                }
+                            }
+                        }.awaitAll().forEach { (origIdx, rm) ->
+                            out[origIdx] = rm
+                        }
+                    }
+                }
+            }
+            onlineCache[cacheKey] = out
+            out
+        }
+    }
+
+    private fun fetchTransliterationRaw(text: String): String {
+        val encoded = URLEncoder.encode(text, "UTF-8")
+        val endpoint = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=rm&q=$encoded"
+        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 6_000
+            readTimeout = 8_000
+            requestMethod = "GET"
+            setRequestProperty("User-Agent", "Mozilla/5.0")
+        }
+        return try {
+            val code = conn.responseCode
+            if (code !in 200..299) error("HTTP $code")
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val root = JSONArray(body)
+            val segments = root.optJSONArray(0) ?: return ""
+            buildString {
+                for (i in 0 until segments.length()) {
+                    val seg = segments.optJSONArray(i) ?: continue
+                    // Indeks 3 pada respons Google dt=rm adalah source transliteration (Romaji / Pinyin)
+                    val srcTranslit = seg.optString(3, "")
+                    if (srcTranslit.isNotBlank() && srcTranslit != "null") {
+                        append(srcTranslit)
+                    }
+                }
+            }.trim()
+        } finally {
+            conn.disconnect()
+        }
     }
 
     fun romanize(input: String): String? {

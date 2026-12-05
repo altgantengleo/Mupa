@@ -295,6 +295,7 @@ data class LibraryUiState(
 
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
     private val musicSource: MusicSource,
     private val artistRepository: ArtistRepository,
     private val catalogAggregator: MultiProviderCatalogAggregator,
@@ -306,6 +307,10 @@ class LibraryViewModel @Inject constructor(
     private val offlineDownloadRepository: OfflineDownloadRepository,
     private val publicPlaylistLinkImporter: com.xeno.mupa.data.playlist.PublicPlaylistLinkImporter,
 ) : ViewModel() {
+
+    private val libraryPrefs by lazy {
+        appContext.getSharedPreferences("mupa_library_prefs", android.content.Context.MODE_PRIVATE)
+    }
 
     private val _uiState = MutableStateFlow(LibraryUiState())
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
@@ -319,6 +324,22 @@ class LibraryViewModel @Inject constructor(
     private var playlistLinkImportJob: kotlinx.coroutines.Job? = null
 
     init {
+        val savedSort = libraryPrefs.getString("library_sort", null)?.let { raw ->
+            runCatching { LibrarySort.valueOf(raw) }.getOrNull()
+        }
+        val savedFavOnly = libraryPrefs.getBoolean("library_favorites_only", false)
+        if (savedSort != null) {
+            LibrarySessionMemory.sort = savedSort
+        }
+        LibrarySessionMemory.favoritesOnlyInList = savedFavOnly
+        if (savedSort != null || savedFavOnly) {
+            _uiState.update {
+                it.copy(
+                    sort = savedSort ?: it.sort,
+                    favoritesOnlyInList = savedFavOnly,
+                )
+            }
+        }
         viewModelScope.launch {
             listeningStatsRepository.stats.collect { snap ->
                 _uiState.update { it.copy(recentlyPlayedTracks = snap.recentlyPlayed) }
@@ -590,11 +611,13 @@ class LibraryViewModel @Inject constructor(
 
     fun selectSort(sort: LibrarySort) {
         LibrarySessionMemory.sort = sort
+        libraryPrefs.edit().putString("library_sort", sort.name).apply()
         _uiState.update { it.copy(sort = sort) }
     }
 
     fun setFavoritesOnly(enabled: Boolean) {
         LibrarySessionMemory.favoritesOnlyInList = enabled
+        libraryPrefs.edit().putBoolean("library_favorites_only", enabled).apply()
         _uiState.update { it.copy(favoritesOnlyInList = enabled) }
     }
 

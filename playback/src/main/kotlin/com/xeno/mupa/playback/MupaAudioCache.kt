@@ -81,6 +81,13 @@ class MupaAudioCache(
         }.getOrDefault(false)
     }
 
+    fun evictTrack(trackId: String) {
+        if (trackId.isBlank()) return
+        listOf("m4a", "opus", "aud").forEach { tag ->
+            runCatching { simpleCache.removeResource("mupa_stream_${tag}_$trackId") }
+        }
+    }
+
     fun release() {
         runCatching { simpleCache.release() }
     }

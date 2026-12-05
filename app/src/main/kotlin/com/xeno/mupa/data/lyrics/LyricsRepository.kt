@@ -143,6 +143,25 @@ class LyricsRepository internal constructor(
         val now = clockMs()
         val key = buildCacheKey(request)
 
+        if (isInstrumentalTrack(request.title)) {
+            val manualCached = runCatching { cacheDao.getByKey(key) }.getOrNull()
+            if (manualCached != null && !manualCached.isNegative && manualCached.providerId == MANUAL_IMPORT_ID && !manualCached.rawLrc.isNullOrBlank()) {
+                val parsed = LrcParser.parseDetailed(manualCached.rawLrc)
+                if (parsed.lines.isNotEmpty()) {
+                    return@withContext Result.success(
+                        LyricsDocument(
+                            lines = parsed.lines,
+                            rawText = manualCached.rawLrc,
+                            isSynced = manualCached.isSynced && parsed.isSynced,
+                            providerId = manualCached.providerId,
+                            providerLabel = providerDisplayLabel(manualCached.providerId),
+                        ),
+                    )
+                }
+            }
+            return@withContext Result.failure(StreamingError.Unavailable(INSTRUMENTAL_MESSAGE))
+        }
+
         if (!forceRefresh) {
             val cached = runCatching { cacheDao.getByKey(key) }.getOrNull()
             if (cached != null) {
@@ -228,6 +247,35 @@ class LyricsRepository internal constructor(
     ): Flow<LyricsResolutionUpdate> = channelFlow {
         val now = clockMs()
         val key = buildCacheKey(request)
+        if (isInstrumentalTrack(request.title)) {
+            val manualCached = runCatching { cacheDao.getByKey(key) }.getOrNull()
+            if (manualCached != null && !manualCached.isNegative && manualCached.providerId == MANUAL_IMPORT_ID && !manualCached.rawLrc.isNullOrBlank()) {
+                val parsed = LrcParser.parseDetailed(manualCached.rawLrc)
+                if (parsed.lines.isNotEmpty()) {
+                    send(
+                        LyricsResolutionUpdate(
+                            bestDocument = LyricsDocument(
+                                lines = parsed.lines,
+                                rawText = manualCached.rawLrc,
+                                isSynced = manualCached.isSynced && parsed.isSynced,
+                                providerId = manualCached.providerId,
+                                providerLabel = providerDisplayLabel(manualCached.providerId),
+                            ),
+                            isSearching = false,
+                        ),
+                    )
+                    return@channelFlow
+                }
+            }
+            send(
+                LyricsResolutionUpdate(
+                    bestDocument = null,
+                    isSearching = false,
+                    errorMessage = INSTRUMENTAL_MESSAGE,
+                ),
+            )
+            return@channelFlow
+        }
         var bestEntry: Pair<LyricsProvider?, LyricsDocument>? = null
 
         val cached = if (!forceRefresh) runCatching { cacheDao.getByKey(key) }.getOrNull() else null
@@ -502,6 +550,16 @@ class LyricsRepository internal constructor(
         const val MAX_CACHE_ENTRIES = 500
         const val MANUAL_IMPORT_ID = "manual_import"
         private const val NEGATIVE_V2_ID = "none_v2"
+        const val INSTRUMENTAL_MESSAGE = "Trek instrumental — tidak memiliki lirik vokal"
+
+        private val INSTRUMENTAL_MARKER_REGEX = Regex(
+            pattern = """(?i)(?:^|[\s(\[\-–—/|·,:])(?:inst\.?|instrumental|off[\s\-_]?vocal|minus[\s\-_]?one|karaoke|no[\s\-_]?vocal|backing[\s\-_]?track|tv[\s\-_]?size[\s\-_]?inst\.?)(?:$|[\s)\]\-–—/|·,:])""",
+        )
+
+        fun isInstrumentalTrack(title: String): Boolean {
+            if (title.isBlank()) return false
+            return INSTRUMENTAL_MARKER_REGEX.containsMatchIn(title)
+        }
 
         fun buildCacheKey(request: LyricsRequest): String {
             if (request.sourceType == AudioSourceType.LOCAL && request.trackId.startsWith("content://")) {

@@ -475,13 +475,21 @@ class MupaPlaybackService : MediaLibraryService() {
             recoveryPositionMs = maxOf(currentPos, lastKnownPositionMs)
             awaitingNetworkRecovery = true
 
-            // Bila server CDN menolak HTTP 403/410, paksa InnerTube verifikasi ulang profil & buang URL lama
+            // Bila server CDN menolak HTTP 403/410 atau chunk MP4/M4A di cache korup (Skipping atom > 2GB),
+            // bersihkan cache audio lagu ini & paksa InnerTube ambil URL stream segar!
             val httpErr = generateSequence(error.cause) { it.cause }
                 .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
                 .firstOrNull()
             val isForbiddenOrExpired = httpErr != null && (httpErr.responseCode == 403 || httpErr.responseCode == 410)
-            if (isForbiddenOrExpired) {
-                MupaMediaSessionBridge.onStreamForbidden?.invoke()
+            val isContainerParseError = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+            if (isForbiddenOrExpired || isContainerParseError) {
+                if (isForbiddenOrExpired) {
+                    MupaMediaSessionBridge.onStreamForbidden?.invoke()
+                }
+                if (isContainerParseError) {
+                    runCatching { audioCache.evictTrack(currentItem.mediaId) }
+                }
                 forceRefreshTrackId = currentItem.mediaId
                 runCatching { providerRegistry.invalidateCachedStream(currentItem.mediaId) }
             }
@@ -492,7 +500,7 @@ class MupaPlaybackService : MediaLibraryService() {
             }
 
             if (isDeviceNetworkAvailable()) {
-                scheduleServiceRetryIfEligible(fastFirstRetry = isForbiddenOrExpired)
+                scheduleServiceRetryIfEligible(fastFirstRetry = isForbiddenOrExpired || isContainerParseError)
             }
         }
     }
@@ -503,9 +511,10 @@ class MupaPlaybackService : MediaLibraryService() {
             PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
             PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
             PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
-            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
             PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
             PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> false
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED -> serviceRetryAttempts < 2
             else -> true
         }
     }

@@ -262,21 +262,24 @@ class MupaPlayerViewModel @Inject constructor(
                 }
                 // Single Recovery Owner: MupaPlaybackService.serviceRecoveryListener sudah menangani auto-resume
                 // seekTo/prepare/play secara eksklusif agar TIDAK terjadi double prepare/flush race pada MediaCodec!
+                val isContainerParseError = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
                 val isRecoverable = when (error.errorCode) {
                     PlaybackException.ERROR_CODE_DECODING_FAILED,
                     PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
                     PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
                     PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
-                    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
                     PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
                     PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> false
+                    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+                    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED -> autoRetryCountForTrack < 2
                     else -> true
                 }
                 if (isRecoverable && autoRetryCountForTrack < 5) {
                     autoRetryCountForTrack += 1
                     awaitingNetworkResumeTrackId = current.id
                     awaitingNetworkResumePosMs = resumePos
-                    if (autoRetryCountForTrack >= 3) {
+                    if (isContainerParseError || autoRetryCountForTrack >= 3) {
                         innerTubeProvider.invalidateVideoMatch(current.id)
                     }
                     _uiState.update { it.copy(isBuffering = true, errorMessage = null) }
@@ -286,14 +289,23 @@ class MupaPlayerViewModel @Inject constructor(
                 awaitingNetworkResumeTrackId = current.id
                 awaitingNetworkResumePosMs = resumePos
             }
-            val detail = error.cause?.message?.takeIf { it.isNotBlank() }
+            val rawDetail = error.cause?.message?.takeIf { it.isNotBlank() }
                 ?: error.message?.takeIf { it.isNotBlank() }
                 ?: "Kode ${error.errorCodeName}"
+            val friendlyDetail = if (
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+                rawDetail.contains("Skipping atom", ignoreCase = true)
+            ) {
+                "Aliran audio bermasalah — ketuk putar lagi untuk memuat ulang"
+            } else {
+                rawDetail
+            }
             _uiState.update {
                 it.copy(
                     isPlaying = false,
                     isBuffering = false,
-                    errorMessage = "Gagal memutar audio: $detail",
+                    errorMessage = "Gagal memutar audio: $friendlyDetail",
                 )
             }
         }

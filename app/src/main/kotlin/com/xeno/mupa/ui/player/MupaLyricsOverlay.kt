@@ -572,10 +572,21 @@ fun MupaSyncedLyricsList(
     val firstLineTs = lines.firstOrNull()?.timestampMs ?: 0L
     val isIntroInstrumental = !isPlain && activeIndex < 0 && firstLineTs >= 6_000L && liveEffectivePosMs < (firstLineTs - 500L)
 
-    // Mupa v3.8.0: Romaji & Terjemahan ID dikontrol dari header atas & sheet Sumber Lirik (kanvas lirik 100% bersih)
+    // Mupa v3.9.0: Romaji akurat (instan offline -> upgrade otomatis online dt=rm penuh Kanji/Hangul/Pinyin)
     val hasCjkOrKorean = remember(lines) { MupaLyricsRomanizer.hasRomanizableScript(lines) }
-    val romanizedLines = remember(lines, showRomaji, hasCjkOrKorean) {
-        if (!showRomaji || !hasCjkOrKorean) emptyList() else lines.map { MupaLyricsRomanizer.romanize(it.text) }
+    var romanizedLines by remember(lines, showRomaji, hasCjkOrKorean) {
+        mutableStateOf<List<String?>>(
+            if (!showRomaji || !hasCjkOrKorean) emptyList() else lines.map { MupaLyricsRomanizer.romanize(it.text) },
+        )
+    }
+    LaunchedEffect(lines, showRomaji, hasCjkOrKorean) {
+        if (!showRomaji || !hasCjkOrKorean || lines.isEmpty()) return@LaunchedEffect
+        val res = MupaLyricsRomanizer.romanizeLinesOnline(lines)
+        res.onSuccess { upgraded ->
+            if (upgraded.size == lines.size) {
+                romanizedLines = upgraded
+            }
+        }
     }
 
     var translatedLines by remember(lines) { mutableStateOf<List<String>>(emptyList()) }
