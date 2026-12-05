@@ -31,6 +31,19 @@ class MupaAudioCache(
         databaseProvider,
     )
 
+    init {
+        // v3.9.0: bersihkan otomatis kunci cache lama (`mupa_stream_*`) atau sementara (`mupa_tmp_*`)
+        // agar file audio tercemar dari fallback lama tidak pernah diputar permanen dari disk.
+        Thread({
+            runCatching {
+                val staleKeys = simpleCache.keys.filter { !it.startsWith(CACHE_KEY_PREFIX) }
+                staleKeys.forEach { key ->
+                    runCatching { simpleCache.removeResource(key) }
+                }
+            }
+        }, "MupaCacheClean").apply { isDaemon = true }.start()
+    }
+
     fun buildCacheKey(trackId: String, mimeType: String?): String {
         val tag = when {
             mimeType.orEmpty().contains("mp4", ignoreCase = true) ||
@@ -39,7 +52,7 @@ class MupaAudioCache(
                 mimeType.orEmpty().contains("opus", ignoreCase = true) -> "opus"
             else -> "aud"
         }
-        return "mupa_stream_${tag}_$trackId"
+        return "${CACHE_KEY_PREFIX}${tag}_$trackId"
     }
 
     /**
@@ -84,6 +97,7 @@ class MupaAudioCache(
     fun evictTrack(trackId: String) {
         if (trackId.isBlank()) return
         listOf("m4a", "opus", "aud").forEach { tag ->
+            runCatching { simpleCache.removeResource("${CACHE_KEY_PREFIX}${tag}_$trackId") }
             runCatching { simpleCache.removeResource("mupa_stream_${tag}_$trackId") }
         }
     }
@@ -93,6 +107,8 @@ class MupaAudioCache(
     }
 
     companion object {
+        private const val CACHE_KEY_PREFIX = "mupa_stream_v2_"
+
         /** Hitung total ukuran file cache audio nyata di disk (`mupa_audio_cache`). */
         fun computeDiskUsageBytes(context: Context): Long =
             computeDirectoryBytes(File(context.cacheDir, "mupa_audio_cache"))

@@ -43,9 +43,9 @@ class PipedInvidiousStreamProvider(
     override suspend fun resolveAudio(request: StreamLookupRequest): Result<ResolvedStream> =
         withContext(Dispatchers.IO) {
             val directId = extractYouTubeVideoId(request.trackId)
-            val videoId = directId ?: searchVideoIdViaPiped(request.title, request.artistName)
+            val videoId = directId ?: searchVideoIdViaPiped(request)
                 ?: return@withContext Result.failure(
-                    StreamingError.Unavailable("Video ID tidak ditemukan di Piped/Invidious"),
+                    StreamingError.Unavailable("Video ID cocok tidak ditemukan di Piped/Invidious"),
                 )
 
             // 1. Coba Piped API instances
@@ -68,9 +68,12 @@ class PipedInvidiousStreamProvider(
         return if (YT_ID_REGEX.matches(cleaned)) cleaned else null
     }
 
-    private fun searchVideoIdViaPiped(title: String, artist: String): String? {
-        val q = listOf(artist.trim(), title.trim()).filter { it.isNotBlank() }.joinToString(" ")
+    private fun searchVideoIdViaPiped(request: StreamLookupRequest): String? {
+        val q = listOf(request.artistName.trim(), request.title.trim()).filter { it.isNotBlank() }.joinToString(" ")
         if (q.isBlank()) return null
+        val normTitle = normalizeTokens(request.title)
+        val normArtist = normalizeTokens(request.artistName)
+        val targetIsAlt = isAlternateTitle(request.title)
         val encoded = URLEncoder.encode(q, "UTF-8")
         for (host in PIPED_INSTANCES) {
             val hit = runCatching {
@@ -84,21 +87,65 @@ class PipedInvidiousStreamProvider(
                     val body = resp.body?.string().orEmpty()
                     val root = json.parseToJsonElement(body).jsonObject
                     val items = root["items"]?.jsonArray ?: return@use null
-                    items.firstNotNullOfOrNull { el ->
-                        val url = el.jsonObject["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    var bestId: String? = null
+                    var bestScore = -1f
+                    for (el in items) {
+                        val obj = runCatching { el.jsonObject }.getOrNull() ?: continue
+                        val url = obj["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
                         val idx = url.indexOf("v=")
-                        if (idx >= 0) {
+                        val candId = if (idx >= 0) {
                             url.substring(idx + 2).take(11).takeIf { YT_ID_REGEX.matches(it) }
                         } else {
                             null
+                        } ?: continue
+                        val candTitleRaw = obj["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val candUploader = obj["uploaderName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val candDurSec = obj["duration"]?.jsonPrimitive?.intOrNull ?: 0
+                        if (!targetIsAlt && isAlternateTitle(candTitleRaw)) continue
+                        if (request.durationMs > 0L && candDurSec > 0) {
+                            val diffSec = kotlin.math.abs((request.durationMs / 1000L) - candDurSec)
+                            if (diffSec > 18L) continue
+                        }
+                        val titleSim = tokenOverlap(normTitle, normalizeTokens(candTitleRaw))
+                        if (normTitle.isNotEmpty() && titleSim < 0.60f) continue
+                        val artistSim = if (normArtist.isNotEmpty()) {
+                            maxOf(
+                                tokenOverlap(normArtist, normalizeTokens(candUploader)),
+                                tokenOverlap(normArtist, normalizeTokens(candTitleRaw)),
+                            )
+                        } else {
+                            0.6f
+                        }
+                        if (normArtist.isNotEmpty() && artistSim < 0.45f) continue
+                        val score = titleSim * 0.65f + artistSim * 0.35f
+                        if (score > bestScore) {
+                            bestScore = score
+                            bestId = candId
                         }
                     }
+                    bestId
                 }
             }.getOrNull()
             if (hit != null) return hit
         }
         return null
     }
+
+    private fun normalizeTokens(raw: String): Set<String> = raw
+        .lowercase()
+        .replace(Regex("""\([^)]*\)|\[[^]]*]"""), " ")
+        .replace(Regex("""[^a-z0-9\s]"""), " ")
+        .split(Regex("""\s+"""))
+        .filter { it.length >= 2 }
+        .toSet()
+
+    private fun tokenOverlap(expected: Set<String>, actual: Set<String>): Float {
+        if (expected.isEmpty() || actual.isEmpty()) return 0f
+        val hits = expected.count { it in actual }
+        return hits.toFloat() / expected.size.toFloat()
+    }
+
+    private fun isAlternateTitle(title: String): Boolean = ALT_VERSION_REGEX.containsMatchIn(title)
 
     private fun fetchFromPiped(
         host: String,
@@ -201,6 +248,9 @@ class PipedInvidiousStreamProvider(
 
     private companion object {
         val YT_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
+        val ALT_VERSION_REGEX = Regex(
+            pattern = """(?i)\b(cover|tribute|karaoke|instrumental|inst\.?|off[\s-]?vocal|remix|live|acoustic|piano|violin|orchestra|slowed|sped[\s-]?up|nightcore|8d|lofi|lo-fi|mashup|parody|ringtone)\b""",
+        )
         const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
         val PIPED_INSTANCES = listOf(
             "https://pipedapi.kavin.rocks",

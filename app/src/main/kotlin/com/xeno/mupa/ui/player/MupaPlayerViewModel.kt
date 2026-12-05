@@ -279,7 +279,7 @@ class MupaPlayerViewModel @Inject constructor(
                     autoRetryCountForTrack += 1
                     awaitingNetworkResumeTrackId = current.id
                     awaitingNetworkResumePosMs = resumePos
-                    if (isContainerParseError || autoRetryCountForTrack >= 3) {
+                    if (autoRetryCountForTrack >= 3) {
                         innerTubeProvider.invalidateVideoMatch(current.id)
                     }
                     _uiState.update { it.copy(isBuffering = true, errorMessage = null) }

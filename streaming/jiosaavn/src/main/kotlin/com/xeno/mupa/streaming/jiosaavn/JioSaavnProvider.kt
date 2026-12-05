@@ -79,6 +79,7 @@ class JioSaavnProvider(
                         quality = request.quality,
                         expectedTitle = request.title,
                         expectedArtist = request.artistName,
+                        expectedDurationMs = request.durationMs,
                     )
                 },
                 onFailure = { Result.failure(it) },
@@ -89,12 +90,16 @@ class JioSaavnProvider(
 object JioSaavnParser {
     private const val MEDIA_DES_KEY = "38346591"
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val ALT_VERSION_REGEX = Regex(
+        pattern = """(?i)\b(cover|tribute|karaoke|instrumental|inst\.?|off[\s-]?vocal|remix|live|acoustic|piano|violin|orchestra|slowed|sped[\s-]?up|nightcore|8d|lofi|lo-fi|mashup|parody|ringtone)\b""",
+    )
 
     fun parseBestStream(
         rawJson: String,
         quality: AudioQualityPreference = AudioQualityPreference.HIGH,
         expectedTitle: String = "",
         expectedArtist: String = "",
+        expectedDurationMs: Long = 0L,
     ): Result<ResolvedStream> {
         val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }
             .getOrElse { return Result.failure(StreamingError.ParseError("JSON JioSaavn tidak valid", it)) }
@@ -104,6 +109,7 @@ object JioSaavnParser {
 
         val normTargetTitle = normalizeSimple(expectedTitle)
         val normTargetArtist = normalizeSimple(expectedArtist)
+        val targetIsAlt = ALT_VERSION_REGEX.containsMatchIn(expectedTitle)
         val checkStrict = normTargetTitle.isNotEmpty()
 
         var bestUrl: String? = null
@@ -116,8 +122,20 @@ object JioSaavnParser {
             val decoded = decryptMediaUrl(encrypted) ?: continue
 
             val score = if (checkStrict) {
-                val candTitle = normalizeSimple(obj["title"]?.jsonPrimitive?.contentOrNull.orEmpty())
-                val candSubtitle = normalizeSimple(obj["subtitle"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                val rawCandTitle = obj["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val rawCandSubtitle = obj["subtitle"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                // Tolak cover / tribute / karaoke / instrumental / remix / live bila user tidak memintanya!
+                if (!targetIsAlt && (ALT_VERSION_REGEX.containsMatchIn(rawCandTitle) || ALT_VERSION_REGEX.containsMatchIn(rawCandSubtitle))) {
+                    continue
+                }
+                if (expectedDurationMs > 0L) {
+                    val candDurSec = moreInfo["duration"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+                    if (candDurSec > 0L && kotlin.math.abs((expectedDurationMs / 1000L) - candDurSec) > 18L) {
+                        continue
+                    }
+                }
+                val candTitle = normalizeSimple(rawCandTitle)
+                val candSubtitle = normalizeSimple(rawCandSubtitle)
                 val primaryArtists = normalizeSimple(
                     moreInfo["artistMap"]?.jsonObject?.get("primary_artists")?.jsonArray
                         ?.mapNotNull { runCatching { it.jsonObject["name"]?.jsonPrimitive?.contentOrNull }.getOrNull() }
@@ -130,8 +148,8 @@ object JioSaavnParser {
                 } else {
                     0.5f
                 }
-                if (titleSim < 0.55f) continue
-                if (normTargetArtist.isNotEmpty() && artistSim < 0.35f) continue
+                if (titleSim < 0.65f) continue
+                if (normTargetArtist.isNotEmpty() && artistSim < 0.55f) continue
                 titleSim * 0.65f + artistSim * 0.35f
             } else {
                 1f

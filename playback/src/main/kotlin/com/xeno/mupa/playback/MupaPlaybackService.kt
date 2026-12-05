@@ -324,6 +324,8 @@ class MupaPlaybackService : MediaLibraryService() {
     // Anti-Hang Stall Watchdog: mendeteksi lagu macet/buffering diam > 6.5 dtk walau internet cepat!
     @Volatile
     private var forceRefreshTrackId: String? = null
+    @Volatile
+    private var evictCacheBeforeResumeTrackId: String? = null
     private var stallTrackId: String? = null
     private var stallLastBufferedMs: Long = -1L
     private var stallSinceElapsedMs: Long = 0L
@@ -488,7 +490,10 @@ class MupaPlaybackService : MediaLibraryService() {
                     MupaMediaSessionBridge.onStreamForbidden?.invoke()
                 }
                 if (isContainerParseError) {
-                    runCatching { audioCache.evictTrack(currentItem.mediaId) }
+                    evictCacheBeforeResumeTrackId = currentItem.mediaId
+                    serviceScope.launch {
+                        runCatching { audioCache.evictTrack(currentItem.mediaId) }
+                    }
                 }
                 forceRefreshTrackId = currentItem.mediaId
                 runCatching { providerRegistry.invalidateCachedStream(currentItem.mediaId) }
@@ -555,6 +560,10 @@ class MupaPlaybackService : MediaLibraryService() {
         serviceScope.launch {
             runCatching { streamingHttpClient?.connectionPool?.evictAll() }
             if (!targetMediaId.isNullOrBlank()) {
+                if (evictCacheBeforeResumeTrackId == targetMediaId) {
+                    evictCacheBeforeResumeTrackId = null
+                    runCatching { audioCache.evictTrack(targetMediaId) }
+                }
                 runCatching { providerRegistry.invalidateCachedStream(targetMediaId) }
             }
             mainHandler.post {
@@ -1045,6 +1054,7 @@ class MupaPlaybackService : MediaLibraryService() {
         val shouldForceRefresh = forceRefreshTrackId == trackId
         if (shouldForceRefresh) {
             forceRefreshTrackId = null
+            runCatching { audioCache.evictTrack(trackId) }
         }
 
         val outcome = runBlocking(Dispatchers.IO) {
@@ -1068,9 +1078,17 @@ class MupaPlaybackService : MediaLibraryService() {
             throw IOException("Gagal menyelesaikan stream untuk $trackId: ${err.message}", err)
         }
 
+        // Hanya simpan permanen ke cache disk bila berasal dari InnerTube terverifikasi;
+        // hasil fallback sementara memakai kunci sementara agar tidak pernah mencemari lagu secara permanen!
+        val cacheKey = if (outcome.providerId == "innertube" || outcome.providerId == "cache") {
+            audioCache.buildCacheKey(trackId, outcome.stream.mimeType)
+        } else {
+            "mupa_tmp_${outcome.providerId}_${trackId}_${System.currentTimeMillis() / 60_000L}"
+        }
+
         return dataSpec.buildUpon()
             .setUri(Uri.parse(outcome.stream.url))
-            .setKey(audioCache.buildCacheKey(trackId, outcome.stream.mimeType))
+            .setKey(cacheKey)
             .setHttpRequestHeaders(outcome.stream.headers)
             .build()
     }
