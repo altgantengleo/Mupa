@@ -43,12 +43,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
@@ -89,7 +88,7 @@ fun MupaKineticFavoriteButton(
     iconSize: Dp = 24.dp,
     touchSize: Dp = 44.dp,
 ) {
-    val haptic = LocalHapticFeedback.current
+    val haptics = LocalMupaHaptics.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
@@ -146,7 +145,7 @@ fun MupaKineticFavoriteButton(
                 indication = null,
                 role = Role.Button,
                 onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (!isFavorite) haptics.confirm() else haptics.tick()
                     onToggle()
                 },
             ),
@@ -213,7 +212,7 @@ fun MupaKineticSavePillButton(
     unsavedLabel: String = "Simpan",
     accentColor: Color = MaterialTheme.colorScheme.primary,
 ) {
-    val haptic = LocalHapticFeedback.current
+    val haptics = LocalMupaHaptics.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
@@ -272,7 +271,7 @@ fun MupaKineticSavePillButton(
                 indication = null,
                 role = Role.Button,
                 onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (!isSaved) haptics.confirm() else haptics.tick()
                     onToggle()
                 },
             ),

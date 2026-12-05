@@ -12,6 +12,7 @@ import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.GlassStyle
+import com.xeno.mupa.core.model.HapticIntensity
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.MupaSearchRegionConfig
 import com.xeno.mupa.core.model.MupaThemePreset
@@ -70,6 +71,10 @@ class DataStorePreferencesRepository @Inject constructor(
                 activeSource = activeSource,
                 crossfadeSeconds = (prefs[KEY_CROSSFADE_SECONDS] ?: 5).coerceIn(0, 12),
                 superCrossfadeEnabled = prefs[KEY_SUPER_CROSSFADE_ENABLED] ?: false,
+                hapticEnabled = prefs[KEY_HAPTIC_ENABLED] ?: true,
+                hapticIntensity = prefs[KEY_HAPTIC_INTENSITY]?.let { raw ->
+                    runCatching { HapticIntensity.valueOf(raw) }.getOrNull()
+                } ?: HapticIntensity.MID,
                 playerSwipeSensitivity = (prefs[KEY_PLAYER_SWIPE_SENSITIVITY] ?: 1).coerceIn(0, 2),
                 splashScreenEnabled = prefs[KEY_SPLASH_SCREEN_ENABLED] ?: true,
                 flagshipHyperEngineEnabled = prefs[KEY_FLAGSHIP_HYPER_ENGINE] ?: MupaHyperEngineConfig.isEnabled,
@@ -174,6 +179,18 @@ class DataStorePreferencesRepository @Inject constructor(
         }
     }
 
+    override suspend fun setHapticEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_HAPTIC_ENABLED] = enabled
+        }
+    }
+
+    override suspend fun setHapticIntensity(intensity: HapticIntensity) {
+        dataStore.edit { prefs ->
+            prefs[KEY_HAPTIC_INTENSITY] = intensity.name
+        }
+    }
+
     override suspend fun setPlayerSwipeSensitivity(level: Int) {
         dataStore.edit { prefs ->
             prefs[KEY_PLAYER_SWIPE_SENSITIVITY] = level.coerceIn(0, 2)
@@ -268,6 +285,8 @@ class DataStorePreferencesRepository @Inject constructor(
         val KEY_ACTIVE_SOURCE = stringPreferencesKey("active_source")
         val KEY_CROSSFADE_SECONDS = intPreferencesKey("crossfade_seconds")
         val KEY_SUPER_CROSSFADE_ENABLED = booleanPreferencesKey("super_crossfade_enabled")
+        val KEY_HAPTIC_ENABLED = booleanPreferencesKey("haptic_enabled")
+        val KEY_HAPTIC_INTENSITY = stringPreferencesKey("haptic_intensity")
         val KEY_PLAYER_SWIPE_SENSITIVITY = intPreferencesKey("player_swipe_sensitivity")
         val KEY_SPLASH_SCREEN_ENABLED = booleanPreferencesKey("splash_screen_enabled")
         val KEY_FLAGSHIP_HYPER_ENGINE = booleanPreferencesKey("flagship_hyper_engine_enabled")

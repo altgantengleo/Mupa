@@ -64,10 +64,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -350,7 +349,7 @@ private fun ArtistPickerEditorialPage(
     onSubmit: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val haptic = LocalHapticFeedback.current
+    val haptics = LocalMupaHaptics.current
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val sidePadding = if (maxWidth < 360.dp) 18.dp else 24.dp
@@ -532,7 +531,7 @@ private fun ArtistPickerEditorialPage(
                                         isSelected = isSelected,
                                         isDisabled = !isSelected && uiState.reachedLimit,
                                         onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            haptics.tick()
                                             onToggleArtist(artist.id)
                                         },
                                     )

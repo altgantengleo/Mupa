@@ -294,7 +294,15 @@ class MupaAppViewModel @Inject constructor(
     fun setCrossfadeSeconds(seconds: Int) {
         val clamped = seconds.coerceIn(MupaCrossfadeConfig.MIN_SECONDS, MupaCrossfadeConfig.MAX_SECONDS)
         MupaCrossfadeConfig.setDurationSeconds(clamped)
-        viewModelScope.launch { preferencesRepository.setCrossfadeSeconds(clamped) }
+        if (clamped <= 0 && _uiState.value.preferences.superCrossfadeEnabled) {
+            MupaCrossfadeConfig.setSuperCrossfadeEnabled(false)
+        }
+        viewModelScope.launch {
+            preferencesRepository.setCrossfadeSeconds(clamped)
+            if (clamped <= 0 && _uiState.value.preferences.superCrossfadeEnabled) {
+                preferencesRepository.setSuperCrossfadeEnabled(false)
+            }
+        }
     }
 
     fun setSuperCrossfadeEnabled(enabled: Boolean) {
@@ -302,10 +310,18 @@ class MupaAppViewModel @Inject constructor(
         viewModelScope.launch {
             preferencesRepository.setSuperCrossfadeEnabled(enabled)
             if (enabled && _uiState.value.preferences.crossfadeSeconds <= 0) {
-                MupaCrossfadeConfig.setDurationSeconds(6)
-                preferencesRepository.setCrossfadeSeconds(6)
+                MupaCrossfadeConfig.setDurationSeconds(5)
+                preferencesRepository.setCrossfadeSeconds(5)
             }
         }
+    }
+
+    fun setHapticEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setHapticEnabled(enabled) }
+    }
+
+    fun setHapticIntensity(intensity: com.xeno.mupa.core.model.HapticIntensity) {
+        viewModelScope.launch { preferencesRepository.setHapticIntensity(intensity) }
     }
 
     fun setPlayerSwipeSensitivity(level: Int) {
@@ -801,6 +817,8 @@ class MupaAppViewModel @Inject constructor(
             preferencesRepository.setStripArtistName(p.stripArtistName)
             preferencesRepository.setCrossfadeSeconds(p.crossfadeSeconds)
             preferencesRepository.setSuperCrossfadeEnabled(p.superCrossfadeEnabled)
+            preferencesRepository.setHapticEnabled(p.hapticEnabled)
+            preferencesRepository.setHapticIntensity(p.hapticIntensity)
             preferencesRepository.setPlayerSwipeSensitivity(p.playerSwipeSensitivity)
             preferencesRepository.setSplashScreenEnabled(p.splashScreenEnabled)
             preferencesRepository.setDataSaverEnabled(p.dataSaverEnabled)

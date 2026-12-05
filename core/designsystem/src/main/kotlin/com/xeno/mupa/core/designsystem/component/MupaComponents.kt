@@ -55,6 +55,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.model.AudioSourceType
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -438,6 +439,7 @@ fun MupaSegmentedTabs(
     minimal: Boolean = false,
 ) {
     val density = LocalDensity.current
+    val haptics = LocalMupaHaptics.current
     val safeSelected = selectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
     val tabBounds = remember(items.size) { mutableStateMapOf<Int, Pair<Float, Float>>() }
     val indicatorLeftPx = remember { Animatable(0f) }
@@ -577,7 +579,12 @@ fun MupaSegmentedTabs(
                         }
                         .clip(MupaRadii.Pill)
                         .semantics { selected = isSelected }
-                        .clickable(role = Role.Tab) { onSelect(index) }
+                        .clickable(role = Role.Tab) {
+                            if (index != safeSelected) {
+                                haptics.tick()
+                            }
+                            onSelect(index)
+                        }
                         .padding(horizontal = if (minimal) 14.dp else 12.dp, vertical = 7.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -957,11 +964,16 @@ fun MupaSettingRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val haptics = LocalMupaHaptics.current
+    val handleToggle: (Boolean) -> Unit = { next ->
+        haptics.click()
+        onCheckedChange(next)
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .clickable(enabled = enabled) { handleToggle(!checked) }
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -987,7 +999,7 @@ fun MupaSettingRow(
         }
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = handleToggle,
             enabled = enabled,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = MupaPalette.LogoCharcoal,

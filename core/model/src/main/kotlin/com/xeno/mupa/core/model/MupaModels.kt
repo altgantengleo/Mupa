@@ -11,6 +11,24 @@ enum class GlassStyle {
     LIQUID_PLUS,
 }
 
+enum class HapticIntensity(
+    val label: String,
+    val levelIndex: Int,
+) {
+    LOW("Low", 0),
+    MID("Mid", 1),
+    HIGH("High", 2),
+    ;
+
+    companion object {
+        fun fromIndex(index: Int): HapticIntensity = when (index.coerceIn(0, 2)) {
+            0 -> LOW
+            2 -> HIGH
+            else -> MID
+        }
+    }
+}
+
 enum class MupaThemePreset(
     val displayName: String,
     val description: String,
@@ -122,6 +140,8 @@ data class UserPreferences(
     val activeSource: AudioSourceType = AudioSourceType.STREAMING,
     val crossfadeSeconds: Int = 5,
     val superCrossfadeEnabled: Boolean = false,
+    val hapticEnabled: Boolean = true,
+    val hapticIntensity: HapticIntensity = HapticIntensity.MID,
     /** 0 = Rendah (Aman), 1 = Sedang, 2 = Cepat */
     val playerSwipeSensitivity: Int = 1,
     val splashScreenEnabled: Boolean = true,

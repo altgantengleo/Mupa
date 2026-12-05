@@ -267,6 +267,8 @@ class MainActivity : ComponentActivity() {
                     onStripArtistNameChange = appViewModel::setStripArtistName,
                     onCrossfadeSecondsChange = appViewModel::setCrossfadeSeconds,
                     onSuperCrossfadeEnabledChange = appViewModel::setSuperCrossfadeEnabled,
+                    onHapticEnabledChange = appViewModel::setHapticEnabled,
+                    onHapticIntensityChange = appViewModel::setHapticIntensity,
                     onPlayerSwipeSensitivityChange = appViewModel::setPlayerSwipeSensitivity,
                     onSplashScreenEnabledChange = appViewModel::setSplashScreenEnabled,
                     onFlagshipHyperEngineChange = appViewModel::setFlagshipHyperEngineEnabled,

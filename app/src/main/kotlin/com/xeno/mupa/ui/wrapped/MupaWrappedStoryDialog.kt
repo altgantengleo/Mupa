@@ -86,8 +86,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
+import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -223,7 +223,7 @@ fun MupaWrappedStoryDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
+    val haptics = LocalMupaHaptics.current
     val scope = rememberCoroutineScope()
     val yearLabel = remember { Calendar.getInstance().get(Calendar.YEAR).toString() }
 
@@ -316,7 +316,7 @@ fun MupaWrappedStoryDialog(
     }
 
     fun nextBeat() {
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        haptics.tick()
         if (currentBeat < BEAT_COUNT - 1) {
             currentBeat++
             scope.launch { beatBarProgress.snapTo(0f) }
@@ -326,7 +326,7 @@ fun MupaWrappedStoryDialog(
     }
 
     fun prevBeat() {
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        haptics.tick()
         if (currentBeat > 0) {
             currentBeat--
             scope.launch { beatBarProgress.snapTo(0f) }
@@ -763,7 +763,7 @@ private fun BeatTimeRhythmEditorial(
     enterProgress: () -> Float,
     dragX: () -> Float,
 ) {
-    val haptic = LocalHapticFeedback.current
+    val haptics = LocalMupaHaptics.current
     val peakHourText = String.format("%02d:00", stats.peakHour)
     val dayShort = remember { listOf("SEN", "SEL", "RAB", "KAM", "JUM", "SAB", "MIN") }
     val dayFull = remember { listOf("Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu") }
@@ -822,7 +822,7 @@ private fun BeatTimeRhythmEditorial(
                         .weight(1f)
                         .clip(RoundedCornerShape(6.dp))
                         .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            haptics.tick()
                             inspectedDayIdx = idx
                         }
                         .padding(top = 4.dp),
@@ -1080,7 +1080,7 @@ private fun BeatHeroTrackVinylEditorial(
     onPlayTrack: (Track) -> Unit,
 ) {
     val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
+    val haptics = LocalMupaHaptics.current
     val scope = rememberCoroutineScope()
     val hero = stats.topTracks.firstOrNull()
     val interactiveSpin = remember { Animatable(0f) }
@@ -1103,7 +1103,7 @@ private fun BeatHeroTrackVinylEditorial(
                     .height(216.dp)
                     .staggeredRise(enterProgress, 1, 4, riseDp = 22f, dragX = dragX)
                     .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        haptics.confirm()
                         onPlayTrack(hero.track)
                         scope.launch {
                             interactiveSpin.animateTo(
@@ -1215,7 +1215,7 @@ private fun BeatHeroTrackVinylEditorial(
                         .clip(MupaRadii.Pill)
                         .background(EditorialCream)
                         .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            haptics.tick()
                             onPlayTrack(hero.track)
                         }
                         .padding(horizontal = 16.dp, vertical = 10.dp),

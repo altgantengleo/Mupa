@@ -115,10 +115,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -234,7 +233,7 @@ fun MupaPlayerOverlayHost(
     val track = playerState.currentTrack ?: return
     val appearance = LocalMupaAppearance.current
     val density = LocalDensity.current
-    val haptic = LocalHapticFeedback.current
+    val haptics = LocalMupaHaptics.current
     val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     // Arah perpindahan lagu (+1 = berikutnya / geser kiri, -1 = sebelumnya / geser kanan)
@@ -543,7 +542,7 @@ fun MupaPlayerOverlayHost(
                                 if (triggerNext) {
                                     trackTransitionDir = 1
                                     val preview = latestNextPreview
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    haptics.tick()
                                     if (preview != null) {
                                         // v2.8 Aura Zero-Blink Fix: snap coverCarouselAnim ke releaseP SEBELUM
                                         // mengaktifkan slideActive & mereset fullCoverDragAnim agar 0-frame loncat/blink!
@@ -562,7 +561,7 @@ fun MupaPlayerOverlayHost(
                                 } else if (triggerPrev) {
                                     trackTransitionDir = -1
                                     val preview = latestPrevPreview
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    haptics.tick()
                                     if (preview != null) {
                                         coverScope.launch {
                                             coverCarouselAnim.snapTo(releaseP)
@@ -1847,7 +1846,7 @@ internal fun FullNowPlayingContent(
                     }
 
                     val headerContext = LocalContext.current
-                    val headerHaptic = LocalHapticFeedback.current
+                    val headerHaptics = LocalMupaHaptics.current
                     val (audioOutput, refreshAudioOutput) = rememberMupaAudioOutputState()
                     var showFallbackOutputSheet by remember { mutableStateOf(false) }
 
@@ -1869,7 +1868,7 @@ internal fun FullNowPlayingContent(
                                     } ?: false
                                     if (!releasedBeforeHold) {
                                         triggeredLongPress = true
-                                        headerHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        headerHaptics.confirm()
                                         openBluetoothSettings(headerContext)
                                         // Tunggu jari dilepas agar tidak memicu tap
                                         while (true) {
@@ -2220,8 +2219,12 @@ internal fun FullNowPlayingContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
+                val transportHaptics = LocalMupaHaptics.current
                 IconButton(
-                    onClick = onToggleShuffle,
+                    onClick = {
+                        transportHaptics.tick()
+                        onToggleShuffle()
+                    },
                     modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
@@ -2231,7 +2234,10 @@ internal fun FullNowPlayingContent(
                     )
                 }
                 IconButton(
-                    onClick = onSkipPrevious,
+                    onClick = {
+                        transportHaptics.tick()
+                        onSkipPrevious()
+                    },
                     modifier = Modifier.size(52.dp),
                 ) {
                     Icon(
@@ -2248,7 +2254,6 @@ internal fun FullNowPlayingContent(
                     animationSpec = tween(durationMillis = 100),
                     label = "fullPlayScale",
                 )
-                val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
                 Box(
                     modifier = Modifier
                         .size(70.dp)
@@ -2262,7 +2267,7 @@ internal fun FullNowPlayingContent(
                             interactionSource = playInteraction,
                             indication = null,
                             onClick = {
-                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                transportHaptics.click()
                                 onTogglePlayPause()
                             },
                         ),
@@ -2284,7 +2289,10 @@ internal fun FullNowPlayingContent(
                     }
                 }
                 IconButton(
-                    onClick = onSkipNext,
+                    onClick = {
+                        transportHaptics.tick()
+                        onSkipNext()
+                    },
                     modifier = Modifier.size(52.dp),
                 ) {
                     Icon(
@@ -2295,7 +2303,10 @@ internal fun FullNowPlayingContent(
                     )
                 }
                 IconButton(
-                    onClick = onCycleRepeat,
+                    onClick = {
+                        transportHaptics.tick()
+                        onCycleRepeat()
+                    },
                     modifier = Modifier.size(48.dp),
                 ) {
                     val repeatIcon = if (playerState.repeatMode == RepeatMode.ONE) {

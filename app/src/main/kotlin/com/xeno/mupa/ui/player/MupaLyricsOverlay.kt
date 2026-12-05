@@ -89,6 +89,7 @@ import com.xeno.mupa.core.designsystem.component.MupaEmptyState
 import com.xeno.mupa.core.designsystem.component.MupaErrorState
 import com.xeno.mupa.core.designsystem.component.MupaHighRefreshWhile
 import com.xeno.mupa.core.designsystem.component.MupaSkeletonBox
+import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
@@ -510,6 +511,7 @@ fun MupaSyncedLyricsList(
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val lyricHaptics = LocalMupaHaptics.current
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var lastUserScrollMs by remember { mutableLongStateOf(0L) }
     var userScrolledAway by remember { mutableStateOf(false) }
@@ -766,6 +768,7 @@ fun MupaSyncedLyricsList(
                             .then(if (isActive) Modifier.testTag("mupa_lyrics_active_line") else Modifier)
                             .clickable(enabled = !isPlain) {
                                 userScrolledAway = false
+                                lyricHaptics.tick()
                                 onSeekTo(line.timestampMs)
                             }
                             .padding(

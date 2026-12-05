@@ -47,10 +47,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -64,6 +62,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.xeno.mupa.R
 import com.xeno.mupa.core.designsystem.component.MupaGlassSurface
+import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
@@ -93,7 +92,7 @@ fun MupaFloatingBottomBar(
     val destinations = remember { MupaTopLevelDestination.entries }
     val selectedIndex = destinations.indexOf(currentDestination).coerceAtLeast(0)
     val appearance = LocalMupaAppearance.current
-    val haptic = LocalHapticFeedback.current
+    val haptics = LocalMupaHaptics.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
 
@@ -300,7 +299,7 @@ fun MupaFloatingBottomBar(
                                     lensTriggered = true
                                     lensCenterXPx = startX.coerceIn(0f, totalWidthPx)
                                     isLensActive = true
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    haptics.confirm()
                                 }
                             }
 
@@ -326,6 +325,7 @@ fun MupaFloatingBottomBar(
                                         if (targetDest == latestCurrent) {
                                             latestOnReselect(targetDest)
                                         } else {
+                                            if (!lensTriggered) haptics.tick()
                                             latestOnSelect(targetDest)
                                         }
                                         break
@@ -337,7 +337,7 @@ fun MupaFloatingBottomBar(
                                         lensTriggered = true
                                         lensCenterXPx = curX
                                         isLensActive = true
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        haptics.confirm()
                                     }
 
                                     if (lensTriggered) {
@@ -348,7 +348,7 @@ fun MupaFloatingBottomBar(
                                             .coerceIn(0, destinations.lastIndex)
                                         if (newHover != currentHover) {
                                             currentHover = newHover
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            haptics.tick()
                                         }
                                     }
                                 }

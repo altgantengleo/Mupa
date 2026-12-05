@@ -50,11 +50,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntOffset
@@ -62,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaTextButton
+import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
@@ -117,7 +116,7 @@ fun MupaQueueOverlay(
     listOf(superCrossfadeEnabled, superCrossfadeStatusLabel)
 
     val appearance = LocalMupaAppearance.current
-    val haptic = LocalHapticFeedback.current
+    val haptics = LocalMupaHaptics.current
     val density = LocalDensity.current
     val primaryAccent = MaterialTheme.colorScheme.primary
     val backgroundColor = when {
@@ -183,7 +182,7 @@ fun MupaQueueOverlay(
                     localUpcoming = updated
                     dragCurrentListIdx = to
                     dragOffsetY -= stepPx
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    haptics.tick()
                     continue
                 }
             } else if (dragOffsetY < 0f && curIdx > 0) {
@@ -198,7 +197,7 @@ fun MupaQueueOverlay(
                     localUpcoming = updated
                     dragCurrentListIdx = to
                     dragOffsetY += stepPx
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    haptics.tick()
                     continue
                 }
             }
@@ -212,7 +211,7 @@ fun MupaQueueOverlay(
         dragCurrentListIdx = listIdx
         dragStartQueueIdx = entry.originalQueueIndex
         dragOffsetY = 0f
-        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        haptics.heavy()
         return true
     }
 

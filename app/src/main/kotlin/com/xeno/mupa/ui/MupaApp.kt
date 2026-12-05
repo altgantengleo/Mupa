@@ -54,6 +54,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.xeno.mupa.core.designsystem.component.UltraDynamicBackground
+import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
+import com.xeno.mupa.core.designsystem.haptic.rememberMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.LocalMupaHazeState
 import com.xeno.mupa.core.designsystem.theme.LocalPlayerChromeInsets
@@ -99,6 +101,8 @@ fun MupaApp(
     onStripArtistNameChange: (Boolean) -> Unit,
     onCrossfadeSecondsChange: (Int) -> Unit = {},
     onSuperCrossfadeEnabledChange: (Boolean) -> Unit = {},
+    onHapticEnabledChange: (Boolean) -> Unit = {},
+    onHapticIntensityChange: (com.xeno.mupa.core.model.HapticIntensity) -> Unit = {},
     onPlayerSwipeSensitivityChange: (Int) -> Unit = {},
     onSplashScreenEnabledChange: (Boolean) -> Unit = {},
     onFlagshipHyperEngineChange: (Boolean) -> Unit = {},
@@ -244,10 +248,15 @@ fun MupaApp(
     val screenContentPadding = chromeInsets.screenPaddingValues()
     val hazeState = remember { HazeState() }
     val bgColor = MaterialTheme.colorScheme.background
+    val mupaHaptics = rememberMupaHaptics(
+        enabled = uiState.preferences.hapticEnabled,
+        intensity = uiState.preferences.hapticIntensity,
+    )
 
     CompositionLocalProvider(
         LocalPlayerChromeInsets provides chromeInsets,
         LocalMupaHazeState provides hazeState,
+        LocalMupaHaptics provides mupaHaptics,
     ) {
         Box(
             modifier = modifier
@@ -292,6 +301,8 @@ fun MupaApp(
                     onStripArtistNameChange = onStripArtistNameChange,
                     onCrossfadeSecondsChange = onCrossfadeSecondsChange,
                     onSuperCrossfadeEnabledChange = onSuperCrossfadeEnabledChange,
+                    onHapticEnabledChange = onHapticEnabledChange,
+                    onHapticIntensityChange = onHapticIntensityChange,
                     onPlayerSwipeSensitivityChange = onPlayerSwipeSensitivityChange,
                     onSplashScreenEnabledChange = onSplashScreenEnabledChange,
                     onFlagshipHyperEngineChange = onFlagshipHyperEngineChange,

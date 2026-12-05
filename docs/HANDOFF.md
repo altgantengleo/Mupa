@@ -56,10 +56,11 @@ Copy-Item "$outDir\app-arm64-v8a-release.apk" "D:\MUPA\Mupa-arm64-v3.8.0.apk" -F
 Copy-Item "$outDir\app-universal-release.apk" "D:\MUPA\Mupa-universal-v3.8.0.apk" -Force
 
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
-& $adb install -r "D:\MUPA\Mupa-arm64-v3.8.0.apk"
-& $adb shell mkdir -p /sdcard/MUPA
-& $adb push "D:\MUPA\Mupa-arm64-v3.8.0.apk" /sdcard/MUPA/Terbaru-arm64.apk
-& $adb push "D:\MUPA\Mupa-universal-v3.8.0.apk" /sdcard/MUPA/Terbaru-universal.apk
+& $adb install -r "D:\MUPA\Mupa-arm64-v3.9.0.apk"
+& $adb shell mkdir -p /sdcard/MUPA/Terbaru-HP-ARM64 /sdcard/MUPA/Terbaru-Laptop-Universal /sdcard/MUPA/Arsip-Versi-Lama
+# Pindahkan versi lama di Terbaru-* ke Arsip-Versi-Lama/ sebelum push versi baru
+& $adb push "D:\MUPA\Mupa-arm64-v3.9.0.apk" /sdcard/MUPA/Terbaru-HP-ARM64/Mupa-arm64-v3.9.0.apk
+& $adb push "D:\MUPA\Mupa-universal-v3.9.0.apk" /sdcard/MUPA/Terbaru-Laptop-Universal/Mupa-universal-v3.9.0.apk
 ```
 - **Screenshot Real-Device untuk Debug UI:**
 ```powershell

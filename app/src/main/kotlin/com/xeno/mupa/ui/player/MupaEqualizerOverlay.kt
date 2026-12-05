@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
@@ -137,10 +138,14 @@ fun MupaEqualizerOverlay(
                     selectedLabelColor = MaterialTheme.colorScheme.primary,
                 ),
             )
+            val eqHaptics = LocalMupaHaptics.current
             EqPreset.entries.filter { it != EqPreset.CUSTOM }.forEach { preset ->
                 FilterChip(
                     selected = activePreset == preset,
-                    onClick = { onSelectPreset(preset) },
+                    onClick = {
+                        eqHaptics.click()
+                        onSelectPreset(preset)
+                    },
                     label = { Text(preset.label) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primary,
@@ -169,9 +174,16 @@ fun MupaEqualizerOverlay(
                         color = if (rounded != 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                val bandHaptics = LocalMupaHaptics.current
                 Slider(
                     value = gain,
-                    onValueChange = { value -> onBandGainChange(index, value.roundToInt().toFloat()) },
+                    onValueChange = { value ->
+                        val next = value.roundToInt().toFloat()
+                        if (next != gain) {
+                            if (next == 0f) bandHaptics.confirm() else bandHaptics.tick()
+                            onBandGainChange(index, next)
+                        }
+                    },
                     valueRange = FiveBandEqualizerProcessor.MIN_GAIN_DB..FiveBandEqualizerProcessor.MAX_GAIN_DB,
                     colors = SliderDefaults.colors(
                         thumbColor = MaterialTheme.colorScheme.primary,
@@ -208,9 +220,16 @@ fun MupaEqualizerOverlay(
                     color = if (sbRound > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            val subBassHaptics = LocalMupaHaptics.current
             Slider(
                 value = subBassPunchDb,
-                onValueChange = { raw -> onSubBassPunchChange(raw.roundToInt().toFloat().coerceIn(0f, FiveBandEqualizerProcessor.MAX_GAIN_DB)) },
+                onValueChange = { raw ->
+                    val next = raw.roundToInt().toFloat().coerceIn(0f, FiveBandEqualizerProcessor.MAX_GAIN_DB)
+                    if (next != subBassPunchDb) {
+                        subBassHaptics.tick()
+                        onSubBassPunchChange(next)
+                    }
+                },
                 valueRange = 0f..FiveBandEqualizerProcessor.MAX_GAIN_DB,
                 colors = SliderDefaults.colors(
                     thumbColor = MaterialTheme.colorScheme.primary,
@@ -313,11 +332,15 @@ fun MupaEqualizerOverlay(
                     },
                 )
             }
+            val speedHaptics = LocalMupaHaptics.current
             Slider(
                 value = playbackSpeed,
                 onValueChange = { raw ->
                     val stepped = ((raw * 20f).roundToInt() / 20f).coerceIn(0.50f, 2.0f)
-                    onPlaybackSpeedChange(stepped)
+                    if (stepped != playbackSpeed) {
+                        if (stepped == 1.0f) speedHaptics.confirm() else speedHaptics.tick()
+                        onPlaybackSpeedChange(stepped)
+                    }
                 },
                 valueRange = 0.50f..2.00f,
                 colors = SliderDefaults.colors(

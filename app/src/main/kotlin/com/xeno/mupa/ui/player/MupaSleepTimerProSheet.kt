@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
 import com.xeno.mupa.core.designsystem.component.MupaSecondaryButton
+import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 
 /**
@@ -85,6 +86,7 @@ fun MupaSleepTimerProSheet(
                 }
             }
 
+            val sleepHaptics = LocalMupaHaptics.current
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -93,7 +95,10 @@ fun MupaSleepTimerProSheet(
                     val selected = !playerState.sleepTimerEndOfTrack && playerState.sleepTimerMinutes == mins && remaining != null
                     FilterChip(
                         selected = selected,
-                        onClick = { onSelectMinutes(mins) },
+                        onClick = {
+                            sleepHaptics.confirm()
+                            onSelectMinutes(mins)
+                        },
                         label = { Text("${mins}m") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primary,
@@ -103,7 +108,10 @@ fun MupaSleepTimerProSheet(
                 }
                 FilterChip(
                     selected = playerState.sleepTimerEndOfTrack,
-                    onClick = onEndOfTrack,
+                    onClick = {
+                        sleepHaptics.confirm()
+                        onEndOfTrack()
+                    },
                     label = { Text("Akhir Lagu Ini") },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primary,
@@ -118,20 +126,29 @@ fun MupaSleepTimerProSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(
-                        onClick = { onAdjustSeconds(-60) },
+                        onClick = {
+                            sleepHaptics.tick()
+                            onAdjustSeconds(-60)
+                        },
                         modifier = Modifier.weight(1f),
                     ) {
                         Text("-1 menit")
                     }
                     OutlinedButton(
-                        onClick = { onAdjustSeconds(60) },
+                        onClick = {
+                            sleepHaptics.tick()
+                            onAdjustSeconds(60)
+                        },
                         modifier = Modifier.weight(1f),
                     ) {
                         Text("+1 menit")
                     }
                     MupaSecondaryButton(
                         text = if (playerState.sleepTimerPaused) "Lanjut" else "Jeda",
-                        onClick = onTogglePaused,
+                        onClick = {
+                            sleepHaptics.click()
+                            onTogglePaused()
+                        },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -145,6 +162,7 @@ fun MupaSleepTimerProSheet(
                     MupaSecondaryButton(
                         text = "Matikan Timer",
                         onClick = {
+                            sleepHaptics.click()
                             onSelectMinutes(null)
                             onDismiss()
                         },

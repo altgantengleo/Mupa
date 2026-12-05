@@ -4,6 +4,7 @@ import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.GlassStyle
+import com.xeno.mupa.core.model.HapticIntensity
 import com.xeno.mupa.core.model.MupaThemePreset
 import com.xeno.mupa.core.model.Playlist
 import com.xeno.mupa.core.model.SearchRegion
@@ -63,6 +64,8 @@ interface PreferencesRepository {
     suspend fun setActiveSource(source: AudioSourceType)
     suspend fun setCrossfadeSeconds(seconds: Int) = Unit
     suspend fun setSuperCrossfadeEnabled(enabled: Boolean) = Unit
+    suspend fun setHapticEnabled(enabled: Boolean) = Unit
+    suspend fun setHapticIntensity(intensity: HapticIntensity) = Unit
     suspend fun setPlayerSwipeSensitivity(level: Int) = Unit
     suspend fun setSplashScreenEnabled(enabled: Boolean) = Unit
     suspend fun setFlagshipHyperEngineEnabled(enabled: Boolean) = Unit

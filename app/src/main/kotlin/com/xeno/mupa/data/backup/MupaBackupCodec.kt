@@ -63,6 +63,8 @@ data class MupaBackupPayload(
     val stripArtistName: Boolean = true,
     val crossfadeSeconds: Int = 5,
     val superCrossfadeEnabled: Boolean = false,
+    val hapticEnabled: Boolean = true,
+    val hapticIntensity: String = "MID",
     val playerSwipeSensitivity: Int = 1,
     val splashScreenEnabled: Boolean = true,
     val dataSaverEnabled: Boolean = false,
@@ -118,6 +120,8 @@ object MupaBackupCodec {
             stripArtistName = preferences.stripArtistName,
             crossfadeSeconds = preferences.crossfadeSeconds.coerceIn(0, 12),
             superCrossfadeEnabled = preferences.superCrossfadeEnabled,
+            hapticEnabled = preferences.hapticEnabled,
+            hapticIntensity = preferences.hapticIntensity.name,
             playerSwipeSensitivity = preferences.playerSwipeSensitivity.coerceIn(0, 2),
             splashScreenEnabled = preferences.splashScreenEnabled,
             dataSaverEnabled = preferences.dataSaverEnabled,
@@ -232,6 +236,10 @@ object MupaBackupCodec {
                     stripArtistName = payload.stripArtistName,
                     crossfadeSeconds = payload.crossfadeSeconds.coerceIn(0, 12),
                     superCrossfadeEnabled = payload.superCrossfadeEnabled,
+                    hapticEnabled = payload.hapticEnabled,
+                    hapticIntensity = runCatching {
+                        com.xeno.mupa.core.model.HapticIntensity.valueOf(payload.hapticIntensity)
+                    }.getOrDefault(com.xeno.mupa.core.model.HapticIntensity.MID),
                     playerSwipeSensitivity = payload.playerSwipeSensitivity.coerceIn(0, 2),
                     splashScreenEnabled = payload.splashScreenEnabled,
                     dataSaverEnabled = payload.dataSaverEnabled,

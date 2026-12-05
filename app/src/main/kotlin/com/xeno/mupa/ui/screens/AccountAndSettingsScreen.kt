@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -125,6 +126,7 @@ import com.xeno.mupa.core.designsystem.component.MupaTextButton
 import com.xeno.mupa.core.designsystem.component.MupaWeeklyBarChart
 import com.xeno.mupa.core.designsystem.component.mupaPress3D
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
+import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
@@ -135,6 +137,7 @@ import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.GlassStyle
+import com.xeno.mupa.core.model.HapticIntensity
 import com.xeno.mupa.core.model.MupaThemePreset
 import com.xeno.mupa.core.model.SearchRegion
 import com.xeno.mupa.core.model.Track
@@ -887,6 +890,7 @@ private enum class SettingsCategory(
 ) {
     APPEARANCE("Tampilan & Tema", Icons.Rounded.Palette),
     AUDIO("Audio & Pemutaran", Icons.Rounded.GraphicEq),
+    HAPTIC("Getaran & Haptik", Icons.Rounded.Vibration),
     LIBRARY("Pustaka & Lokal", Icons.Rounded.LibraryMusic),
     DATA("Data & Cadangan", Icons.Rounded.CloudSync),
     ENGINE("MupaEngine", Icons.Rounded.Bolt),
@@ -913,6 +917,8 @@ fun SettingsScreen(
     onOpenEqualizer: () -> Unit,
     onCrossfadeSecondsChange: (Int) -> Unit = {},
     onSuperCrossfadeEnabledChange: (Boolean) -> Unit = {},
+    onHapticEnabledChange: (Boolean) -> Unit = {},
+    onHapticIntensityChange: (HapticIntensity) -> Unit = {},
     onPlayerSwipeSensitivityChange: (Int) -> Unit = {},
     onSplashScreenEnabledChange: (Boolean) -> Unit = {},
     onFlagshipHyperEngineChange: (Boolean) -> Unit = {},
@@ -1066,6 +1072,7 @@ fun SettingsScreen(
         buildList {
             add(SettingsCategory.APPEARANCE)
             add(SettingsCategory.AUDIO)
+            add(SettingsCategory.HAPTIC)
             add(SettingsCategory.LIBRARY)
             add(SettingsCategory.DATA)
             if (!preferences.mupaEngineHiddenInSettings) {
@@ -1166,6 +1173,11 @@ fun SettingsScreen(
                                 val summary = when (cat) {
                                     SettingsCategory.APPEARANCE -> "${preferences.themePreset.displayName} · $glassLabel"
                                     SettingsCategory.AUDIO -> "Crossfade $crossfadeLabel · EQ"
+                                    SettingsCategory.HAPTIC -> if (preferences.hapticEnabled) {
+                                        "Aktif · ${preferences.hapticIntensity.label}"
+                                    } else {
+                                        "Nonaktif"
+                                    }
                                     SettingsCategory.LIBRARY -> "Spotify · ${preferences.searchRegion.displayName}"
                                     SettingsCategory.DATA -> if (preferences.dataSaverEnabled) {
                                         "Hemat Kuota · Backup"
@@ -1996,6 +2008,7 @@ fun SettingsScreen(
                 // Sub-halaman: Audio & Pemutaran (isi lengkap tetap sama)
                 if (currentCategory == SettingsCategory.AUDIO) {
                     item(key = "group_playback") {
+                        val settingsHaptics = LocalMupaHaptics.current
                         SettingsGroupCard(title = "Pemutaran") {
                             // Crossfade Equal-Power ala Spotify (0 = Mati, 1..12 detik)
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -2024,14 +2037,28 @@ fun SettingsScreen(
                                     )
                                 }
                                 Text(
-                                    text = "Perpaduan halus equal-power antar lagu tanpa jeda (0–12 dtk).",
+                                    text = if (preferences.superCrossfadeEnabled) {
+                                        "Super Crossfade aktif — durasi otomatis menyesuaikan BPM (5–12 dtk) dengan slider ini sebagai acuan dasar."
+                                    } else {
+                                        "Perpaduan halus equal-power antar lagu tanpa jeda (0–12 dtk)."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (preferences.superCrossfadeEnabled) {
+                                        themePrimary.copy(alpha = 0.88f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     maxLines = 2,
                                 )
                                 Slider(
                                     value = preferences.crossfadeSeconds.toFloat(),
-                                    onValueChange = { onCrossfadeSecondsChange(it.roundToInt().coerceIn(0, 12)) },
+                                    onValueChange = { raw ->
+                                        val nextSec = raw.roundToInt().coerceIn(0, 12)
+                                        if (nextSec != preferences.crossfadeSeconds) {
+                                            settingsHaptics.tick()
+                                            onCrossfadeSecondsChange(nextSec)
+                                        }
+                                    },
                                     valueRange = 0f..12f,
                                     steps = 11,
                                     colors = SliderDefaults.colors(
@@ -2146,6 +2173,160 @@ fun SettingsScreen(
                                     )
                                 },
                             )
+                        }
+                    }
+                }
+
+                // Sub-halaman: Getaran & Haptik (terpisah — Toggle + Slider Low / Mid / High)
+                if (currentCategory == SettingsCategory.HAPTIC) {
+                    item(key = "group_haptic") {
+                        val settingsHaptics = LocalMupaHaptics.current
+                        SettingsGroupCard(title = "Getaran & Haptik") {
+                            MupaSettingRow(
+                                title = "Umpan Balik Haptik",
+                                subtitle = "Getaran halus presisi pada lensa navigasi, slider Crossfade/EQ, kontrol pemutar, lirik, dan tombol aksi",
+                                checked = preferences.hapticEnabled,
+                                onCheckedChange = { enabled ->
+                                    onHapticEnabledChange(enabled)
+                                    if (enabled) {
+                                        settingsHaptics.preview(preferences.hapticIntensity)
+                                    }
+                                },
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            Column(
+                                modifier = Modifier.padding(vertical = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = "Kekuatan Haptik",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = if (preferences.hapticEnabled) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                    Text(
+                                        text = if (preferences.hapticEnabled) {
+                                            preferences.hapticIntensity.label
+                                        } else {
+                                            "Nonaktif"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (preferences.hapticEnabled) {
+                                            themePrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                }
+                                Text(
+                                    text = when (preferences.hapticIntensity) {
+                                        HapticIntensity.LOW -> "Low: getaran tipis dan lembut untuk sentuhan ringan."
+                                        HapticIntensity.MID -> "Mid: seimbang dan tajam untuk pemakaian harian."
+                                        HapticIntensity.HIGH -> "High: aksen getaran tegas dan penuh di tiap kontrol."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                )
+                                Slider(
+                                    value = preferences.hapticIntensity.levelIndex.toFloat(),
+                                    onValueChange = { raw ->
+                                        val nextIntensity = HapticIntensity.fromIndex(raw.roundToInt())
+                                        if (nextIntensity != preferences.hapticIntensity) {
+                                            settingsHaptics.preview(nextIntensity)
+                                            onHapticIntensityChange(nextIntensity)
+                                        }
+                                    },
+                                    enabled = preferences.hapticEnabled,
+                                    valueRange = 0f..2f,
+                                    steps = 1,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = themePrimary,
+                                        activeTrackColor = themePrimary,
+                                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        activeTickColor = MupaPalette.LogoCharcoal.copy(alpha = 0.55f),
+                                        inactiveTickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    HapticIntensity.entries.forEach { level ->
+                                        val isCurrent = preferences.hapticEnabled && preferences.hapticIntensity == level
+                                        Text(
+                                            text = level.label,
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                            ),
+                                            color = if (isCurrent) {
+                                                themePrimary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier
+                                                .clip(MupaRadii.Pill)
+                                                .clickable(enabled = preferences.hapticEnabled) {
+                                                    settingsHaptics.preview(level)
+                                                    onHapticIntensityChange(level)
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (preferences.hapticEnabled) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Column(
+                                    modifier = Modifier.padding(vertical = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = "Uji Rasa Getaran",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        listOf(
+                                            "Detak" to { settingsHaptics.tick() },
+                                            "Klik" to { settingsHaptics.click() },
+                                            "Tegas" to { settingsHaptics.confirm() },
+                                        ).forEach { (label, trigger) ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(MupaRadii.Pill)
+                                                    .background(themePrimaryTint)
+                                                    .border(1.dp, themePrimary.copy(alpha = 0.30f), MupaRadii.Pill)
+                                                    .clickable { trigger() }
+                                                    .padding(vertical = 8.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = themePrimary,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

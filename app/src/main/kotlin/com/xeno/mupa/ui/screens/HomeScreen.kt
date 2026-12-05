@@ -77,7 +77,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
+import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.ui.platform.testTag
@@ -1575,7 +1575,7 @@ private fun HomeEdgeToEdgeHeroCarousel(
     val context = LocalContext.current
     val appearance = LocalMupaAppearance.current
     val density = LocalDensity.current
-    val haptic = LocalHapticFeedback.current
+    val haptics = LocalMupaHaptics.current
     val bgColor = MaterialTheme.colorScheme.background
     val pagerState = rememberPagerState(pageCount = { pages.size })
     val extractedPalettes = remember { mutableStateMapOf<String, UltraDynamicPalette>() }
@@ -1698,7 +1698,7 @@ private fun HomeEdgeToEdgeHeroCarousel(
                                         }
                                         heroDragLivePx.floatValue = 0f
                                         heroScope.launch { heroDragAnim.snapTo(0f) }
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        haptics.tick()
                                         latestSkipNext()
                                     } else if (finalDx >= heroSkipThresholdPx) {
                                         heroTransitionDir = -1
@@ -1715,7 +1715,7 @@ private fun HomeEdgeToEdgeHeroCarousel(
                                         }
                                         heroDragLivePx.floatValue = 0f
                                         heroScope.launch { heroDragAnim.snapTo(0f) }
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        haptics.tick()
                                         latestSkipPrev()
                                     } else {
                                         heroDragLivePx.floatValue = 0f
