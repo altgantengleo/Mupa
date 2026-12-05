@@ -27,7 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -36,8 +35,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -45,6 +53,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -66,7 +75,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /**
  * Floating Bottom Navigation 4 Tab (Beranda, Cari, Pustaka, Akun) bergaya Mupa v1.8:
@@ -103,7 +111,6 @@ fun MupaFloatingBottomBar(
     // State Liquid Lens saat pengguna menahan & menggeser di atas nav bar
     var isLensActive by remember { mutableStateOf(false) }
     var lensCenterXPx by remember { mutableFloatStateOf(0f) }
-    var lensHoverIndex by remember { mutableIntStateOf(selectedIndex) }
 
     val lensScale by animateFloatAsState(
         targetValue = if (isLensActive) 1.04f else 1f,
@@ -115,6 +122,11 @@ fun MupaFloatingBottomBar(
         animationSpec = MupaMotion.standardTween(150),
         label = "bottomNavLensAlpha",
     )
+
+    // Reusable Path & Paint untuk draw-phase clipping (0 alokasi per frame di 120Hz)
+    val baseLensPath = remember { Path() }
+    val portalLensPath = remember { Path() }
+    val crossfadePaint = remember { Paint() }
 
     MupaGlassSurface(
         shape = MupaRadii.FloatingNavBar,
@@ -136,6 +148,7 @@ fun MupaFloatingBottomBar(
             val lensExtraWidthDp = 6.dp
             val lensWidthDp = slotWidth + lensExtraWidthDp
             val lensWidthPx = with(density) { lensWidthDp.toPx() }
+            val halfLensPx = lensWidthPx / 2f
 
             val indicatorOffsetX by animateDpAsState(
                 targetValue = slotWidth * selectedIndex,
@@ -143,7 +156,7 @@ fun MupaFloatingBottomBar(
                 label = "bottomNavIndicatorOffset",
             )
 
-            // Indikator pil normal (memudar halus ketika Liquid Lens aktif — tetap aktif di Mode OLED 3.0)
+            // 1. Indikator pil normal (memudar halus ketika Liquid Lens aktif — tetap aktif di Mode OLED 3.0)
             val isLiquidPill = appearance.glassStyle == GlassStyle.LIQUID_PLUS
             Box(
                 modifier = Modifier
@@ -183,18 +196,18 @@ fun MupaFloatingBottomBar(
                     ),
             )
 
-            // Liquid Glass Lens (loupe) halus yang meluncur mengikuti jari tanpa terpotong tepi bar
+            // 2. Liquid Glass Lens (loupe) dengan sub-pixel translationX (120Hz smooth, tanpa patah 1px)
             if (lensAlpha > 0.01f) {
-                val halfLens = lensWidthPx / 2f
-                val clampedCenter = lensCenterXPx.coerceIn(halfLens, (totalWidthPx - halfLens).coerceAtLeast(halfLens))
-                val lensLeftPx = (clampedCenter - halfLens).roundToInt()
-
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset(x = lensLeftPx, y = 0) }
                         .width(lensWidthDp)
                         .fillMaxHeight()
                         .graphicsLayer {
+                            val clampedCenter = lensCenterXPx.coerceIn(
+                                halfLensPx,
+                                (totalWidthPx - halfLensPx).coerceAtLeast(halfLensPx),
+                            )
+                            translationX = clampedCenter - halfLensPx
                             alpha = lensAlpha
                             scaleX = lensScale
                             scaleY = lensScale
@@ -224,9 +237,51 @@ fun MupaFloatingBottomBar(
                 )
             }
 
-            Row(
+            // 3. Base Tab Layer (1:1 locked position, warna normal + semantics + gesture)
+            MupaBottomBarTabsRow(
+                destinations = destinations,
+                currentDestination = currentDestination,
+                activeContentColor = activeContentColor,
+                inactiveContentColor = inactiveContentColor,
+                forceWhitePortal = false,
                 modifier = Modifier
                     .fillMaxSize()
+                    .drawWithContent {
+                        val alpha = lensAlpha
+                        if (alpha <= 0.01f) {
+                            drawContent()
+                        } else {
+                            val clampedCenter = lensCenterXPx.coerceIn(
+                                halfLensPx,
+                                (totalWidthPx - halfLensPx).coerceAtLeast(halfLensPx),
+                            )
+                            updateLensPillPath(
+                                path = baseLensPath,
+                                centerX = clampedCenter,
+                                lensWidthPx = lensWidthPx,
+                                heightPx = size.height,
+                                scale = lensScale,
+                            )
+                            // Gambar area di luar lensa pada opasitas penuh
+                            clipPath(baseLensPath, clipOp = ClipOp.Difference) {
+                                this@drawWithContent.drawContent()
+                            }
+                            // Crossfade mulus di dalam lensa hanya saat transisi masuk/keluar
+                            if (alpha < 0.98f) {
+                                clipPath(baseLensPath, clipOp = ClipOp.Intersect) {
+                                    crossfadePaint.alpha = 1f - alpha
+                                    drawIntoCanvas { canvas ->
+                                        canvas.saveLayer(
+                                            Rect(0f, 0f, size.width, size.height),
+                                            crossfadePaint,
+                                        )
+                                        this@drawWithContent.drawContent()
+                                        canvas.restore()
+                                    }
+                                }
+                            }
+                        }
+                    }
                     .pointerInput(destinations.size, totalWidthPx) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
@@ -244,7 +299,6 @@ fun MupaFloatingBottomBar(
                                 if (!lensTriggered) {
                                     lensTriggered = true
                                     lensCenterXPx = startX.coerceIn(0f, totalWidthPx)
-                                    lensHoverIndex = startIndex
                                     isLensActive = true
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 }
@@ -281,6 +335,7 @@ fun MupaFloatingBottomBar(
                                     if (!lensTriggered && abs(curX - startX) >= dragActivateSlopPx) {
                                         holdJob.cancel()
                                         lensTriggered = true
+                                        lensCenterXPx = curX
                                         isLensActive = true
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     }
@@ -293,7 +348,6 @@ fun MupaFloatingBottomBar(
                                             .coerceIn(0, destinations.lastIndex)
                                         if (newHover != currentHover) {
                                             currentHover = newHover
-                                            lensHoverIndex = newHover
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
                                     }
@@ -304,65 +358,134 @@ fun MupaFloatingBottomBar(
                             }
                         }
                     },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                destinations.forEachIndexed { index, destination ->
-                    val isSelected = destination == currentDestination
-                    val isUnderLens = isLensActive && lensHoverIndex == index
-                    val isHighlighted = if (isLensActive) isUnderLens else isSelected
+            )
 
-                    val label = stringResource(destination.labelRes)
-                    val selectedDescription = stringResource(R.string.cd_tab_selected, label)
-                    val itemColor by animateColorAsState(
-                        targetValue = when {
-                            isUnderLens -> Color.White
-                            isHighlighted -> activeContentColor
-                            else -> inactiveContentColor
+            // 4. Real-Time White Portal Layer (1:1 Pixel-Locked: scale 1.0f, 0px shift, 0 jitter)
+            if (lensAlpha > 0.01f) {
+                MupaBottomBarTabsRow(
+                    destinations = destinations,
+                    currentDestination = currentDestination,
+                    activeContentColor = Color.White,
+                    inactiveContentColor = Color.White,
+                    forceWhitePortal = true,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clearAndSetSemantics {}
+                        .drawWithContent {
+                            val clampedCenter = lensCenterXPx.coerceIn(
+                                halfLensPx,
+                                (totalWidthPx - halfLensPx).coerceAtLeast(halfLensPx),
+                            )
+                            updateLensPillPath(
+                                path = portalLensPath,
+                                centerX = clampedCenter,
+                                lensWidthPx = lensWidthPx,
+                                heightPx = size.height,
+                                scale = lensScale,
+                            )
+                            clipPath(portalLensPath, clipOp = ClipOp.Intersect) {
+                                this@drawWithContent.drawContent()
+                            }
+                        }
+                        .graphicsLayer {
+                            alpha = lensAlpha
                         },
-                        animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs),
-                        label = "bottomNavColor_${destination.route}",
-                    )
-                    val itemScale by animateFloatAsState(
-                        targetValue = if (isUnderLens) 1.08f else 1f,
-                        animationSpec = MupaMotion.emphasizedTween(130),
-                        label = "bottomNavMagnify_${destination.route}",
-                    )
+                )
+            }
+        }
+    }
+}
 
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(MupaRadii.Pill)
-                            .semantics {
+private fun updateLensPillPath(
+    path: Path,
+    centerX: Float,
+    lensWidthPx: Float,
+    heightPx: Float,
+    scale: Float,
+) {
+    val scaledHalfW = (lensWidthPx * scale) / 2f
+    val scaledHalfH = (heightPx * scale) / 2f
+    val centerY = heightPx / 2f
+    val cornerRadius = CornerRadius(scaledHalfH, scaledHalfH)
+    path.reset()
+    path.addRoundRect(
+        RoundRect(
+            left = centerX - scaledHalfW,
+            top = centerY - scaledHalfH,
+            right = centerX + scaledHalfW,
+            bottom = centerY + scaledHalfH,
+            cornerRadius = cornerRadius,
+        ),
+    )
+}
+
+@Composable
+private fun MupaBottomBarTabsRow(
+    destinations: List<MupaTopLevelDestination>,
+    currentDestination: MupaTopLevelDestination,
+    activeContentColor: Color,
+    inactiveContentColor: Color,
+    forceWhitePortal: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        destinations.forEach { destination ->
+            val isSelected = destination == currentDestination
+            val label = stringResource(destination.labelRes)
+            val selectedDescription = stringResource(R.string.cd_tab_selected, label)
+            val itemColor = if (forceWhitePortal) {
+                Color.White
+            } else {
+                val animatedColor by animateColorAsState(
+                    targetValue = if (isSelected) activeContentColor else inactiveContentColor,
+                    animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs),
+                    label = "bottomNavColor_${destination.route}",
+                )
+                animatedColor
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(MupaRadii.Pill)
+                    .then(
+                        if (forceWhitePortal) {
+                            Modifier
+                        } else {
+                            Modifier.semantics {
                                 role = Role.Tab
                                 selected = isSelected
                                 contentDescription = if (isSelected) selectedDescription else label
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(
-                            modifier = Modifier.graphicsLayer {
-                                scaleX = itemScale
-                                scaleY = itemScale
-                            },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (isHighlighted) destination.selectedIcon else destination.unselectedIcon,
-                                contentDescription = null,
-                                tint = itemColor,
-                                modifier = Modifier.size(22.dp),
-                            )
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = itemColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+                            }
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isSelected) {
+                            destination.selectedIcon
+                        } else {
+                            destination.unselectedIcon
+                        },
+                        contentDescription = null,
+                        tint = itemColor,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = itemColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
