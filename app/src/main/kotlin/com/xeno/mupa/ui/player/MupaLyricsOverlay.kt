@@ -477,6 +477,7 @@ fun MupaInlineLyricsPanel(
                         offsetMs = playerState.lyricsOffsetMs,
                         isCinemaScale = false,
                         onSeekTo = onSeekTo,
+                        isPlaying = playerState.isPlaying,
                         showTranslation = showTranslation,
                         showRomaji = showRomaji,
                         modifier = Modifier.fillMaxSize(),
@@ -502,6 +503,7 @@ fun MupaSyncedLyricsList(
     offsetMs: Long,
     isCinemaScale: Boolean,
     onSeekTo: (Long) -> Unit,
+    isPlaying: Boolean = true,
     showTranslation: Boolean = false,
     showRomaji: Boolean = false,
     modifier: Modifier = Modifier,
@@ -564,9 +566,9 @@ fun MupaSyncedLyricsList(
     val lineHeight = if (isCinemaScale) 38.sp else 32.sp
     val textAlign = if (isCinemaScale) TextAlign.Center else TextAlign.Start
 
-    // Deteksi jeda instrumental di awal lagu sebelum baris pertama masuk
+    // Deteksi jeda instrumental intro yang benar-benar panjang (>= 6 detik sebelum vokal pertama)
     val firstLineTs = lines.firstOrNull()?.timestampMs ?: 0L
-    val isIntroInstrumental = !isPlain && activeIndex < 0 && firstLineTs > 3_500L
+    val isIntroInstrumental = !isPlain && activeIndex < 0 && firstLineTs >= 6_000L && liveEffectivePosMs < (firstLineTs - 500L)
 
     // Mupa v3.8.0: Romaji & Terjemahan ID dikontrol dari header atas & sheet Sumber Lirik (kanvas lirik 100% bersih)
     val hasCjkOrKorean = remember(lines) { MupaLyricsRomanizer.hasRomanizableScript(lines) }
@@ -627,6 +629,7 @@ fun MupaSyncedLyricsList(
                         tint = activeAccentColor,
                         centered = isCinemaScale,
                         progress = introProg,
+                        isPlaying = isPlaying,
                     )
                 }
             }
@@ -718,24 +721,37 @@ fun MupaSyncedLyricsList(
                     label = "lyrCascade_$index",
                 )
 
-                // v3.8.0: 3-dot interlude countdown saat jeda instrumental >= 4.2 detik
+                // v3.8.0 Fix: Titik 3 interlude HANYA muncul saat jeda instrumental BENAR-BENAR nyata (tidak pernah saat vokal masih menyanyi!)
                 val nextLineTs = lines.getOrNull(index + 1)?.timestampMs
-                val vocalEndMs = if (line.wordTimings.isNotEmpty()) {
-                    line.wordTimings.maxOf { it.endMs }
+                val trimmedLine = line.text.trim()
+                val isExplicitInstrumentalMarker = trimmedLine.isEmpty() || trimmedLine in setOf("♪", "♫", "...", "…", "•", "🎵")
+                val (hasLongInterludeAfter, interludeProgress) = if (!isActive || nextLineTs == null) {
+                    false to 0f
+                } else if (isExplicitInstrumentalMarker) {
+                    val gapDur = nextLineTs - line.timestampMs
+                    val gapStart = line.timestampMs + 250L
+                    val gapEnd = nextLineTs - 450L
+                    val active = gapDur >= 4_000L && liveEffectivePosMs in gapStart..gapEnd
+                    val prog = if (active && gapEnd > gapStart) ((liveEffectivePosMs - gapStart).toFloat() / (gapEnd - gapStart).toFloat()).coerceIn(0f, 1f) else 0f
+                    active to prog
+                } else if (line.wordTimings.isNotEmpty()) {
+                    // Word-synced: kita tahu waktu berakhir kata terakhir secara eksak
+                    val exactEndMs = line.wordTimings.maxOf { it.endMs }
+                    val trueSilenceMs = nextLineTs - exactEndMs
+                    val gapStart = exactEndMs + 700L
+                    val gapEnd = nextLineTs - 600L
+                    val active = trueSilenceMs >= 5_500L && liveEffectivePosMs in gapStart..gapEnd
+                    val prog = if (active && gapEnd > gapStart) ((liveEffectivePosMs - gapStart).toFloat() / (gapEnd - gapStart).toFloat()).coerceIn(0f, 1f) else 0f
+                    active to prog
                 } else {
-                    val estDuration = (line.text.trim().length * 105L).coerceIn(2_400L, 6_800L)
-                    line.timestampMs + estDuration
-                }
-                val gapStartMs = vocalEndMs + 400L
-                val gapEndMs = (nextLineTs ?: 0L) - 550L
-                val hasLongInterludeAfter = isActive && nextLineTs != null &&
-                    (nextLineTs - vocalEndMs) >= 4_200L &&
-                    liveEffectivePosMs >= gapStartMs &&
-                    liveEffectivePosMs <= gapEndMs
-                val interludeProgress = if (hasLongInterludeAfter && gapEndMs > gapStartMs) {
-                    ((liveEffectivePosMs - gapStartMs).toFloat() / (gapEndMs - gapStartMs).toFloat()).coerceIn(0f, 1f)
-                } else {
-                    0f
+                    // Line-synced tanpa word-timing: hanya tampil pada jeda solo/bridge besar (>= 13 detik) setelah vokal pasti selesai
+                    val lineToNextMs = nextLineTs - line.timestampMs
+                    val safeVocalFinishMs = line.timestampMs + (trimmedLine.length * 145L).coerceIn(6_500L, 9_000L)
+                    val gapStart = safeVocalFinishMs
+                    val gapEnd = nextLineTs - 650L
+                    val active = lineToNextMs >= 13_000L && (gapEnd - gapStart) >= 4_500L && liveEffectivePosMs in gapStart..gapEnd
+                    val prog = if (active && gapEnd > gapStart) ((liveEffectivePosMs - gapStart).toFloat() / (gapEnd - gapStart).toFloat()).coerceIn(0f, 1f) else 0f
+                    active to prog
                 }
 
                 Column(
@@ -846,6 +862,7 @@ fun MupaSyncedLyricsList(
                             tint = activeAccentColor.copy(alpha = 0.90f),
                             centered = isCinemaScale,
                             progress = interludeProgress,
+                            isPlaying = isPlaying,
                         )
                     }
                 }
@@ -959,17 +976,22 @@ private fun InstrumentalPulseDots(
     tint: Color,
     centered: Boolean,
     progress: Float = 0f,
+    isPlaying: Boolean = true,
 ) {
-    val infinite = rememberInfiniteTransition(label = "instrumental_dots")
-    val phase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * Math.PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_500, easing = androidx.compose.animation.core.LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "interludePhase",
-    )
+    val phase = if (isPlaying) {
+        val infinite = rememberInfiniteTransition(label = "instrumental_dots")
+        infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * Math.PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1_500, easing = androidx.compose.animation.core.LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "interludePhase",
+        ).value
+    } else {
+        0f
+    }
     val finalePulse = if (progress >= 0.88f) {
         1f + 0.18f * kotlin.math.sin(((progress - 0.88f) / 0.12f) * Math.PI).toFloat().coerceAtLeast(0f)
     } else {
