@@ -51,6 +51,24 @@ object MupaMediaSessionBridge {
     @Volatile
     var onSkipPreviousCommand: (() -> Unit)? = null
 
+    @Volatile
+    var onCycleRepeatCommand: (() -> Unit)? = null
+
+    /** Metrik stream ExoPlayer terbaru untuk Stats for Nerds (v3.8.0). */
+    data class StreamAudioStats(
+        val mediaId: String = "",
+        val mimeType: String = "",
+        val codecs: String = "",
+        val bitrateBps: Int = -1,
+        val sampleRateHz: Int = -1,
+        val channelCount: Int = -1,
+        val pcmEncoding: Int = -1,
+        val decoderName: String = "",
+    )
+
+    @Volatile
+    var latestAudioStats: StreamAudioStats = StreamAudioStats()
+
     /** Resolver jalur berkas audio offline (v1.7) agar lagu unduhan langsung diputar tanpa internet. */
     @Volatile
     var resolveOfflineFilePath: ((String) -> String?)? = null
@@ -113,6 +131,12 @@ object MupaMediaSessionBridge {
 
     fun dispatchSkipPrevious(): Boolean {
         val handler = onSkipPreviousCommand ?: return false
+        handler.invoke()
+        return true
+    }
+
+    fun dispatchCycleRepeat(): Boolean {
+        val handler = onCycleRepeatCommand ?: return false
         handler.invoke()
         return true
     }

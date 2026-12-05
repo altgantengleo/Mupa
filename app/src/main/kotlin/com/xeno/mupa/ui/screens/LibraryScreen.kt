@@ -60,6 +60,7 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -230,6 +231,13 @@ data class LibraryUiState(
     val savedCollections: List<MupaSavedCollection> = emptyList(),
     val connectedFolders: List<LocalFolderEntity> = emptyList(),
     val importProgress: LocalImportProgress = LocalImportProgress(),
+    val playlistAddQuery: String = "",
+    val playlistAddResults: List<Track> = emptyList(),
+    val isSearchingPlaylistAdd: Boolean = false,
+    val isImportingPlaylistLink: Boolean = false,
+    val playlistImportStatus: String? = null,
+    val playlistImportProgress: Float = 0f,
+    val playlistImportError: String? = null,
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
 ) {
@@ -296,6 +304,7 @@ class LibraryViewModel @Inject constructor(
     private val listeningStatsRepository: ListeningStatsRepository,
     private val userPlaylistStore: UserPlaylistStore,
     private val offlineDownloadRepository: OfflineDownloadRepository,
+    private val publicPlaylistLinkImporter: com.xeno.mupa.data.playlist.PublicPlaylistLinkImporter,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LibraryUiState())
@@ -306,6 +315,8 @@ class LibraryViewModel @Inject constructor(
     private var favoriteArtistsCache: List<Artist> = emptyList()
     private var batchArtistSearchJob: kotlinx.coroutines.Job? = null
     private var batchTracksLoadJob: kotlinx.coroutines.Job? = null
+    private var playlistAddSearchJob: kotlinx.coroutines.Job? = null
+    private var playlistLinkImportJob: kotlinx.coroutines.Job? = null
 
     init {
         viewModelScope.launch {
@@ -667,6 +678,124 @@ class LibraryViewModel @Inject constructor(
         userPlaylistStore.addTrackToPlaylist(created.id, track)
     }
 
+    /** v3.8.0 — Live Search lagu (global 4-provider untuk Streaming & filter instan untuk Lokal) di dalam sheet Tambah Lagu ke Playlist. */
+    fun onPlaylistAddQueryChange(query: String) {
+        _uiState.update { it.copy(playlistAddQuery = query) }
+        playlistAddSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _uiState.update { it.copy(playlistAddResults = emptyList(), isSearchingPlaylistAdd = false) }
+            return
+        }
+        val state = _uiState.value
+        val localPool = (state.tracks + state.recentlyPlayedTracks.filter { it.sourceType == state.activeSource })
+            .distinctBy { it.id }
+        val localMatches = localPool.filter { tr ->
+            tr.title.contains(trimmed, ignoreCase = true) ||
+                tr.artistName.contains(trimmed, ignoreCase = true) ||
+                (tr.albumTitle?.contains(trimmed, ignoreCase = true) == true)
+        }
+        if (state.activeSource == AudioSourceType.LOCAL) {
+            _uiState.update { it.copy(playlistAddResults = localMatches, isSearchingPlaylistAdd = false) }
+            return
+        }
+        _uiState.update { it.copy(playlistAddResults = localMatches, isSearchingPlaylistAdd = true) }
+        playlistAddSearchJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(260L)
+            try {
+                catalogAggregator.searchTracksProgressive(trimmed, limit = 30).collect { remoteRaw ->
+                    val filteredRemote = catalogAggregator.applySmartFilter(
+                        query = trimmed,
+                        tracks = remoteRaw,
+                        filter = com.xeno.mupa.streaming.aggregator.SearchSmartFilter.OFFICIAL_CLEAN,
+                    )
+                    val combined = (filteredRemote + localMatches).distinctBy { it.id }
+                    _uiState.update { it.copy(playlistAddResults = combined) }
+                }
+            } catch (_: Throwable) {
+                // Pertahankan hasil cocok lokal bila pencarian daring terputus
+            } finally {
+                _uiState.update { it.copy(isSearchingPlaylistAdd = false) }
+            }
+        }
+    }
+
+    fun clearPlaylistAddSearch() {
+        playlistAddSearchJob?.cancel()
+        _uiState.update { it.copy(playlistAddQuery = "", playlistAddResults = emptyList(), isSearchingPlaylistAdd = false) }
+    }
+
+    /** v3.8.0 — Import Playlist dari Link Publik (Spotify / Apple Music / Deezer / YTM / SoundCloud) tanpa login. */
+    fun importPlaylistFromLink(rawUrlText: String, onImported: (String) -> Unit = {}) {
+        if (rawUrlText.isBlank()) return
+        playlistLinkImportJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isImportingPlaylistLink = true,
+                playlistImportStatus = "Menyiapkan impor link...",
+                playlistImportProgress = 0.05f,
+                playlistImportError = null,
+            )
+        }
+        playlistLinkImportJob = viewModelScope.launch {
+            val res = publicPlaylistLinkImporter.importFromText(
+                rawText = rawUrlText,
+                maxTracks = 60,
+                onProgress = { done, total, status ->
+                    val frac = if (total > 0) (done.toFloat() / total.toFloat()).coerceIn(0.05f, 1f) else 0.12f
+                    _uiState.update {
+                        it.copy(
+                            playlistImportStatus = status,
+                            playlistImportProgress = frac,
+                        )
+                    }
+                },
+            )
+            res.onSuccess { imported ->
+                val created = userPlaylistStore.createPlaylist(imported.playlistTitle, AudioSourceType.STREAMING)
+                if (created != null) {
+                    imported.matchedTracks.forEach { tr ->
+                        userPlaylistStore.addTrackToPlaylist(created.id, tr)
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isImportingPlaylistLink = false,
+                            playlistImportStatus = "Berhasil impor ${imported.matchedTracks.size}/${imported.totalFound} lagu dari ${imported.sourcePlatform}!",
+                            playlistImportProgress = 1f,
+                            playlistImportError = null,
+                        )
+                    }
+                    onImported(created.id)
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isImportingPlaylistLink = false,
+                            playlistImportError = "Gagal membuat playlist baru.",
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isImportingPlaylistLink = false,
+                        playlistImportStatus = null,
+                        playlistImportError = err.message ?: "Gagal membaca link playlist.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearPlaylistImportFeedback() {
+        _uiState.update {
+            it.copy(
+                playlistImportStatus = null,
+                playlistImportProgress = 0f,
+                playlistImportError = null,
+            )
+        }
+    }
+
     fun toggleDownloadTrack(track: Track) {
         if (offlineDownloadRepository.isDownloaded(track.id)) {
             offlineDownloadRepository.deleteDownload(track.id)
@@ -734,6 +863,10 @@ fun LibraryScreen(
     onAddTrackToPlaylist: (String, Track) -> Unit = { _, _ -> },
     onRemoveTrackFromPlaylist: (String, String) -> Unit = { _, _ -> },
     onCreatePlaylistWithTrack: (String, Track) -> Unit = { _, _ -> },
+    onPlaylistAddQueryChange: (String) -> Unit = {},
+    onClearPlaylistAddSearch: () -> Unit = {},
+    onImportPlaylistFromLink: (String, (String) -> Unit) -> Unit = { _, _ -> },
+    onClearPlaylistImportFeedback: () -> Unit = {},
     onToggleDownloadTrack: (Track) -> Unit = {},
     onDownloadTracks: (List<Track>) -> Unit = {},
     onClearAllDownloads: () -> Unit = {},
@@ -755,6 +888,8 @@ fun LibraryScreen(
     val listState = rememberLazyListState()
     var showFilterSheet by remember { mutableStateOf(false) }
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
+    var showLinkImportDialog by remember { mutableStateOf(false) }
+    var linkImportInput by remember { mutableStateOf("") }
     var showClearDownloadsDialog by remember { mutableStateOf(false) }
     var showMultiDownloadSheet by remember { mutableStateOf(false) }
     var openOfflineArtist by remember { mutableStateOf<Pair<Artist, List<Track>>?>(null) }
@@ -798,7 +933,12 @@ fun LibraryScreen(
             playlist = pickerPlaylist,
             availableTracks = (uiState.tracks + uiState.recentlyPlayedTracks.filter { it.sourceType == uiState.activeSource })
                 .distinctBy { it.id },
+            searchQuery = uiState.playlistAddQuery,
+            searchResults = uiState.playlistAddResults,
+            isSearching = uiState.isSearchingPlaylistAdd,
+            isStreamingMode = uiState.activeSource == AudioSourceType.STREAMING,
             stripArtistName = stripArtistName,
+            onSearchQueryChange = onPlaylistAddQueryChange,
             onToggleTrack = { tr, alreadyInside ->
                 if (alreadyInside) {
                     onRemoveTrackFromPlaylist(pickerPlaylist.id, tr.id)
@@ -806,7 +946,10 @@ fun LibraryScreen(
                     onAddTrackToPlaylist(pickerPlaylist.id, tr)
                 }
             },
-            onDismiss = { showAddTracksPickerForPlaylistId = null },
+            onDismiss = {
+                onClearPlaylistAddSearch()
+                showAddTracksPickerForPlaylistId = null
+            },
         )
     }
 
@@ -870,6 +1013,84 @@ fun LibraryScreen(
                 listState.mupaSmoothScrollToTop()
             }
         }
+    }
+
+    if (showLinkImportDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!uiState.isImportingPlaylistLink) {
+                    showLinkImportDialog = false
+                    onClearPlaylistImportFeedback()
+                }
+            },
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            title = {
+                Text("Impor Playlist dari Link", color = MaterialTheme.colorScheme.onSurface)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Tempel link playlist/album publik dari Spotify, Deezer, Apple Music, YouTube Music, atau SoundCloud (tanpa login).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = linkImportInput,
+                        onValueChange = { linkImportInput = it },
+                        placeholder = { Text("https://open.spotify.com/playlist/...") },
+                        singleLine = false,
+                        maxLines = 3,
+                        enabled = !uiState.isImportingPlaylistLink,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (uiState.isImportingPlaylistLink) {
+                        LinearProgressIndicator(
+                            progress = { uiState.playlistImportProgress },
+                            modifier = Modifier.fillMaxWidth().clip(MupaRadii.Pill),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    uiState.playlistImportStatus?.let { status ->
+                        Text(
+                            text = status,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    uiState.playlistImportError?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                MupaPrimaryButton(
+                    text = if (uiState.isImportingPlaylistLink) "Mengimpor..." else "Impor",
+                    enabled = !uiState.isImportingPlaylistLink && linkImportInput.isNotBlank(),
+                    onClick = {
+                        onImportPlaylistFromLink(linkImportInput) { createdId ->
+                            linkImportInput = ""
+                            showLinkImportDialog = false
+                            openPlaylistId = createdId
+                        }
+                    },
+                )
+            },
+            dismissButton = {
+                MupaTextButton(
+                    text = "Tutup",
+                    onClick = {
+                        if (!uiState.isImportingPlaylistLink) {
+                            showLinkImportDialog = false
+                            onClearPlaylistImportFeedback()
+                        }
+                    },
+                )
+            },
+        )
     }
 
     if (showNewPlaylistDialog) {
@@ -1347,6 +1568,26 @@ fun LibraryScreen(
                                 imageVector = Icons.Rounded.CloudSync,
                                 contentDescription = "Impor dari Spotify",
                                 tint = Color(0xFF34D399),
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                    if (uiState.activeSource == AudioSourceType.STREAMING) {
+                        IconButton(
+                            onClick = {
+                                onClearPlaylistImportFeedback()
+                                showLinkImportDialog = true
+                            },
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Link,
+                                contentDescription = "Impor playlist dari link publik",
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(19.dp),
                             )
                         }
@@ -3255,12 +3496,19 @@ private fun LibraryPlaylistDetailView(
 private fun LibraryAddSongsToPlaylistSheet(
     playlist: MupaUserPlaylist,
     availableTracks: List<Track>,
+    searchQuery: String,
+    searchResults: List<Track>,
+    isSearching: Boolean,
+    isStreamingMode: Boolean,
     stripArtistName: Boolean,
+    onSearchQueryChange: (String) -> Unit,
     onToggleTrack: (Track, Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val inPlaylistIds = remember(playlist.tracks) { playlist.tracks.mapTo(HashSet()) { it.id } }
+    val hasQuery = searchQuery.isNotBlank()
+    val displayedTracks = if (hasQuery) searchResults else availableTracks
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -3289,28 +3537,96 @@ private fun LibraryAddSongsToPlaylistSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "Pilih lagu dari pustakamu, atau tambahkan lagu apa pun dari menu ⋮ di Cari",
+                        text = if (isStreamingMode) {
+                            "Cari lagu apa pun secara langsung atau pilih dari pustakamu"
+                        } else {
+                            "Cari lagu lokal berdasarkan judul, artis, atau album"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 MupaTextButton(text = "Selesai", accent = true, onClick = onDismiss)
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            if (availableTracks.isEmpty()) {
+
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                placeholder = {
+                    Text(
+                        if (isStreamingMode) "Cari lagu, artis, phonk, anime..." else "Cari lagu lokal...",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                trailingIcon = {
+                    if (hasQuery) {
+                        IconButton(onClick = { onSearchQueryChange("") }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Hapus pencarian",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = MupaRadii.Pill,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            if (isSearching) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MupaRadii.Pill),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    text = "Belum ada lagu di pustaka ini. Kamu juga bisa mencari lagu di tab Cari lalu ketuk ⋮ -> Tambahkan ke Playlist.",
+                    text = if (hasQuery) "HASIL PENCARIAN (${displayedTracks.size})" else "SARAN DARI PUSTAKA (${displayedTracks.size})",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "${playlist.tracks.size} lagu di playlist",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (displayedTracks.isEmpty() && !isSearching) {
+                Text(
+                    text = if (hasQuery) {
+                        "Lagu \"$searchQuery\" tidak ditemukan. Coba kata kunci judul atau artis lain."
+                    } else {
+                        "Ketik judul lagu atau artis di kolom cari di atas untuk langsung menambahkannya ke playlist."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 16.dp),
+                    modifier = Modifier.padding(vertical = 18.dp),
                 )
             } else {
                 LazyColumn(
-                    modifier = Modifier.heightIn(max = 380.dp),
+                    modifier = Modifier.heightIn(max = 420.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     items(
-                        items = availableTracks,
+                        items = displayedTracks,
                         key = { "pick_${it.id}" },
                     ) { tr ->
                         val inside = tr.id in inPlaylistIds

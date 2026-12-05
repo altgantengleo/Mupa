@@ -123,6 +123,7 @@ import com.xeno.mupa.core.designsystem.component.MupaSettingRow
 import com.xeno.mupa.core.designsystem.component.MupaStatTile
 import com.xeno.mupa.core.designsystem.component.MupaTextButton
 import com.xeno.mupa.core.designsystem.component.MupaWeeklyBarChart
+import com.xeno.mupa.core.designsystem.component.mupaPress3D
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
@@ -477,12 +478,14 @@ fun AccountScreen(
             }
         }
 
-        // 2.5. Mupa Wrapped 3.3 Holographic Banner Card
+        // 2.5. Mupa Wrapped 3.3 Holographic Banner Card + v3.8 3D Spatial Press Tilt
         item(key = "acc_mupa_wrapped_banner") {
-            com.xeno.mupa.ui.wrapped.MupaWrappedBannerCard(
-                stats = listeningStats,
-                onOpenWrapped = { showMupaWrappedStory = true },
-            )
+            Box(modifier = Modifier.fillMaxWidth().mupaPress3D(maxTiltDeg = 4.5f)) {
+                com.xeno.mupa.ui.wrapped.MupaWrappedBannerCard(
+                    stats = listeningStats,
+                    onOpenWrapped = { showMupaWrappedStory = true },
+                )
+            }
         }
 
         if (showAdminShortcut) {

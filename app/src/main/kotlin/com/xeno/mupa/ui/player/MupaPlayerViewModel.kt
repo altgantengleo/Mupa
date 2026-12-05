@@ -88,6 +88,8 @@ class MupaPlayerViewModel @Inject constructor(
     private val okHttpClient: okhttp3.OkHttpClient,
     private val audioCache: com.xeno.mupa.playback.MupaAudioCache,
     private val networkConnectivityMonitor: NetworkConnectivityMonitor,
+    private val autoEqRepository: com.xeno.mupa.data.audio.AutoEqRepository,
+    private val songTuningStore: com.xeno.mupa.data.audio.MupaSongTuningStore,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MupaPlayerUiState())
@@ -111,6 +113,8 @@ class MupaPlayerViewModel @Inject constructor(
     private var udPrewarmJob: Job? = null
     private var bpmAnalyzeJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var transportFadeJob: Job? = null
+    private var autoEqSearchJob: Job? = null
     private var lastAutoRetriedTrackId: String? = null
     private var autoRetryCountForTrack: Int = 0
     private var awaitingNetworkResumeTrackId: String? = null
@@ -168,6 +172,19 @@ class MupaPlayerViewModel @Inject constructor(
             val ctrl = mediaController ?: return
             flushPendingListenedSeconds(_uiState.value.currentTrack)
             lastListenTickElapsedMs = android.os.SystemClock.elapsedRealtime()
+            // Sleep Timer Pro: mode "Berhenti di akhir lagu ini"
+            if (_uiState.value.sleepTimerEndOfTrack && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                ctrl.pause()
+                _uiState.update {
+                    it.copy(
+                        isPlaying = false,
+                        sleepTimerEndOfTrack = false,
+                        sleepTimerMinutes = null,
+                        sleepTimerRemainingSeconds = null,
+                        sleepTimerPaused = false,
+                    )
+                }
+            }
             val idx = ctrl.currentMediaItemIndex
             val queue = _uiState.value.queue
             if (idx in queue.indices) {
@@ -199,6 +216,7 @@ class MupaPlayerViewModel @Inject constructor(
                 listeningStatsRepository.recordTrackPlay(track)
                 persistCurrentQueue()
                 extractUltraDynamicForTrack(track)
+                applyPerSongOrDeviceTuning(track.id)
                 fetchLyricsForCurrentTrack()
                 maybeLoadMoreRadioQueue()
                 preResolveNextTrack()
@@ -287,6 +305,7 @@ class MupaPlayerViewModel @Inject constructor(
         MupaMediaSessionBridge.onPlayPauseCommand = { togglePlayPause() }
         MupaMediaSessionBridge.onSkipNextCommand = { skipNext() }
         MupaMediaSessionBridge.onSkipPreviousCommand = { skipPrevious() }
+        MupaMediaSessionBridge.onCycleRepeatCommand = { cycleRepeatMode() }
         MupaMediaSessionBridge.onStreamForbidden = { innerTubeProvider.clearPreferredProfile() }
         viewModelScope.launch {
             _uiState
@@ -299,11 +318,17 @@ class MupaPlayerViewModel @Inject constructor(
                         st.isPlaying,
                         st.currentTrack?.isFavorite == true,
                         st.isShuffleEnabled,
+                        st.repeatMode,
+                        st.lyrics.size,
+                        st.lyricsIsPlain,
                     )
                 }
                 .distinctUntilChanged()
                 .collect {
                     val st = _uiState.value
+                    val posNow = mediaController?.currentPosition?.coerceAtLeast(0L) ?: _playbackProgress.value.positionMs
+                    val durNow = mediaController?.duration?.takeIf { it > 0L } ?: st.durationMs
+                    val (curLyric, nextLyric) = resolveWidgetLyricCue(st, posNow)
                     MupaMediaSessionBridge.updateState(
                         isFavorite = st.currentTrack?.isFavorite == true,
                         isShuffle = st.isShuffleEnabled,
@@ -315,6 +340,11 @@ class MupaPlayerViewModel @Inject constructor(
                         artworkUrl = st.currentTrack?.artworkUrl,
                         isPlaying = st.isPlaying,
                         isFavorite = st.currentTrack?.isFavorite == true,
+                        isRepeatActive = st.repeatMode != RepeatMode.OFF,
+                        positionMs = posNow,
+                        durationMs = durNow,
+                        currentLyric = curLyric,
+                        nextLyric = nextLyric,
                     )
                 }
         }
@@ -1048,14 +1078,35 @@ class MupaPlayerViewModel @Inject constructor(
                 ctrl.play()
             } else if (ctrl.isPlaying) {
                 awaitingNetworkResumeTrackId = null
-                ctrl.pause()
+                // v3.8.0 Transport Fade-Out halus (~150ms) sebelum pause agar tidak memutus audio mendadak
+                transportFadeJob?.cancel()
+                transportFadeJob = viewModelScope.launch {
+                    val steps = 6
+                    for (s in 1..steps) {
+                        ctrl.volume = ((steps - s).toFloat() / steps.toFloat()).coerceIn(0f, 1f)
+                        delay(25L)
+                    }
+                    ctrl.pause()
+                    ctrl.volume = 1f
+                }
             } else {
                 awaitingNetworkResumeTrackId = null
                 if (ctrl.playbackState == Player.STATE_IDLE || ctrl.playbackState == Player.STATE_ENDED) {
                     _uiState.update { it.copy(isBuffering = current.sourceType == AudioSourceType.STREAMING, errorMessage = null) }
                     ctrl.prepare()
                 }
+                // v3.8.0 Transport Fade-In halus (~150ms) saat mulai memutar
+                transportFadeJob?.cancel()
+                ctrl.volume = 0.08f
                 ctrl.play()
+                transportFadeJob = viewModelScope.launch {
+                    val steps = 6
+                    for (s in 1..steps) {
+                        ctrl.volume = (s.toFloat() / steps.toFloat()).coerceIn(0.08f, 1f)
+                        delay(25L)
+                    }
+                    ctrl.volume = 1f
+                }
             }
         }
     }
@@ -1593,11 +1644,24 @@ class MupaPlayerViewModel @Inject constructor(
                     activeAudioProfileLabel = displayLabel,
                 )
             }
+            refreshOutputAudioInfo()
         }
     }
 
     private fun persistCurrentDeviceAudioProfile() {
         val st = _uiState.value
+        val trackId = st.currentTrack?.id
+        if (st.isPerSongTuningEnabled && !trackId.isNullOrBlank()) {
+            songTuningStore.save(
+                trackId,
+                com.xeno.mupa.data.audio.PerSongAudioTuning(
+                    speed = st.playbackSpeed,
+                    bandGainsDb = st.eqGainsDb,
+                    subBassDb = st.eqSubBassDb,
+                ),
+            )
+            return
+        }
         val key = activeDeviceProfileKey
         runCatching {
             appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
@@ -1608,6 +1672,119 @@ class MupaPlayerViewModel @Inject constructor(
                 .putInt("eq_${key}_boost", st.volumeBoostPercent)
                 .putInt("volume_boost_percent", st.volumeBoostPercent)
                 .apply()
+        }
+    }
+
+    private fun applyPerSongOrDeviceTuning(trackId: String?) {
+        val saved = songTuningStore.get(trackId)
+        if (saved != null) {
+            val bands = saved.bandGainsDb?.takeIf { it.size == 5 } ?: _uiState.value.eqGainsDb
+            val sub = saved.subBassDb ?: _uiState.value.eqSubBassDb
+            equalizerProcessor.setBandGains(bands)
+            equalizerProcessor.setSubBassPunchDb(sub)
+            _uiState.update {
+                it.copy(
+                    isPerSongTuningEnabled = true,
+                    playbackSpeed = saved.speed,
+                    eqPreset = EqPreset.CUSTOM,
+                    eqGainsDb = bands,
+                    eqSubBassDb = sub,
+                )
+            }
+            withController { it.playbackParameters = androidx.media3.common.PlaybackParameters(saved.speed, 1f) }
+        } else if (_uiState.value.isPerSongTuningEnabled) {
+            _uiState.update { it.copy(isPerSongTuningEnabled = false) }
+            val globalSpeed = runCatching {
+                appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
+                    .getFloat("playback_speed", 1.0f)
+            }.getOrDefault(1.0f)
+            setPlaybackSpeed(globalSpeed)
+            loadAndApplyDeviceAudioProfile(activeDeviceProfileKey, _uiState.value.activeAudioProfileLabel)
+        }
+    }
+
+    fun togglePerSongTuning() {
+        val st = _uiState.value
+        val trackId = st.currentTrack?.id ?: return
+        if (st.isPerSongTuningEnabled) {
+            songTuningStore.clear(trackId)
+            _uiState.update { it.copy(isPerSongTuningEnabled = false) }
+            val globalSpeed = runCatching {
+                appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
+                    .getFloat("playback_speed", 1.0f)
+            }.getOrDefault(1.0f)
+            setPlaybackSpeed(globalSpeed)
+            loadAndApplyDeviceAudioProfile(activeDeviceProfileKey, st.activeAudioProfileLabel)
+        } else {
+            _uiState.update { it.copy(isPerSongTuningEnabled = true) }
+            songTuningStore.save(
+                trackId,
+                com.xeno.mupa.data.audio.PerSongAudioTuning(
+                    speed = st.playbackSpeed,
+                    bandGainsDb = st.eqGainsDb,
+                    subBassDb = st.eqSubBassDb,
+                ),
+            )
+        }
+    }
+
+    fun onAutoEqQueryChange(query: String) {
+        _uiState.update { it.copy(autoEqQuery = query) }
+        autoEqSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            _uiState.update { it.copy(autoEqResults = emptyList(), isSearchingAutoEq = false) }
+            return
+        }
+        _uiState.update { it.copy(isSearchingAutoEq = true) }
+        autoEqSearchJob = viewModelScope.launch {
+            delay(250L)
+            val res = autoEqRepository.search(trimmed, limit = 15)
+            _uiState.update {
+                it.copy(
+                    autoEqResults = res.getOrDefault(emptyList()),
+                    isSearchingAutoEq = false,
+                )
+            }
+        }
+    }
+
+    fun applyAutoEqEntry(entry: com.xeno.mupa.data.audio.AutoEqHeadphoneEntry) {
+        _uiState.update { it.copy(isSearchingAutoEq = true) }
+        viewModelScope.launch {
+            autoEqRepository.fetchAndMapCurve(entry).onSuccess { curve ->
+                equalizerProcessor.setBandGains(curve.bandGainsDb)
+                equalizerProcessor.setSubBassPunchDb(curve.subBassDb)
+                _uiState.update {
+                    it.copy(
+                        eqPreset = EqPreset.CUSTOM,
+                        eqGainsDb = curve.bandGainsDb,
+                        eqSubBassDb = curve.subBassDb,
+                        activeAutoEqName = curve.headphoneName,
+                        autoEqQuery = "",
+                        autoEqResults = emptyList(),
+                        isSearchingAutoEq = false,
+                    )
+                }
+                persistCurrentDeviceAudioProfile()
+            }.onFailure {
+                _uiState.update { it.copy(isSearchingAutoEq = false) }
+            }
+        }
+    }
+
+    fun refreshOutputAudioInfo() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val info = com.xeno.mupa.data.audio.BluetoothCodecInspector.inspectActiveOutput(appContext)
+            _uiState.update {
+                it.copy(
+                    activeOutputRouteName = info.routeName,
+                    activeOutputCodecLabel = listOfNotNull(
+                        info.codecLabel.takeIf { s -> s.isNotBlank() },
+                        info.sampleRateLabel.takeIf { s -> s.isNotBlank() },
+                    ).joinToString(" · "),
+                )
+            }
         }
     }
 
@@ -1651,6 +1828,7 @@ class MupaPlayerViewModel @Inject constructor(
         setSubBassPunchDb(0f)
         setVolumeBoostPercent(FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT)
         setPlaybackSpeed(1.0f)
+        _uiState.update { it.copy(activeAutoEqName = null) }
     }
 
     fun fetchLyricsForCurrentTrack(forceRefresh: Boolean = false) {
@@ -1785,7 +1963,8 @@ class MupaPlayerViewModel @Inject constructor(
     }
 
     /**
-     * v2.9 Sleep Timer nyata dengan Fade-Out 8 detik halus sebelum auto-pause, lalu mengembalikan volume ke 1.0f.
+     * v3.8.0 Sleep Timer Pro: preset menit, -1/+1m live, Pause/Resume, & "Berhenti di akhir lagu ini",
+     * dengan Fade-Out 8 detik halus sebelum auto-pause lalu mengembalikan volume ke 1.0f.
      */
     fun cycleSleepTimer() {
         val next = when (_uiState.value.sleepTimerMinutes) {
@@ -1794,33 +1973,96 @@ class MupaPlayerViewModel @Inject constructor(
             30 -> 60
             else -> null
         }
+        setSleepTimerMinutes(next)
+    }
+
+    fun setSleepTimerMinutes(minutes: Int?) {
         sleepTimerJob?.cancel()
         sleepTimerJob = null
-        if (next == null) {
+        if (minutes == null || minutes <= 0) {
             withController { it.volume = 1f }
-            _uiState.update { it.copy(sleepTimerMinutes = null, sleepTimerRemainingSeconds = null) }
+            _uiState.update {
+                it.copy(
+                    sleepTimerMinutes = null,
+                    sleepTimerRemainingSeconds = null,
+                    sleepTimerPaused = false,
+                    sleepTimerEndOfTrack = false,
+                )
+            }
             return
         }
-        val totalSeconds = next * 60
-        _uiState.update { it.copy(sleepTimerMinutes = next, sleepTimerRemainingSeconds = totalSeconds) }
+        val totalSeconds = minutes * 60
+        _uiState.update {
+            it.copy(
+                sleepTimerMinutes = minutes,
+                sleepTimerRemainingSeconds = totalSeconds,
+                sleepTimerPaused = false,
+                sleepTimerEndOfTrack = false,
+            )
+        }
+        startSleepTimerCountdown()
+    }
+
+    fun setSleepTimerEndOfTrack() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        withController { it.volume = 1f }
+        _uiState.update {
+            it.copy(
+                sleepTimerMinutes = null,
+                sleepTimerRemainingSeconds = null,
+                sleepTimerPaused = false,
+                sleepTimerEndOfTrack = true,
+            )
+        }
+    }
+
+    fun adjustSleepTimer(deltaSeconds: Int) {
+        val cur = _uiState.value.sleepTimerRemainingSeconds ?: return
+        val updated = (cur + deltaSeconds).coerceIn(15, 3 * 3600)
+        _uiState.update {
+            it.copy(
+                sleepTimerRemainingSeconds = updated,
+                sleepTimerMinutes = ((updated + 59) / 60).coerceAtLeast(1),
+            )
+        }
+    }
+
+    fun toggleSleepTimerPaused() {
+        if (_uiState.value.sleepTimerRemainingSeconds == null) return
+        _uiState.update { it.copy(sleepTimerPaused = !it.sleepTimerPaused) }
+    }
+
+    private fun startSleepTimerCountdown() {
+        sleepTimerJob?.cancel()
         sleepTimerJob = viewModelScope.launch {
-            var remaining = totalSeconds
             val fadeSeconds = 8
-            while (remaining > fadeSeconds) {
+            while (true) {
+                val st = _uiState.value
+                val rem = st.sleepTimerRemainingSeconds ?: return@launch
+                if (st.sleepTimerPaused) {
+                    delay(400L)
+                    continue
+                }
+                if (rem <= fadeSeconds) break
                 delay(1_000L)
-                remaining -= 1
-                _uiState.update { it.copy(sleepTimerRemainingSeconds = remaining) }
+                if (!_uiState.value.sleepTimerPaused) {
+                    val nextRem = ((_uiState.value.sleepTimerRemainingSeconds ?: rem) - 1).coerceAtLeast(0)
+                    _uiState.update { it.copy(sleepTimerRemainingSeconds = nextRem) }
+                }
             }
-            // Fade-out halus 8 detik (16 langkah × 500ms) agar telinga tidak kaget saat berhenti
             val steps = fadeSeconds * 2
             for (step in 1..steps) {
+                while (_uiState.value.sleepTimerPaused) {
+                    delay(350L)
+                }
                 val vol = ((steps - step).toFloat() / steps.toFloat()).coerceIn(0f, 1f)
                 withController { ctrl ->
                     if (ctrl.isPlaying) ctrl.volume = vol
                 }
                 if (step % 2 == 0) {
-                    remaining = (remaining - 1).coerceAtLeast(0)
-                    _uiState.update { it.copy(sleepTimerRemainingSeconds = remaining) }
+                    val nextRem = ((_uiState.value.sleepTimerRemainingSeconds ?: 1) - 1).coerceAtLeast(0)
+                    _uiState.update { it.copy(sleepTimerRemainingSeconds = nextRem) }
                 }
                 delay(500L)
             }
@@ -1828,7 +2070,14 @@ class MupaPlayerViewModel @Inject constructor(
                 if (ctrl.isPlaying) ctrl.pause()
                 ctrl.volume = 1f
             }
-            _uiState.update { it.copy(sleepTimerMinutes = null, sleepTimerRemainingSeconds = null) }
+            _uiState.update {
+                it.copy(
+                    sleepTimerMinutes = null,
+                    sleepTimerRemainingSeconds = null,
+                    sleepTimerPaused = false,
+                    sleepTimerEndOfTrack = false,
+                )
+            }
         }
     }
 
@@ -1847,11 +2096,24 @@ class MupaPlayerViewModel @Inject constructor(
     fun setPlaybackSpeed(speed: Float) {
         val clamped = ((speed * 20f).toInt() / 20f).coerceIn(0.50f, 2.0f)
         _uiState.update { it.copy(playbackSpeed = clamped) }
-        runCatching {
-            appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
-                .edit()
-                .putFloat("playback_speed", clamped)
-                .apply()
+        val st = _uiState.value
+        val trackId = st.currentTrack?.id
+        if (st.isPerSongTuningEnabled && !trackId.isNullOrBlank()) {
+            songTuningStore.save(
+                trackId,
+                com.xeno.mupa.data.audio.PerSongAudioTuning(
+                    speed = clamped,
+                    bandGainsDb = st.eqGainsDb,
+                    subBassDb = st.eqSubBassDb,
+                ),
+            )
+        } else {
+            runCatching {
+                appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
+                    .edit()
+                    .putFloat("playback_speed", clamped)
+                    .apply()
+            }
         }
         withController { ctrl ->
             // Pitch selalu dikunci di 1.0f (Sonic time-stretching Media3 menjaga nada vokal tetap natural)
@@ -2066,11 +2328,11 @@ class MupaPlayerViewModel @Inject constructor(
                 if (pendingListenedMs >= 5_000L) {
                     flushPendingListenedSeconds()
                 }
+                val pos = ctrl.currentPosition.coerceAtLeast(0L)
+                val dur = ctrl.duration.takeIf { it > 0L }
+                val effectiveDur = dur ?: _uiState.value.durationMs
                 if (isForeground) {
-                    val pos = ctrl.currentPosition.coerceAtLeast(0L)
                     val buf = ctrl.bufferedPosition.coerceAtLeast(0L)
-                    val dur = ctrl.duration.takeIf { it > 0L }
-                    val effectiveDur = dur ?: _uiState.value.durationMs
                     // v2.8 Opt: update HANYA _playbackProgress (0 rekomposisi root di MainActivity/MupaApp!)
                     _playbackProgress.value = PlaybackProgressState(
                         positionMs = pos,
@@ -2082,12 +2344,46 @@ class MupaPlayerViewModel @Inject constructor(
                     }
                     delay(250L)
                 } else {
-                    // v2.4 Battery: saat layar mati / background, kurangi wakeup 10x tanpa memutus statistik dengar
-                    delay(2_500L)
+                    val st = _uiState.value
+                    val hasWidget = MupaWidgetUpdater.hasAnyWidget(appContext)
+                    if (hasWidget) {
+                        val (curLyric, nextLyric) = resolveWidgetLyricCue(st, pos)
+                        MupaWidgetUpdater.updateLiveTick(
+                            context = appContext,
+                            positionMs = pos,
+                            durationMs = effectiveDur,
+                            currentLyric = curLyric,
+                            nextLyric = nextLyric,
+                        )
+                        delay(900L)
+                    } else {
+                        // v2.4 Battery: saat layar mati / background tanpa widget, hemat wakeup 10x
+                        delay(2_500L)
+                    }
                 }
             }
             flushPendingListenedSeconds()
         }
+    }
+
+    private fun resolveWidgetLyricCue(state: MupaPlayerUiState, positionMs: Long): Pair<String, String> {
+        if (state.lyricsIsPlain || state.lyrics.isEmpty()) return "" to ""
+        val effectivePos = positionMs + state.lyricsOffsetMs + 220L
+        var activeIdx = -1
+        for (i in state.lyrics.indices) {
+            if (state.lyrics[i].timestampMs <= effectivePos) {
+                activeIdx = i
+            } else {
+                break
+            }
+        }
+        if (activeIdx < 0) {
+            val first = state.lyrics.firstOrNull { it.text.isNotBlank() }?.text?.trim().orEmpty()
+            return "♪" to first
+        }
+        val cur = state.lyrics[activeIdx].text.trim().ifBlank { "♪" }
+        val next = state.lyrics.drop(activeIdx + 1).firstOrNull { it.text.isNotBlank() }?.text?.trim().orEmpty()
+        return cur to next
     }
 
     private fun stopPositionSync() {

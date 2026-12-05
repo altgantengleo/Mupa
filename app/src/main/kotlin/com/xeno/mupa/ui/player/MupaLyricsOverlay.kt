@@ -84,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xeno.mupa.core.designsystem.component.MupaEmptyState
 import com.xeno.mupa.core.designsystem.component.MupaErrorState
+import com.xeno.mupa.core.designsystem.component.MupaHighRefreshWhile
 import com.xeno.mupa.core.designsystem.component.MupaSkeletonBox
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
@@ -92,6 +93,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.model.LyricsLine
 import com.xeno.mupa.data.lyrics.LyricsSyncQuality
 import com.xeno.mupa.data.lyrics.MupaLyricsRomanizer
+import com.xeno.mupa.data.lyrics.MupaLyricsTranslator
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -470,7 +472,21 @@ fun MupaSyncedLyricsList(
         if (!showRomaji) emptyList() else lines.map { MupaLyricsRomanizer.romanize(it.text) }
     }
 
+    // Mupa v3.8.0: Terjemahan lirik gratis 0-API-key (Indonesia) + Android 15+ 120Hz Refresh Voter
+    var showTranslation by remember(lines) { mutableStateOf(false) }
+    var isTranslating by remember(lines) { mutableStateOf(false) }
+    var translatedLines by remember(lines) { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(lines, showTranslation) {
+        if (!showTranslation || lines.isEmpty()) return@LaunchedEffect
+        if (translatedLines.size == lines.size) return@LaunchedEffect
+        isTranslating = true
+        val res = MupaLyricsTranslator.translateLines(lines, targetLang = "id")
+        res.onSuccess { translatedLines = it }
+        isTranslating = false
+    }
+
     Box(modifier = modifier) {
+        MupaHighRefreshWhile(active = !isPlain && lines.isNotEmpty() && isAppForeground)
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -505,9 +521,15 @@ fun MupaSyncedLyricsList(
         ) {
             if (isIntroInstrumental) {
                 item(key = "lyrics_intro_dots") {
+                    val introProg = if (firstLineTs > 0L) {
+                        (liveEffectivePosMs.toFloat() / firstLineTs.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
                     InstrumentalPulseDots(
                         tint = activeAccentColor,
                         centered = isCinemaScale,
+                        progress = introProg,
                     )
                 }
             }
@@ -583,19 +605,41 @@ fun MupaSyncedLyricsList(
                     null
                 }
 
-                // v3.5 Fix titik 3 prematur: hanya tampil saat vokal baris aktif BENAR-BENAR sudah selesai
-                // dan masih ada jeda instrumental panjang (>= 5.5 detik) sebelum baris berikutnya mulai.
+                // v3.8.0: Cascade halus ala Apple Music (baris di bawah baris aktif menyusul halus di graphicsLayer)
+                val cascadeTargetY = when {
+                    isPlain || userScrolledAway || activeIndex < 0 -> 0f
+                    isActive -> 0f
+                    index > activeIndex -> ((index - activeIndex).coerceAtMost(6) * 2.4f)
+                    else -> -2.0f
+                }
+                val animCascadeY by animateFloatAsState(
+                    targetValue = cascadeTargetY,
+                    animationSpec = tween(
+                        durationMillis = (260 + (lineDistance.coerceAtMost(6) * 45)),
+                        easing = androidx.compose.animation.core.CubicBezierEasing(0.16f, 1f, 0.3f, 1f),
+                    ),
+                    label = "lyrCascade_$index",
+                )
+
+                // v3.8.0: 3-dot interlude countdown saat jeda instrumental >= 4.2 detik
                 val nextLineTs = lines.getOrNull(index + 1)?.timestampMs
                 val vocalEndMs = if (line.wordTimings.isNotEmpty()) {
                     line.wordTimings.maxOf { it.endMs }
                 } else {
-                    val estDuration = (line.text.trim().length * 105L).coerceIn(2_800L, 7_200L)
+                    val estDuration = (line.text.trim().length * 105L).coerceIn(2_400L, 6_800L)
                     line.timestampMs + estDuration
                 }
+                val gapStartMs = vocalEndMs + 400L
+                val gapEndMs = (nextLineTs ?: 0L) - 550L
                 val hasLongInterludeAfter = isActive && nextLineTs != null &&
-                    (nextLineTs - vocalEndMs) >= 5_500L &&
-                    liveEffectivePosMs >= (vocalEndMs + 500L) &&
-                    liveEffectivePosMs <= (nextLineTs - 700L)
+                    (nextLineTs - vocalEndMs) >= 4_200L &&
+                    liveEffectivePosMs >= gapStartMs &&
+                    liveEffectivePosMs <= gapEndMs
+                val interludeProgress = if (hasLongInterludeAfter && gapEndMs > gapStartMs) {
+                    ((liveEffectivePosMs - gapStartMs).toFloat() / (gapEndMs - gapStartMs).toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
 
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -620,6 +664,7 @@ fun MupaSyncedLyricsList(
                             .graphicsLayer {
                                 scaleX = animScale
                                 scaleY = animScale
+                                translationY = animCascadeY
                                 clip = false
                                 transformOrigin = if (isCinemaScale) TransformOrigin.Center else TransformOrigin(0f, 0.5f)
                             }
@@ -679,42 +724,91 @@ fun MupaSyncedLyricsList(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
+                        val idTransText = if (showTranslation) translatedLines.getOrNull(index) else null
+                        if (!idTransText.isNullOrBlank()) {
+                            Text(
+                                text = idTransText,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = if (isCinemaScale) 15.sp else 13.5.sp,
+                                    lineHeight = if (isCinemaScale) 21.sp else 19.sp,
+                                    fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
+                                ),
+                                color = if (isActive) {
+                                    Color.White.copy(alpha = 0.84f)
+                                } else {
+                                    baseInactiveColor.copy(alpha = (animAlpha * 0.68f).coerceIn(0.16f, 0.58f))
+                                },
+                                textAlign = textAlign,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
 
                     if (hasLongInterludeAfter) {
                         InstrumentalPulseDots(
-                            tint = activeAccentColor.copy(alpha = 0.85f),
+                            tint = activeAccentColor.copy(alpha = 0.90f),
                             centered = isCinemaScale,
+                            progress = interludeProgress,
                         )
                     }
                 }
             }
         }
 
-        // Pill 1-tap Romaji (hanya muncul otomatis pada lagu Jepang / Korea)
-        if (hasCjkOrKorean) {
+        // Baris pill pojok kanan atas: Terjemahan ID (gratis 0-API-key) + Romaji (otomatis untuk Jepang/Korea)
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 6.dp, end = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (hasCjkOrKorean) {
+                Row(
+                    modifier = Modifier
+                        .clip(MupaRadii.Pill)
+                        .background(
+                            if (showRomaji) activeAccentColor.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.45f),
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (showRomaji) activeAccentColor.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f),
+                            shape = MupaRadii.Pill,
+                        )
+                        .clickable { showRomaji = !showRomaji }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (showRomaji) "Romaji · On" else "Romaji",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (showRomaji) Color.White else Color.White.copy(alpha = 0.78f),
+                    )
+                }
+            }
             Row(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 6.dp, end = 6.dp)
                     .clip(MupaRadii.Pill)
                     .background(
-                        if (showRomaji) activeAccentColor.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.45f),
+                        if (showTranslation) activeAccentColor.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.45f),
                     )
                     .border(
                         width = 1.dp,
-                        color = if (showRomaji) activeAccentColor.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f),
+                        color = if (showTranslation) activeAccentColor.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f),
                         shape = MupaRadii.Pill,
                     )
-                    .clickable { showRomaji = !showRomaji }
-                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                    .clickable { showTranslation = !showTranslation }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Text(
-                    text = if (showRomaji) "Romaji · Aktif" else "Romaji",
+                    text = when {
+                        isTranslating -> "Terjemahan…"
+                        showTranslation -> "ID · On"
+                        else -> "Terjemahan"
+                    },
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (showRomaji) Color.White else Color.White.copy(alpha = 0.78f),
+                    color = if (showTranslation) Color.White else Color.White.copy(alpha = 0.78f),
                 )
             }
         }
@@ -825,29 +919,46 @@ private fun buildProgressiveLyricText(
 private fun InstrumentalPulseDots(
     tint: Color,
     centered: Boolean,
+    progress: Float = 0f,
 ) {
     val infinite = rememberInfiniteTransition(label = "instrumental_dots")
+    val phase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * Math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1_500, easing = androidx.compose.animation.core.LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "interludePhase",
+    )
+    val finalePulse = if (progress >= 0.88f) {
+        1f + 0.18f * kotlin.math.sin(((progress - 0.88f) / 0.12f) * Math.PI).toFloat().coerceAtLeast(0f)
+    } else {
+        1f
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 6.dp, vertical = 4.dp),
-        horizontalArrangement = if (centered) Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally) else Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        horizontalArrangement = if (centered) Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally) else Arrangement.spacedBy(9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         repeat(3) { i ->
-            val alpha by infinite.animateFloat(
-                initialValue = 0.25f,
-                targetValue = 0.95f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 650, delayMillis = i * 160),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-                label = "dotAlpha_$i",
-            )
+            // Pengisian sekuensial 3 titik berdasarkan progres jeda (terinspirasi Mochy v10 LyricsInterludeDots)
+            val dotStart = i / 3f
+            val dotFill = ((progress - dotStart) * 3f).coerceIn(0f, 1f)
+            val bobY = kotlin.math.sin(phase + i * 1.15f) * 2.2f
+            val dotAlpha = (0.28f + 0.72f * dotFill).coerceIn(0.28f, 1f)
+            val dotScale = (0.86f + 0.24f * dotFill) * finalePulse
             Box(
                 modifier = Modifier
-                    .size(8.dp)
-                    .graphicsLayer { this.alpha = alpha }
+                    .size(9.dp)
+                    .graphicsLayer {
+                        alpha = dotAlpha
+                        scaleX = dotScale
+                        scaleY = dotScale
+                        translationY = bobY
+                    }
                     .clip(CircleShape)
                     .background(tint),
             )

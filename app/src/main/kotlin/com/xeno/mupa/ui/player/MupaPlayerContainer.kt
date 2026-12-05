@@ -203,6 +203,10 @@ fun MupaPlayerOverlayHost(
     onAdjustLyricsOffset: (Long) -> Unit,
     onResetLyricsOffset: () -> Unit,
     onCycleSleepTimer: () -> Unit,
+    onSetSleepTimerMinutes: (Int?) -> Unit = {},
+    onSetSleepTimerEndOfTrack: () -> Unit = {},
+    onAdjustSleepTimer: (Int) -> Unit = {},
+    onToggleSleepTimerPaused: () -> Unit = {},
     onCyclePlaybackSpeed: () -> Unit = {},
     onSetPlaybackSpeed: (Float) -> Unit = {},
     onSubBassPunchChange: (Float) -> Unit = {},
@@ -210,6 +214,9 @@ fun MupaPlayerOverlayHost(
     onSelectEqPreset: (com.xeno.mupa.playback.eq.EqPreset) -> Unit,
     onEqBandChange: (Int, Float) -> Unit,
     onResetEq: () -> Unit,
+    onTogglePerSongTuning: () -> Unit = {},
+    onAutoEqQueryChange: (String) -> Unit = {},
+    onApplyAutoEqEntry: (com.xeno.mupa.data.audio.AutoEqHeadphoneEntry) -> Unit = {},
     onSelectQueueIndex: (Int) -> Unit,
     onMoveQueueItem: (Int, Int) -> Unit,
     onRemoveQueueItem: (Int) -> Unit,
@@ -673,14 +680,34 @@ fun MupaPlayerOverlayHost(
         }
         var topMenuOpen by remember { mutableStateOf(false) }
         var showLyricsSourcesSheet by remember { mutableStateOf(false) }
+        var showSleepTimerSheet by remember { mutableStateOf(false) }
         LaunchedEffect(showInlineLyrics) {
             if (!showInlineLyrics) showLyricsSourcesSheet = false
         }
         LaunchedEffect(sheetState.isExpanded) {
-            if (!sheetState.isExpanded) topMenuOpen = false
+            if (!sheetState.isExpanded) {
+                topMenuOpen = false
+                showSleepTimerSheet = false
+            }
         }
         BackHandler(enabled = topMenuOpen) {
             topMenuOpen = false
+        }
+
+        if (showSleepTimerSheet) {
+            MupaSleepTimerProSheet(
+                playerState = playerState,
+                onSelectMinutes = { mins ->
+                    onSetSleepTimerMinutes(mins)
+                },
+                onEndOfTrack = {
+                    onSetSleepTimerEndOfTrack()
+                    showSleepTimerSheet = false
+                },
+                onAdjustSeconds = onAdjustSleepTimer,
+                onTogglePaused = onToggleSleepTimerPaused,
+                onDismiss = { showSleepTimerSheet = false },
+            )
         }
 
         Box(
@@ -1317,17 +1344,24 @@ fun MupaPlayerOverlayHost(
                         },
                     )
 
-                    val sleepBadge = playerState.sleepTimerRemainingSeconds?.let { rem ->
-                        if (rem >= 60) "${(rem + 59) / 60}m" else "0:${rem.toString().padStart(2, '0')}"
-                    } ?: playerState.sleepTimerMinutes?.let { "${it}m" } ?: "Mati"
+                    val sleepBadge = when {
+                        playerState.sleepTimerEndOfTrack -> "Akhir Lagu"
+                        playerState.sleepTimerRemainingSeconds != null -> {
+                            val rem = playerState.sleepTimerRemainingSeconds
+                            val base = if (rem >= 60) "${(rem + 59) / 60}m" else "0:${rem.toString().padStart(2, '0')}"
+                            if (playerState.sleepTimerPaused) "$base · Jeda" else base
+                        }
+                        playerState.sleepTimerMinutes != null -> "${playerState.sleepTimerMinutes}m"
+                        else -> "Mati"
+                    }
                     FullPlayerMenuActionRow(
                         icon = Icons.Rounded.Timer,
-                        title = "Timer tidur (Fade-Out)",
+                        title = "Timer tidur Pro",
                         badgeText = sleepBadge,
-                        active = playerState.sleepTimerMinutes != null,
+                        active = playerState.sleepTimerMinutes != null || playerState.sleepTimerEndOfTrack,
                         onClick = {
                             topMenuOpen = false
-                            onCycleSleepTimer()
+                            showSleepTimerSheet = true
                         },
                     )
 
@@ -1465,6 +1499,16 @@ fun MupaPlayerOverlayHost(
                         onVolumeBoostChange = onVolumeBoostChange,
                         playbackSpeed = playerState.playbackSpeed,
                         onPlaybackSpeedChange = onSetPlaybackSpeed,
+                        isPerSongTuningEnabled = playerState.isPerSongTuningEnabled,
+                        onTogglePerSongTuning = onTogglePerSongTuning,
+                        autoEqQuery = playerState.autoEqQuery,
+                        autoEqResults = playerState.autoEqResults,
+                        isSearchingAutoEq = playerState.isSearchingAutoEq,
+                        activeAutoEqName = playerState.activeAutoEqName,
+                        onAutoEqQueryChange = onAutoEqQueryChange,
+                        onApplyAutoEqEntry = onApplyAutoEqEntry,
+                        activeOutputRouteName = playerState.activeOutputRouteName,
+                        activeOutputCodecLabel = playerState.activeOutputCodecLabel,
                     )
                     else -> Unit
                 }

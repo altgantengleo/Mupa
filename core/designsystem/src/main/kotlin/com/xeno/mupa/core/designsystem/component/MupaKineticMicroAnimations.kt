@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -43,16 +44,31 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private val EditorialKineticEase = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
@@ -82,20 +98,32 @@ fun MupaKineticFavoriteButton(
     var previousFav by remember { mutableStateOf(isFavorite) }
 
     LaunchedEffect(isFavorite) {
-        if (isFavorite && !previousFav) {
-            burstProgress.snapTo(0f)
-            iconScaleAnim.snapTo(0.78f)
-            iconScaleAnim.animateTo(1f, animationSpec = tween(220, easing = EditorialKineticEase))
-        } else if (!isFavorite && previousFav) {
-            iconScaleAnim.snapTo(0.88f)
-            iconScaleAnim.animateTo(1f, animationSpec = tween(160, easing = EditorialKineticEase))
-        }
+        val wasFav = previousFav
         previousFav = isFavorite
-    }
-
-    LaunchedEffect(isFavorite) {
-        if (isFavorite && burstProgress.value < 0.99f) {
-            burstProgress.animateTo(1f, animationSpec = tween(320, easing = EditorialKineticEase))
+        if (isFavorite && !wasFav) {
+            burstProgress.snapTo(0f)
+            iconScaleAnim.snapTo(0.80f)
+            launch {
+                burstProgress.animateTo(1f, animationSpec = tween(300, easing = EditorialKineticEase))
+            }
+            launch {
+                iconScaleAnim.animateTo(1f, animationSpec = tween(210, easing = EditorialKineticEase))
+            }
+        } else if (!isFavorite) {
+            // Hentikan & bersihkan partikel burst seketika agar fast-click tidak pernah membeku
+            burstProgress.snapTo(1f)
+            if (wasFav) {
+                iconScaleAnim.snapTo(0.88f)
+            }
+            iconScaleAnim.animateTo(1f, animationSpec = tween(150, easing = EditorialKineticEase))
+        } else {
+            // Memastikan state akhir selalu rapi setelah pembatalan korutin beruntun
+            if (iconScaleAnim.value != 1f) {
+                iconScaleAnim.animateTo(1f, animationSpec = tween(150, easing = EditorialKineticEase))
+            }
+            if (burstProgress.value < 0.99f) {
+                burstProgress.animateTo(1f, animationSpec = tween(220, easing = EditorialKineticEase))
+            }
         }
     }
 
@@ -125,7 +153,7 @@ fun MupaKineticFavoriteButton(
         contentAlignment = Alignment.Center,
     ) {
         val p = burstProgress.value
-        if (p < 0.99f) {
+        if (isFavorite && p < 0.99f) {
             Canvas(modifier = Modifier.size(touchSize)) {
                 val center = Offset(size.width / 2f, size.height / 2f)
                 val maxR = size.minDimension * 0.48f
@@ -192,11 +220,16 @@ fun MupaKineticSavePillButton(
     val sheenProgress = remember { Animatable(1f) }
     var prevSaved by remember { mutableStateOf(isSaved) }
     LaunchedEffect(isSaved) {
-        if (isSaved && !prevSaved) {
-            sheenProgress.snapTo(0f)
-            sheenProgress.animateTo(1f, animationSpec = tween(360, easing = EditorialKineticEase))
-        }
+        val wasSaved = prevSaved
         prevSaved = isSaved
+        if (isSaved && !wasSaved) {
+            sheenProgress.snapTo(0f)
+            sheenProgress.animateTo(1f, animationSpec = tween(340, easing = EditorialKineticEase))
+        } else if (!isSaved) {
+            sheenProgress.snapTo(1f)
+        } else if (sheenProgress.value < 0.99f) {
+            sheenProgress.animateTo(1f, animationSpec = tween(220, easing = EditorialKineticEase))
+        }
     }
 
     val pressScale by animateFloatAsState(
@@ -245,7 +278,7 @@ fun MupaKineticSavePillButton(
             ),
     ) {
         val sp = sheenProgress.value
-        if (sp < 0.99f) {
+        if (isSaved && sp < 0.99f) {
             Canvas(modifier = Modifier.matchParentSize()) {
                 val x = size.width * (sp * 1.4f - 0.2f)
                 val bandW = size.width * 0.35f
@@ -339,5 +372,122 @@ fun Modifier.mupaTactilePress(
     graphicsLayer {
         scaleX = scale
         scaleY = scale
+    }
+}
+
+/**
+ * Mupa v3.8.0 — 3D Spatial Press Tilt (terinspirasi Mochy v10 Press3D, 0 overshoot):
+ * Memiringkan kartu/tombol halus (maks ±6°) ke arah titik sentuh jari.
+ */
+fun Modifier.mupaPress3D(
+    maxTiltDeg: Float = 6f,
+    pressedScale: Float = 0.975f,
+): Modifier = composed {
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    var targetTiltX by remember { mutableStateOf(0f) }
+    var targetTiltY by remember { mutableStateOf(0f) }
+    var pressed by remember { mutableStateOf(false) }
+
+    val tiltX by animateFloatAsState(
+        targetValue = targetTiltX,
+        animationSpec = tween(140, easing = EditorialKineticEase),
+        label = "tilt3dX",
+    )
+    val tiltY by animateFloatAsState(
+        targetValue = targetTiltY,
+        animationSpec = tween(140, easing = EditorialKineticEase),
+        label = "tilt3dY",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = tween(130, easing = EditorialKineticEase),
+        label = "tilt3dScale",
+    )
+    val density = LocalDensity.current.density
+
+    this
+        .onSizeChanged { size = it }
+        .pointerInput(maxTiltDeg) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                pressed = true
+                if (size.width > 0 && size.height > 0) {
+                    val nx = ((down.position.x / size.width) * 2f - 1f).coerceIn(-1f, 1f)
+                    val ny = ((down.position.y / size.height) * 2f - 1f).coerceIn(-1f, 1f)
+                    targetTiltX = -ny * maxTiltDeg
+                    targetTiltY = nx * maxTiltDeg
+                }
+                waitForUpOrCancellation()
+                pressed = false
+                targetTiltX = 0f
+                targetTiltY = 0f
+            }
+        }
+        .graphicsLayer {
+            rotationX = tiltX
+            rotationY = tiltY
+            scaleX = scale
+            scaleY = scale
+            cameraDistance = 12f * density
+        }
+}
+
+/**
+ * Mupa v3.8.0 — Teks angka bergulir ala odometer (stabil tanpa goyang layout) untuk statistik Wrapped & Pustaka.
+ */
+@Composable
+fun MupaOdometerText(
+    text: String,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.clearAndSetSemantics {
+            this.text = AnnotatedString(text)
+        },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        text.forEachIndexed { idx, ch ->
+            val digit = ch.digitToIntOrNull()
+            if (digit == null) {
+                Text(text = ch.toString(), style = style, color = color, maxLines = 1, softWrap = false)
+            } else {
+                val animDigit by animateFloatAsState(
+                    targetValue = digit.toFloat(),
+                    animationSpec = tween(380, easing = EditorialKineticEase),
+                    label = "odometer_$idx",
+                )
+                val linePx = with(LocalDensity.current) {
+                    (if (style.lineHeight.isSp) style.lineHeight else style.fontSize * 1.25f).toPx()
+                }.coerceAtLeast(16f)
+                val floorDigit = animDigit.toInt().coerceIn(0, 9)
+                val nextDigit = (floorDigit + 1).coerceAtMost(9)
+                val frac = (animDigit - floorDigit).coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier.clipToBounds(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = floorDigit.toString(),
+                        style = style,
+                        color = color.copy(alpha = (1f - frac).coerceIn(0f, 1f)),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.offset { IntOffset(0, (-frac * linePx * 0.72f).roundToInt()) },
+                    )
+                    if (frac > 0.01f) {
+                        Text(
+                            text = nextDigit.toString(),
+                            style = style,
+                            color = color.copy(alpha = frac.coerceIn(0f, 1f)),
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.offset { IntOffset(0, ((1f - frac) * linePx * 0.72f).roundToInt()) },
+                        )
+                    }
+                }
+            }
+        }
     }
 }

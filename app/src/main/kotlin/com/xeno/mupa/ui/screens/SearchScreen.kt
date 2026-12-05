@@ -1,10 +1,25 @@
 package com.xeno.mupa.ui.screens
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.core.content.ContextCompat
+import com.xeno.mupa.data.recognition.MupaSongRecognizer
+import com.xeno.mupa.data.recognition.SongRecognitionPhase
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.encodeToString
@@ -881,6 +896,29 @@ fun SearchScreen(
     var contextTrack by remember { mutableStateOf<Track?>(null) }
     var trackForPlaylistSheet by remember { mutableStateOf<Track?>(null) }
     var showRegionSheet by remember { mutableStateOf(false) }
+    var showSongRecognitionSheet by remember { mutableStateOf(false) }
+    val searchCtx = LocalContext.current
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            showSongRecognitionSheet = true
+        }
+    }
+
+    if (showSongRecognitionSheet) {
+        MupaSongRecognitionSheet(
+            onDismiss = { showSongRecognitionSheet = false },
+            onUseMatchedQuery = { matchedQuery ->
+                showSongRecognitionSheet = false
+                if (uiState.source != AudioSourceType.STREAMING) {
+                    if (onSwitchSource != null) onSwitchSource(AudioSourceType.STREAMING) else onToggleSource()
+                }
+                onQueryChange(matchedQuery)
+                onSubmitQuery(matchedQuery)
+            },
+        )
+    }
 
     MupaFilterSheet(
         visible = showRegionSheet,
@@ -1065,6 +1103,17 @@ fun SearchScreen(
                     onSelectScope = onSelectScope,
                     onSelectSmartFilter = onSelectSmartFilter,
                     onOpenRegionPicker = { showRegionSheet = true },
+                    onOpenSongRecognition = {
+                        val hasMic = ContextCompat.checkSelfPermission(
+                            searchCtx,
+                            Manifest.permission.RECORD_AUDIO,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasMic) {
+                            showSongRecognitionSheet = true
+                        } else {
+                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
                     onToggleSource = onToggleSource,
                     onSubmitQuery = onSubmitQuery,
                     onTriggerMaxSearch = onTriggerMaxSearch,
@@ -1100,6 +1149,7 @@ private fun SearchMainResultsView(
     onSelectScope: (SearchScope) -> Unit,
     onSelectSmartFilter: (SearchSmartFilter) -> Unit = {},
     onOpenRegionPicker: () -> Unit = {},
+    onOpenSongRecognition: () -> Unit = {},
     onToggleSource: () -> Unit,
     onSubmitQuery: (String) -> Unit,
     onTriggerMaxSearch: () -> Unit = {},
@@ -1194,16 +1244,38 @@ private fun SearchMainResultsView(
                 }
             }
 
-            SearchInputPill(
-                value = uiState.query,
-                placeholder = if (uiState.source == AudioSourceType.LOCAL) {
-                    "Cari di pustaka lokal..."
-                } else {
-                    "Judul lagu, artis, album, atau lirik..."
-                },
-                onValueChange = onQueryChange,
-                onSubmit = { onSubmitQuery(uiState.query) },
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SearchInputPill(
+                    value = uiState.query,
+                    placeholder = if (uiState.source == AudioSourceType.LOCAL) {
+                        "Cari di pustaka lokal..."
+                    } else {
+                        "Judul lagu, artis, album, atau lirik..."
+                    },
+                    onValueChange = onQueryChange,
+                    onSubmit = { onSubmitQuery(uiState.query) },
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                    onClick = onOpenSongRecognition,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = "Kenali lagu di sekitar",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
 
             MupaChipRow {
                 MupaSegmentedTabs(
@@ -3031,11 +3103,13 @@ private fun SearchInputPill(
     placeholder: String,
     onValueChange: (String) -> Unit,
     onSubmit: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
         singleLine = true,
+        modifier = modifier,
         textStyle = MaterialTheme.typography.bodyLarge.copy(
             color = MaterialTheme.colorScheme.onSurface,
         ),
@@ -3088,4 +3162,172 @@ private fun SearchInputPill(
             }
         },
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MupaSongRecognitionSheet(
+    onDismiss: () -> Unit,
+    onUseMatchedQuery: (String) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var attemptNonce by remember { mutableStateOf(0) }
+    var phase by remember { mutableStateOf<SongRecognitionPhase>(SongRecognitionPhase.Idle) }
+
+    LaunchedEffect(attemptNonce) {
+        MupaSongRecognizer.listenAndRecognize { nextPhase ->
+            phase = nextPhase
+        }
+    }
+
+    val ampTarget = when (val p = phase) {
+        is SongRecognitionPhase.Listening -> p.amplitude
+        is SongRecognitionPhase.Matching -> 0.55f
+        else -> 0.15f
+    }
+    val smoothAmp by animateFloatAsState(
+        targetValue = ampTarget,
+        animationSpec = tween(140),
+        label = "shazamAmp",
+    )
+    val accent = MaterialTheme.colorScheme.primary
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                text = "Kenali Lagu",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+
+            when (val current = phase) {
+                is SongRecognitionPhase.Idle,
+                is SongRecognitionPhase.Listening,
+                is SongRecognitionPhase.Matching -> {
+                    Box(
+                        modifier = Modifier.size(152.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val rBase = size.minDimension * 0.28f
+                            for (ring in 1..3) {
+                                val r = rBase + (ring * 18.dp.toPx()) * (0.65f + 0.55f * smoothAmp)
+                                val alpha = ((0.55f - ring * 0.14f) * (0.5f + smoothAmp * 0.6f)).coerceIn(0.08f, 0.7f)
+                                drawCircle(
+                                    color = accent.copy(alpha = alpha),
+                                    radius = r.coerceAtMost(size.minDimension * 0.49f),
+                                    style = Stroke(width = 1.6.dp.toPx()),
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(76.dp)
+                                .clip(CircleShape)
+                                .background(accent.copy(alpha = 0.18f))
+                                .border(1.5.dp, accent.copy(alpha = 0.75f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(36.dp),
+                            )
+                        }
+                    }
+                    val statusText = when (current) {
+                        is SongRecognitionPhase.Listening -> current.status
+                        is SongRecognitionPhase.Matching -> current.status
+                        else -> "Menyiapkan mikrofon..."
+                    }
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    MupaTextButton(text = "Batal", onClick = onDismiss)
+                }
+
+                is SongRecognitionPhase.Matched -> {
+                    val m = current.match
+                    MupaArtworkBox(
+                        artworkUrl = m.artworkUrl,
+                        contentDescription = m.title,
+                        size = 112.dp,
+                        shape = MupaRadii.ArtworkLarge,
+                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = m.title,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = listOfNotNull(m.artist.takeIf { it.isNotBlank() }, m.albumTitle).joinToString(" · "),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        MupaSecondaryButton(
+                            text = "Coba Lagi",
+                            onClick = { attemptNonce++ },
+                            modifier = Modifier.weight(1f),
+                        )
+                        MupaPrimaryButton(
+                            text = "Cari di Mupa",
+                            onClick = { onUseMatchedQuery(m.searchQuery) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                is SongRecognitionPhase.Failed -> {
+                    Text(
+                        text = current.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        MupaSecondaryButton(
+                            text = "Tutup",
+                            onClick = onDismiss,
+                            modifier = Modifier.weight(1f),
+                        )
+                        MupaPrimaryButton(
+                            text = "Dengarkan Lagi",
+                            onClick = { attemptNonce++ },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

@@ -819,6 +819,39 @@ class MupaPlaybackService : MediaLibraryService() {
             .build()
 
         exoPlayer.addListener(serviceRecoveryListener)
+        exoPlayer.addAnalyticsListener(
+            object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+                override fun onAudioInputFormatChanged(
+                    eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                    format: androidx.media3.common.Format,
+                    decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
+                ) {
+                    val cur = MupaMediaSessionBridge.latestAudioStats
+                    MupaMediaSessionBridge.latestAudioStats = cur.copy(
+                        mediaId = exoPlayer.currentMediaItem?.mediaId.orEmpty(),
+                        mimeType = format.sampleMimeType ?: format.containerMimeType.orEmpty(),
+                        codecs = format.codecs.orEmpty(),
+                        bitrateBps = if (format.bitrate > 0) format.bitrate else format.averageBitrate,
+                        sampleRateHz = format.sampleRate,
+                        channelCount = format.channelCount,
+                        pcmEncoding = format.pcmEncoding,
+                    )
+                }
+
+                override fun onAudioDecoderInitialized(
+                    eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                    decoderName: String,
+                    initializedTimestampMs: Long,
+                    initializationDurationMs: Long,
+                ) {
+                    val cur = MupaMediaSessionBridge.latestAudioStats
+                    MupaMediaSessionBridge.latestAudioStats = cur.copy(
+                        mediaId = exoPlayer.currentMediaItem?.mediaId.orEmpty(),
+                        decoderName = decoderName,
+                    )
+                }
+            },
+        )
         player = exoPlayer
         updateAdaptiveWakeMode(exoPlayer)
         val bitmapLoader = MupaResilientBitmapLoader(this, okHttpClient, serviceScope)
@@ -940,6 +973,9 @@ class MupaPlaybackService : MediaLibraryService() {
                 MupaMediaSessionBridge.dispatchToggleFavorite()
                 refreshSessionCustomLayout()
             }
+            ACTION_WIDGET_REPEAT -> mainHandler.post {
+                MupaMediaSessionBridge.dispatchCycleRepeat()
+            }
         }
         return super.onStartCommand(intent, flags, startId)
     }
@@ -1040,6 +1076,7 @@ class MupaPlaybackService : MediaLibraryService() {
         const val ACTION_WIDGET_NEXT = "com.xeno.mupa.action.WIDGET_NEXT"
         const val ACTION_WIDGET_PREV = "com.xeno.mupa.action.WIDGET_PREV"
         const val ACTION_WIDGET_FAVORITE = "com.xeno.mupa.action.WIDGET_FAVORITE"
+        const val ACTION_WIDGET_REPEAT = "com.xeno.mupa.action.WIDGET_REPEAT"
         private const val SESSION_ACTIVITY_REQUEST_CODE = 1001
         private const val MAX_SERVICE_RETRY_ATTEMPTS = 6
         private const val STALL_POLL_INTERVAL_MS = 1_500L

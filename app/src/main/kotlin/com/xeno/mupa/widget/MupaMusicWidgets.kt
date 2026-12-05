@@ -12,12 +12,13 @@ import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.view.View
 import android.widget.RemoteViews
 import com.xeno.mupa.MainActivity
 import com.xeno.mupa.R
@@ -30,9 +31,20 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 
 class MupaWidgetCompact2x2Provider : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        MupaWidgetUpdater.refreshAll(context)
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
         MupaWidgetUpdater.refreshAll(context)
     }
 }
@@ -41,10 +53,30 @@ class MupaWidgetBar4x1Provider : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         MupaWidgetUpdater.refreshAll(context)
     }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        MupaWidgetUpdater.refreshAll(context)
+    }
 }
 
 class MupaWidgetCard4x2Provider : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        MupaWidgetUpdater.refreshAll(context)
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
         MupaWidgetUpdater.refreshAll(context)
     }
 }
@@ -56,6 +88,7 @@ class MupaWidgetActionReceiver : BroadcastReceiver() {
             MupaPlaybackService.ACTION_WIDGET_PLAY_PAUSE -> MupaMediaSessionBridge.dispatchPlayPause()
             MupaPlaybackService.ACTION_WIDGET_NEXT -> MupaMediaSessionBridge.dispatchSkipNext()
             MupaPlaybackService.ACTION_WIDGET_PREV -> MupaMediaSessionBridge.dispatchSkipPrevious()
+            MupaPlaybackService.ACTION_WIDGET_REPEAT -> MupaMediaSessionBridge.dispatchCycleRepeat()
             MupaPlaybackService.ACTION_WIDGET_FAVORITE -> {
                 MupaMediaSessionBridge.dispatchToggleFavorite()
                 true
@@ -82,10 +115,11 @@ class MupaWidgetActionReceiver : BroadcastReceiver() {
 }
 
 /**
- * Pengelola pembaruan reaktif untuk ketiga widget layar utama Mupa (2×2, 4×1, 4×2).
- * - Zero background polling (0% baterai saat idle).
- * - Ekstraksi warna aksen dinamis dari sampul album untuk nuansa kaca ambient.
- * - Menyimpan snapshot terakhir di SharedPreferences agar widget langsung tampil setelah reboot.
+ * Mupa v3.8.0 — Pengelola widget layar utama bergaya Frosted Artwork + Live Synced Lyrics:
+ * - Zero background polling (0% baterai saat idle, saat 0 widget, atau saat layar mati).
+ * - Backdrop buram frosted 120×120 (2-pass separable box blur, hanya beberapa KB via Binder IPC).
+ * - Double-buffered ViewFlipper bebas flicker untuk transisi lirik langsung di 2×2 & 4×2.
+ * - Responsive height collapse pada 2×2 agar tidak pernah terpotong di grid kecil HyperOS.
  */
 object MupaWidgetUpdater {
     private const val PREFS_NAME = "mupa_widget_state"
@@ -94,9 +128,11 @@ object MupaWidgetUpdater {
     private const val KEY_ARTWORK = "artwork"
     private const val KEY_PLAYING = "playing"
     private const val KEY_FAVORITE = "favorite"
+    private const val KEY_REPEAT = "repeat"
     private const val DEFAULT_ACCENT = 0xFFFF5A3C.toInt()
     private const val FAV_ACTIVE_COLOR = 0xFFFF5A3C.toInt()
-    private const val FAV_IDLE_COLOR = 0xCCF6F4EF.toInt()
+    private const val IDLE_ICON_COLOR = 0xCCF6F4EF.toInt()
+    private const val COMPACT_2X2_BELOW_DP = 138
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -104,19 +140,31 @@ object MupaWidgetUpdater {
     private var cachedArtworkKey: String? = null
 
     @Volatile
-    private var cachedArtworkBitmap: Bitmap? = null
+    private var cachedRoundedCover: Bitmap? = null
+
+    @Volatile
+    private var cachedCircleCover: Bitmap? = null
+
+    @Volatile
+    private var cachedFrostedBackdrop: Bitmap? = null
 
     @Volatile
     private var cachedAccentColor: Int = DEFAULT_ACCENT
 
     @Volatile
-    private var cachedSecondaryColor: Int = 0xFF2B2038.toInt()
+    private var liveCurrentLyric: String = ""
 
     @Volatile
-    private var cachedBackdropKey: String? = null
+    private var liveNextLyric: String = ""
 
     @Volatile
-    private var cachedBackdropBitmap: Bitmap? = null
+    private var livePositionMs: Long = 0L
+
+    @Volatile
+    private var liveDurationMs: Long = 0L
+
+    private data class FlipState(var child: Int = 0, var lastPrimary: String = "")
+    private val flipStates = ConcurrentHashMap<Int, FlipState>()
 
     enum class WidgetSize(val label: String) {
         CARD_4X2("4×2 Kartu"),
@@ -124,10 +172,6 @@ object MupaWidgetUpdater {
         COMPACT_2X2("2×2 Kompak"),
     }
 
-    /**
-     * Meminta launcher menambahkan widget Mupa ke layar utama secara langsung (Android 8+).
-     * Mengembalikan false jika launcher tidak mendukung pin otomatis.
-     */
     fun requestPinWidget(context: Context, size: WidgetSize): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         val mgr = AppWidgetManager.getInstance(context)
@@ -141,10 +185,24 @@ object MupaWidgetUpdater {
         return runCatching { mgr.requestPinAppWidget(component, null, null) }.getOrDefault(false)
     }
 
+    fun hasAnyWidget(context: Context): Boolean {
+        val appCtx = context.applicationContext
+        val mgr = AppWidgetManager.getInstance(appCtx)
+        return mgr.getAppWidgetIds(ComponentName(appCtx, MupaWidgetCompact2x2Provider::class.java)).isNotEmpty() ||
+            mgr.getAppWidgetIds(ComponentName(appCtx, MupaWidgetBar4x1Provider::class.java)).isNotEmpty() ||
+            mgr.getAppWidgetIds(ComponentName(appCtx, MupaWidgetCard4x2Provider::class.java)).isNotEmpty()
+    }
+
+    private fun isScreenInteractive(context: Context): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        return pm?.isInteractive != false
+    }
+
     private data class LoadedArtwork(
-        val bitmap: Bitmap,
+        val roundedCover: Bitmap,
+        val circleCover: Bitmap,
+        val frostedBackdrop: Bitmap,
         val accentColor: Int,
-        val secondaryColor: Int,
     )
 
     fun updatePlaybackState(
@@ -154,8 +212,17 @@ object MupaWidgetUpdater {
         artworkUrl: String?,
         isPlaying: Boolean,
         isFavorite: Boolean,
+        isRepeatActive: Boolean = false,
+        positionMs: Long = livePositionMs,
+        durationMs: Long = liveDurationMs,
+        currentLyric: String = liveCurrentLyric,
+        nextLyric: String = liveNextLyric,
     ) {
         val appCtx = context.applicationContext
+        livePositionMs = positionMs.coerceAtLeast(0L)
+        liveDurationMs = durationMs.coerceAtLeast(0L)
+        liveCurrentLyric = currentLyric
+        liveNextLyric = nextLyric
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit()
             .putString(KEY_TITLE, title.orEmpty())
@@ -163,11 +230,35 @@ object MupaWidgetUpdater {
             .putString(KEY_ARTWORK, artworkUrl.orEmpty())
             .putBoolean(KEY_PLAYING, isPlaying)
             .putBoolean(KEY_FAVORITE, isFavorite)
+            .putBoolean(KEY_REPEAT, isRepeatActive)
             .apply()
         refreshAll(appCtx)
     }
 
-    fun refreshAll(context: Context) {
+    /**
+     * Pembaruan ringan (lirik aktif + progres 4×2) tanpa disk write.
+     * Otomatis dilewati bila tidak ada widget terpasang atau layar sedang mati.
+     */
+    fun updateLiveTick(
+        context: Context,
+        positionMs: Long,
+        durationMs: Long,
+        currentLyric: String,
+        nextLyric: String,
+    ) {
+        val appCtx = context.applicationContext
+        if (!isScreenInteractive(appCtx) || !hasAnyWidget(appCtx)) return
+        val lyricChanged = currentLyric != liveCurrentLyric || nextLyric != liveNextLyric
+        val secChanged = (positionMs / 1000L) != (livePositionMs / 1000L) || durationMs != liveDurationMs
+        if (!lyricChanged && !secChanged) return
+        livePositionMs = positionMs.coerceAtLeast(0L)
+        liveDurationMs = durationMs.coerceAtLeast(0L)
+        liveCurrentLyric = currentLyric
+        liveNextLyric = nextLyric
+        refreshAll(appCtx, animateLyricFlip = lyricChanged)
+    }
+
+    fun refreshAll(context: Context, animateLyricFlip: Boolean = false) {
         val appCtx = context.applicationContext
         val mgr = AppWidgetManager.getInstance(appCtx)
         val ids2x2 = mgr.getAppWidgetIds(ComponentName(appCtx, MupaWidgetCompact2x2Provider::class.java))
@@ -181,24 +272,56 @@ object MupaWidgetUpdater {
         val artworkUrl = prefs.getString(KEY_ARTWORK, null)?.takeIf { it.isNotBlank() }
         val isPlaying = prefs.getBoolean(KEY_PLAYING, false)
         val isFavorite = prefs.getBoolean(KEY_FAVORITE, false)
+        val isRepeatActive = prefs.getBoolean(KEY_REPEAT, false)
 
-        val cachedBmp = if (artworkUrl != null && cachedArtworkKey == artworkUrl && cachedArtworkBitmap?.isRecycled == false) {
-            cachedArtworkBitmap
+        val cached = if (
+            artworkUrl != null &&
+            cachedArtworkKey == artworkUrl &&
+            cachedRoundedCover?.isRecycled == false &&
+            cachedCircleCover?.isRecycled == false &&
+            cachedFrostedBackdrop?.isRecycled == false
+        ) {
+            LoadedArtwork(
+                roundedCover = cachedRoundedCover!!,
+                circleCover = cachedCircleCover!!,
+                frostedBackdrop = cachedFrostedBackdrop!!,
+                accentColor = cachedAccentColor,
+            )
         } else {
             null
         }
-        val accent = if (cachedBmp != null) cachedAccentColor else DEFAULT_ACCENT
-        val secondary = if (cachedBmp != null) cachedSecondaryColor else 0xFF231D2E.toInt()
 
-        // Push sinkron instan agar launcher langsung menerima layout & PendingIntent tanpa menunggu jaringan
-        pushAllWidgets(appCtx, mgr, ids2x2, ids4x1, ids4x2, title, artist, cachedBmp, accent, secondary, isPlaying, isFavorite)
+        pushAllWidgets(
+            appCtx = appCtx,
+            mgr = mgr,
+            ids2x2 = ids2x2,
+            ids4x1 = ids4x1,
+            ids4x2 = ids4x2,
+            title = title,
+            artist = artist,
+            art = cached,
+            isPlaying = isPlaying,
+            isFavorite = isFavorite,
+            isRepeatActive = isRepeatActive,
+            animateLyricFlip = animateLyricFlip,
+        )
 
-        if (artworkUrl != null && cachedBmp == null) {
+        if (artworkUrl != null && cached == null) {
             ioScope.launch {
-                val loaded = loadArtworkAndAccent(artworkUrl) ?: return@launch
+                val loaded = loadArtworkAndFrosted(artworkUrl) ?: return@launch
                 pushAllWidgets(
-                    appCtx, mgr, ids2x2, ids4x1, ids4x2, title, artist,
-                    loaded.bitmap, loaded.accentColor, loaded.secondaryColor, isPlaying, isFavorite,
+                    appCtx = appCtx,
+                    mgr = mgr,
+                    ids2x2 = ids2x2,
+                    ids4x1 = ids4x1,
+                    ids4x2 = ids4x2,
+                    title = title,
+                    artist = artist,
+                    art = loaded,
+                    isPlaying = isPlaying,
+                    isFavorite = isFavorite,
+                    isRepeatActive = isRepeatActive,
+                    animateLyricFlip = false,
                 )
             }
         }
@@ -212,59 +335,118 @@ object MupaWidgetUpdater {
         ids4x2: IntArray,
         title: String,
         artist: String,
-        bmp: Bitmap?,
-        accentColor: Int,
-        secondaryColor: Int,
+        art: LoadedArtwork?,
         isPlaying: Boolean,
         isFavorite: Boolean,
+        isRepeatActive: Boolean,
+        animateLyricFlip: Boolean,
     ) {
-        val backdrop = getOrCreateAmbientBackdrop(accentColor, secondaryColor)
+        val accent = art?.accentColor ?: DEFAULT_ACCENT
+        val hasSynced = liveCurrentLyric.isNotBlank()
+        val primaryLine = if (hasSynced) liveCurrentLyric else title
+        val secondaryLine = if (hasSynced) liveNextLyric else artist
+        val headerLine = if (hasSynced) "$title — $artist" else "MUPA"
+        val combinedBarTitle = if (title == "Mupa" && artist == "Ketuk untuk memutar") {
+            "Mupa — Ketuk untuk memutar"
+        } else {
+            "$title — $artist"
+        }
+
         runCatching {
-            if (ids2x2.isNotEmpty()) {
-                val views = buildViews(appCtx, R.layout.widget_mupa_2x2, title, artist, bmp, backdrop, accentColor, isPlaying, isFavorite, hasPrev = false, hasFav = false, hasBrand = true)
-                mgr.updateAppWidget(ids2x2, views)
+            ids2x2.forEach { widgetId ->
+                val minHeightDp = mgr.getAppWidgetOptions(widgetId)
+                    .getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 160)
+                val compact = minHeightDp in 1 until COMPACT_2X2_BELOW_DP
+                val views = build2x2Views(
+                    context = appCtx,
+                    widgetId = widgetId,
+                    header = headerLine,
+                    primaryLine = primaryLine,
+                    secondaryLine = if (compact) "" else secondaryLine,
+                    art = art,
+                    accentColor = accent,
+                    isPlaying = isPlaying,
+                    animateLyricFlip = animateLyricFlip,
+                )
+                mgr.updateAppWidget(widgetId, views)
             }
+
             if (ids4x1.isNotEmpty()) {
-                val views = buildViews(appCtx, R.layout.widget_mupa_4x1, title, artist, bmp, backdrop, accentColor, isPlaying, isFavorite, hasPrev = true, hasFav = false, hasBrand = false)
+                val views = build4x1Views(
+                    context = appCtx,
+                    combinedTitle = combinedBarTitle,
+                    art = art,
+                    accentColor = accent,
+                    isPlaying = isPlaying,
+                    isFavorite = isFavorite,
+                    isRepeatActive = isRepeatActive,
+                )
                 mgr.updateAppWidget(ids4x1, views)
             }
-            if (ids4x2.isNotEmpty()) {
-                val views = buildViews(appCtx, R.layout.widget_mupa_4x2, title, artist, bmp, backdrop, accentColor, isPlaying, isFavorite, hasPrev = true, hasFav = true, hasBrand = true)
-                mgr.updateAppWidget(ids4x2, views)
+
+            ids4x2.forEach { widgetId ->
+                val views = build4x2Views(
+                    context = appCtx,
+                    widgetId = widgetId,
+                    header = headerLine,
+                    primaryLine = primaryLine,
+                    secondaryLine = secondaryLine,
+                    art = art,
+                    accentColor = accent,
+                    isPlaying = isPlaying,
+                    isFavorite = isFavorite,
+                    animateLyricFlip = animateLyricFlip,
+                )
+                mgr.updateAppWidget(widgetId, views)
             }
         }
     }
 
-    private fun buildViews(
+    private fun build2x2Views(
         context: Context,
-        layoutRes: Int,
-        title: String,
-        artist: String,
-        coverBitmap: Bitmap?,
-        backdropBitmap: Bitmap?,
+        widgetId: Int,
+        header: String,
+        primaryLine: String,
+        secondaryLine: String,
+        art: LoadedArtwork?,
+        accentColor: Int,
+        isPlaying: Boolean,
+        animateLyricFlip: Boolean,
+    ): RemoteViews {
+        val views = RemoteViews(context.packageName, R.layout.widget_mupa_2x2)
+        bindBackdrop(views, art?.frostedBackdrop)
+        views.setTextViewText(R.id.widget_brand, header)
+        views.setTextColor(R.id.widget_brand, makePastelBrandTint(accentColor))
+        bindFlipperLyric(views, widgetId, primaryLine, secondaryLine, animateLyricFlip)
+        views.setImageViewResource(
+            R.id.widget_btn_play,
+            if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
+        )
+        val openPending = openAppPendingIntent(context, 2102)
+        views.setOnClickPendingIntent(android.R.id.background, openPending)
+        views.setOnClickPendingIntent(R.id.widget_root, openPending)
+        views.setOnClickPendingIntent(R.id.widget_btn_prev, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_PREV, 2203))
+        views.setOnClickPendingIntent(R.id.widget_btn_play, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_PLAY_PAUSE, 2201))
+        views.setOnClickPendingIntent(R.id.widget_btn_next, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_NEXT, 2202))
+        return views
+    }
+
+    private fun build4x1Views(
+        context: Context,
+        combinedTitle: String,
+        art: LoadedArtwork?,
         accentColor: Int,
         isPlaying: Boolean,
         isFavorite: Boolean,
-        hasPrev: Boolean,
-        hasFav: Boolean,
-        hasBrand: Boolean,
+        isRepeatActive: Boolean,
     ): RemoteViews {
-        val views = RemoteViews(context.packageName, layoutRes)
-        views.setTextViewText(R.id.widget_title, title)
-        views.setTextViewText(R.id.widget_artist, artist)
-        if (backdropBitmap != null && !backdropBitmap.isRecycled) {
-            views.setInt(R.id.widget_tint_overlay, "setColorFilter", 0)
-            views.setImageViewBitmap(R.id.widget_tint_overlay, backdropBitmap)
-        } else {
-            views.setInt(R.id.widget_tint_overlay, "setColorFilter", accentColor)
-        }
-        if (hasBrand) {
-            views.setTextColor(R.id.widget_brand, makePastelBrandTint(accentColor))
-        }
-
-        if (coverBitmap != null && !coverBitmap.isRecycled) {
+        val views = RemoteViews(context.packageName, R.layout.widget_mupa_4x1)
+        bindBackdrop(views, art?.frostedBackdrop)
+        views.setTextViewText(R.id.widget_title, combinedTitle)
+        val circle = art?.circleCover
+        if (circle != null && !circle.isRecycled) {
             views.setInt(R.id.widget_cover, "setBackgroundResource", 0)
-            views.setImageViewBitmap(R.id.widget_cover, coverBitmap)
+            views.setImageViewBitmap(R.id.widget_cover, circle)
         } else {
             views.setInt(R.id.widget_cover, "setBackgroundResource", R.drawable.bg_widget_cover_placeholder)
             views.setImageViewResource(R.id.widget_cover, R.drawable.ic_notification)
@@ -273,50 +455,139 @@ object MupaWidgetUpdater {
             R.id.widget_btn_play,
             if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
         )
+        views.setImageViewResource(
+            R.id.widget_btn_fav,
+            if (isFavorite) R.drawable.ic_notif_favorite_filled else R.drawable.ic_notif_favorite_border,
+        )
+        views.setInt(R.id.widget_btn_fav, "setColorFilter", if (isFavorite) FAV_ACTIVE_COLOR else IDLE_ICON_COLOR)
+        views.setInt(R.id.widget_btn_repeat, "setColorFilter", if (isRepeatActive) makePastelBrandTint(accentColor) else IDLE_ICON_COLOR)
 
+        val openPending = openAppPendingIntent(context, 2101)
+        views.setOnClickPendingIntent(android.R.id.background, openPending)
+        views.setOnClickPendingIntent(R.id.widget_root, openPending)
+        views.setOnClickPendingIntent(R.id.widget_cover, openPending)
+        views.setOnClickPendingIntent(R.id.widget_btn_fav, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_FAVORITE, 2204))
+        views.setOnClickPendingIntent(R.id.widget_btn_prev, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_PREV, 2203))
+        views.setOnClickPendingIntent(R.id.widget_btn_play, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_PLAY_PAUSE, 2201))
+        views.setOnClickPendingIntent(R.id.widget_btn_next, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_NEXT, 2202))
+        views.setOnClickPendingIntent(R.id.widget_btn_repeat, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_REPEAT, 2205))
+        return views
+    }
+
+    private fun build4x2Views(
+        context: Context,
+        widgetId: Int,
+        header: String,
+        primaryLine: String,
+        secondaryLine: String,
+        art: LoadedArtwork?,
+        accentColor: Int,
+        isPlaying: Boolean,
+        isFavorite: Boolean,
+        animateLyricFlip: Boolean,
+    ): RemoteViews {
+        val views = RemoteViews(context.packageName, R.layout.widget_mupa_4x2)
+        bindBackdrop(views, art?.frostedBackdrop)
+        views.setTextViewText(R.id.widget_brand, header)
+        views.setTextColor(R.id.widget_brand, makePastelBrandTint(accentColor))
+        bindFlipperLyric(views, widgetId, primaryLine, secondaryLine, animateLyricFlip)
+
+        val progress = if (liveDurationMs > 0L) {
+            ((livePositionMs * 1000L) / liveDurationMs).toInt().coerceIn(0, 1000)
+        } else {
+            0
+        }
+        views.setProgressBar(R.id.widget_progress, 1000, progress, false)
+        views.setTextViewText(R.id.widget_elapsed, formatClock(livePositionMs))
+        views.setTextViewText(R.id.widget_duration, formatClock(liveDurationMs))
+
+        val cover = art?.roundedCover
+        if (cover != null && !cover.isRecycled) {
+            views.setInt(R.id.widget_cover, "setBackgroundResource", 0)
+            views.setImageViewBitmap(R.id.widget_cover, cover)
+        } else {
+            views.setInt(R.id.widget_cover, "setBackgroundResource", R.drawable.bg_widget_cover_placeholder)
+            views.setImageViewResource(R.id.widget_cover, R.drawable.ic_notification)
+        }
+        views.setImageViewResource(
+            R.id.widget_btn_play,
+            if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
+        )
+        views.setImageViewResource(
+            R.id.widget_btn_fav,
+            if (isFavorite) R.drawable.ic_notif_favorite_filled else R.drawable.ic_notif_favorite_border,
+        )
+        views.setInt(R.id.widget_btn_fav, "setColorFilter", if (isFavorite) FAV_ACTIVE_COLOR else IDLE_ICON_COLOR)
+
+        val openPending = openAppPendingIntent(context, 2104)
+        views.setOnClickPendingIntent(android.R.id.background, openPending)
+        views.setOnClickPendingIntent(R.id.widget_root, openPending)
+        views.setOnClickPendingIntent(R.id.widget_cover, openPending)
+        views.setOnClickPendingIntent(R.id.widget_btn_fav, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_FAVORITE, 2204))
+        views.setOnClickPendingIntent(R.id.widget_btn_prev, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_PREV, 2203))
+        views.setOnClickPendingIntent(R.id.widget_btn_play, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_PLAY_PAUSE, 2201))
+        views.setOnClickPendingIntent(R.id.widget_btn_next, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_NEXT, 2202))
+        return views
+    }
+
+    private fun bindBackdrop(views: RemoteViews, backdrop: Bitmap?) {
+        if (backdrop != null && !backdrop.isRecycled) {
+            views.setViewVisibility(R.id.widget_backdrop, View.VISIBLE)
+            views.setImageViewBitmap(R.id.widget_backdrop, backdrop)
+        } else {
+            views.setViewVisibility(R.id.widget_backdrop, View.GONE)
+        }
+    }
+
+    /**
+     * Trik anti-flicker ViewFlipper: hanya memanggil setDisplayedChild saat lirik benar-benar berganti;
+     * pada tick progres biasa, kedua slot A & B ditulis seragam tanpa flip sehingga animasi tidak terulang.
+     */
+    private fun bindFlipperLyric(
+        views: RemoteViews,
+        widgetId: Int,
+        primary: String,
+        secondary: String,
+        allowFlip: Boolean,
+    ) {
+        val st = flipStates.getOrPut(widgetId) { FlipState() }
+        val nextVisibility = if (secondary.isBlank()) View.GONE else View.VISIBLE
+        if (allowFlip && st.lastPrimary.isNotEmpty() && st.lastPrimary != primary) {
+            val nextChild = if (st.child == 0) 1 else 0
+            st.child = nextChild
+            st.lastPrimary = primary
+            if (nextChild == 0) {
+                views.setTextViewText(R.id.widget_lyric_a, primary)
+                views.setTextViewText(R.id.widget_next_a, secondary)
+                views.setViewVisibility(R.id.widget_next_a, nextVisibility)
+            } else {
+                views.setTextViewText(R.id.widget_lyric_b, primary)
+                views.setTextViewText(R.id.widget_next_b, secondary)
+                views.setViewVisibility(R.id.widget_next_b, nextVisibility)
+            }
+            views.setDisplayedChild(R.id.widget_lyric_flipper, nextChild)
+        } else {
+            st.lastPrimary = primary
+            views.setTextViewText(R.id.widget_lyric_a, primary)
+            views.setTextViewText(R.id.widget_next_a, secondary)
+            views.setViewVisibility(R.id.widget_next_a, nextVisibility)
+            views.setTextViewText(R.id.widget_lyric_b, primary)
+            views.setTextViewText(R.id.widget_next_b, secondary)
+            views.setViewVisibility(R.id.widget_next_b, nextVisibility)
+        }
+    }
+
+    private fun openAppPendingIntent(context: Context, reqCode: Int): PendingIntent {
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(MupaPlaybackService.EXTRA_OPEN_NOW_PLAYING, true)
         }
-        val openPending = PendingIntent.getActivity(
+        return PendingIntent.getActivity(
             context,
-            2100 + layoutRes % 100,
+            reqCode,
             openAppIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        views.setOnClickPendingIntent(R.id.widget_root, openPending)
-        views.setOnClickPendingIntent(R.id.widget_cover, openPending)
-
-        views.setOnClickPendingIntent(
-            R.id.widget_btn_play,
-            actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_PLAY_PAUSE, 2201),
-        )
-        views.setOnClickPendingIntent(
-            R.id.widget_btn_next,
-            actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_NEXT, 2202),
-        )
-        if (hasPrev) {
-            views.setOnClickPendingIntent(
-                R.id.widget_btn_prev,
-                actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_PREV, 2203),
-            )
-        }
-        if (hasFav) {
-            views.setImageViewResource(
-                R.id.widget_btn_fav,
-                if (isFavorite) R.drawable.ic_notif_favorite_filled else R.drawable.ic_notif_favorite_border,
-            )
-            views.setInt(
-                R.id.widget_btn_fav,
-                "setColorFilter",
-                if (isFavorite) FAV_ACTIVE_COLOR else FAV_IDLE_COLOR,
-            )
-            views.setOnClickPendingIntent(
-                R.id.widget_btn_fav,
-                actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_FAVORITE, 2204),
-            )
-        }
-        return views
     }
 
     private fun actionPendingIntent(context: Context, action: String, reqCode: Int): PendingIntent {
@@ -329,12 +600,29 @@ object MupaWidgetUpdater {
         )
     }
 
-    private fun loadArtworkAndAccent(artworkUrl: String?): LoadedArtwork? {
+    private fun formatClock(ms: Long): String {
+        val totalSec = (ms / 1000L).coerceAtLeast(0L)
+        val m = totalSec / 60L
+        val s = totalSec % 60L
+        return "%d:%02d".format(m, s)
+    }
+
+    private fun loadArtworkAndFrosted(artworkUrl: String?): LoadedArtwork? {
         if (artworkUrl.isNullOrBlank()) return null
-        val existing = cachedArtworkBitmap
-        if (cachedArtworkKey == artworkUrl && existing != null && !existing.isRecycled) {
-            return LoadedArtwork(existing, cachedAccentColor, cachedSecondaryColor)
+        if (
+            cachedArtworkKey == artworkUrl &&
+            cachedRoundedCover?.isRecycled == false &&
+            cachedCircleCover?.isRecycled == false &&
+            cachedFrostedBackdrop?.isRecycled == false
+        ) {
+            return LoadedArtwork(
+                roundedCover = cachedRoundedCover!!,
+                circleCover = cachedCircleCover!!,
+                frostedBackdrop = cachedFrostedBackdrop!!,
+                accentColor = cachedAccentColor,
+            )
         }
+
         val raw = runCatching {
             if (artworkUrl.startsWith("/")) {
                 val f = File(artworkUrl)
@@ -353,115 +641,117 @@ object MupaWidgetUpdater {
         }.getOrNull() ?: return null
 
         val accent = runCatching { extractVibrantAccent(raw) }.getOrDefault(DEFAULT_ACCENT)
-        val secondary = deriveSecondaryTone(accent)
-        val out = runCatching {
-            val target = 320
-            val side = minOf(raw.width, raw.height).coerceAtLeast(1)
-            val x = (raw.width - side) / 2
-            val y = (raw.height - side) / 2
-            val square = Bitmap.createBitmap(raw, x, y, side, side)
-            val scaled = Bitmap.createScaledBitmap(square, target, target, true)
-            val rounded = Bitmap.createBitmap(target, target, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(rounded)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-            }
-            canvas.drawRoundRect(RectF(0f, 0f, target.toFloat(), target.toFloat()), 48f, 48f, paint)
-            if (scaled !== square) scaled.recycle()
-            if (square !== raw) square.recycle()
-            rounded
-        }.getOrNull()
+        val side = minOf(raw.width, raw.height).coerceAtLeast(1)
+        val x = (raw.width - side) / 2
+        val y = (raw.height - side) / 2
+        val square = runCatching { Bitmap.createBitmap(raw, x, y, side, side) }.getOrNull()
         runCatching { raw.recycle() }
-        if (out == null) return null
+        if (square == null) return null
+
+        val rounded = runCatching { buildMaskedCover(square, size = 256, cornerFraction = 0.16f) }.getOrNull()
+        val circle = runCatching { buildMaskedCover(square, size = 192, cornerFraction = 0.50f) }.getOrNull()
+        val frosted = runCatching { buildFrostedBackdrop(square) }.getOrNull()
+        runCatching { square.recycle() }
+        if (rounded == null || circle == null || frosted == null) return null
 
         cachedArtworkKey = artworkUrl
-        cachedArtworkBitmap = out
+        cachedRoundedCover = rounded
+        cachedCircleCover = circle
+        cachedFrostedBackdrop = frosted
         cachedAccentColor = accent
-        cachedSecondaryColor = secondary
-        return LoadedArtwork(out, accent, secondary)
+        return LoadedArtwork(rounded, circle, frosted, accent)
+    }
+
+    private fun buildMaskedCover(square: Bitmap, size: Int, cornerFraction: Float): Bitmap {
+        val scaled = Bitmap.createScaledBitmap(square, size, size, true)
+        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        }
+        val radius = size * cornerFraction
+        canvas.drawRoundRect(RectF(0f, 0f, size.toFloat(), size.toFloat()), radius, radius, paint)
+        if (scaled !== square) scaled.recycle()
+        return out
     }
 
     /**
-     * v2.4 Dynamic Widget Backdrop: membangun gradien kaca ambient dua-orb (360x180 ringan, <250KB)
-     * agar widget 2x2, 4x1, dan 4x2 memancarkan warna album art secara harmonis.
+     * Backdrop frosted 120×120 (2-pass separable box blur, radius=3) — super cepat (<3ms),
+     * ringan di Binder IPC, dan mulus saat di-upscale GPU oleh ImageView centerCrop.
      */
-    private fun getOrCreateAmbientBackdrop(accentColor: Int, secondaryColor: Int): Bitmap? {
-        val key = "$accentColor|$secondaryColor"
-        val cached = cachedBackdropBitmap
-        if (cachedBackdropKey == key && cached != null && !cached.isRecycled) return cached
-        return runCatching {
-            val w = 360
-            val h = 180
-            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bmp)
-            val rect = RectF(0f, 0f, w.toFloat(), h.toFloat())
-            val radius = 34f
+    private fun buildFrostedBackdrop(square: Bitmap): Bitmap {
+        val dim = 120
+        val small = Bitmap.createScaledBitmap(square, dim, dim, true)
+        val src = IntArray(dim * dim)
+        val tmp = IntArray(dim * dim)
+        small.getPixels(src, 0, dim, 0, 0, dim, dim)
+        if (small !== square) small.recycle()
 
-            val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(
-                    0f, 0f, w.toFloat(), h.toFloat(),
-                    intArrayOf(
-                        withAlpha(accentColor, 92),
-                        withAlpha(secondaryColor, 68),
-                        Color.argb(18, 12, 12, 16),
-                    ),
-                    floatArrayOf(0f, 0.55f, 1f),
-                    Shader.TileMode.CLAMP,
-                )
-            }
-            canvas.drawRoundRect(rect, radius, radius, basePaint)
+        val radius = 3
+        repeat(2) {
+            boxBlurHorizontal(src, tmp, dim, dim, radius)
+            boxBlurVertical(tmp, src, dim, dim, radius)
+        }
 
-            val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(
-                    w * 0.16f, h * 0.25f, w * 0.56f,
-                    intArrayOf(withAlpha(accentColor, 118), Color.TRANSPARENT),
-                    null,
-                    Shader.TileMode.CLAMP,
-                )
-            }
-            canvas.drawRoundRect(rect, radius, radius, glowPaint)
-
-            val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 1.6f
-                shader = LinearGradient(
-                    0f, 0f, w.toFloat(), h.toFloat(),
-                    intArrayOf(
-                        Color.argb(96, 255, 255, 255),
-                        Color.argb(26, 255, 255, 255),
-                        Color.argb(12, 255, 255, 255),
-                    ),
-                    floatArrayOf(0f, 0.45f, 1f),
-                    Shader.TileMode.CLAMP,
-                )
-            }
-            canvas.drawRoundRect(RectF(1f, 1f, w - 1f, h - 1f), radius, radius, sheenPaint)
-
-            cachedBackdropKey = key
-            cachedBackdropBitmap = bmp
-            bmp
-        }.getOrNull()
+        val out = Bitmap.createBitmap(dim, dim, Bitmap.Config.ARGB_8888)
+        out.setPixels(src, 0, dim, 0, 0, dim, dim)
+        return out
     }
 
-    private fun deriveSecondaryTone(accentColor: Int): Int {
-        val hsv = FloatArray(3)
-        Color.colorToHSV(accentColor, hsv)
-        hsv[0] = (hsv[0] + 34f) % 360f
-        hsv[1] = (hsv[1] * 0.72f).coerceIn(0.25f, 0.70f)
-        hsv[2] = (hsv[2] * 0.45f).coerceIn(0.18f, 0.45f)
-        return Color.HSVToColor(0xFF, hsv)
+    private fun boxBlurHorizontal(src: IntArray, dst: IntArray, w: Int, h: Int, r: Int) {
+        val div = r * 2 + 1
+        for (y in 0 until h) {
+            val row = y * w
+            var rSum = 0
+            var gSum = 0
+            var bSum = 0
+            for (k in -r..r) {
+                val px = src[row + k.coerceIn(0, w - 1)]
+                rSum += (px shr 16) and 0xFF
+                gSum += (px shr 8) and 0xFF
+                bSum += px and 0xFF
+            }
+            for (x in 0 until w) {
+                dst[row + x] = (0xFF shl 24) or ((rSum / div) shl 16) or ((gSum / div) shl 8) or (bSum / div)
+                val outPx = src[row + (x - r).coerceIn(0, w - 1)]
+                val inPx = src[row + (x + r + 1).coerceIn(0, w - 1)]
+                rSum += ((inPx shr 16) and 0xFF) - ((outPx shr 16) and 0xFF)
+                gSum += ((inPx shr 8) and 0xFF) - ((outPx shr 8) and 0xFF)
+                bSum += (inPx and 0xFF) - (outPx and 0xFF)
+            }
+        }
+    }
+
+    private fun boxBlurVertical(src: IntArray, dst: IntArray, w: Int, h: Int, r: Int) {
+        val div = r * 2 + 1
+        for (x in 0 until w) {
+            var rSum = 0
+            var gSum = 0
+            var bSum = 0
+            for (k in -r..r) {
+                val px = src[k.coerceIn(0, h - 1) * w + x]
+                rSum += (px shr 16) and 0xFF
+                gSum += (px shr 8) and 0xFF
+                bSum += px and 0xFF
+            }
+            for (y in 0 until h) {
+                dst[y * w + x] = (0xFF shl 24) or ((rSum / div) shl 16) or ((gSum / div) shl 8) or (bSum / div)
+                val outPx = src[(y - r).coerceIn(0, h - 1) * w + x]
+                val inPx = src[(y + r + 1).coerceIn(0, h - 1) * w + x]
+                rSum += ((inPx shr 16) and 0xFF) - ((outPx shr 16) and 0xFF)
+                gSum += ((inPx shr 8) and 0xFF) - ((outPx shr 8) and 0xFF)
+                bSum += (inPx and 0xFF) - (outPx and 0xFF)
+            }
+        }
     }
 
     private fun makePastelBrandTint(accentColor: Int): Int {
         val hsv = FloatArray(3)
         Color.colorToHSV(accentColor, hsv)
-        hsv[1] = (hsv[1] * 0.45f).coerceIn(0.18f, 0.48f)
+        hsv[1] = (hsv[1] * 0.42f).coerceIn(0.16f, 0.45f)
         hsv[2] = 0.96f
-        return Color.HSVToColor(0xDD, hsv)
+        return Color.HSVToColor(0xE6, hsv)
     }
-
-    private fun withAlpha(color: Int, alpha: Int): Int =
-        Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
 
     private fun extractVibrantAccent(bitmap: Bitmap): Int {
         val sample = Bitmap.createScaledBitmap(bitmap, 16, 16, true)
@@ -478,7 +768,6 @@ object MupaWidgetUpdater {
                 val s = hsv[1]
                 val v = hsv[2]
                 if (v < 0.16f || s < 0.14f) continue
-                // Prioritaskan warna jenuh yang hidup namun bukan putih silau
                 val score = s * (1f - kotlin.math.abs(v - 0.65f))
                 if (score > bestScore) {
                     bestScore = score
@@ -490,11 +779,9 @@ object MupaWidgetUpdater {
         }
         if (sample !== bitmap) sample.recycle()
         if (bestScore < 0.12f) return DEFAULT_ACCENT
-        val tuned = floatArrayOf(
-            bestHue,
-            bestSat.coerceIn(0.42f, 0.78f),
-            bestVal.coerceIn(0.58f, 0.88f),
+        return Color.HSVToColor(
+            0xFF,
+            floatArrayOf(bestHue, bestSat.coerceIn(0.42f, 0.78f), bestVal.coerceIn(0.58f, 0.88f)),
         )
-        return Color.HSVToColor(0xFF, tuned)
     }
 }

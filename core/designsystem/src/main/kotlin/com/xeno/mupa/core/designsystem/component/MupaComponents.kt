@@ -923,6 +923,7 @@ fun MupaStatTile(
 ) {
     Column(
         modifier = modifier
+            .mupaPress3D(maxTiltDeg = 5f)
             .clip(MupaRadii.ArtworkMedium)
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.ArtworkMedium)
@@ -930,13 +931,12 @@ fun MupaStatTile(
         horizontalAlignment = Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(
+        MupaOdometerText(
             text = value,
             style = MaterialTheme.typography.titleLarge.copy(
                 fontFeatureSettings = TABULAR_NUMS_FEATURE,
             ),
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
         )
         Text(
             text = label,

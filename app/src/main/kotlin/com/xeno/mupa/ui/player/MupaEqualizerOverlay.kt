@@ -1,6 +1,8 @@
 package com.xeno.mupa.ui.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -12,17 +14,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -30,12 +37,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
+import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaTheme
+import com.xeno.mupa.data.audio.AutoEqHeadphoneEntry
+import com.xeno.mupa.playback.MupaMediaSessionBridge
 import com.xeno.mupa.playback.eq.EqPreset
 import com.xeno.mupa.playback.eq.FiveBandEqualizerProcessor
 import kotlin.math.roundToInt
@@ -60,6 +73,16 @@ fun MupaEqualizerOverlay(
     onVolumeBoostChange: (Int) -> Unit = {},
     playbackSpeed: Float = 1.0f,
     onPlaybackSpeedChange: (Float) -> Unit = {},
+    isPerSongTuningEnabled: Boolean = false,
+    onTogglePerSongTuning: () -> Unit = {},
+    autoEqQuery: String = "",
+    autoEqResults: List<AutoEqHeadphoneEntry> = emptyList(),
+    isSearchingAutoEq: Boolean = false,
+    activeAutoEqName: String? = null,
+    onAutoEqQueryChange: (String) -> Unit = {},
+    onApplyAutoEqEntry: (AutoEqHeadphoneEntry) -> Unit = {},
+    activeOutputRouteName: String = "Speaker HP",
+    activeOutputCodecLabel: String = "Internal DAC PCM",
     modifier: Modifier = Modifier,
 ) {
     val appearance = LocalMupaAppearance.current
@@ -105,6 +128,15 @@ fun MupaEqualizerOverlay(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            FilterChip(
+                selected = isPerSongTuningEnabled,
+                onClick = onTogglePerSongTuning,
+                label = { Text(if (isPerSongTuningEnabled) "Khusus Lagu Ini · Aktif" else "Khusus Lagu Ini") },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                ),
+            )
             EqPreset.entries.filter { it != EqPreset.CUSTOM }.forEach { preset ->
                 FilterChip(
                     selected = activePreset == preset,
@@ -309,6 +341,141 @@ fun MupaEqualizerOverlay(
                         ),
                     )
                 }
+            }
+        }
+
+        // v3.8.0 — AutoEQ 9.000+ Profil Headphone / TWS / IEM (terintegrasi ke Per-Device Audio Profile)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MupaRadii.Card)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Card)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Headphones,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "AutoEQ Headphone & TWS (9.000+)",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = activeAutoEqName?.let { "Aktif: $it" } ?: "Cari model TWS / IEM / Headphone kamu",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (activeAutoEqName != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = autoEqQuery,
+                onValueChange = onAutoEqQueryChange,
+                placeholder = { Text("mis. WH-1000XM5, Redmi Buds, AirPods...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (autoEqQuery.isNotEmpty()) {
+                        IconButton(onClick = { onAutoEqQueryChange("") }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Hapus")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = MupaRadii.Pill,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (isSearchingAutoEq) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().clip(MupaRadii.Pill),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (autoEqResults.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    autoEqResults.take(8).forEach { entry ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MupaRadii.ArtworkSmall)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .clickable { onApplyAutoEqEntry(entry) }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = entry.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = entry.source,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // v3.8.0 — Stats for Nerds & Active Bluetooth Codec
+        val stats = MupaMediaSessionBridge.latestAudioStats
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MupaRadii.Card)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Card)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "Info Audio & Codec Aktif",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "Output: $activeOutputRouteName · $activeOutputCodecLabel",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            val codecLabel = stats.mimeType.substringAfter("/", stats.mimeType).uppercase().ifBlank { "Menunggu stream" }
+            val bitrateLabel = if (stats.bitrateBps > 0) "${stats.bitrateBps / 1000} kbps" else "—"
+            val sampleLabel = if (stats.sampleRateHz > 0) "${stats.sampleRateHz / 1000.0} kHz" else "—"
+            val chLabel = when (stats.channelCount) {
+                1 -> "Mono"
+                2 -> "Stereo"
+                in 3..8 -> "${stats.channelCount}ch"
+                else -> "—"
+            }
+            Text(
+                text = "Stream: $codecLabel · $bitrateLabel · $sampleLabel · $chLabel",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (stats.decoderName.isNotBlank()) {
+                Text(
+                    text = "Decoder: ${stats.decoderName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
 
