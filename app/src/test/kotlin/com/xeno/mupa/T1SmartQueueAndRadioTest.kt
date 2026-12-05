@@ -242,4 +242,20 @@ class T1SmartQueueAndRadioTest {
             com.xeno.mupa.core.model.MupaTasteClassifier.classifyScene("Sparkle - movie ver.", "RADWIMPS"),
         )
     }
+
+    @Test
+    fun mupaLyricsRomanizerConvertsJapaneseAndKoreanOffline() {
+        val jp = com.xeno.mupa.data.lyrics.MupaLyricsRomanizer.romanize("君の名は ありがとう")
+        assertNotNull(jp)
+        assertTrue(jp!!.contains("kimi", ignoreCase = true))
+        assertTrue(jp.contains("arigatou", ignoreCase = true))
+
+        val kr = com.xeno.mupa.data.lyrics.MupaLyricsRomanizer.romanize("사랑해")
+        assertNotNull(kr)
+        assertTrue(kr!!.contains("sa", ignoreCase = true))
+        assertTrue(kr.contains("rang", ignoreCase = true))
+
+        // Teks Inggris/Indonesia tidak perlu romanisasi
+        assertEquals(null, com.xeno.mupa.data.lyrics.MupaLyricsRomanizer.romanize("Come up to meet you, tell you I'm sorry"))
+    }
 }

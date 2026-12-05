@@ -151,6 +151,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.MupaKineticFavoriteButton
 import com.xeno.mupa.core.designsystem.component.MupaGlassSurface
 import com.xeno.mupa.core.designsystem.component.UltraDynamicBackground
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
@@ -204,6 +205,7 @@ fun MupaPlayerOverlayHost(
     onCycleSleepTimer: () -> Unit,
     onCyclePlaybackSpeed: () -> Unit = {},
     onSetPlaybackSpeed: (Float) -> Unit = {},
+    onSubBassPunchChange: (Float) -> Unit = {},
     onVolumeBoostChange: (Int) -> Unit = {},
     onSelectEqPreset: (com.xeno.mupa.playback.eq.EqPreset) -> Unit,
     onEqBandChange: (Int, Float) -> Unit,
@@ -1456,6 +1458,9 @@ fun MupaPlayerOverlayHost(
                         onBandGainChange = onEqBandChange,
                         onReset = onResetEq,
                         onClose = onCloseOverlay,
+                        subBassPunchDb = playerState.eqSubBassDb,
+                        onSubBassPunchChange = onSubBassPunchChange,
+                        activeAudioProfileLabel = playerState.activeAudioProfileLabel,
                         volumeBoostPercent = playerState.volumeBoostPercent,
                         onVolumeBoostChange = onVolumeBoostChange,
                         playbackSpeed = playerState.playbackSpeed,
@@ -1699,6 +1704,7 @@ internal fun FullNowPlayingContent(
     onCycleSleepTimer: () -> Unit,
     onCyclePlaybackSpeed: () -> Unit = {},
     onSetPlaybackSpeed: (Float) -> Unit = {},
+    onSubBassPunchChange: (Float) -> Unit = {},
     onVolumeBoostChange: (Int) -> Unit = {},
     onOpenArtist: (com.xeno.mupa.core.model.Artist) -> Unit = {},
     trackTransitionDir: Int = 1,
@@ -2070,17 +2076,14 @@ internal fun FullNowPlayingContent(
                     }
                 }
             }
-            IconButton(
-                onClick = onToggleFavorite,
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(
-                    imageVector = if (track.isFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                    contentDescription = if (track.isFavorite) "Hapus dari favorit" else "Tambah ke favorit",
-                    tint = if (track.isFavorite) MaterialTheme.colorScheme.primary else MupaPalette.LogoCream.copy(alpha = 0.78f),
-                    modifier = Modifier.size(26.dp),
-                )
-            }
+            MupaKineticFavoriteButton(
+                isFavorite = track.isFavorite,
+                onToggle = onToggleFavorite,
+                activeColor = MaterialTheme.colorScheme.primary,
+                inactiveColor = MupaPalette.LogoCream.copy(alpha = 0.78f),
+                iconSize = 26.dp,
+                touchSize = 48.dp,
+            )
         }
 
         Spacer(modifier = Modifier.height(14.dp))

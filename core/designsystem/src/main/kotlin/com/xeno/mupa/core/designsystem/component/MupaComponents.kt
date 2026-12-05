@@ -315,12 +315,14 @@ fun MupaTrackRow(
     onMoreClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val rowInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
+            .mupaTactilePress(rowInteraction, pressedScale = 0.985f)
             .clip(MupaRadii.ArtworkMedium)
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = rowInteraction, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -342,7 +344,7 @@ fun MupaTrackRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (isPlaying) {
-                    PlayingBarsIndicator()
+                    MupaActiveTrackMicroEq(tint = MaterialTheme.colorScheme.primary)
                 }
                 Text(
                     text = title,

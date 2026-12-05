@@ -107,6 +107,7 @@ import com.xeno.mupa.core.designsystem.component.MupaErrorState
 import com.xeno.mupa.core.designsystem.component.MupaFilterChip
 import com.xeno.mupa.core.designsystem.component.MupaFilterSheet
 import com.xeno.mupa.core.designsystem.component.MupaGenreCard
+import com.xeno.mupa.core.designsystem.component.MupaKineticSavePillButton
 import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
 import com.xeno.mupa.core.designsystem.component.MupaRankedTrackRow
 import com.xeno.mupa.core.designsystem.component.MupaSecondaryButton
@@ -196,6 +197,7 @@ data class SearchUiState(
     val trendingTracks: List<Track> = emptyList(),
     val trendingArtists: List<Artist> = emptyList(),
     val favoriteTrackIds: Set<String> = emptySet(),
+    val savedCollectionIds: Set<String> = emptySet(),
     val offlineTrackIds: Set<String> = emptySet(),
     val localImportTrackKeys: Set<String> = emptySet(),
     val downloadProgress: Map<String, Float> = emptyMap(),
@@ -285,6 +287,14 @@ class SearchViewModel @Inject constructor(
             offlineDownloadRepository.activeProgress.collect { map ->
                 _uiState.update { it.copy(downloadProgress = map) }
             }
+        }
+        viewModelScope.launch {
+            userPlaylistStore.savedCollections
+                .map { cols -> cols.mapTo(HashSet()) { it.id } }
+                .distinctUntilChanged()
+                .collect { ids ->
+                    _uiState.update { it.copy(savedCollectionIds = ids) }
+                }
         }
         viewModelScope.launch {
             listeningStatsRepository.stats
@@ -659,6 +669,19 @@ class SearchViewModel @Inject constructor(
         }
     }
 
+    /** Mupa v3.7.0 (Pilar 1): Simpan / Batal Simpan Album, EP, atau Playlist Publik ke Pustaka. */
+    fun toggleSaveRelease(release: CatalogRelease, tracks: List<Track>) {
+        userPlaylistStore.toggleSaveCollection(
+            id = release.id,
+            title = release.title,
+            subtitle = release.artistName,
+            artworkUrl = release.artworkUrl,
+            collectionType = release.releaseType,
+            releaseYear = release.releaseYear,
+            tracks = tracks.ifEmpty { release.cachedTracks },
+        )
+    }
+
     fun closeDetail() {
         detailJob?.cancel()
         _uiState.update { state ->
@@ -840,6 +863,7 @@ fun SearchScreen(
     onPlayShuffled: ((List<Track>, QueueSource) -> Unit)? = null,
     onOpenArtist: (Artist) -> Unit = {},
     onOpenRelease: (CatalogRelease) -> Unit = {},
+    onToggleSaveRelease: (CatalogRelease, List<Track>) -> Unit = { _, _ -> },
     onCloseDetail: () -> Unit = {},
     favoriteArtists: List<Artist> = emptyList(),
     followedArtistIds: Set<String> = emptySet(),
@@ -965,6 +989,8 @@ fun SearchScreen(
                         release = release,
                         tracks = uiState.releaseTracks,
                         isLoading = uiState.isReleaseLoading,
+                        isSaved = release.id in uiState.savedCollectionIds,
+                        onToggleSave = { onToggleSaveRelease(release, uiState.releaseTracks) },
                         stripArtistName = stripArtistName,
                         currentPlayingTrackId = currentPlayingTrackId,
                         contentPadding = contentPadding,
@@ -2826,6 +2852,8 @@ private fun SearchReleaseDetailView(
     release: CatalogRelease,
     tracks: List<Track>,
     isLoading: Boolean,
+    isSaved: Boolean = false,
+    onToggleSave: () -> Unit = {},
     stripArtistName: Boolean,
     currentPlayingTrackId: String?,
     contentPadding: PaddingValues,
@@ -2862,6 +2890,13 @@ private fun SearchReleaseDetailView(
                     text = release.releaseType,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                MupaKineticSavePillButton(
+                    isSaved = isSaved,
+                    onToggle = onToggleSave,
+                    savedLabel = "Tersimpan",
+                    unsavedLabel = "Simpan",
                 )
             }
         }

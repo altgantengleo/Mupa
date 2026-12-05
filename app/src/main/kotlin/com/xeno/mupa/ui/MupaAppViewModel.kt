@@ -708,6 +708,7 @@ class MupaAppViewModel @Inject constructor(
                 eqGainsDb = eqGainsDb,
                 playlists = playlists,
                 favoriteTracks = favoriteTracks,
+                savedCollections = userPlaylistStore.savedCollections.value,
                 listeningEvents = listeningStatsRepository.exportPlayEventsForBackup(),
             )
             val result = withContext(Dispatchers.IO) {
@@ -754,6 +755,9 @@ class MupaAppViewModel @Inject constructor(
                             incoming = restored.listeningEvents,
                             replaceExisting = restored.replaceExistingStats,
                         )
+                    }
+                    if (restored.savedCollections.isNotEmpty()) {
+                        userPlaylistStore.restoreSavedCollectionsFromBackup(restored.savedCollections)
                     }
                     if (!restored.statsOnlyImport) {
                         applyRestoredBackup(restored)

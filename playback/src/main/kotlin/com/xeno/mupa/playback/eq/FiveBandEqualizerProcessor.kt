@@ -49,6 +49,12 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
     private var gainsDb: FloatArray = floatArrayOf(0f, 0f, 0f, 0f, 0f)
 
     @Volatile
+    private var subBassPunchDb: Float = 0f
+
+    @Volatile
+    private var subBassCoeff: BiquadCoeffs = lowShelf(48_000.0, SUB_BASS_FREQ_HZ, 0.0)
+
+    @Volatile
     private var volumeBoostPercent: Int = MIN_VOLUME_BOOST_PERCENT
 
     @Volatile
@@ -60,6 +66,8 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
     // Direct Form II Transposed state: [channel][band][z1, z2]
     private var z1: Array<DoubleArray> = Array(2) { DoubleArray(BAND_COUNT) }
     private var z2: Array<DoubleArray> = Array(2) { DoubleArray(BAND_COUNT) }
+    private var subZ1: DoubleArray = DoubleArray(2)
+    private var subZ2: DoubleArray = DoubleArray(2)
 
     // Klon tersinkron untuk dek sekunder crossfade agar tiap ExoPlayer punya ByteBuffer & state filter terpisah
     private val syncedClones = java.util.concurrent.CopyOnWriteArrayList<FiveBandEqualizerProcessor>()
@@ -68,6 +76,7 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
         val clone = FiveBandEqualizerProcessor()
         clone.setEnabled(enabled)
         clone.setBandGains(gainsDb.toList())
+        clone.setSubBassPunchDb(subBassPunchDb)
         clone.setVolumeBoostPercent(volumeBoostPercent)
         syncedClones.add(clone)
         return clone
@@ -92,6 +101,15 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
         syncedClones.forEach { it.setBandGains(snapshot) }
     }
 
+    fun setSubBassPunchDb(gainDb: Float) {
+        val clamped = gainDb.coerceIn(0f, MAX_GAIN_DB)
+        subBassPunchDb = clamped
+        subBassCoeff = lowShelf(sampleRateHz.toDouble(), SUB_BASS_FREQ_HZ, clamped.toDouble())
+        syncedClones.forEach { it.setSubBassPunchDb(clamped) }
+    }
+
+    fun currentSubBassPunchDb(): Float = subBassPunchDb
+
     fun setVolumeBoostPercent(percent: Int) {
         val clamped = percent.coerceIn(MIN_VOLUME_BOOST_PERCENT, MAX_VOLUME_BOOST_PERCENT)
         volumeBoostPercent = clamped
@@ -103,7 +121,7 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
     fun currentGains(): List<Float> = gainsDb.toList()
 
     fun isFlatOrDisabled(): Boolean =
-        !enabled || (gainsDb.all { abs(it) < 0.05f } && volumeBoostPercent <= MIN_VOLUME_BOOST_PERCENT)
+        !enabled || (gainsDb.all { abs(it) < 0.05f } && subBassPunchDb < 0.05f && volumeBoostPercent <= MIN_VOLUME_BOOST_PERCENT)
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
@@ -112,6 +130,7 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
         sampleRateHz = inputAudioFormat.sampleRate.coerceAtLeast(8_000)
         channelCount = inputAudioFormat.channelCount.coerceIn(1, 8)
         coeffs = computeAllCoeffs(sampleRateHz, gainsDb)
+        subBassCoeff = lowShelf(sampleRateHz.toDouble(), SUB_BASS_FREQ_HZ, subBassPunchDb.toDouble())
         resetFilterState()
         return inputAudioFormat
     }
@@ -129,6 +148,8 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
 
         val activeCoeffs = coeffs
         val hasEqBands = gainsDb.any { abs(it) >= 0.05f }
+        val hasSubBass = subBassPunchDb >= 0.05f
+        val sbCoeff = subBassCoeff
         val boostPct = volumeBoostPercent
         // 100% = 1.0x (0 dB), 200% = 2.5x (~+8 dB) dengan soft-knee tanh limiter agar kencang tanpa pecah
         val boostGain = if (boostPct > MIN_VOLUME_BOOST_PERCENT) {
@@ -153,6 +174,13 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
                     chZ2[b] = c.b2 * x - c.a2 * y
                     x = y
                 }
+            }
+
+            if (hasSubBass) {
+                val y = sbCoeff.b0 * x + subZ1[ch]
+                subZ1[ch] = sbCoeff.b1 * x - sbCoeff.a1 * y + subZ2[ch]
+                subZ2[ch] = sbCoeff.b2 * x - sbCoeff.a2 * y
+                x = y
             }
 
             if (boostGain > 1.0) {
@@ -185,12 +213,15 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
     private fun resetFilterState() {
         z1 = Array(channelCount) { DoubleArray(BAND_COUNT) }
         z2 = Array(channelCount) { DoubleArray(BAND_COUNT) }
+        subZ1 = DoubleArray(channelCount)
+        subZ2 = DoubleArray(channelCount)
     }
 
     companion object {
         const val BAND_COUNT = 5
         const val MIN_GAIN_DB = -12f
         const val MAX_GAIN_DB = 12f
+        const val SUB_BASS_FREQ_HZ = 45.0
         const val MIN_VOLUME_BOOST_PERCENT = 100
         const val MAX_VOLUME_BOOST_PERCENT = 200
         val BAND_FREQUENCIES_HZ = listOf(60, 250, 1000, 4000, 12000)

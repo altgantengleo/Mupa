@@ -306,6 +306,7 @@ class MainActivity : ComponentActivity() {
                     onCycleSleepTimer = playerViewModel::cycleSleepTimer,
                     onCyclePlaybackSpeed = playerViewModel::cyclePlaybackSpeed,
                     onSetPlaybackSpeed = playerViewModel::setPlaybackSpeed,
+                    onSubBassPunchChange = playerViewModel::setSubBassPunchDb,
                     onVolumeBoostChange = playerViewModel::setVolumeBoostPercent,
                     onSelectEqPreset = playerViewModel::selectEqPreset,
                     onEqBandChange = playerViewModel::updateEqBand,

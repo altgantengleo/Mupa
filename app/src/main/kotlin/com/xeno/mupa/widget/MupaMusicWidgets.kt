@@ -355,7 +355,7 @@ object MupaWidgetUpdater {
         val accent = runCatching { extractVibrantAccent(raw) }.getOrDefault(DEFAULT_ACCENT)
         val secondary = deriveSecondaryTone(accent)
         val out = runCatching {
-            val target = 192
+            val target = 320
             val side = minOf(raw.width, raw.height).coerceAtLeast(1)
             val x = (raw.width - side) / 2
             val y = (raw.height - side) / 2
@@ -366,7 +366,7 @@ object MupaWidgetUpdater {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
             }
-            canvas.drawRoundRect(RectF(0f, 0f, target.toFloat(), target.toFloat()), 34f, 34f, paint)
+            canvas.drawRoundRect(RectF(0f, 0f, target.toFloat(), target.toFloat()), 48f, 48f, paint)
             if (scaled !== square) scaled.recycle()
             if (square !== raw) square.recycle()
             rounded
@@ -423,11 +423,15 @@ object MupaWidgetUpdater {
 
             val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = 2f
+                strokeWidth = 1.6f
                 shader = LinearGradient(
-                    0f, 0f, 0f, h.toFloat(),
-                    intArrayOf(Color.argb(72, 255, 255, 255), Color.argb(14, 255, 255, 255)),
-                    null,
+                    0f, 0f, w.toFloat(), h.toFloat(),
+                    intArrayOf(
+                        Color.argb(96, 255, 255, 255),
+                        Color.argb(26, 255, 255, 255),
+                        Color.argb(12, 255, 255, 255),
+                    ),
+                    floatArrayOf(0f, 0.45f, 1f),
                     Shader.TileMode.CLAMP,
                 )
             }

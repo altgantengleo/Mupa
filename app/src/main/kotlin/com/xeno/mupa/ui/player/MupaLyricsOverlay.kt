@@ -91,6 +91,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.model.LyricsLine
 import com.xeno.mupa.data.lyrics.LyricsSyncQuality
+import com.xeno.mupa.data.lyrics.MupaLyricsRomanizer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -462,6 +463,13 @@ fun MupaSyncedLyricsList(
     val firstLineTs = lines.firstOrNull()?.timestampMs ?: 0L
     val isIntroInstrumental = !isPlain && activeIndex < 0 && firstLineTs > 3_500L
 
+    // Mupa v3.7.0: Deteksi otomatis lirik Jepang (Kana/Kanji) atau Korea (Hangul) untuk tombol 1-tap Romaji
+    val hasCjkOrKorean = remember(lines) { MupaLyricsRomanizer.hasRomanizableScript(lines) }
+    var showRomaji by remember(lines) { mutableStateOf(false) }
+    val romanizedLines = remember(lines, showRomaji) {
+        if (!showRomaji) emptyList() else lines.map { MupaLyricsRomanizer.romanize(it.text) }
+    }
+
     Box(modifier = modifier) {
         LazyColumn(
             state = listState,
@@ -593,18 +601,26 @@ fun MupaSyncedLyricsList(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Box(
+                    // Mupa v3.7.0 Fix: Hapus .clip() sebelum graphicsLayer scale & beri headroom padding kanan 30dp
+                    // agar baris aktif saat membesar (scaleX = 1.06f dari TransformOrigin kiri) TIDAK pernah terpotong!
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(if (isActive) Modifier.testTag("mupa_lyrics_active_line") else Modifier)
-                            .clip(MupaRadii.ArtworkSmall)
                             .clickable(enabled = !isPlain) {
                                 userScrolledAway = false
                                 onSeekTo(line.timestampMs)
                             }
+                            .padding(
+                                start = if (isCinemaScale) 16.dp else 4.dp,
+                                end = if (isCinemaScale) 16.dp else 30.dp,
+                                top = 4.dp,
+                                bottom = 4.dp,
+                            )
                             .graphicsLayer {
                                 scaleX = animScale
                                 scaleY = animScale
+                                clip = false
                                 transformOrigin = if (isCinemaScale) TransformOrigin.Center else TransformOrigin(0f, 0.5f)
                             }
                             .then(
@@ -613,8 +629,8 @@ fun MupaSyncedLyricsList(
                                 } else {
                                     Modifier
                                 },
-                            )
-                            .padding(vertical = 4.dp, horizontal = 4.dp),
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         if (styledText != null) {
                             Text(
@@ -645,6 +661,24 @@ fun MupaSyncedLyricsList(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
+                        val romajiText = romanizedLines.getOrNull(index)
+                        if (!romajiText.isNullOrBlank()) {
+                            Text(
+                                text = romajiText,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = if (isCinemaScale) 15.sp else 13.sp,
+                                    lineHeight = if (isCinemaScale) 20.sp else 18.sp,
+                                    fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
+                                ),
+                                color = if (isActive) {
+                                    activeAccentColor.copy(alpha = 0.86f)
+                                } else {
+                                    baseInactiveColor.copy(alpha = (animAlpha * 0.72f).coerceIn(0.18f, 0.65f))
+                                },
+                                textAlign = textAlign,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
 
                     if (hasLongInterludeAfter) {
@@ -654,6 +688,34 @@ fun MupaSyncedLyricsList(
                         )
                     }
                 }
+            }
+        }
+
+        // Pill 1-tap Romaji (hanya muncul otomatis pada lagu Jepang / Korea)
+        if (hasCjkOrKorean) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 6.dp, end = 6.dp)
+                    .clip(MupaRadii.Pill)
+                    .background(
+                        if (showRomaji) activeAccentColor.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.45f),
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (showRomaji) activeAccentColor.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f),
+                        shape = MupaRadii.Pill,
+                    )
+                    .clickable { showRomaji = !showRomaji }
+                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = if (showRomaji) "Romaji · Aktif" else "Romaji",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (showRomaji) Color.White else Color.White.copy(alpha = 0.78f),
+                )
             }
         }
 

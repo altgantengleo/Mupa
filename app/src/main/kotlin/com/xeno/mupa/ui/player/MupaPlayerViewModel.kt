@@ -369,18 +369,32 @@ class MupaPlayerViewModel @Inject constructor(
                     }
                 }
         }
-        // v3.0+ Kecepatan putar (pitch tetap 1.0x) & Volume Boost 100-200% permanen antar-sesi
+        // v3.7 Per-Device Audio Profile (otomatis pindah EQ + Sub-Bass + Boost antara Speaker HP vs TWS Bluetooth vs Kabel)
+        val (initKey, initLabel) = detectActiveAudioDeviceProfile()
+        loadAndApplyDeviceAudioProfile(initKey, initLabel)
+        runCatching {
+            val am = appContext.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
+            val cb = object : android.media.AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out android.media.AudioDeviceInfo>?) {
+                    val (k, lbl) = detectActiveAudioDeviceProfile()
+                    if (k != activeDeviceProfileKey || lbl != _uiState.value.activeAudioProfileLabel) {
+                        loadAndApplyDeviceAudioProfile(k, lbl)
+                    }
+                }
+                override fun onAudioDevicesRemoved(removedDevices: Array<out android.media.AudioDeviceInfo>?) {
+                    val (k, lbl) = detectActiveAudioDeviceProfile()
+                    if (k != activeDeviceProfileKey || lbl != _uiState.value.activeAudioProfileLabel) {
+                        loadAndApplyDeviceAudioProfile(k, lbl)
+                    }
+                }
+            }
+            audioDeviceCallback = cb
+            am?.registerAudioDeviceCallback(cb, android.os.Handler(android.os.Looper.getMainLooper()))
+        }
+        // v3.0+ Kecepatan putar (pitch tetap 1.0x) permanen antar-sesi
         runCatching {
             val prefs = appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
             val savedSpeed = prefs.getFloat("playback_speed", 1.0f).coerceIn(0.50f, 2.0f)
-            val savedBoost = prefs.getInt("volume_boost_percent", 100).coerceIn(
-                FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT,
-                FiveBandEqualizerProcessor.MAX_VOLUME_BOOST_PERCENT,
-            )
-            if (savedBoost > 100) {
-                equalizerProcessor.setVolumeBoostPercent(savedBoost)
-                _uiState.update { it.copy(volumeBoostPercent = savedBoost) }
-            }
             if (savedSpeed != 1.0f) {
                 _uiState.update { it.copy(playbackSpeed = savedSpeed) }
                 viewModelScope.launch {
@@ -1519,9 +1533,88 @@ class MupaPlayerViewModel @Inject constructor(
         _uiState.update { it.copy(lyricsOffsetMs = 0L) }
     }
 
+    private var activeDeviceProfileKey: String = "speaker"
+    private var audioDeviceCallback: android.media.AudioDeviceCallback? = null
+
+    private fun detectActiveAudioDeviceProfile(): Pair<String, String> {
+        return runCatching {
+            val am = appContext.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
+                ?: return@runCatching "speaker" to "Speaker HP"
+            val outputs = am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
+            val bt = outputs.firstOrNull { d ->
+                d.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    d.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    d.type == android.media.AudioDeviceInfo.TYPE_BLE_SPEAKER
+            }
+            if (bt != null) {
+                val name = bt.productName?.toString()?.trim()?.takeIf { it.isNotBlank() } ?: "TWS / Bluetooth"
+                return@runCatching "bluetooth" to name
+            }
+            val wired = outputs.firstOrNull { d ->
+                d.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    d.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    d.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    d.type == android.media.AudioDeviceInfo.TYPE_USB_DEVICE
+            }
+            if (wired != null) {
+                return@runCatching "wired" to "Audio Kabel / USB"
+            }
+            "speaker" to "Speaker HP"
+        }.getOrDefault("speaker" to "Speaker HP")
+    }
+
+    private fun loadAndApplyDeviceAudioProfile(profileKey: String, displayLabel: String) {
+        activeDeviceProfileKey = profileKey
+        runCatching {
+            val prefs = appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
+            val presetName = prefs.getString("eq_${profileKey}_preset", null)
+            val preset = EqPreset.entries.firstOrNull { it.name == presetName } ?: EqPreset.FLAT
+            val gainsCsv = prefs.getString("eq_${profileKey}_gains", null)
+            val gains = gainsCsv?.split(',')?.mapNotNull { it.toFloatOrNull() }
+                ?.takeIf { it.size == FiveBandEqualizerProcessor.BAND_COUNT }
+                ?: preset.gainsDb
+            val subBass = prefs.getFloat("eq_${profileKey}_subbass", 0f).coerceIn(0f, FiveBandEqualizerProcessor.MAX_GAIN_DB)
+            val boost = prefs.getInt(
+                "eq_${profileKey}_boost",
+                prefs.getInt("volume_boost_percent", 100),
+            ).coerceIn(
+                FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT,
+                FiveBandEqualizerProcessor.MAX_VOLUME_BOOST_PERCENT,
+            )
+            equalizerProcessor.setBandGains(gains)
+            equalizerProcessor.setSubBassPunchDb(subBass)
+            equalizerProcessor.setVolumeBoostPercent(boost)
+            _uiState.update {
+                it.copy(
+                    eqPreset = preset,
+                    eqGainsDb = gains,
+                    eqSubBassDb = subBass,
+                    volumeBoostPercent = boost,
+                    activeAudioProfileLabel = displayLabel,
+                )
+            }
+        }
+    }
+
+    private fun persistCurrentDeviceAudioProfile() {
+        val st = _uiState.value
+        val key = activeDeviceProfileKey
+        runCatching {
+            appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putString("eq_${key}_preset", st.eqPreset.name)
+                .putString("eq_${key}_gains", st.eqGainsDb.joinToString(","))
+                .putFloat("eq_${key}_subbass", st.eqSubBassDb)
+                .putInt("eq_${key}_boost", st.volumeBoostPercent)
+                .putInt("volume_boost_percent", st.volumeBoostPercent)
+                .apply()
+        }
+    }
+
     fun selectEqPreset(preset: EqPreset) {
         equalizerProcessor.setBandGains(preset.gainsDb)
         _uiState.update { it.copy(eqPreset = preset, eqGainsDb = preset.gainsDb) }
+        persistCurrentDeviceAudioProfile()
     }
 
     fun updateEqBand(bandIndex: Int, gainDb: Float) {
@@ -1533,6 +1626,14 @@ class MupaPlayerViewModel @Inject constructor(
         )
         equalizerProcessor.setBandGains(current)
         _uiState.update { it.copy(eqPreset = EqPreset.CUSTOM, eqGainsDb = current) }
+        persistCurrentDeviceAudioProfile()
+    }
+
+    fun setSubBassPunchDb(gainDb: Float) {
+        val clamped = gainDb.coerceIn(0f, FiveBandEqualizerProcessor.MAX_GAIN_DB)
+        equalizerProcessor.setSubBassPunchDb(clamped)
+        _uiState.update { it.copy(eqSubBassDb = clamped) }
+        persistCurrentDeviceAudioProfile()
     }
 
     fun setVolumeBoostPercent(percent: Int) {
@@ -1542,16 +1643,12 @@ class MupaPlayerViewModel @Inject constructor(
         )
         equalizerProcessor.setVolumeBoostPercent(clamped)
         _uiState.update { it.copy(volumeBoostPercent = clamped) }
-        runCatching {
-            appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
-                .edit()
-                .putInt("volume_boost_percent", clamped)
-                .apply()
-        }
+        persistCurrentDeviceAudioProfile()
     }
 
     fun resetEq() {
         selectEqPreset(EqPreset.FLAT)
+        setSubBassPunchDb(0f)
         setVolumeBoostPercent(FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT)
         setPlaybackSpeed(1.0f)
     }
@@ -2111,6 +2208,13 @@ class MupaPlayerViewModel @Inject constructor(
 
     override fun onCleared() {
         isCleared = true
+        audioDeviceCallback?.let { cb ->
+            runCatching {
+                val am = appContext.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
+                am?.unregisterAudioDeviceCallback(cb)
+            }
+        }
+        audioDeviceCallback = null
         MupaMediaSessionBridge.onToggleFavoriteCommand = null
         MupaMediaSessionBridge.onToggleShuffleCommand = null
         pendingCommand = null

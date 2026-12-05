@@ -53,6 +53,9 @@ fun MupaEqualizerOverlay(
     onBandGainChange: (Int, Float) -> Unit,
     onReset: () -> Unit,
     onClose: () -> Unit,
+    subBassPunchDb: Float = 0f,
+    onSubBassPunchChange: (Float) -> Unit = {},
+    activeAudioProfileLabel: String = "Speaker HP",
     volumeBoostPercent: Int = FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT,
     onVolumeBoostChange: (Int) -> Unit = {},
     playbackSpeed: Float = 1.0f,
@@ -84,7 +87,7 @@ fun MupaEqualizerOverlay(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "Preset aktif: ${activePreset.label}",
+                    text = "Preset: ${activePreset.label} · Profil: $activeAudioProfileLabel",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -145,6 +148,44 @@ fun MupaEqualizerOverlay(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+        }
+
+        // Sub-Bass Punch (45 Hz — khusus Phonk, Montagem, Hardtekk; tersimpan per perangkat)
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val sbRound = subBassPunchDb.roundToInt()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text(
+                        text = "Sub-Bass Punch (45 Hz)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Tersimpan otomatis untuk $activeAudioProfileLabel",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = if (sbRound > 0) "+$sbRound dB" else "0 dB",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (sbRound > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Slider(
+                value = subBassPunchDb,
+                onValueChange = { raw -> onSubBassPunchChange(raw.roundToInt().toFloat().coerceIn(0f, FiveBandEqualizerProcessor.MAX_GAIN_DB)) },
+                valueRange = 0f..FiveBandEqualizerProcessor.MAX_GAIN_DB,
+                colors = SliderDefaults.colors(
+                    thumbColor = MaterialTheme.colorScheme.primary,
+                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
 
         // Volume Boost 100% - 200% (Soft-Limiter Preamp)
