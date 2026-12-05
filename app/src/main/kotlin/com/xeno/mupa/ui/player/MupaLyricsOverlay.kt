@@ -328,8 +328,12 @@ fun MupaInlineLyricsPanel(
                             checked = showTranslation,
                             onCheckedChange = { onToggleTranslation() },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                checkedThumbColor = Color(0xFFE6E4DE),
+                                checkedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.44f),
+                                checkedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                                uncheckedThumbColor = Color.White.copy(alpha = 0.55f),
+                                uncheckedTrackColor = Color.White.copy(alpha = 0.10f),
+                                uncheckedBorderColor = Color.White.copy(alpha = 0.16f),
                             ),
                         )
                     }
@@ -367,8 +371,12 @@ fun MupaInlineLyricsPanel(
                                 checked = showRomaji,
                                 onCheckedChange = { onToggleRomaji() },
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                    checkedThumbColor = Color(0xFFE6E4DE),
+                                    checkedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.44f),
+                                    checkedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                                    uncheckedThumbColor = Color.White.copy(alpha = 0.55f),
+                                    uncheckedTrackColor = Color.White.copy(alpha = 0.10f),
+                                    uncheckedBorderColor = Color.White.copy(alpha = 0.16f),
                                 ),
                             )
                         }
@@ -818,14 +826,14 @@ fun MupaSyncedLyricsList(
                             Text(
                                 text = idTransText,
                                 style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontSize = if (isCinemaScale) 15.sp else 13.5.sp,
-                                    lineHeight = if (isCinemaScale) 21.sp else 19.sp,
-                                    fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
+                                    fontSize = if (isCinemaScale) 14.5.sp else 13.sp,
+                                    lineHeight = if (isCinemaScale) 20.sp else 18.sp,
+                                    fontWeight = FontWeight.Normal,
                                 ),
                                 color = if (isActive) {
-                                    Color.White.copy(alpha = 0.84f)
+                                    Color.White.copy(alpha = 0.58f)
                                 } else {
-                                    baseInactiveColor.copy(alpha = (animAlpha * 0.68f).coerceIn(0.16f, 0.58f))
+                                    baseInactiveColor.copy(alpha = (animAlpha * 0.48f).coerceIn(0.12f, 0.34f))
                                 },
                                 textAlign = textAlign,
                                 modifier = Modifier.fillMaxWidth(),

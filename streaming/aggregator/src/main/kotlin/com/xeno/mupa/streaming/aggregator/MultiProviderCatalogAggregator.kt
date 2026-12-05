@@ -22,6 +22,10 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.ConcurrentHashMap
@@ -609,7 +613,11 @@ class MultiProviderCatalogAggregator(
                             lt.contains("edit") || (normArtist.isNotEmpty() && !lt.contains(normArtist)))
                     if (isDashParodyUpload) return@filter false
                     val textRel = textRelevanceScore(t, normQuery)
-                    textRel >= if (isPhonkQuery) 12 else 22
+                    if (textRel >= if (isPhonkQuery) 12 else 22) return@filter true
+                    // Saat pengguna mengetik/menyanyikan kalimat lirik (>= 4 kata), pertahankan 2 hit resmi teratas YTM
+                    // agar lagu seperti "blue - yung kai" tidak langsung dibuang sebelum indeks lirik Genius/LRCLIB selesai!
+                    val isLyricSentence = normQuery.split(Regex("""\s+""")).count { it.length >= 2 } >= 4
+                    isLyricSentence && t.id.startsWith("ytm_") && tracks.indexOf(t) in 0..2
                 }
                 val baseList = if (clean.size >= 4) {
                     clean
@@ -679,6 +687,7 @@ class MultiProviderCatalogAggregator(
 
         val lock = Any()
         var latestRawTracks: List<Track> = emptyList()
+        var lyricMatchedTracks: List<Track> = emptyList()
         var latestArtists: List<Artist> = emptyList()
         var liveAutocomplete: List<String> = emptyList()
         val rawReleases = mutableListOf<CatalogRelease>()
@@ -686,7 +695,24 @@ class MultiProviderCatalogAggregator(
         var fetchedTopArtistId: String? = null
 
         fun buildSnapshot(): RichSearchBundle {
-            val filteredTracks = applySmartFilter(latestRawTracks, trimmed, smartFilter, limit = trackLimit)
+            val baseFiltered = applySmartFilter(latestRawTracks, trimmed, smartFilter, limit = trackLimit)
+            val baseBest = baseFiltered.firstOrNull()
+            val baseBestScore = baseBest?.let { relevanceScore(it, trimmed.lowercase()) } ?: 0
+            val baseBestExact = baseBest != null &&
+                baseBest.title.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").replace(Regex("""\s+"""), " ").trim() ==
+                trimmed.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+            val preferLyricPinned = lyricMatchedTracks.isNotEmpty() && !baseBestExact && baseBestScore < 130
+            val filteredTracks = if (preferLyricPinned) {
+                val seen = HashSet<String>()
+                val merged = ArrayList<Track>(trackLimit)
+                for (t in lyricMatchedTracks + baseFiltered) {
+                    val key = "${t.title.lowercase().replace(Regex("""[^a-z0-9]+"""), "")}|${SmartQueueFilter.normalizeArtist(t.artistName).replace(" ", "")}"
+                    if (seen.add(key) && merged.size < trackLimit) merged += t
+                }
+                merged
+            } else {
+                baseFiltered
+            }
             val rankedArtists = latestArtists.sortedWith(
                 compareByDescending<Artist> { artistMatchScore(it.name, normQ) + artistPopularityBonus(it) }
                     .thenByDescending { DeezerCatalogProvider.getArtistFans(it) }
@@ -703,19 +729,24 @@ class MultiProviderCatalogAggregator(
                 trimmed.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
 
             // Smart Top Result ala Spotify:
+            // - Jika potongan lirik cocok kuat (mis. nyanyi/tulis lirik) -> kunci lagu hasil lirik sebagai Top Result!
             // - Jika pengguna mengetik nama artis persis/sangat kuat -> tampilkan Kartu Artis Teratas.
-            // - Kecuali jika lagu yang persis sama judulnya jauh lebih viral secara global (mis. ketik "blue" -> lagu viral "BLUE"/"blue" mengalahkan band kecil "Blue").
-            // - Jika pengguna mengetik judul lagu atau "Judul Artis" (mis. "blue yungkai") -> tampilkan Kartu Lagu Teratas!
+            // - Kecuali jika lagu yang persis sama judulnya jauh lebih viral secara global.
             val viralSongBeatsSmallArtist = bestTrack != null &&
                 bestTrackExactTitle &&
                 bestTrackRank >= 550_000 &&
                 bestArtistFans < 2_000_000
-            val showArtistAsTop = bestArtist != null &&
+            val showArtistAsTop = !preferLyricPinned &&
+                bestArtist != null &&
                 bestArtistScore >= 88 &&
                 !viralSongBeatsSmallArtist &&
                 !(bestTrack != null && bestTrackScore >= 240 && bestArtistScore < 120)
             val topArtist = if (showArtistAsTop) bestArtist else null
-            val topTrack = if (!showArtistAsTop && bestTrack != null && bestTrackScore >= 110) bestTrack else null
+            val topTrack = when {
+                preferLyricPinned && bestTrack != null -> bestTrack
+                !showArtistAsTop && bestTrack != null && bestTrackScore >= 110 -> bestTrack
+                else -> null
+            }
 
             // Deteksi koreksi ejaan otomatis ala Spotify (mis. "blue yungkai" -> "blue yung kai", "justin biber" -> "Justin Bieber")
             val corrected: String? = run {
@@ -959,20 +990,48 @@ class MultiProviderCatalogAggregator(
             }
 
             val wordCount = trimmed.split(Regex("""\s+""")).count { it.length >= 2 }
-            if (wordCount >= 4 && suggestHttpClient != null) {
+            val looksLikeLyricQuery = wordCount >= 3 || (wordCount >= 2 && trimmed.length >= 12)
+            if (looksLikeLyricQuery && suggestHttpClient != null) {
                 launch(Dispatchers.IO) {
-                    val lyricMatchQuery = withTimeoutOrNull(2_400L) { resolveTrackFromLyricsSnippet(trimmed) }
-                    if (!lyricMatchQuery.isNullOrBlank()) {
-                        val rescued = withTimeoutOrNull(3_800L) {
-                            searchTracksMerged(lyricMatchQuery, limit = 8).getOrDefault(emptyList())
-                        }.orEmpty()
-                        if (rescued.isNotEmpty()) {
-                            val snap = synchronized(lock) {
-                                latestRawTracks = (rescued + latestRawTracks).distinctBy { it.id }
-                                buildSnapshot()
+                    val lyricSeeds = withTimeoutOrNull(3_200L) {
+                        resolveTracksFromLyricsSnippet(trimmed)
+                    }.orEmpty()
+                    val resolvedList = ArrayList<Track>()
+                    if (lyricSeeds.isNotEmpty()) {
+                        coroutineScope {
+                            lyricSeeds.take(3).mapIndexed { idx, seedQuery ->
+                                async {
+                                    val found = withTimeoutOrNull(3_200L) {
+                                        searchTracksMerged(seedQuery, limit = 6).getOrDefault(emptyList())
+                                    }.orEmpty()
+                                    val clean = applySmartFilter(found, seedQuery, SearchSmartFilter.OFFICIAL_CLEAN, limit = 3)
+                                    idx to (clean.ifEmpty { found.take(2) })
+                                }
+                            }.awaitAll().sortedBy { it.first }.forEach { (_, list) ->
+                                resolvedList.addAll(list)
                             }
-                            send(snap)
                         }
+                    } else if (wordCount >= 4 && !trimmed.contains("lyrics", ignoreCase = true) && !trimmed.contains("lirik", ignoreCase = true)) {
+                        // Fallback YouTube Music lyric index jika Genius & LRCLIB belum punya lagu lokal/baru
+                        val ytmProvider = orderedProviders.firstOrNull { it.providerId == "ytm" }
+                        val ytmLyricHits = withTimeoutOrNull(3_000L) {
+                            ytmProvider?.searchTracks("$trimmed lyrics", limit = 6)?.getOrDefault(emptyList()).orEmpty()
+                        }.orEmpty()
+                        val cleanYtm = ytmLyricHits.filter { t ->
+                            val lt = t.title.lowercase()
+                            UNOFFICIAL_BOOTLEG_KEYWORDS.none { lt.contains(it) } &&
+                                !SmartQueueFilter.isAlternateVersionTitle(t.title)
+                        }.take(3)
+                        resolvedList.addAll(cleanYtm)
+                    }
+
+                    if (resolvedList.isNotEmpty()) {
+                        val dedupedLyricTracks = resolvedList.distinctBy { it.id }.take(6)
+                        val snap = synchronized(lock) {
+                            lyricMatchedTracks = dedupedLyricTracks
+                            buildSnapshot()
+                        }
+                        send(snap)
                     }
                 }
             }
@@ -1308,27 +1367,101 @@ class MultiProviderCatalogAggregator(
         resolved
     }
 
+    private val lyricJson = Json { ignoreUnknownKeys = true; isLenient = true }
+
     /**
-     * Search Engine 2.0: Cari lagu lewat potongan lirik via LRCLIB public API (mis. ketik 4+ kata lirik).
+     * Search Engine 2.5 (Spotify-grade Lyric Search):
+     * Mencocokkan potongan lirik apapun (ketik atau nyanyi) lewat 2 indeks lirik gratis tanpa API key secara paralel:
+     * 1. Genius Multi-Search (`/api/search/multi`, seksi `lyric` & `song` — indeks lirik terbesar di dunia)
+     * 2. LRCLIB Public Search (`/api/search`, diverifikasi kecocokan teks terhadap `plainLyrics`/`syncedLyrics`)
      */
-    private suspend fun resolveTrackFromLyricsSnippet(snippet: String): String? = withContext(Dispatchers.IO) {
-        val client = suggestHttpClient ?: return@withContext null
-        runCatching {
-            val encoded = java.net.URLEncoder.encode(snippet, "UTF-8")
-            val req = Request.Builder()
-                .url("https://lrclib.net/api/search?q=$encoded")
-                .header("Accept", "application/json")
-                .header("User-Agent", "Mupa/3.6 (Android)")
-                .get()
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching null
-                val body = resp.body?.string().orEmpty()
-                val title = Regex(""""trackName"\s*:\s*"([^"]+)"""").find(body)?.groupValues?.get(1)
-                val artist = Regex(""""artistName"\s*:\s*"([^"]+)"""").find(body)?.groupValues?.get(1)
-                if (!title.isNullOrBlank() && !artist.isNullOrBlank()) "$title $artist" else null
+    private suspend fun resolveTracksFromLyricsSnippet(snippet: String): List<String> = withContext(Dispatchers.IO) {
+        val client = suggestHttpClient ?: return@withContext emptyList()
+        val cleanSnippet = snippet
+            .replace(Regex("""[^\p{L}\p{N}\s']"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        if (cleanSnippet.length < 6) return@withContext emptyList()
+        val encoded = java.net.URLEncoder.encode(cleanSnippet, "UTF-8")
+
+        coroutineScope {
+            val geniusDeferred = async {
+                runCatching {
+                    val req = Request.Builder()
+                        .url("https://genius.com/api/search/multi?per_page=5&q=$encoded")
+                        .header("Accept", "application/json")
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36")
+                        .get()
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@runCatching emptyList()
+                        val body = resp.body?.string().orEmpty()
+                        val root = lyricJson.parseToJsonElement(body).jsonObject
+                        val sections = root["response"]?.jsonObject?.get("sections")?.jsonArray
+                            ?: return@runCatching emptyList()
+                        val lyricHits = ArrayList<String>()
+                        val songHits = ArrayList<String>()
+                        for (secEl in sections) {
+                            val sec = secEl.jsonObject
+                            val type = sec["type"]?.jsonPrimitive?.content.orEmpty()
+                            if (type != "lyric" && type != "song") continue
+                            val hits = sec["hits"]?.jsonArray ?: continue
+                            for (hitEl in hits) {
+                                val res = hitEl.jsonObject["result"]?.jsonObject ?: continue
+                                val title = res["title"]?.jsonPrimitive?.content?.trim().orEmpty()
+                                val artist = res["artist_names"]?.jsonPrimitive?.content?.trim()
+                                    ?: res["primary_artist"]?.jsonObject?.get("name")?.jsonPrimitive?.content?.trim().orEmpty()
+                                if (title.isNotBlank() && artist.isNotBlank()) {
+                                    val pair = "$title $artist"
+                                    if (type == "lyric") lyricHits += pair else songHits += pair
+                                }
+                            }
+                        }
+                        // Prioritaskan kecocokan langsung di badan lirik (`type == "lyric"`) terlebih dahulu!
+                        (lyricHits + songHits).distinct().take(4)
+                    }
+                }.getOrDefault(emptyList())
             }
-        }.getOrNull()
+
+            val lrclibDeferred = async {
+                runCatching {
+                    val req = Request.Builder()
+                        .url("https://lrclib.net/api/search?q=$encoded")
+                        .header("Accept", "application/json")
+                        .header("User-Agent", "Mupa/3.8 (Android)")
+                        .get()
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@runCatching emptyList()
+                        val body = resp.body?.string().orEmpty()
+                        val arr = lyricJson.parseToJsonElement(body).jsonArray
+                        val snippetWords = cleanSnippet.lowercase().split(' ').filter { it.length >= 3 }.toSet()
+                        val scored = ArrayList<Pair<Int, String>>()
+                        for (i in 0 until minOf(arr.size, 8)) {
+                            val item = arr[i].jsonObject
+                            val title = item["trackName"]?.jsonPrimitive?.content?.trim().orEmpty()
+                            val artist = item["artistName"]?.jsonPrimitive?.content?.trim().orEmpty()
+                            if (title.isBlank() || artist.isBlank()) continue
+                            val lyricsBody = (
+                                item["plainLyrics"]?.jsonPrimitive?.content.orEmpty() + " " +
+                                    item["syncedLyrics"]?.jsonPrimitive?.content.orEmpty()
+                                ).lowercase()
+                            val exactPhrase = lyricsBody.contains(cleanSnippet.lowercase())
+                            val wordHits = if (snippetWords.isEmpty()) 0 else snippetWords.count { it in lyricsBody }
+                            val score = (if (exactPhrase) 100 else 0) + wordHits * 15
+                            if (score >= 30 || i == 0) {
+                                scored += score to "$title $artist"
+                            }
+                        }
+                        scored.sortedByDescending { it.first }.map { it.second }.distinct().take(3)
+                    }
+                }.getOrDefault(emptyList())
+            }
+
+            val genius = geniusDeferred.await()
+            val lrclib = lrclibDeferred.await()
+            (genius + lrclib).distinctBy { it.lowercase() }.take(4)
+        }
     }
 
     private fun artistMatchScore(artistName: String, normQuery: String): Int {
