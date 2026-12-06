@@ -30,7 +30,7 @@ class KugouAndJapanLyricsProvider @Inject constructor(
     baseClient: OkHttpClient,
 ) : LyricsProvider {
 
-    override val providerId: String = "kugou_jp"
+    override val providerId: String = PROVIDER_ID
     override val providerLabel: String = "Kugou · JP/Asia"
     override val priority: Int = 28
 
@@ -132,9 +132,17 @@ class KugouAndJapanLyricsProvider @Inject constructor(
             if (!resp.isSuccessful) return@use null
             val body = resp.body?.string().orEmpty()
             val candidates = json.parseToJsonElement(body).jsonObject["candidates"]?.jsonArray ?: return@use null
-            val first = candidates.firstOrNull()?.jsonObject ?: return@use null
-            val id = first["id"]?.jsonPrimitive?.contentOrNull ?: return@use null
-            val key = first["accesskey"]?.jsonPrimitive?.contentOrNull ?: return@use null
+            val picked = if (durationMs > 0L) {
+                candidates.mapNotNull { runCatching { it.jsonObject }.getOrNull() }
+                    .minByOrNull { cand ->
+                        val candDur = cand["duration"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: durationMs
+                        kotlin.math.abs(candDur - durationMs)
+                    }
+            } else {
+                candidates.firstOrNull()?.jsonObject
+            } ?: return@use null
+            val id = picked["id"]?.jsonPrimitive?.contentOrNull ?: return@use null
+            val key = picked["accesskey"]?.jsonPrimitive?.contentOrNull ?: return@use null
             id to key
         } ?: return@runCatching null
 
@@ -200,7 +208,8 @@ class KugouAndJapanLyricsProvider @Inject constructor(
     }.getOrNull()
 
     internal companion object {
-        const val USER_AGENT = "Mupa/3.5 (Android; PureKotlin)"
+        const val PROVIDER_ID = "kugou_jp"
+        const val USER_AGENT = "Mupa/4.0.0 (Android; PureKotlin)"
 
         private val NOISE_PARENS_REGEX = Regex(
             """[\(\[【][^)\]】]*(official|music video|mv|lyric|audio|tv size|anime|first take|romanized|romaji|ver\.|version|feat\.|ft\.|prod\.)[^)\]】]*[\)\]】]""",

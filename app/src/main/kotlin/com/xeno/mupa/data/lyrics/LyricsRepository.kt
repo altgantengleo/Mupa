@@ -582,6 +582,7 @@ class LyricsRepository internal constructor(
             LyricsPlusLyricsProvider.PROVIDER_ID -> "YouLyPlus"
             LrcRedBetterLyricsProvider.PROVIDER_ID -> "lrc.red"
             NetEaseLyricsProvider.PROVIDER_ID -> "NetEase"
+            KugouAndJapanLyricsProvider.PROVIDER_ID -> "Kugou · JP/Asia"
             LrcLibLyricsProvider.PROVIDER_ID -> "LRCLIB"
             YouTubeMusicLyricsProvider.PROVIDER_ID -> "YouTube Music"
             else -> providerId

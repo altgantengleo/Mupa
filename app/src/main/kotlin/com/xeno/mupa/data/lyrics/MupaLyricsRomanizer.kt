@@ -8,11 +8,14 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 /**
  * Mupa v3.9.0 — Mesin Romanisasi Akurat (Opsi A — 0 MB Bloat APK):
@@ -24,7 +27,19 @@ object MupaLyricsRomanizer {
 
     private const val DELIMITER = "\n@@@\n"
     private const val MAX_BATCH_CHARS = 1_200
+    private const val MAX_CACHE_ENTRIES = 64
     private val onlineCache = ConcurrentHashMap<String, List<String?>>()
+
+    @Volatile
+    private var sharedClient: OkHttpClient? = null
+
+    fun attachHttpClient(baseClient: OkHttpClient) {
+        sharedClient = baseClient.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(7, TimeUnit.SECONDS)
+            .callTimeout(9, TimeUnit.SECONDS)
+            .build()
+    }
 
     private val hangulInitials = arrayOf(
         "g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss",
@@ -172,6 +187,7 @@ object MupaLyricsRomanizer {
                     }
                 }
             }
+            if (onlineCache.size >= MAX_CACHE_ENTRIES) onlineCache.clear()
             onlineCache[cacheKey] = out
             out
         }
@@ -180,31 +196,43 @@ object MupaLyricsRomanizer {
     private fun fetchTransliterationRaw(text: String): String {
         val encoded = URLEncoder.encode(text, "UTF-8")
         val endpoint = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=rm&q=$encoded"
-        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 6_000
-            readTimeout = 8_000
-            requestMethod = "GET"
-            setRequestProperty("User-Agent", "Mozilla/5.0")
+        val body = sharedClient?.let { client ->
+            val req = Request.Builder()
+                .url(endpoint)
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.code !in 200..299) error("HTTP ${resp.code}")
+                resp.body?.string().orEmpty()
+            }
+        } ?: run {
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 6_000
+                readTimeout = 8_000
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", "Mozilla/5.0")
+            }
+            try {
+                val code = conn.responseCode
+                if (code !in 200..299) error("HTTP $code")
+                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } finally {
+                conn.disconnect()
+            }
         }
-        return try {
-            val code = conn.responseCode
-            if (code !in 200..299) error("HTTP $code")
-            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val root = JSONArray(body)
-            val segments = root.optJSONArray(0) ?: return ""
-            buildString {
-                for (i in 0 until segments.length()) {
-                    val seg = segments.optJSONArray(i) ?: continue
-                    // Indeks 3 pada respons Google dt=rm adalah source transliteration (Romaji / Pinyin)
-                    val srcTranslit = seg.optString(3, "")
-                    if (srcTranslit.isNotBlank() && srcTranslit != "null") {
-                        append(srcTranslit)
-                    }
+        val root = JSONArray(body)
+        val segments = root.optJSONArray(0) ?: return ""
+        return buildString {
+            for (i in 0 until segments.length()) {
+                val seg = segments.optJSONArray(i) ?: continue
+                // Indeks 3 pada respons Google dt=rm adalah source transliteration (Romaji / Pinyin)
+                val srcTranslit = seg.optString(3, "")
+                if (srcTranslit.isNotBlank() && srcTranslit != "null") {
+                    append(srcTranslit)
                 }
-            }.trim()
-        } finally {
-            conn.disconnect()
-        }
+            }
+        }.trim()
     }
 
     fun romanize(input: String): String? {

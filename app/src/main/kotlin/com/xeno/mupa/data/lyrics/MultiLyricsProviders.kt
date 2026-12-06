@@ -21,7 +21,8 @@ import javax.inject.Singleton
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
-private const val MUPA_LYRICS_UA = "MupaAndroid/2.1.0 (GPL-3.0; https://github.com/altgantengleo/Mupa)"
+private const val MUPA_LYRICS_UA = "MupaAndroid/4.0.0 (GPL-3.0; https://github.com/altgantengleo/Mupa)"
+private const val MIRROR_COOLDOWN_MS = 5 * 60_000L
 
 /**
  * Penyedia #1 Word-Sync: YouLyPlus / LyricsPlus backend (`/v2/lyrics/get`).
@@ -47,6 +48,8 @@ class LyricsPlusLyricsProvider @Inject constructor(
         "https://lyricsplus.prjktla.my.id",
     )
 
+    private val mirrorCooldownUntilMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     override suspend fun fetch(request: LyricsRequest): Result<LyricsDocument> = withContext(Dispatchers.IO) {
         val cleanTitle = TrackDisplayRules.cleanTitleForLyrics(request.title)
         val cleanArtist = LrcLibLyricsProvider.cleanArtistForLyrics(request.artistName)
@@ -54,8 +57,13 @@ class LyricsPlusLyricsProvider @Inject constructor(
             return@withContext Result.failure(StreamingError.Unavailable("Judul lagu kosong"))
         }
 
+        val now = System.currentTimeMillis()
+        val healthyMirrors = mirrors.filter { (mirrorCooldownUntilMs[it] ?: 0L) <= now }
+            .ifEmpty { mirrors }
+
         var lastNetworkErr: Throwable? = null
-        for (base in mirrors) {
+        var gotDefinitiveNotFound = false
+        for (base in healthyMirrors) {
             val url = "$base/v2/lyrics/get".toHttpUrl().newBuilder()
                 .addQueryParameter("title", cleanTitle)
                 .apply {
@@ -77,12 +85,22 @@ class LyricsPlusLyricsProvider @Inject constructor(
             val attempt = try {
                 client.newCall(req).execute().use { resp ->
                     when {
-                        resp.code == 404 -> Result.failure(StreamingError.Unavailable("YouLyPlus 404"))
-                        resp.code !in 200..299 -> Result.failure(StreamingError.Network("YouLyPlus HTTP ${resp.code}"))
-                        else -> Result.success(resp.body?.string().orEmpty())
+                        resp.code in listOf(400, 401, 402, 403, 404) -> {
+                            gotDefinitiveNotFound = true
+                            Result.failure(StreamingError.Unavailable("YouLyPlus HTTP ${resp.code}"))
+                        }
+                        resp.code !in 200..299 -> {
+                            mirrorCooldownUntilMs[base] = System.currentTimeMillis() + MIRROR_COOLDOWN_MS
+                            Result.failure(StreamingError.Network("YouLyPlus HTTP ${resp.code}"))
+                        }
+                        else -> {
+                            mirrorCooldownUntilMs.remove(base)
+                            Result.success(resp.body?.string().orEmpty())
+                        }
                     }
                 }
             } catch (io: IOException) {
+                mirrorCooldownUntilMs[base] = System.currentTimeMillis() + MIRROR_COOLDOWN_MS
                 Result.failure(StreamingError.Network("YouLyPlus koneksi gagal: ${io.message}", io))
             }
 
@@ -104,13 +122,20 @@ class LyricsPlusLyricsProvider @Inject constructor(
                         ),
                     )
                 }
+                gotDefinitiveNotFound = true
             } else {
                 val err = attempt.exceptionOrNull()
                 if (err is StreamingError.Network) lastNetworkErr = err
             }
+            // Jika mirror utama sudah pasti menjawab tidak ditemukan, hindari menembak mirror cadangan yang lambat/mati
+            if (gotDefinitiveNotFound) break
         }
 
-        Result.failure(lastNetworkErr ?: StreamingError.Unavailable("Lirik tidak ditemukan di YouLyPlus"))
+        if (gotDefinitiveNotFound) {
+            Result.failure(StreamingError.Unavailable("Lirik tidak ditemukan di YouLyPlus"))
+        } else {
+            Result.failure(lastNetworkErr ?: StreamingError.Unavailable("Lirik tidak ditemukan di YouLyPlus"))
+        }
     }
 
     companion object {
@@ -160,14 +185,19 @@ class LrcRedBetterLyricsProvider @Inject constructor(
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", MUPA_LYRICS_UA)
+            .header("Origin", "https://music.youtube.com")
+            .header("Referer", "https://music.youtube.com/")
             .get()
             .build()
 
         val body = try {
             client.newCall(req).execute().use { resp ->
                 when {
-                    resp.code == 404 -> return@withContext Result.failure(StreamingError.Unavailable("lrc.red 404"))
-                    resp.code !in 200..299 -> return@withContext Result.failure(StreamingError.Network("lrc.red HTTP ${resp.code}"))
+                    // boidu.dev sering membalas 401/403/404 ketika upstream katalog miss — bukan putus jaringan!
+                    resp.code in listOf(400, 401, 403, 404) ->
+                        return@withContext Result.failure(StreamingError.Unavailable("lrc.red HTTP ${resp.code}"))
+                    resp.code !in 200..299 ->
+                        return@withContext Result.failure(StreamingError.Network("lrc.red HTTP ${resp.code}"))
                     else -> resp.body?.string().orEmpty()
                 }
             }
@@ -339,10 +369,12 @@ class NetEaseLyricsProvider @Inject constructor(
             .build()
         return try {
             client.newCall(req).execute().use { resp ->
-                if (resp.code !in 200..299) {
-                    Result.failure(StreamingError.Network("NetEase HTTP ${resp.code}"))
-                } else {
-                    Result.success(resp.body?.string().orEmpty())
+                when {
+                    resp.code in listOf(400, 401, 403, 404) ->
+                        Result.failure(StreamingError.Unavailable("NetEase HTTP ${resp.code}"))
+                    resp.code !in 200..299 ->
+                        Result.failure(StreamingError.Network("NetEase HTTP ${resp.code}"))
+                    else -> Result.success(resp.body?.string().orEmpty())
                 }
             }
         } catch (io: IOException) {

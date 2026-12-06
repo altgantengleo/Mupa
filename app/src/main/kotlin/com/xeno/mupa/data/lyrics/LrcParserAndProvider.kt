@@ -267,10 +267,14 @@ class LrcLibLyricsProvider(
             return@withContext Result.failure(StreamingError.Unavailable("Judul lagu kosong"))
         }
 
-        // 1. Coba endpoint exact match /api/get bila durasi diketahui
+        // 1. Coba endpoint exact match /api/get bila durasi diketahui (fail-fast bila jaringan mati)
         if (request.durationMs > 0L && cleanArtist.isNotBlank()) {
-            val exact = fetchExact(cleanTitle, cleanArtist, request.albumTitle, request.durationMs)
-            if (exact != null) return@withContext Result.success(exact)
+            val exactRes = fetchExact(cleanTitle, cleanArtist, request.albumTitle, request.durationMs)
+            exactRes.getOrNull()?.let { return@withContext Result.success(it) }
+            val exactErr = exactRes.exceptionOrNull()
+            if (exactErr is StreamingError.Network) {
+                return@withContext Result.failure(exactErr)
+            }
         }
 
         // 2. Fallback /api/search dengan track_name + artist_name
@@ -281,8 +285,12 @@ class LrcLibLyricsProvider(
             }
             .build()
 
-        val firstBody = executeGet(searchUrl.toString()).getOrNull()
-        val firstCandidates = firstBody?.let { b ->
+        val firstRes = executeGet(searchUrl.toString())
+        val firstErr = firstRes.exceptionOrNull()
+        if (firstErr is StreamingError.Network) {
+            return@withContext Result.failure(firstErr)
+        }
+        val firstCandidates = firstRes.getOrNull()?.let { b ->
             runCatching { json.parseToJsonElement(b).jsonArray }.getOrNull()
                 ?.mapNotNull { runCatching { it.jsonObject }.getOrNull() }
         }.orEmpty()
@@ -296,8 +304,12 @@ class LrcLibLyricsProvider(
         val qUrl = "https://lrclib.net/api/search".toHttpUrl().newBuilder()
             .addQueryParameter("q", qText)
             .build()
-        val qBody = executeGet(qUrl.toString()).getOrNull()
-        val qCandidates = qBody?.let { b ->
+        val qRes = executeGet(qUrl.toString())
+        val qErr = qRes.exceptionOrNull()
+        if (qErr is StreamingError.Network) {
+            return@withContext Result.failure(qErr)
+        }
+        val qCandidates = qRes.getOrNull()?.let { b ->
             runCatching { json.parseToJsonElement(b).jsonArray }.getOrNull()
                 ?.mapNotNull { runCatching { it.jsonObject }.getOrNull() }
         }.orEmpty()
@@ -342,7 +354,7 @@ class LrcLibLyricsProvider(
         cleanArtist: String,
         albumTitle: String?,
         durationMs: Long,
-    ): LyricsDocument? {
+    ): Result<LyricsDocument?> {
         val durationSec = (durationMs / 1000.0).roundToLong()
         val url = "https://lrclib.net/api/get".toHttpUrl().newBuilder()
             .addQueryParameter("track_name", cleanTitle)
@@ -353,21 +365,22 @@ class LrcLibLyricsProvider(
             }
             .build()
 
-        val body = executeGet(url.toString()).getOrNull() ?: return null
-        val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
-        return candidateToDocument(obj)
+        val bodyRes = executeGet(url.toString())
+        val body = bodyRes.getOrElse { return Result.failure(it) }
+        val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return Result.success(null)
+        return Result.success(candidateToDocument(obj))
     }
 
     private fun executeGet(url: String): Result<String> {
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "MupaAndroid/1.0.0 (GPL-3.0; https://github.com/altgantengleo/Mupa)")
+            .header("User-Agent", "MupaAndroid/4.0.0 (GPL-3.0; https://github.com/altgantengleo/Mupa)")
             .get()
             .build()
         return try {
             boundedClient.newCall(req).execute().use { resp ->
-                if (resp.code == 404) {
-                    return Result.failure(StreamingError.Unavailable("LRCLIB 404"))
+                if (resp.code in listOf(400, 404)) {
+                    return Result.failure(StreamingError.Unavailable("LRCLIB HTTP ${resp.code}"))
                 }
                 if (resp.code !in 200..299) {
                     return Result.failure(StreamingError.Network("LRCLIB HTTP ${resp.code}"))
