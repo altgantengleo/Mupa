@@ -68,7 +68,14 @@ object SmartQueueFilter {
 
     private val bracketSuffixRegex = Regex("""[\(\[\{][^)\]}]*[\)\]\}]""")
     private val dashSuffixRegex = Regex("""\s+[-–—|]\s+.*$""")
+    private val inlineFeatRegex = Regex("""(?i)\s+(?:feat\.?|ft\.?|featuring)\s+.*$""")
     private val nonAlphaNumRegex = Regex("""[^\p{L}\p{N}]+""")
+    private val combiningMarksRegex = Regex("""\p{InCombiningDiacriticalMarks}+""")
+    private val artistChannelSuffixRegex = Regex("""(?i)(?:\s*-\s*topic|\btopic\b|\bvevo\b|\bofficial\b|\bmusic\b)""")
+    private val primaryArtistSplitRegex = Regex("""(?i)\s*(?:,|&|;|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b|\band\b|×|\bx\b|\+)\s*""")
+    private val officialVariantTagRegex = Regex(
+        """(?i)\b(ultra\s+slowed|super\s+slowed|slowed|sped\s*up|speed\s*up|nightcore|remix|acoustic|live|instrumental|inst\.?|off[\s-]?vocal|karaoke)\b""",
+    )
 
     private val alternateVersionRegex = Regex(
         """(?i)(?:\blive\b|\bacoustic\b|\bcover\b|\bremix\b|\blyrics?\b|\blirik\b|\binstrumental\b|\bkaraoke\b|\bslowed\b|sped\s*up|\breverb\b|\b8d\b|\bnightcore\b|\bver(?:sion)?\.?\b|official\s+(?:video|audio|mv|lyric)|full\s+album|\bmix\b|\bmegamix\b|non\s*-?\s*stop|\b\d+\s*(?:hour|hours|hr|jam)\b)""",
@@ -79,20 +86,56 @@ object SmartQueueFilter {
         """(?i)(?:\bkaraoke\b|\bringtone\b|\b8d\b|official\s+(?:video|lyric)|full\s+album|\bmegamix\b|non\s*-?\s*stop|\b\d+\s*(?:hour|hours|hr|jam)\b|\btribute\b|\bparody\b)""",
     )
 
+    private fun stripDiacritics(raw: String): String =
+        combiningMarksRegex.replace(java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFD), "")
+
     fun normalizeTitle(rawTitle: String): String {
-        var out = bracketSuffixRegex.replace(rawTitle, " ")
+        val ascii = stripDiacritics(rawTitle)
+        var out = bracketSuffixRegex.replace(ascii, " ")
         out = dashSuffixRegex.replace(out, " ")
+        out = inlineFeatRegex.replace(out, " ")
         out = nonAlphaNumRegex.replace(out.lowercase(), " ").trim()
         return out.ifEmpty {
-            nonAlphaNumRegex.replace(rawTitle.lowercase(), " ").trim()
+            nonAlphaNumRegex.replace(ascii.lowercase(), " ").trim()
         }
     }
 
     fun normalizeArtist(rawArtist: String): String =
-        nonAlphaNumRegex.replace(rawArtist.lowercase(), " ").trim()
+        nonAlphaNumRegex.replace(stripDiacritics(rawArtist).lowercase(), " ").trim()
+
+    /** Ekstrak artis utama lintas-provider ("Lady Gaga & Bruno Mars" / "Lady Gaga, Bruno Mars" / "Coldplay - Topic" -> seragam). */
+    fun extractPrimaryArtist(rawArtist: String): String {
+        val cleaned = artistChannelSuffixRegex.replace(stripDiacritics(rawArtist), " ").trim()
+        val primary = primaryArtistSplitRegex.split(cleaned).firstOrNull { it.isNotBlank() } ?: cleaned
+        return nonAlphaNumRegex.replace(primary.lowercase(), " ").trim()
+    }
 
     fun normalizedTrackKey(track: Track): String =
-        "${normalizeTitle(track.title)}|${normalizeArtist(track.artistName)}"
+        "${normalizeTitle(track.title)}|${extractPrimaryArtist(track.artistName)}"
+
+    /**
+     * Kunci deduplikasi kanonis lintas 4 katalog (Deezer, iTunes, YouTube Music, Audius):
+     * - Menyatukan lagu identik dengan perbedaan format artis kolaborasi, Topic/VEVO, diakritik, atau sufiks Remastered/Explicit.
+     * - Saat `preserveOfficialVariants = true` (Search), varian musik berbeda (Slowed/Sped Up/Remix/Acoustic/Live/Instrumental)
+     *   tetap terpisah rapi.
+     */
+    fun canonicalTrackKey(track: Track, preserveOfficialVariants: Boolean = false): String {
+        val baseTitle = normalizeTitle(track.title)
+        val primaryArtist = extractPrimaryArtist(track.artistName)
+        if (!preserveOfficialVariants) {
+            return "$baseTitle|$primaryArtist"
+        }
+        val variantTag = officialVariantTagRegex.find(track.title)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.lowercase()
+            ?.replace(Regex("""\s+"""), " ")
+            ?.replace("inst.", "instrumental")
+            ?.replace("inst", "instrumental")
+            ?.replace("speed up", "sped up")
+            .orEmpty()
+        return if (variantTag.isEmpty()) "$baseTitle|$primaryArtist" else "$baseTitle|$primaryArtist|$variantTag"
+    }
 
     fun isAlternateVersionTitle(title: String): Boolean {
         if (MupaTasteClassifier.isPhonkOrOfficialVariantTitle(title)) {

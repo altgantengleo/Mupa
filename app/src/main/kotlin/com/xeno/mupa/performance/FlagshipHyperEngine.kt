@@ -360,9 +360,17 @@ class SmartCachedIpv4Dns : Dns {
     }
 
     override fun lookup(hostname: String): List<InetAddress> {
+        val lower = hostname.lowercase()
+        // v4.0.0 NetFix: JANGAN cache DNS untuk CDN media dinamis (googlevideo/saavncdn/dzcdn)
+        // karena IP CDN terikat sesi/rute ISP & cepat kedaluwarsa saat pindah Wi-Fi <-> 4G!
+        val isDynamicMediaCdn = lower.endsWith(".googlevideo.com") ||
+            lower.endsWith(".saavncdn.com") ||
+            lower.endsWith(".dzcdn.net") ||
+            lower.endsWith(".scdn.co")
+
         val now = System.currentTimeMillis()
-        if (MupaHyperEngineConfig.isEnabled) {
-            val cached = cache[hostname]
+        if (MupaHyperEngineConfig.isEnabled && !isDynamicMediaCdn) {
+            val cached = cache[lower]
             if (cached != null && cached.expiresAtMs > now && cached.addresses.isNotEmpty()) {
                 val totalHits = hits.incrementAndGet()
                 MupaHyperEngineConfig.dnsCacheHits = totalHits
@@ -374,11 +382,16 @@ class SmartCachedIpv4Dns : Dns {
         val v4 = all.filterIsInstance<Inet4Address>()
         val ordered = if (v4.isEmpty()) all else v4 + all.filterNot { it is Inet4Address }
 
-        if (MupaHyperEngineConfig.isEnabled && ordered.isNotEmpty()) {
+        if (MupaHyperEngineConfig.isEnabled && !isDynamicMediaCdn && ordered.isNotEmpty()) {
             if (cache.size > 256) cache.clear()
-            cache[hostname] = Entry(ordered, now + MupaHyperEngineConfig.dnsCacheTtlMs)
+            val cappedTtl = MupaHyperEngineConfig.dnsCacheTtlMs.coerceAtMost(90_000L)
+            cache[lower] = Entry(ordered, now + cappedTtl)
         }
         return ordered
+    }
+
+    fun invalidateHost(hostname: String) {
+        cache.remove(hostname.lowercase())
     }
 
     fun clear() {
@@ -387,6 +400,10 @@ class SmartCachedIpv4Dns : Dns {
 
     companion object {
         private val instances = java.util.concurrent.CopyOnWriteArrayList<SmartCachedIpv4Dns>()
+
+        fun invalidateHostAll(hostname: String) {
+            instances.forEach { it.invalidateHost(hostname) }
+        }
 
         fun clearAll() {
             instances.forEach { it.clear() }

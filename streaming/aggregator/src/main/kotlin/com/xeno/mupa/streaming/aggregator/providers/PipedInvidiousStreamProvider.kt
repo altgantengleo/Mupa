@@ -6,7 +6,13 @@ import com.xeno.mupa.streaming.api.StreamLookupRequest
 import com.xeno.mupa.streaming.api.StreamingAudioProvider
 import com.xeno.mupa.streaming.api.StreamingError
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -33,12 +39,26 @@ class PipedInvidiousStreamProvider(
     override val supportsDirectTrackId: Boolean = true
 
     private val client: OkHttpClient = baseClient.newBuilder()
-        .connectTimeout(4_500, TimeUnit.MILLISECONDS)
-        .readTimeout(5_500, TimeUnit.MILLISECONDS)
-        .callTimeout(7_000, TimeUnit.MILLISECONDS)
+        .connectTimeout(3_000, TimeUnit.MILLISECONDS)
+        .readTimeout(3_800, TimeUnit.MILLISECONDS)
+        .callTimeout(4_500, TimeUnit.MILLISECONDS)
         .build()
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val hostCooldownUntilMs = ConcurrentHashMap<String, Long>()
+
+    private fun isHostHealthy(host: String): Boolean {
+        val until = hostCooldownUntilMs[host] ?: return true
+        return System.currentTimeMillis() >= until
+    }
+
+    private fun markHostFailed(host: String) {
+        hostCooldownUntilMs[host] = System.currentTimeMillis() + HOST_COOLDOWN_MS
+    }
+
+    private fun markHostHealthy(host: String) {
+        hostCooldownUntilMs.remove(host)
+    }
 
     override suspend fun resolveAudio(request: StreamLookupRequest): Result<ResolvedStream> =
         withContext(Dispatchers.IO) {
@@ -48,19 +68,46 @@ class PipedInvidiousStreamProvider(
                     StreamingError.Unavailable("Video ID cocok tidak ditemukan di Piped/Invidious"),
                 )
 
-            // 1. Coba Piped API instances
-            for (host in PIPED_INSTANCES) {
-                val stream = fetchFromPiped(host, videoId, request.quality)
-                if (stream != null) return@withContext Result.success(stream)
+            // v4.0.0: Health-Ranked Parallel Race (batas total 3,8 dtk, instance mati langsung cooldown 10 menit!)
+            val healthyPiped = PIPED_INSTANCES.filter(::isHostHealthy).ifEmpty { PIPED_INSTANCES.take(2) }
+            val healthyInvidious = INVIDIOUS_INSTANCES.filter(::isHostHealthy).ifEmpty { INVIDIOUS_INSTANCES.take(1) }
+
+            val tasks: List<Pair<String, () -> ResolvedStream?>> =
+                healthyPiped.take(2).map { host -> host to { fetchFromPiped(host, videoId, request.quality) } } +
+                    healthyInvidious.take(2).map { host -> host to { fetchFromInvidious(host, videoId, request.quality) } }
+
+            val winner = withTimeoutOrNull(3_800L) {
+                coroutineScope {
+                    val channel = Channel<ResolvedStream?>(capacity = tasks.size)
+                    tasks.forEach { (host, fetcher) ->
+                        launch(Dispatchers.IO) {
+                            val res = fetcher()
+                            if (res != null) {
+                                markHostHealthy(host)
+                            } else {
+                                markHostFailed(host)
+                            }
+                            channel.trySend(res)
+                        }
+                    }
+                    var found: ResolvedStream? = null
+                    repeat(tasks.size) {
+                        val candidate = channel.receive()
+                        if (candidate != null && found == null) {
+                            found = candidate
+                            coroutineContext.cancelChildren()
+                            return@coroutineScope found
+                        }
+                    }
+                    found
+                }
             }
 
-            // 2. Coba Invidious API instances
-            for (host in INVIDIOUS_INSTANCES) {
-                val stream = fetchFromInvidious(host, videoId, request.quality)
-                if (stream != null) return@withContext Result.success(stream)
+            if (winner != null) {
+                Result.success(winner)
+            } else {
+                Result.failure(StreamingError.Network("Seluruh instance fallback Piped/Invidious tidak merespons"))
             }
-
-            Result.failure(StreamingError.Network("Seluruh instance fallback Piped/Invidious tidak merespons"))
         }
 
     private fun extractYouTubeVideoId(rawId: String): String? {
@@ -75,7 +122,8 @@ class PipedInvidiousStreamProvider(
         val normArtist = normalizeTokens(request.artistName)
         val targetIsAlt = isAlternateTitle(request.title)
         val encoded = URLEncoder.encode(q, "UTF-8")
-        for (host in PIPED_INSTANCES) {
+        val healthySearchHosts = PIPED_INSTANCES.filter(::isHostHealthy).ifEmpty { PIPED_INSTANCES.take(2) }
+        for (host in healthySearchHosts) {
             val hit = runCatching {
                 val req = Request.Builder()
                     .url("$host/search?q=$encoded&filter=music_songs")
@@ -247,6 +295,7 @@ class PipedInvidiousStreamProvider(
     }
 
     private companion object {
+        const val HOST_COOLDOWN_MS = 10 * 60_000L
         val YT_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
         val ALT_VERSION_REGEX = Regex(
             pattern = """(?i)\b(cover|tribute|karaoke|instrumental|inst\.?|off[\s-]?vocal|remix|live|acoustic|piano|violin|orchestra|slowed|sped[\s-]?up|nightcore|8d|lofi|lo-fi|mashup|parody|ringtone)\b""",

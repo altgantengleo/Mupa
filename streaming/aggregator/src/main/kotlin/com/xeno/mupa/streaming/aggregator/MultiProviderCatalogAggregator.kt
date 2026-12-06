@@ -697,21 +697,34 @@ class MultiProviderCatalogAggregator(
         fun buildSnapshot(): RichSearchBundle {
             val baseFiltered = applySmartFilter(latestRawTracks, trimmed, smartFilter, limit = trackLimit)
             val baseBest = baseFiltered.firstOrNull()
-            val baseBestScore = baseBest?.let { relevanceScore(it, trimmed.lowercase()) } ?: 0
+            // v4.0.0 Fix: Bandingkan terhadap skor relevansi teks murni (BUKAN relevanceScore yg ditambah +240 popularitas Deezer!)
+            // agar hasil Search Lirik TIDAK PERNAH ter-override/terhapus ketika Deezer/iTunes selesai belakangan!
+            val baseBestTextScore = baseBest?.let { textRelevanceScore(it, trimmed.lowercase()) } ?: 0
             val baseBestExact = baseBest != null &&
-                baseBest.title.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").replace(Regex("""\s+"""), " ").trim() ==
-                trimmed.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
-            val preferLyricPinned = lyricMatchedTracks.isNotEmpty() && !baseBestExact && baseBestScore < 130
-            val filteredTracks = if (preferLyricPinned) {
+                SmartQueueFilter.normalizeTitle(baseBest.title) == SmartQueueFilter.normalizeTitle(trimmed)
+            val preferLyricPinned = lyricMatchedTracks.isNotEmpty() && !baseBestExact && baseBestTextScore < 185
+            val filteredTracks = if (lyricMatchedTracks.isNotEmpty()) {
+                val orderedSource = if (preferLyricPinned) {
+                    lyricMatchedTracks + baseFiltered
+                } else {
+                    // Judul persis tetap di #1, tetapi hasil cocok lirik tetap dipertahankan tepat di bawahnya (tidak pernah dibuang!)
+                    baseFiltered.take(1) + lyricMatchedTracks + baseFiltered.drop(1)
+                }
                 val seen = HashSet<String>()
                 val merged = ArrayList<Track>(trackLimit)
-                for (t in lyricMatchedTracks + baseFiltered) {
-                    val key = "${t.title.lowercase().replace(Regex("""[^a-z0-9]+"""), "")}|${SmartQueueFilter.normalizeArtist(t.artistName).replace(" ", "")}"
+                for (t in orderedSource) {
+                    val key = SmartQueueFilter.canonicalTrackKey(t, preserveOfficialVariants = true)
                     if (seen.add(key) && merged.size < trackLimit) merged += t
                 }
                 merged
             } else {
-                baseFiltered
+                val seen = HashSet<String>()
+                val deduped = ArrayList<Track>(baseFiltered.size)
+                for (t in baseFiltered) {
+                    val key = SmartQueueFilter.canonicalTrackKey(t, preserveOfficialVariants = true)
+                    if (seen.add(key)) deduped += t
+                }
+                deduped
             }
             val rankedArtists = latestArtists.sortedWith(
                 compareByDescending<Artist> { artistMatchScore(it.name, normQ) + artistPopularityBonus(it) }
@@ -1026,7 +1039,9 @@ class MultiProviderCatalogAggregator(
                     }
 
                     if (resolvedList.isNotEmpty()) {
-                        val dedupedLyricTracks = resolvedList.distinctBy { it.id }.take(6)
+                        val dedupedLyricTracks = resolvedList
+                            .distinctBy { SmartQueueFilter.canonicalTrackKey(it, preserveOfficialVariants = true) }
+                            .take(6)
                         val snap = synchronized(lock) {
                             lyricMatchedTracks = dedupedLyricTracks
                             buildSnapshot()
@@ -1579,7 +1594,7 @@ class MultiProviderCatalogAggregator(
     ): List<Track> {
         val isOfficialProvider = providerId != null && providerId != "audius"
         incoming.forEachIndexed { idx, track ->
-            val key = SmartQueueFilter.normalizedTrackKey(track)
+            val key = SmartQueueFilter.canonicalTrackKey(track, preserveOfficialVariants = true)
             if (signals != null && isOfficialProvider) {
                 val sig = signals.getOrPut(key) { TrackConsensusSignal() }
                 sig.officialProviders.add(providerId!!)
@@ -1785,7 +1800,7 @@ class MultiProviderCatalogAggregator(
         val textScore = textRelevanceScore(track, normQuery)
         if (textScore < 40) return textScore
 
-        val key = SmartQueueFilter.normalizedTrackKey(track)
+        val key = SmartQueueFilter.canonicalTrackKey(track, preserveOfficialVariants = true)
         val dzRank = DeezerCatalogProvider.getTrackPopularityRank(track)
         // Skor popularitas global Deezer (0..1_000_000 -> 0..+240 poin): lagu viral (600k-950k) langsung melesat ke puncak!
         val dzPopBonus = (dzRank / 4_000).coerceIn(0, 240)

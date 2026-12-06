@@ -608,6 +608,19 @@ class MupaPlaybackService : MediaLibraryService() {
                     notifyNetworkRestored()
                 }
             }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: android.net.LinkProperties) {
+                val handle = network.networkHandle
+                if (lastNetHandle != -1L && lastNetHandle != handle) {
+                    lastNetHandle = handle
+                    serviceScope.launch {
+                        runCatching { MupaMediaSessionBridge.onClearDnsCache?.invoke() }
+                        runCatching { providerRegistry.clearCachedStreams() }
+                        runCatching { streamingHttpClient?.connectionPool?.evictAll() }
+                    }
+                    notifyNetworkRestored()
+                }
+            }
         }
         runCatching {
             cm.registerDefaultNetworkCallback(callback)
@@ -784,14 +797,31 @@ class MupaPlaybackService : MediaLibraryService() {
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
+        // v4.0.0 NetFix: Dispatcher & pool terisolasi khusus streaming audio (tidak pernah antre di belakang Coil/Search)
+        // + Interceptor anti-korupsi yang menolak body text/html atau application/json SEBELUM masuk SimpleCache!
+        val streamingDispatcher = okhttp3.Dispatcher().apply {
+            maxRequests = 16
+            maxRequestsPerHost = 8
+        }
         val streamingOkHttp = okHttpClient.newBuilder()
+            .dispatcher(streamingDispatcher)
             .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
-            .writeTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS)
-            // v2.7 NetFix: pool terpisah khusus streaming (keepAlive 35s) agar tidak rebutan dengan artwork/pencarian & anti zombie socket
             .connectionPool(okhttp3.ConnectionPool(8, 35, TimeUnit.SECONDS))
             .retryOnConnectionFailure(true)
+            .addInterceptor { chain ->
+                val resp = chain.proceed(chain.request())
+                if (resp.isSuccessful) {
+                    val ct = resp.header("Content-Type")?.lowercase().orEmpty()
+                    if (ct.startsWith("text/") || ct.startsWith("application/json")) {
+                        resp.close()
+                        throw IOException("Server CDN mengembalikan respons non-audio ($ct)")
+                    }
+                }
+                resp
+            }
             .build()
         streamingHttpClient = streamingOkHttp
         val upstreamFactory = OkHttpDataSource.Factory(streamingOkHttp)

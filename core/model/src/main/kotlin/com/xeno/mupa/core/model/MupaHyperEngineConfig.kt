@@ -206,14 +206,14 @@ object MupaHyperEngineConfig {
             else -> 8
         }
 
-    /** Jeda hedging fallback provider streaming. */
+    /** Jeda hedging fallback provider streaming (v4.0.0: beri ruang penuh InnerTube primer sebelum fallback ikut balapan). */
     val providerHedgeDelayMs: Long
         get() = when {
-            effectiveDataSaverEnabled -> 1_800L
-            isUnliActive -> 850L
-            isOverdriveSearchOn -> 1_100L
-            isEnabled -> 1_250L
-            else -> 1_500L
+            effectiveDataSaverEnabled -> 2_800L
+            isUnliActive -> 2_000L
+            isOverdriveSearchOn -> 2_100L
+            isEnabled -> 2_200L
+            else -> 2_400L
         }
 
     /** Batas koneksi OkHttp Dispatcher. */

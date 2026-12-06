@@ -314,7 +314,8 @@ class ProviderRegistry(
     }
 
     private fun recordError(providerId: String, err: Throwable?) {
-        if (err != null && (err !is StreamingError || err.tripsCircuitBreaker)) {
+        if (err == null || err is StreamingError.Unavailable) return
+        if (err !is StreamingError || err.tripsCircuitBreaker) {
             circuitBreaker.recordFailure(providerId)
         }
     }
