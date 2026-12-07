@@ -157,4 +157,7 @@ data class UserPreferences(
     val profileDisplayName: String = "Pendengar Mupa",
     val profileAccentIndex: Int = 0,
     val profileAvatarPath: String? = null,
+    val listenBrainzToken: String = "",
+    val listenBrainzUsername: String = "",
+    val listenBrainzScrobbleEnabled: Boolean = true,
 )

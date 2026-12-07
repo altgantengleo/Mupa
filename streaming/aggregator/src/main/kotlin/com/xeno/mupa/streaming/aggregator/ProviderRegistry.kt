@@ -187,12 +187,15 @@ class ProviderRegistry(
             )
         }
 
-        // Hedged resolution: jalankan provider primer lebih dulu; bila belum selesai dalam hedgeDelayMs
-        // dan ada provider kedua, picu provider kedua secara paralel lalu ambil respons sukses pertama.
+        // v4.1.0 Smart Hedge Guard: bila track sudah punya videoId YouTube langsung atau sudah terverifikasi
+        // di VerifiedStreamIdStore, jangan memacu fallback secara paralel agar Piped/JioSaavn tidak pernah
+        // menyalip InnerTube primer; fallback tetap berjalan otomatis bila primer gagal!
+        val hasVerifiedDirectId = com.xeno.mupa.streaming.api.VerifiedStreamIdStore.isYouTubeVideoId(request.trackId) ||
+            com.xeno.mupa.streaming.api.VerifiedStreamIdStore.get(request.trackId) != null
         val alreadyTried = HashSet<String>()
         var lastError: Throwable = StreamingError.Unavailable("Tidak ada penyedia streaming aktif")
 
-        if (activeProviders.size >= 2 && hedgeDelayMs > 0L) {
+        if (activeProviders.size >= 2 && hedgeDelayMs > 0L && !hasVerifiedDirectId) {
             val primary = activeProviders[0]
             val secondary = activeProviders[1]
             val (hedged, hedgedErr) = resolveHedgedPair(primary, secondary, request, startMs)

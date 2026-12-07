@@ -3,14 +3,17 @@ package com.xeno.mupa.data.streaming
 import android.content.Context
 import com.xeno.mupa.core.domain.ArtistRepository
 import com.xeno.mupa.core.domain.MusicSource
+import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Playlist
 import com.xeno.mupa.core.model.RecommendationQualityFilter
 import com.xeno.mupa.core.model.ShelfComposer
+import com.xeno.mupa.core.model.SmartQueueFilter
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.data.fake.FakeArtistRepository
 import com.xeno.mupa.data.local.LocalLibraryRepository
+import com.xeno.mupa.data.stats.ListeningStatsRepository
 import com.xeno.mupa.engine.local.LocalTrackItem
 import com.xeno.mupa.engine.local.MixMupaLocalRecommender
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
@@ -24,8 +27,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -182,6 +187,9 @@ class StreamingMusicSource @Inject constructor(
     private val catalogAggregator: MultiProviderCatalogAggregator,
     private val artistRepository: StreamingArtistRepository,
     private val localLibraryRepository: LocalLibraryRepository,
+    private val listeningStatsRepository: ListeningStatsRepository,
+    private val listenBrainzClient: ListenBrainzClient,
+    private val preferencesRepository: PreferencesRepository,
 ) : MusicSource {
 
     override val sourceId: String = "mupa_strict_source"
@@ -369,17 +377,40 @@ class StreamingMusicSource @Inject constructor(
         rotationSeed: Int,
     ): Result<DynamicHomeBundle> = coroutineScope {
         val rng = kotlin.random.Random(rotationSeed.toLong())
+        val statsSnapshot = listeningStatsRepository.stats.value
+        val taste = statsSnapshot.tasteProfile
+        val prefs = runCatching { preferencesRepository.userPreferences.firstOrNull() }.getOrNull()
+        val skippedIds = taste.skippedTrackIds
+        val avoidArtists = taste.avoidArtistNamesLower
+        val heardKeys = taste.heardTrackKeys
+
         val selectedArtists = artistRepository.getArtistsByIds(seedArtistIds).getOrDefault(emptyList())
+        // Gabungkan artis teratas 30 hari terakhir (dinamis berbasis recency) + artis favorit onboarding!
+        val dynamicRecencyArtists = taste.recencyTopArtistNames.map { name ->
+            Artist(id = "rec_${name.lowercase().hashCode()}", name = name)
+        }
         val fallbackArtists = listOf(
             Artist(id = "seed_tulus", name = "Tulus"),
             Artist(id = "seed_hindia", name = "Hindia"),
             Artist(id = "seed_bernadya", name = "Bernadya"),
         )
-        val activeSeeds = selectedArtists.ifEmpty { fallbackArtists }
-        // Rotasi artis agar rekomendasi selalu terasa segar tiap hari / tiap segarkan
-        val rotatedSeeds = activeSeeds.shuffled(rng).take(4)
+        val mergedSeedArtists = (dynamicRecencyArtists + selectedArtists)
+            .filter { SmartQueueFilter.extractPrimaryArtist(it.name) !in avoidArtists }
+            .distinctBy { SmartQueueFilter.extractPrimaryArtist(it.name).ifEmpty { it.name.lowercase() } }
+            .ifEmpty { fallbackArtists }
+        val rotatedSeeds = mergedSeedArtists.take(2) + mergedSeedArtists.drop(2).shuffled(rng).take(2)
 
-        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        // Seed lagu terkuat minggu ini untuk rak "Karena Kamu Suka [Lagu]" (via grafik neural YTM /next + /browse related!)
+        val recencySongSeeds = taste.recencySeedTracks
+            .let { list ->
+                if (list.size > 2) {
+                    val shift = kotlin.math.abs(rotationSeed) % list.size
+                    (list.drop(shift) + list.take(shift)).take(2)
+                } else {
+                    list.take(2)
+                }
+            }
+
         val (moodTitle, moodSub, moodQueries) = when (moodId) {
             "chill" -> Triple(
                 "Santai & Tenang",
@@ -406,132 +437,284 @@ class StreamingMusicSource @Inject constructor(
                 "Suara indie Nusantara & global",
                 listOf("Indie Indonesia Terbaru", "Alternative Indie Global", "Dream Pop Indie", "Indie Folk Acoustic"),
             )
-            else -> {
-                val timeQueries = when (hour) {
-                    in 4..10 -> listOf("Morning Acoustic Pop", "Fresh Indie Pop", "Feel Good Pop Hits", "Pop Indonesia Pagi")
-                    in 11..16 -> listOf("Top Pop Hits Global", "Indie Nusantara Populer", "Upbeat Chill Pop", "Pop R&B Terbaru")
-                    in 17..20 -> listOf("Sunset Chill R&B", "Golden Hour Indie Pop", "Pop Indonesia Galau Hangat", "Alternative Pop Chill")
-                    else -> listOf("Late Night Chill R&B", "Midnight Lo-Fi Pop", "Acoustic Night Indonesia", "Dreamy Slow Pop")
-                }
-                Triple("Temuan Segar", "Dipilih sesuai suasana waktu & seleramu", timeQueries)
-            }
+            else -> Triple("Temuan Segar", "Rilisan baru & eksplorasi anti-monoton", emptyList())
         }
 
-        val pickedMoodQuery1 = moodQueries[kotlin.math.abs(rotationSeed) % moodQueries.size]
-        val pickedMoodQuery2 = moodQueries[kotlin.math.abs(rotationSeed + 1) % moodQueries.size]
+        // 1. "Karena Kamu Suka [Lagu]" via grafik YouTube Music Related asli (bukan keyword hardcoded!)
+        val becauseYouLikeJobs = if (moodId == "for_you") {
+            recencySongSeeds.map { seedTrack ->
+                async(Dispatchers.IO) {
+                    val related = withTimeoutOrNull(4_500L) {
+                        innerTubeProvider.getRelatedTracksForSeed(seedTrack, limit = 16)
+                    }.orEmpty()
+                    val curated = MupaHomeTasteEngine.curateShelf(
+                        candidates = RecommendationQualityFilter.filterTracks(related),
+                        skippedTrackIds = skippedIds,
+                        avoidArtistNamesLower = avoidArtists,
+                        heardTrackKeys = heardKeys,
+                        maxPerArtist = 2,
+                        limit = 10,
+                        freshRatio = 0.72f,
+                    )
+                    seedTrack to curated
+                }
+            }
+        } else {
+            emptyList()
+        }
 
-        // 1. Lagu RESMI & ORI dari artis favorit pengguna (via Deezer Official Top + iTunes Official Lookup)
+        // 2. Lagu resmi dari artis favorit dinamis (recency + onboarding)
         val officialArtistJobs = rotatedSeeds.map { artist ->
             async(Dispatchers.IO) {
-                val official = catalogAggregator.getOfficialTopTracksForArtist(artist.id, artist.name, limit = 10)
+                val official = withTimeoutOrNull(4_000L) {
+                    catalogAggregator.getOfficialTopTracksForArtist(artist.id, artist.name, limit = 10)
+                }.orEmpty()
                 if (official.size >= 4) {
                     official
                 } else {
-                    innerTubeProvider.searchTracks("${artist.name} official audio", limit = 8)
-                        .getOrDefault(emptyList())
+                    withTimeoutOrNull(3_500L) {
+                        innerTubeProvider.searchTracks("${artist.name} official audio", limit = 8).getOrDefault(emptyList())
+                    }.orEmpty()
                 }
             }
         }
 
-        // 2. Artis serupa dari Deezer /artist/{id}/related + lagu resmi mereka untuk penemuan baru
+        // 3. Artis serupa dari Deezer /artist/{id}/related + lagu mereka (hanya artis LAIN, maks 1 lagu/artis!)
         val relatedArtistsJob = async(Dispatchers.IO) {
-            catalogAggregator.getRelatedArtistsForSeeds(rotatedSeeds, limit = 10)
+            withTimeoutOrNull(4_000L) {
+                catalogAggregator.getRelatedArtistsForSeeds(rotatedSeeds, limit = 10)
+            }.orEmpty().filter { SmartQueueFilter.extractPrimaryArtist(it.name) !in avoidArtists }
         }
 
-        // 3. Chart global live Deezer (berubah tiap hari!)
+        // 4. ListenBrainz Dual-Mode:
+        //    - Jika user punya Token + Username: tarik Weekly Exploration / Daily Jams personal!
+        //    - Jika tanpa login: tarik Fresh Releases publik sebagai pengaya anti-bubble!
+        val lbToken = prefs?.listenBrainzToken.orEmpty()
+        val lbUser = prefs?.listenBrainzUsername.orEmpty()
+        val listenBrainzJob = if (moodId == "for_you") {
+            async(Dispatchers.IO) {
+                val resolvedTracks = ArrayList<Track>()
+                var shelfTitle = "Temuan Segar · ListenBrainz"
+                var shelfSub = "Rilisan baru pilihan global dari ListenBrainz Open Graph"
+                val seeds = if (lbUser.isNotBlank()) {
+                    val weekly = withTimeoutOrNull(4_500L) {
+                        listenBrainzClient.fetchWeeklyExplorationSeeds(lbUser, lbToken, limit = 10)
+                    }
+                    if (weekly != null && weekly.second.isNotEmpty()) {
+                        shelfTitle = "ListenBrainz · ${weekly.first}"
+                        shelfSub = "Kurasi personal mingguan untuk @$lbUser"
+                        weekly.second
+                    } else {
+                        withTimeoutOrNull(3_800L) { listenBrainzClient.fetchFreshReleases(days = 14, limit = 10) }.orEmpty()
+                    }
+                } else {
+                    withTimeoutOrNull(3_800L) { listenBrainzClient.fetchFreshReleases(days = 14, limit = 10) }.orEmpty()
+                }
+                if (seeds.isNotEmpty()) {
+                    val pickedSeeds = seeds.shuffled(rng).take(6)
+                    val resolved = pickedSeeds.map { s ->
+                        async(Dispatchers.IO) {
+                            withTimeoutOrNull(2_800L) {
+                                catalogAggregator.searchTracksMerged("${s.artist} ${s.title}", limit = 3)
+                                    .getOrDefault(emptyList())
+                                    .firstOrNull()
+                            }
+                        }
+                    }.awaitAll().filterNotNull()
+                    resolvedTracks.addAll(resolved)
+                }
+                Triple(shelfTitle, shelfSub, resolvedTracks.toList())
+            }
+        } else {
+            null
+        }
+
+        // 5. Chart live Deezer (berubah tiap hari) + Mood queries bila user memilih chip Mood spesifik
         val liveChartJob = async(Dispatchers.IO) {
-            catalogAggregator.getLiveChartTracks(limit = 20)
+            withTimeoutOrNull(3_800L) { catalogAggregator.getLiveChartTracks(limit = 20) }.orEmpty()
         }
-
-        // 4. Penemuan berbasis suasana/mood yang berotasi
-        val moodJob1 = async(Dispatchers.IO) {
-            catalogAggregator.searchTracksMerged(pickedMoodQuery1, limit = 16).getOrDefault(emptyList())
-        }
-        val moodJob2 = async(Dispatchers.IO) {
-            innerTubeProvider.searchTracks(pickedMoodQuery2, limit = 14).getOrDefault(emptyList())
+        val moodJob = if (moodQueries.isNotEmpty()) {
+            val q1 = moodQueries[kotlin.math.abs(rotationSeed) % moodQueries.size]
+            val q2 = moodQueries[kotlin.math.abs(rotationSeed + 1) % moodQueries.size]
+            async(Dispatchers.IO) {
+                val a = async { withTimeoutOrNull(4_000L) { catalogAggregator.searchTracksMerged(q1, limit = 16).getOrDefault(emptyList()) }.orEmpty() }
+                val b = async { withTimeoutOrNull(4_000L) { innerTubeProvider.searchTracks(q2, limit = 14).getOrDefault(emptyList()) }.orEmpty() }
+                a.await() + b.await()
+            }
+        } else {
+            null
         }
 
         val relatedArtists = relatedArtistsJob.await()
-        // Ambil lagu top dari 2 artis serupa secara acak agar user terus menemukan lagu baru yang pas selera!
+        val seedArtistNamesLower = rotatedSeeds.map { SmartQueueFilter.extractPrimaryArtist(it.name) }.toSet()
         val relatedTracksJob = async(Dispatchers.IO) {
-            relatedArtists.shuffled(rng).take(2).flatMap { rel ->
-                catalogAggregator.getOfficialTopTracksForArtist(rel.id, rel.name, limit = 6)
-            }
+            relatedArtists.shuffled(rng).take(4).map { rel ->
+                async(Dispatchers.IO) {
+                    withTimeoutOrNull(3_200L) {
+                        catalogAggregator.getOfficialTopTracksForArtist(rel.id, rel.name, limit = 5)
+                    }.orEmpty()
+                }
+            }.awaitAll().flatten()
         }
 
-        val seedPool = RecommendationQualityFilter.filterTracks(
-            officialArtistJobs.awaitAll().flatten().shuffled(rng),
+        val becauseShelvesData = becauseYouLikeJobs.awaitAll()
+        val rawSeedPool = RecommendationQualityFilter.filterTracks(officialArtistJobs.awaitAll().flatten().shuffled(rng))
+        val seedPool = MupaHomeTasteEngine.curateShelf(
+            candidates = rawSeedPool,
+            skippedTrackIds = skippedIds,
+            avoidArtistNamesLower = avoidArtists,
+            heardTrackKeys = heardKeys,
+            maxPerArtist = 2,
+            limit = 12,
+            freshRatio = 0.50f,
         )
-        val relatedPool = RecommendationQualityFilter.filterTracks(
-            relatedTracksJob.await().shuffled(rng),
+        val relatedPool = MupaHomeTasteEngine.curateShelf(
+            candidates = RecommendationQualityFilter.filterTracks(relatedTracksJob.await().shuffled(rng)),
+            skippedTrackIds = skippedIds,
+            avoidArtistNamesLower = avoidArtists,
+            heardTrackKeys = heardKeys,
+            excludedArtistsLower = seedArtistNamesLower,
+            maxPerArtist = 1,
+            limit = 12,
+            freshRatio = 0.80f,
         )
-        val chartPool = RecommendationQualityFilter.filterTracks(
-            liveChartJob.await().shuffled(rng),
+        val chartPool = MupaHomeTasteEngine.curateShelf(
+            candidates = RecommendationQualityFilter.filterTracks(liveChartJob.await().shuffled(rng)),
+            skippedTrackIds = skippedIds,
+            avoidArtistNamesLower = avoidArtists,
+            heardTrackKeys = heardKeys,
+            maxPerArtist = 1,
+            limit = 12,
+            freshRatio = 0.70f,
         )
-        val moodPool = RecommendationQualityFilter.filterTracks(
-            (moodJob1.await() + moodJob2.await()).shuffled(rng),
+        val moodPool = moodJob?.await()?.let { raw ->
+            MupaHomeTasteEngine.curateShelf(
+                candidates = RecommendationQualityFilter.filterTracks(raw.shuffled(rng)),
+                skippedTrackIds = skippedIds,
+                avoidArtistNamesLower = avoidArtists,
+                heardTrackKeys = heardKeys,
+                maxPerArtist = 2,
+                limit = 14,
+                freshRatio = 0.70f,
+            )
+        }.orEmpty()
+        val lbResult = listenBrainzJob?.await()
+        val lbTracks = lbResult?.third?.let { raw ->
+            MupaHomeTasteEngine.curateShelf(
+                candidates = RecommendationQualityFilter.filterTracks(raw),
+                skippedTrackIds = skippedIds,
+                avoidArtistNamesLower = avoidArtists,
+                heardTrackKeys = heardKeys,
+                maxPerArtist = 1,
+                limit = 10,
+                freshRatio = 0.85f,
+            )
+        }.orEmpty()
+
+        val becauseAllTracks = becauseShelvesData.flatMap { it.second }
+        val combinedHeroCandidates = if (moodId == "for_you") {
+            becauseAllTracks.take(6) + seedPool.take(6) + relatedPool.take(6) + lbTracks.take(4) + chartPool
+        } else {
+            moodPool + seedPool + chartPool + relatedPool
+        }
+        val heroTracks = MupaHomeTasteEngine.curateShelf(
+            candidates = combinedHeroCandidates,
+            skippedTrackIds = skippedIds,
+            avoidArtistNamesLower = avoidArtists,
+            heardTrackKeys = heardKeys,
+            maxPerArtist = 2,
+            limit = 12,
+            freshRatio = 0.65f,
         )
 
-        val combined = RecommendationQualityFilter.filterTracks(
-            if (moodId == "for_you") {
-                seedPool + relatedPool + moodPool + chartPool
-            } else {
-                moodPool + seedPool + chartPool + relatedPool
-            },
-        )
-
-        if (combined.isEmpty()) {
+        if (heroTracks.isEmpty() && seedPool.isEmpty() && chartPool.isEmpty()) {
             return@coroutineScope Result.failure(
                 IllegalStateException("Tidak dapat memuat katalog streaming. Periksa koneksi internetmu."),
             )
         }
-        combined.forEach { cachedStreamingCollection[it.id] = it }
+        (heroTracks + becauseAllTracks + seedPool + relatedPool + lbTracks + moodPool + chartPool)
+            .forEach { cachedStreamingCollection[it.id] = it }
 
-        val heroTracks = combined.take(12)
         val hero = Playlist(
             id = "shelf_mix_mupa",
             title = "Mix Mupa",
-            subtitle = if (selectedArtists.isNotEmpty()) {
-                "Racikan segar dari ${rotatedSeeds.take(2).joinToString(" & ") { it.name }}"
-            } else {
-                "Racikan harian untukmu"
+            subtitle = when {
+                recencySongSeeds.isNotEmpty() ->
+                    "Racikan adaptif dari ${rotatedSeeds.take(2).joinToString(" & ") { it.name }} & riwayat terbaru"
+                selectedArtists.isNotEmpty() ->
+                    "Racikan segar dari ${rotatedSeeds.take(2).joinToString(" & ") { it.name }}"
+                else -> "Racikan harian untukmu"
             },
-            tracks = heroTracks,
+            tracks = heroTracks.ifEmpty { seedPool.ifEmpty { chartPool }.take(12) },
             isSystemGenerated = true,
         )
 
         val rawShelves = if (moodId == "for_you") {
-            listOf(
-                Playlist(
-                    id = "shelf_for_you",
-                    title = "Untukmu Hari Ini",
-                    subtitle = if (selectedArtists.isNotEmpty()) {
-                        "Rilisan resmi ${rotatedSeeds.take(3).joinToString(", ") { it.name }}"
-                    } else {
-                        "Pilihan artis populer"
-                    },
-                    tracks = seedPool,
-                    isSystemGenerated = true,
-                ),
-                Playlist(
-                    id = "shelf_discover",
-                    title = if (relatedPool.size >= 4) "Mirip Seleramu" else moodTitle,
-                    subtitle = if (relatedPool.size >= 4) {
-                        "Dari artis serupa seperti ${relatedArtists.take(2).joinToString(" & ") { it.name }}"
-                    } else {
-                        moodSub
-                    },
-                    tracks = if (relatedPool.size >= 4) relatedPool + moodPool else moodPool,
-                    isSystemGenerated = true,
-                ),
-                Playlist(
-                    id = "shelf_trending",
-                    title = "Sedang Hangat",
-                    subtitle = "Tangga lagu & temuan segar hari ini",
-                    tracks = chartPool.ifEmpty { moodPool },
-                    isSystemGenerated = true,
-                ),
-            )
+            buildList {
+                // Rak "Karena Kamu Suka [Lagu]" dari grafik neural YouTube Music
+                becauseShelvesData.forEachIndexed { idx, (seedTrack, tracks) ->
+                    if (tracks.size >= 4) {
+                        add(
+                            Playlist(
+                                id = "shelf_because_$idx",
+                                title = "Karena Kamu Suka ${seedTrack.title}",
+                                subtitle = "Lagu sefrekuensi dari ${seedTrack.artistName} · 70% temuan baru",
+                                tracks = tracks,
+                                isSystemGenerated = true,
+                            ),
+                        )
+                    }
+                }
+                // Rak "Mirip [Artis]" (hanya artis lain yang sefrekuensi, 1 lagu/artis)
+                if (relatedPool.size >= 4) {
+                    val anchorArtist = rotatedSeeds.firstOrNull()?.name ?: "Seleramu"
+                    add(
+                        Playlist(
+                            id = "shelf_more_like_artist",
+                            title = "Mirip $anchorArtist",
+                            subtitle = "Dari artis serupa seperti ${relatedArtists.take(2).joinToString(" & ") { it.name }}",
+                            tracks = relatedPool,
+                            isSystemGenerated = true,
+                        ),
+                    )
+                }
+                // Rak ListenBrainz (Weekly Exploration jika login, atau Fresh Releases global anti-bubble!)
+                if (lbResult != null && lbTracks.size >= 3) {
+                    add(
+                        Playlist(
+                            id = "shelf_listenbrainz",
+                            title = lbResult.first,
+                            subtitle = lbResult.second,
+                            tracks = lbTracks,
+                            isSystemGenerated = true,
+                        ),
+                    )
+                }
+                // Rak dari artis favoritmu
+                if (seedPool.size >= 4) {
+                    add(
+                        Playlist(
+                            id = "shelf_for_you",
+                            title = "Dari Artis Pilihanmu",
+                            subtitle = "Rilisan resmi ${rotatedSeeds.take(3).joinToString(", ") { it.name }}",
+                            tracks = seedPool,
+                            isSystemGenerated = true,
+                        ),
+                    )
+                }
+                // Rak tangga lagu live
+                if (chartPool.isNotEmpty()) {
+                    add(
+                        Playlist(
+                            id = "shelf_trending",
+                            title = "Sedang Hangat",
+                            subtitle = "Tangga lagu & temuan populer hari ini",
+                            tracks = chartPool,
+                            isSystemGenerated = true,
+                        ),
+                    )
+                }
+            }
         } else {
             listOf(
                 Playlist(
@@ -562,7 +745,7 @@ class StreamingMusicSource @Inject constructor(
             shelves = rawShelves,
             excludedTrackIds = emptySet(),
             maxPerShelf = ShelfComposer.DEFAULT_MAX_ITEMS_PER_SHELF,
-            maxShelves = 3,
+            maxShelves = 5,
         )
         Result.success(
             DynamicHomeBundle(

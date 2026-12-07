@@ -364,8 +364,61 @@ class InnerTubeProvider(
         }
     }
 
+    /**
+     * Mupa v4.1.0: Ambil lagu rekomendasi neural YouTube Music asli dari seed `videoId`
+     * lewat `/next` (`RDAMVM<videoId>`) + tab `Related` (`/browse` pada `relatedBrowseId`).
+     */
+    suspend fun getRelatedTracksForSeed(seedTrack: Track, limit: Int = 14): List<Track> = withContext(Dispatchers.IO) {
+        val videoId = when {
+            isLikelyYouTubeVideoId(seedTrack.id) -> seedTrack.id
+            else -> com.xeno.mupa.streaming.api.VerifiedStreamIdStore.get(seedTrack.id)
+                ?: crossMatchVideoIdCache[seedTrack.id]
+                ?: run {
+                    val q = "${seedTrack.artistName} ${seedTrack.title}".trim()
+                    val fast = searchSongsFast(q, limit = 6)
+                    val matched = pickRankedStrictMatches(
+                        StreamLookupRequest(
+                            trackId = seedTrack.id,
+                            title = seedTrack.title,
+                            artistName = seedTrack.artistName,
+                            durationMs = seedTrack.durationMs,
+                        ),
+                        fast,
+                        maxCandidates = 1,
+                    ).firstOrNull()
+                    if (matched != null) {
+                        crossMatchVideoIdCache[seedTrack.id] = matched.id
+                        com.xeno.mupa.streaming.api.VerifiedStreamIdStore.put(seedTrack.id, matched.id)
+                    }
+                    matched?.id
+                }
+        } ?: return@withContext emptyList()
+
+        val nextPage = callNextEndpoint(videoId = videoId, playlistId = "RDAMVM$videoId", continuation = null).getOrNull()
+        val out = ArrayList<Track>(limit * 2)
+        // Prioritaskan halaman tab Related (`/browse` MPTRt_...) bila tersedia — sangat akurat untuk "Karena kamu suka X"
+        val relBrowseId = nextPage?.relatedBrowseId
+        if (!relBrowseId.isNullOrBlank()) {
+            val browseBody = buildJsonObject {
+                put("context", InnerTubeProfiles.WEB_REMIX.buildContextJson())
+                put("browseId", relBrowseId)
+            }
+            val relTracks = postInnerTube(InnerTubeProfiles.WEB_REMIX, "browse", browseBody.toString())
+                .fold(
+                    onSuccess = { InnerTubeParser.parseSearchTracks(it, limit = limit + 6).getOrDefault(emptyList()) },
+                    onFailure = { emptyList() },
+                )
+            out.addAll(relTracks)
+        }
+        nextPage?.tracks?.let { out.addAll(it) }
+        out.filter { it.id != videoId }
+            .distinctBy { com.xeno.mupa.core.model.SmartQueueFilter.canonicalTrackKey(it) }
+            .take(limit)
+    }
+
     fun invalidateVideoMatch(trackId: String) {
         crossMatchVideoIdCache.remove(trackId)
+        com.xeno.mupa.streaming.api.VerifiedStreamIdStore.remove(trackId)
     }
 
     /** Dipanggil bila ExoPlayer menemui HTTP 403/410 agar resolusi berikutnya memverifikasi ulang profil klien. */
@@ -451,34 +504,42 @@ class InnerTubeProvider(
             var lastError: Throwable = StreamingError.Unavailable("Semua klien InnerTube gagal")
             val triedVideoIds = HashSet<String>()
 
-            suspend fun tryResolveCandidateIds(ids: Collection<String>): ResolvedStream? {
+            suspend fun tryResolveCandidateIds(ids: Collection<String>, verifyVideoMeta: Boolean): ResolvedStream? {
                 for (videoId in ids) {
                     if (!triedVideoIds.add(videoId)) continue
-                    val streamResult = resolveSingleVideoId(videoId, request)
+                    val streamResult = resolveSingleVideoId(videoId, request, verifyVideoMeta = verifyVideoMeta)
                     val resolved = streamResult.getOrNull()
                     if (resolved != null) {
                         if (!isLikelyYouTubeVideoId(request.trackId)) {
                             crossMatchVideoIdCache[request.trackId] = videoId
+                            com.xeno.mupa.streaming.api.VerifiedStreamIdStore.put(request.trackId, videoId)
                         }
                         return resolved
                     }
                     val err = streamResult.exceptionOrNull()
                     if (err != null) lastError = err
-                    // Hapus dari cache jika videoId lama ternyata sudah tidak tersedia/terblokir
+                    // Hapus dari cache jika videoId lama ternyata sudah tidak tersedia/terblokir/mismatch
                     if (crossMatchVideoIdCache[request.trackId] == videoId) {
                         crossMatchVideoIdCache.remove(request.trackId)
+                    }
+                    if (com.xeno.mupa.streaming.api.VerifiedStreamIdStore.get(request.trackId) == videoId) {
+                        com.xeno.mupa.streaming.api.VerifiedStreamIdStore.remove(request.trackId)
                     }
                 }
                 return null
             }
 
-            // 0. Jalur super-cepat: bila trackId sudah videoId YouTube atau sudah ada di crossMatchVideoIdCache,
+            // 0. Jalur super-cepat: bila trackId sudah videoId YouTube atau sudah ada di VerifiedStreamIdStore/cache,
             //    langsung resolve TANPA memanggil searchTracks (hemat 400–1200ms per lagu!).
             if (isLikelyYouTubeVideoId(request.trackId)) {
-                tryResolveCandidateIds(listOf(request.trackId))?.let { return@withContext Result.success(it) }
+                tryResolveCandidateIds(listOf(request.trackId), verifyVideoMeta = false)
+                    ?.let { return@withContext Result.success(it) }
             } else {
-                crossMatchVideoIdCache[request.trackId]?.let { cachedId ->
-                    tryResolveCandidateIds(listOf(cachedId))?.let { return@withContext Result.success(it) }
+                val cachedId = com.xeno.mupa.streaming.api.VerifiedStreamIdStore.get(request.trackId)
+                    ?: crossMatchVideoIdCache[request.trackId]
+                cachedId?.let { vid ->
+                    tryResolveCandidateIds(listOf(vid), verifyVideoMeta = true)
+                        ?.let { return@withContext Result.success(it) }
                 }
             }
 
@@ -529,7 +590,7 @@ class InnerTubeProvider(
                 )
             }
 
-            tryResolveCandidateIds(candidateVideoIds)?.let { return@withContext Result.success(it) }
+            tryResolveCandidateIds(candidateVideoIds, verifyVideoMeta = true)?.let { return@withContext Result.success(it) }
 
             // 2. Fallback pencarian kedua ("audio") jika semua video kandidat awal tidak tersedia di wilayah pengguna
             if (request.title.isNotBlank()) {
@@ -538,7 +599,7 @@ class InnerTubeProvider(
                 val extraIds = pickRankedStrictMatches(request, extraCandidates, maxCandidates = 3)
                     .map { it.id }
                     .filterNot { it in triedVideoIds }
-                tryResolveCandidateIds(extraIds)?.let { return@withContext Result.success(it) }
+                tryResolveCandidateIds(extraIds, verifyVideoMeta = true)?.let { return@withContext Result.success(it) }
             }
 
             Result.failure(lastError)
@@ -547,6 +608,7 @@ class InnerTubeProvider(
     private fun resolveSingleVideoId(
         videoId: String,
         request: StreamLookupRequest,
+        verifyVideoMeta: Boolean = false,
     ): Result<ResolvedStream> {
         var lastError: Throwable = StreamingError.Unavailable("Video tidak tersedia")
         val preferredId = preferredStreamProfileId
@@ -585,8 +647,17 @@ class InnerTubeProvider(
                 },
                 onFailure = { Result.failure(it) },
             )
-            val resolved = parsed.getOrNull()?.stream
+            val parsedOk = parsed.getOrNull()
+            val resolved = parsedOk?.stream
             if (resolved != null) {
+                // v4.1.0 Post-Resolve Gate (0ms): validasi videoDetails /player sebelum audio menyentuh ExoPlayer!
+                if (verifyVideoMeta && !isPlayerVideoDetailsCompatible(request, parsedOk)) {
+                    return Result.failure(
+                        StreamingError.Unavailable(
+                            "Mismatch videoDetails untuk \"$videoId\" (${parsedOk.videoTitle} - ${parsedOk.videoAuthor})",
+                        ),
+                    )
+                }
                 // Fast-path: bila profil sudah terbukti lancar di sesi ini (preferredStreamProfileId == profile.id),
                 // langsung serahkan URL ke ExoPlayer tanpa blocking probe 1KB (hemat 150–1000ms setiap lagu!).
                 // Bila ExoPlayer suatu saat kena 403, MupaPlaybackService otomatis panggil clearPreferredProfile() & retry terverifikasi.
@@ -774,6 +845,9 @@ class InnerTubeProvider(
         ): List<Track> {
             val targetTitle = com.xeno.mupa.core.model.SmartQueueFilter.normalizeTitle(request.title)
             val targetArtist = cleanChannelSuffix(
+                com.xeno.mupa.core.model.SmartQueueFilter.extractPrimaryArtist(request.artistName),
+            )
+            val fullTargetArtist = cleanChannelSuffix(
                 com.xeno.mupa.core.model.SmartQueueFilter.normalizeArtist(request.artistName),
             )
             val targetIsAlt = com.xeno.mupa.core.model.SmartQueueFilter.isAlternateVersionTitle(request.title)
@@ -781,28 +855,48 @@ class InnerTubeProvider(
             val fallbacks = ArrayList<Pair<Track, Float>>(candidates.size)
             for (cand in candidates) {
                 val candTitle = com.xeno.mupa.core.model.SmartQueueFilter.normalizeTitle(cand.title)
-                val candArtist = cleanChannelSuffix(
+                val candPrimaryArtist = cleanChannelSuffix(
+                    com.xeno.mupa.core.model.SmartQueueFilter.extractPrimaryArtist(cand.artistName),
+                )
+                val candFullArtist = cleanChannelSuffix(
                     com.xeno.mupa.core.model.SmartQueueFilter.normalizeArtist(cand.artistName),
                 )
+                val candIsAlt = com.xeno.mupa.core.model.SmartQueueFilter.isAlternateVersionTitle(cand.title) ||
+                    com.xeno.mupa.core.model.SmartQueueFilter.isAlternateVersionTitle(cand.artistName)
+                // v4.1.0: Tolak keras cover/karaoke/tribute/deep house/arabic bila user tidak memintanya!
+                if (!targetIsAlt && candIsAlt) continue
+
                 val rawTitleSim = tokenSim(targetTitle, candTitle)
-                val titleSim = rawTitleSim * 0.50f
-                val artistSim = if (targetArtist.isNotEmpty() && candArtist.isNotEmpty()) {
-                    tokenSim(targetArtist, candArtist) * 0.35f
+                if (targetTitle.isNotEmpty() && rawTitleSim < 0.55f) continue
+
+                // v4.1.0 Strict Artist Guard: artis wajib cocok (mencegah lowren / Cj Borika / Release - Topic lolos sebagai Coldplay!)
+                val rawArtistSim = if (targetArtist.isNotEmpty()) {
+                    maxOf(
+                        tokenSim(targetArtist, candPrimaryArtist),
+                        tokenSim(targetArtist, candFullArtist),
+                        if (fullTargetArtist.isNotEmpty()) tokenSim(fullTargetArtist, candFullArtist) else 0f,
+                    )
                 } else {
-                    0.18f
+                    0.70f
                 }
+                if (targetArtist.isNotEmpty() && rawArtistSim < 0.45f) continue
+
+                val titleSim = rawTitleSim * 0.50f
+                val artistSim = rawArtistSim * 0.35f
                 val durSim = when {
-                    request.durationMs <= 0L || cand.durationMs <= 0L -> 0.12f
+                    request.durationMs <= 0L || cand.durationMs <= 0L -> 0.08f
                     kotlin.math.abs(request.durationMs - cand.durationMs) <= 3_000L -> 0.15f
-                    kotlin.math.abs(request.durationMs - cand.durationMs) <= 8_000L -> 0.08f
+                    kotlin.math.abs(request.durationMs - cand.durationMs) <= 8_000L -> 0.09f
                     kotlin.math.abs(request.durationMs - cand.durationMs) <= 18_000L -> 0.0f
-                    else -> -0.35f
+                    else -> -0.40f
                 }
-                val altPenalty = if (!targetIsAlt && com.xeno.mupa.core.model.SmartQueueFilter.isAlternateVersionTitle(cand.title)) -0.35f else 0f
-                val score = (titleSim + artistSim + durSim + altPenalty).coerceIn(0f, 1f)
-                if (score >= 0.68f) {
+                if (request.durationMs > 0L && cand.durationMs > 0L && kotlin.math.abs(request.durationMs - cand.durationMs) > 25_000L) {
+                    continue
+                }
+                val score = (titleSim + artistSim + durSim).coerceIn(0f, 1f)
+                if (score >= 0.70f) {
                     scored.add(cand to score)
-                } else if (rawTitleSim >= 0.45f && score >= 0.48f) {
+                } else if (rawTitleSim >= 0.60f && rawArtistSim >= 0.45f && score >= 0.55f) {
                     fallbacks.add(cand to score)
                 }
             }
@@ -813,16 +907,89 @@ class InnerTubeProvider(
         }
 
         /**
-         * Fallback lintas-aksara untuk lagu luar (Kanton/Mandarin Pinyin vs Hanzi, J-Pop romaji vs Kanji,
-         * K-Pop vs Hangul, dsb.) saat hasil resmi YouTube Music sudah tepat namun aksaranya berbeda dari Deezer/Spotify.
+         * v4.1.0 Post-Resolve Gate (0ms): validasi `videoDetails` dari respons `/player` YouTube
+         * sebelum stream dilepas ke ExoPlayer. Menjamin 0% salah lagu walau lintas provider!
+         */
+        internal fun isPlayerVideoDetailsCompatible(
+            request: StreamLookupRequest,
+            parsed: InnerTubeParser.ParsedPlayerStream,
+        ): Boolean {
+            val vTitle = parsed.videoTitle?.takeIf { it.isNotBlank() } ?: return true
+            val vAuthor = parsed.videoAuthor?.takeIf { it.isNotBlank() }.orEmpty()
+            val targetTitle = com.xeno.mupa.core.model.SmartQueueFilter.normalizeTitle(request.title)
+            val targetArtist = cleanChannelSuffix(
+                com.xeno.mupa.core.model.SmartQueueFilter.extractPrimaryArtist(request.artistName),
+            )
+            if (targetTitle.isBlank()) return true
+
+            // Bila lintas aksara (Latin vs CJK/Hangul/Arab), cukup validasi durasi + anti-alt
+            val crossScript = containsNonLatinScript(request.title) != containsNonLatinScript(vTitle) ||
+                (request.artistName.isNotBlank() && containsNonLatinScript(request.artistName) != containsNonLatinScript(vAuthor))
+
+            val targetIsAlt = com.xeno.mupa.core.model.SmartQueueFilter.isAlternateVersionTitle(request.title)
+            if (!targetIsAlt && (
+                com.xeno.mupa.core.model.SmartQueueFilter.isAlternateVersionTitle(vTitle) ||
+                    com.xeno.mupa.core.model.SmartQueueFilter.isAlternateVersionTitle(vAuthor)
+                )
+            ) {
+                return false
+            }
+
+            if (request.durationMs > 0L && parsed.videoLengthSeconds > 0L) {
+                val diffMs = kotlin.math.abs(request.durationMs - parsed.videoLengthSeconds * 1_000L)
+                if (diffMs > 28_000L) return false
+            }
+
+            if (crossScript) return true
+
+            val candTitle = com.xeno.mupa.core.model.SmartQueueFilter.normalizeTitle(vTitle)
+            val candAuthorPrimary = cleanChannelSuffix(
+                com.xeno.mupa.core.model.SmartQueueFilter.extractPrimaryArtist(vAuthor),
+            )
+            val candAuthorFull = cleanChannelSuffix(
+                com.xeno.mupa.core.model.SmartQueueFilter.normalizeArtist(vAuthor),
+            )
+
+            val titleOk = tokenSim(targetTitle, candTitle) >= 0.50f
+            if (!titleOk) return false
+
+            if (targetArtist.isNotEmpty() && candAuthorFull.isNotEmpty()) {
+                val authorSim = maxOf(
+                    tokenSim(targetArtist, candAuthorPrimary),
+                    tokenSim(targetArtist, candAuthorFull),
+                    // Untuk video resmi seperti "Coldplay - Hymn For The Weekend (Official Video)" di channel artis
+                    if (candAuthorFull == "various artists" || candAuthorFull == "release") 0f else tokenSim(targetArtist, candTitle) * 0.85f,
+                )
+                if (authorSim < 0.42f) return false
+            }
+            return true
+        }
+
+        /**
+         * Fallback lintas-aksara HANYA untuk lagu non-Latin (Kanton/Mandarin Pinyin vs Hanzi, J-Pop romaji vs Kanji,
+         * K-Pop vs Hangul, Arab, Thai, Sirilik). v4.1.0: DILARANG berjalan untuk lagu Latin vs Latin agar
+         * tidak pernah meloloskan lagu cover/salah artis!
          */
         internal fun pickCrossScriptFallbackMatches(
             request: StreamLookupRequest,
             candidates: List<Track>,
             maxCandidates: Int = 3,
         ): List<Track> {
+            val reqHasNonLatin = containsNonLatinScript(request.title) || containsNonLatinScript(request.artistName)
+            val eligible = candidates.filter { cand ->
+                val candHasNonLatin = containsNonLatinScript(cand.title) || containsNonLatinScript(cand.artistName)
+                reqHasNonLatin || candHasNonLatin
+            }
+            if (eligible.isEmpty()) return emptyList()
+
             val targetIsAlt = com.xeno.mupa.core.model.SmartQueueFilter.isAlternateVersionTitle(request.title)
-            val scored = candidates.mapIndexed { idx, cand ->
+            val scored = eligible.mapIndexedNotNull { idx, cand ->
+                if (!targetIsAlt && com.xeno.mupa.core.model.SmartQueueFilter.isAlternateVersionTitle(cand.title)) {
+                    return@mapIndexedNotNull null
+                }
+                if (request.durationMs > 0L && cand.durationMs > 0L && kotlin.math.abs(request.durationMs - cand.durationMs) > 25_000L) {
+                    return@mapIndexedNotNull null
+                }
                 val rankScore = (1.0f - (idx * 0.12f)).coerceAtLeast(0.15f)
                 val durBonus = when {
                     request.durationMs <= 0L || cand.durationMs <= 0L -> 0.15f
@@ -831,12 +998,7 @@ class InnerTubeProvider(
                     kotlin.math.abs(request.durationMs - cand.durationMs) <= 25_000L -> 0.10f
                     else -> -0.25f
                 }
-                val altPenalty = if (!targetIsAlt && com.xeno.mupa.core.model.SmartQueueFilter.isAlternateVersionTitle(cand.title)) {
-                    -0.30f
-                } else {
-                    0f
-                }
-                cand to (rankScore + durBonus + altPenalty)
+                cand to (rankScore + durBonus)
             }
             return scored
                 .sortedByDescending { it.second }
@@ -849,6 +1011,18 @@ class InnerTubeProvider(
             artist.replace(Regex("""\b(topic|vevo|official|music)\b"""), " ")
                 .replace(Regex("""\s+"""), " ")
                 .trim()
+
+        private fun containsNonLatinScript(s: String): Boolean = s.any { ch ->
+            val code = ch.code
+            code in 0x0400..0x04FF || // Cyrillic
+                code in 0x0600..0x06FF || // Arabic
+                code in 0x0900..0x097F || // Devanagari
+                code in 0x0E00..0x0E7F || // Thai
+                code in 0x3040..0x30FF || // Hiragana & Katakana
+                code in 0x3400..0x4DBF || // CJK Extension A
+                code in 0x4E00..0x9FFF || // CJK Unified Ideographs
+                code in 0xAC00..0xD7AF // Hangul
+        }
 
         private fun containsNonSpaceScript(s: String): Boolean = s.any { ch ->
             val code = ch.code

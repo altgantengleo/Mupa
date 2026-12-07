@@ -94,6 +94,7 @@ class MupaAppViewModel @Inject constructor(
     private val okHttpClient: OkHttpClient,
     private val catalogAggregator: MultiProviderCatalogAggregator,
     private val networkMonitor: NetworkConnectivityMonitor,
+    private val listenBrainzClient: com.xeno.mupa.data.streaming.ListenBrainzClient,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MupaAppUiState())
@@ -330,6 +331,52 @@ class MupaAppViewModel @Inject constructor(
 
     fun setSplashScreenEnabled(enabled: Boolean) {
         viewModelScope.launch { preferencesRepository.setSplashScreenEnabled(enabled) }
+    }
+
+    fun connectListenBrainzToken(rawToken: String) {
+        val cleaned = rawToken.trim()
+        if (cleaned.isBlank()) {
+            postTransientSettingsStatus("Masukkan User Token ListenBrainz terlebih dahulu.")
+            return
+        }
+        postTransientSettingsStatus("Memverifikasi token ListenBrainz…")
+        viewModelScope.launch {
+            listenBrainzClient.validateToken(cleaned)
+                .onSuccess { username ->
+                    val curScrobble = _uiState.value.preferences.listenBrainzScrobbleEnabled
+                    preferencesRepository.setListenBrainzConfig(
+                        token = cleaned,
+                        username = username,
+                        scrobbleEnabled = curScrobble,
+                    )
+                    postTransientSettingsStatus("ListenBrainz terhubung sebagai @$username — Scrobble & Weekly Exploration aktif!")
+                }
+                .onFailure { err ->
+                    postTransientSettingsStatus("Gagal verifikasi ListenBrainz: ${err.message ?: "token tidak valid"}")
+                }
+        }
+    }
+
+    fun disconnectListenBrainz() {
+        viewModelScope.launch {
+            preferencesRepository.setListenBrainzConfig(token = "", username = "", scrobbleEnabled = true)
+            postTransientSettingsStatus("Koneksi akun ListenBrainz diputuskan (mode publik tetap aktif).")
+        }
+    }
+
+    fun setListenBrainzScrobbleEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            val prefs = _uiState.value.preferences
+            preferencesRepository.setListenBrainzConfig(
+                token = prefs.listenBrainzToken,
+                username = prefs.listenBrainzUsername,
+                scrobbleEnabled = enabled,
+            )
+            postTransientSettingsStatus(
+                if (enabled) "Scrobble otomatis ListenBrainz diaktifkan."
+                else "Scrobble otomatis ListenBrainz dijeda.",
+            )
+        }
     }
 
     private fun syncOkHttpDispatcherLimits() {

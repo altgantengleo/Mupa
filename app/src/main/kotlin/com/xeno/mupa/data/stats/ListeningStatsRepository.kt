@@ -83,12 +83,17 @@ data class TasteProfileSnapshot(
     val tasteSignature: String = "Penjelajah Lintas Genre",
     val sceneTags: List<String> = listOf("#phonk", "#montagem", "#anime", "#indogalau"),
     val skippedTrackIds: Set<String> = emptySet(),
+    val avoidArtistNamesLower: Set<String> = emptySet(),
+    val recencySeedTracks: List<Track> = emptyList(),
+    val recencyTopArtistNames: List<String> = emptyList(),
+    val heardTrackKeys: Set<String> = emptySet(),
 )
 
 @Serializable
 private data class TasteNegativeSignals(
     val skippedTrackIds: List<String> = emptyList(),
     val skippedSceneCounts: Map<String, Int> = emptyMap(),
+    val skippedArtistCounts: Map<String, Int> = emptyMap(),
 )
 
 @Immutable
@@ -140,6 +145,7 @@ class ListeningStatsRepository @Inject constructor(
     private val events = mutableListOf<PlayEventRecord>()
     private val skippedTrackIds = LinkedHashSet<String>()
     private val skippedSceneCounts = HashMap<String, Int>()
+    private val skippedArtistCounts = HashMap<String, Int>()
 
     private val _stats = MutableStateFlow(computeSnapshot(emptyList()))
     val stats: StateFlow<ListeningStatsSnapshot> = _stats.asStateFlow()
@@ -228,12 +234,17 @@ class ListeningStatsRepository @Inject constructor(
             }
             val scene = MupaTasteClassifier.classifyScene(track.title, track.artistName, track.albumTitle)
             skippedSceneCounts[scene.name] = ((skippedSceneCounts[scene.name] ?: 0) + 1).coerceAtMost(50)
+            val primaryArtist = com.xeno.mupa.core.model.SmartQueueFilter.extractPrimaryArtist(track.artistName)
+            if (primaryArtist.isNotEmpty()) {
+                skippedArtistCounts[primaryArtist] = ((skippedArtistCounts[primaryArtist] ?: 0) + 1).coerceAtMost(30)
+            }
             val copy = events.toList()
             _stats.value = computeSnapshot(copy)
             persistSignalsAsync(
                 TasteNegativeSignals(
                     skippedTrackIds = skippedTrackIds.toList(),
                     skippedSceneCounts = skippedSceneCounts.toMap(),
+                    skippedArtistCounts = skippedArtistCounts.toMap(),
                 ),
             )
         }
@@ -295,6 +306,8 @@ class ListeningStatsRepository @Inject constructor(
                     skippedTrackIds.addAll(parsedSig.skippedTrackIds.takeLast(60))
                     skippedSceneCounts.clear()
                     skippedSceneCounts.putAll(parsedSig.skippedSceneCounts)
+                    skippedArtistCounts.clear()
+                    skippedArtistCounts.putAll(parsedSig.skippedArtistCounts)
                 }
             }
         }
@@ -591,6 +604,45 @@ class ListeningStatsRepository @Inject constructor(
                 if (fallback !in this && size < 5) add(fallback)
             }
         }
+        // v4.1.0 Dynamic Taste Profile V2: Exponential Recency Decay + Artist Skip Avoidance
+        val nowMs = System.currentTimeMillis()
+        val avoidArtists = skippedArtistCounts.filterValues { it >= 3 }.keys.toSet()
+        val recencyTrackScores = HashMap<String, Pair<Double, Track>>()
+        val recencyArtistScores = HashMap<String, Pair<Double, String>>()
+        val heardKeys = HashSet<String>()
+        for (rec in records) {
+            val ageDays = ((nowMs - rec.startedAtMs).coerceAtLeast(0L)).toDouble() / 86_400_000.0
+            if (ageDays > 90.0) continue
+            val tr = rec.toTrack(playCount = 1)
+            heardKeys.add(com.xeno.mupa.core.model.SmartQueueFilter.canonicalTrackKey(tr, preserveOfficialVariants = false))
+            val weight = com.xeno.mupa.data.streaming.MupaHomeTasteEngine.computeRecencyWeight(ageDays, rec.durationSec)
+            if (weight <= 0.0) continue
+            if (tr.sourceType == AudioSourceType.STREAMING && tr.id !in skippedTrackIds) {
+                val pArtist = com.xeno.mupa.core.model.SmartQueueFilter.extractPrimaryArtist(tr.artistName)
+                if (pArtist !in avoidArtists) {
+                    val prev = recencyTrackScores[tr.id]
+                    recencyTrackScores[tr.id] = ((prev?.first ?: 0.0) + weight) to tr
+                }
+            }
+            val cleanArt = rec.artistName.trim()
+            val primaryArtKey = com.xeno.mupa.core.model.SmartQueueFilter.extractPrimaryArtist(cleanArt)
+            if (primaryArtKey.isNotEmpty() && primaryArtKey !in avoidArtists &&
+                !cleanArt.equals("Artis tidak dikenal", true) && !cleanArt.equals("Artis Tidak Diketahui", true)
+            ) {
+                val prevA = recencyArtistScores[primaryArtKey]
+                recencyArtistScores[primaryArtKey] = ((prevA?.first ?: 0.0) + weight) to (prevA?.second ?: cleanArt)
+            }
+        }
+        val recencySeeds = recencyTrackScores.values
+            .sortedByDescending { it.first }
+            .map { it.second }
+            .distinctBy { com.xeno.mupa.core.model.SmartQueueFilter.extractPrimaryArtist(it.artistName).ifEmpty { it.id } }
+            .take(6)
+        val recencyTopArtists = recencyArtistScores.values
+            .sortedByDescending { it.first }
+            .map { it.second }
+            .take(8)
+
         val tasteProfile = TasteProfileSnapshot(
             topGenres = topGenres,
             energyScore = energyScore,
@@ -599,6 +651,10 @@ class ListeningStatsRepository @Inject constructor(
             tasteSignature = tasteSignature,
             sceneTags = sceneTags,
             skippedTrackIds = skippedTrackIds.toSet(),
+            avoidArtistNamesLower = avoidArtists,
+            recencySeedTracks = recencySeeds,
+            recencyTopArtistNames = recencyTopArtists,
+            heardTrackKeys = heardKeys,
         )
 
         // Sinkronkan sinyal ringan ke MupaTasteSignalHolder untuk Search Engine 2.0 tie-breaker

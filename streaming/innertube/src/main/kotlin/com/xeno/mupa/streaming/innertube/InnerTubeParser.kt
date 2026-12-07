@@ -40,6 +40,9 @@ object InnerTubeParser {
         val playabilityStatus: String,
         val reason: String?,
         val hasCipheredAudioOnly: Boolean,
+        val videoTitle: String? = null,
+        val videoAuthor: String? = null,
+        val videoLengthSeconds: Long = 0L,
     )
 
     data class ParsedNextPage(
@@ -86,6 +89,13 @@ object InnerTubeParser {
             return Result.failure(error)
         }
 
+        val videoDetails = root["videoDetails"]?.asObjectOrNull()
+        val videoTitle = videoDetails?.get("title")?.asStringOrNull()
+        val videoAuthor = videoDetails?.get("author")?.asStringOrNull()
+        val videoLengthSec = videoDetails?.get("lengthSeconds")?.asStringOrNull()?.toLongOrNull()
+            ?: videoDetails?.get("lengthSeconds")?.asLongOrNull()
+            ?: 0L
+
         val streamingData = root["streamingData"]?.asObjectOrNull()
             ?: return Result.failure(StreamingError.Unavailable("streamingData tidak ditemukan"))
         val expiresSec = streamingData["expiresInSeconds"]?.asLongOrNull() ?: 18_000L
@@ -109,6 +119,9 @@ object InnerTubeParser {
                     playabilityStatus = status,
                     reason = reason,
                     hasCipheredAudioOnly = hasCipher,
+                    videoTitle = videoTitle,
+                    videoAuthor = videoAuthor,
+                    videoLengthSeconds = videoLengthSec,
                 ),
             )
         }
@@ -137,6 +150,9 @@ object InnerTubeParser {
                 playabilityStatus = status,
                 reason = reason,
                 hasCipheredAudioOnly = false,
+                videoTitle = videoTitle,
+                videoAuthor = videoAuthor,
+                videoLengthSeconds = videoLengthSec,
             ),
         )
     }
@@ -728,11 +744,12 @@ object InnerTubeParser {
         else -> null
     }
 
+    // v4.1.0: Dukung format durasi titik dua ("4:19") DAN titik lokal Indonesia ("4.19" saat hl="id")!
     private fun isDurationToken(token: String): Boolean =
-        Regex("""^\d{1,2}:\d{2}(:\d{2})?$""").matches(token.trim())
+        Regex("""^\d{1,2}[:.]\d{2}([:.]\d{2})?$""").matches(token.trim())
 
     internal fun parseDurationTokenMs(token: String): Long {
-        val parts = token.trim().split(":").mapNotNull { it.toLongOrNull() }
+        val parts = token.trim().split(':', '.').mapNotNull { it.toLongOrNull() }
         return when (parts.size) {
             2 -> (parts[0] * 60 + parts[1]) * 1_000L
             3 -> (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1_000L

@@ -91,4 +91,27 @@ class V4SearchDedupAndLyricPinTest {
         assertTrue(ok.isSuccess)
         assertEquals(6, calls)
     }
+
+    @Test
+    fun nicheExactMatchOutranksViralPartialMatchAndSupportsUnicodeQueries() {
+        val agg = MultiProviderCatalogAggregator(providers = emptyList())
+        val nicheExact = track("yt_niche_1", "Starlight", "Nora")
+        val viralPartial = track("dz_viral_1", "Starlight", "Muse")
+        com.xeno.mupa.streaming.aggregator.providers.DeezerCatalogProvider.recordTrackPopularityRankForTest(
+            viralPartial.id,
+            950_000,
+        )
+
+        val nicheScore = agg.relevanceScoreForTest(nicheExact, "starlight nora")
+        val viralScore = agg.relevanceScoreForTest(viralPartial, "starlight nora")
+        assertTrue(
+            "Lagu niche exact ($nicheScore) wajib mengalahkan lagu viral partial ($viralScore)",
+            nicheScore > viralScore,
+        )
+
+        val jpTrack = track("x8VYWazR5mE", "夜に駆ける", "YOASOBI")
+        val krTrack = track("kr_bam", "밤양갱", "BIBI")
+        assertTrue("Query Jepang wajib ter-score", agg.textRelevanceScore(jpTrack, "夜に駆ける") >= 300)
+        assertTrue("Query Korea wajib ter-score", agg.textRelevanceScore(krTrack, "밤양갱") >= 300)
+    }
 }

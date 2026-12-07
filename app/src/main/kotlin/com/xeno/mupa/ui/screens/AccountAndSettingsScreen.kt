@@ -919,6 +919,9 @@ fun SettingsScreen(
     onSuperCrossfadeEnabledChange: (Boolean) -> Unit = {},
     onHapticEnabledChange: (Boolean) -> Unit = {},
     onHapticIntensityChange: (HapticIntensity) -> Unit = {},
+    onConnectListenBrainzToken: (String) -> Unit = {},
+    onDisconnectListenBrainz: () -> Unit = {},
+    onListenBrainzScrobbleChange: (Boolean) -> Unit = {},
     onPlayerSwipeSensitivityChange: (Int) -> Unit = {},
     onSplashScreenEnabledChange: (Boolean) -> Unit = {},
     onFlagshipHyperEngineChange: (Boolean) -> Unit = {},
@@ -950,10 +953,75 @@ fun SettingsScreen(
     var activeCategory by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
     var showSearchRegionSheet by remember { mutableStateOf(false) }
     var showSpotifyConnect by remember { mutableStateOf(false) }
+    var showListenBrainzDialog by remember { mutableStateOf(false) }
+    var listenBrainzTokenInput by remember(preferences.listenBrainzToken) { mutableStateOf(preferences.listenBrainzToken) }
 
     if (showSpotifyConnect) {
         com.xeno.mupa.ui.spotify.MupaSpotifyConnectDialog(
             onDismiss = { showSpotifyConnect = false },
+        )
+    }
+
+    if (showListenBrainzDialog) {
+        val isLbConnected = preferences.listenBrainzToken.isNotBlank() && preferences.listenBrainzUsername.isNotBlank()
+        AlertDialog(
+            onDismissRequest = { showListenBrainzDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = {
+                Text(
+                    text = "Integrasi ListenBrainz",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (isLbConnected) {
+                            "Terhubung sebagai @${preferences.listenBrainzUsername}. Scrobble otomatis & rak Weekly Exploration aktif di Beranda."
+                        } else {
+                            "Tempel User Token dari listenbrainz.org/settings untuk scrobble otomatis & rak Weekly Exploration di Beranda. Tanpa token, Mupa tetap memakai ListenBrainz Open Graph secara gratis."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = listenBrainzTokenInput,
+                        onValueChange = { listenBrainzTokenInput = it },
+                        singleLine = true,
+                        label = { Text("User Token ListenBrainz") },
+                        placeholder = { Text("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                MupaTextButton(
+                    text = "Verifikasi & Simpan",
+                    accent = true,
+                    onClick = {
+                        onConnectListenBrainzToken(listenBrainzTokenInput)
+                        showListenBrainzDialog = false
+                    },
+                )
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (isLbConnected) {
+                        MupaTextButton(
+                            text = "Putuskan",
+                            onClick = {
+                                onDisconnectListenBrainz()
+                                listenBrainzTokenInput = ""
+                                showListenBrainzDialog = false
+                            },
+                        )
+                    }
+                    MupaTextButton(
+                        text = "Batal",
+                        onClick = { showListenBrainzDialog = false },
+                    )
+                }
+            },
         )
     }
 
@@ -1178,7 +1246,11 @@ fun SettingsScreen(
                                     } else {
                                         "Nonaktif"
                                     }
-                                    SettingsCategory.LIBRARY -> "Spotify · ${preferences.searchRegion.displayName}"
+                                    SettingsCategory.LIBRARY -> if (preferences.listenBrainzUsername.isNotBlank()) {
+                                        "Spotify · @${preferences.listenBrainzUsername} · ${preferences.searchRegion.displayName}"
+                                    } else {
+                                        "Spotify · ListenBrainz · ${preferences.searchRegion.displayName}"
+                                    }
                                     SettingsCategory.DATA -> if (preferences.dataSaverEnabled) {
                                         "Hemat Kuota · Backup"
                                     } else {
@@ -2353,6 +2425,42 @@ fun SettingsScreen(
                                     )
                                 },
                             )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            val isLbConnected = preferences.listenBrainzToken.isNotBlank() && preferences.listenBrainzUsername.isNotBlank()
+                            SettingsActionRow(
+                                icon = Icons.Rounded.GraphicEq,
+                                title = "ListenBrainz (Scrobble & Beranda)",
+                                subtitle = if (isLbConnected) {
+                                    "Terhubung sebagai @${preferences.listenBrainzUsername} · Weekly Exploration & Scrobble aktif"
+                                } else {
+                                    "Mode Publik aktif · Opsional: tempel User Token untuk scrobble & Weekly Exploration"
+                                },
+                                onClick = {
+                                    listenBrainzTokenInput = preferences.listenBrainzToken
+                                    showListenBrainzDialog = true
+                                },
+                                trailing = {
+                                    Text(
+                                        text = if (isLbConnected) "Aktif" else "Token",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isLbConnected) Color(0xFF34D399) else themePrimary,
+                                        modifier = Modifier
+                                            .clip(MupaRadii.Pill)
+                                            .background(if (isLbConnected) Color(0xFF34D399).copy(alpha = 0.14f) else themePrimaryTint)
+                                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                                    )
+                                },
+                            )
+                            if (isLbConnected) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                MupaSettingRow(
+                                    title = "Scrobble Otomatis ke ListenBrainz",
+                                    subtitle = "Kirim lagu yang diputar (>= 50% durasi) ke riwayat ListenBrainz kamu",
+                                    checked = preferences.listenBrainzScrobbleEnabled,
+                                    onCheckedChange = onListenBrainzScrobbleChange,
+                                )
+                            }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                             val spCtx = LocalContext.current

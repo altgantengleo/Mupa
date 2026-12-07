@@ -63,6 +63,7 @@ class PipedInvidiousStreamProvider(
     override suspend fun resolveAudio(request: StreamLookupRequest): Result<ResolvedStream> =
         withContext(Dispatchers.IO) {
             val directId = extractYouTubeVideoId(request.trackId)
+                ?: com.xeno.mupa.streaming.api.VerifiedStreamIdStore.get(request.trackId)
             val videoId = directId ?: searchVideoIdViaPiped(request)
                 ?: return@withContext Result.failure(
                     StreamingError.Unavailable("Video ID cocok tidak ditemukan di Piped/Invidious"),
@@ -149,22 +150,21 @@ class PipedInvidiousStreamProvider(
                         val candTitleRaw = obj["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
                         val candUploader = obj["uploaderName"]?.jsonPrimitive?.contentOrNull.orEmpty()
                         val candDurSec = obj["duration"]?.jsonPrimitive?.intOrNull ?: 0
-                        if (!targetIsAlt && isAlternateTitle(candTitleRaw)) continue
+                        if (!targetIsAlt && (isAlternateTitle(candTitleRaw) || isAlternateTitle(candUploader))) continue
                         if (request.durationMs > 0L && candDurSec > 0) {
                             val diffSec = kotlin.math.abs((request.durationMs / 1000L) - candDurSec)
                             if (diffSec > 18L) continue
                         }
                         val titleSim = tokenOverlap(normTitle, normalizeTokens(candTitleRaw))
                         if (normTitle.isNotEmpty() && titleSim < 0.60f) continue
+                        // v4.1.0: Cocokkan artis pada uploaderName saja (mencegah "(Coldplay Cover)" di judul lolos!)
+                        val uploaderTokens = normalizeTokens(candUploader)
                         val artistSim = if (normArtist.isNotEmpty()) {
-                            maxOf(
-                                tokenOverlap(normArtist, normalizeTokens(candUploader)),
-                                tokenOverlap(normArtist, normalizeTokens(candTitleRaw)),
-                            )
+                            tokenOverlap(normArtist, uploaderTokens)
                         } else {
                             0.6f
                         }
-                        if (normArtist.isNotEmpty() && artistSim < 0.45f) continue
+                        if (normArtist.isNotEmpty() && artistSim < 0.50f) continue
                         val score = titleSim * 0.65f + artistSim * 0.35f
                         if (score > bestScore) {
                             bestScore = score
@@ -298,7 +298,7 @@ class PipedInvidiousStreamProvider(
         const val HOST_COOLDOWN_MS = 10 * 60_000L
         val YT_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
         val ALT_VERSION_REGEX = Regex(
-            pattern = """(?i)\b(cover|tribute|karaoke|instrumental|inst\.?|off[\s-]?vocal|remix|live|acoustic|piano|violin|orchestra|slowed|sped[\s-]?up|nightcore|8d|lofi|lo-fi|mashup|parody|ringtone)\b""",
+            pattern = """(?i)\b(cover|tribute|karaoke|instrumental|inst\.?|off[\s-]?vocal|remix|deep\s+house|arabic|originally\s+performed|made\s+popular\s+by|vocal\s+version|bootleg|rework|flip|edm|hardstyle|live|acoustic|piano|violin|orchestra|slowed|sped[\s-]?up|reverb|nightcore|8d|lofi|lo-fi|mashup|parody|ringtone)\b""",
         )
         const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
         val PIPED_INSTANCES = listOf(

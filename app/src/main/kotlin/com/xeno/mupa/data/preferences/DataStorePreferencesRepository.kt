@@ -89,6 +89,9 @@ class DataStorePreferencesRepository @Inject constructor(
                 profileDisplayName = prefs[KEY_PROFILE_DISPLAY_NAME]?.takeIf { it.isNotBlank() } ?: "Pendengar Mupa",
                 profileAccentIndex = (prefs[KEY_PROFILE_ACCENT_INDEX] ?: 0).coerceIn(0, 4),
                 profileAvatarPath = prefs[KEY_PROFILE_AVATAR_PATH]?.takeIf { it.isNotBlank() },
+                listenBrainzToken = prefs[KEY_LISTENBRAINZ_TOKEN]?.trim().orEmpty(),
+                listenBrainzUsername = prefs[KEY_LISTENBRAINZ_USERNAME]?.trim().orEmpty(),
+                listenBrainzScrobbleEnabled = prefs[KEY_LISTENBRAINZ_SCROBBLE] ?: true,
             )
         }
 
@@ -269,6 +272,21 @@ class DataStorePreferencesRepository @Inject constructor(
         }
     }
 
+    override suspend fun setListenBrainzConfig(token: String, username: String, scrobbleEnabled: Boolean) {
+        dataStore.edit { prefs ->
+            val cleanToken = token.trim()
+            val cleanUser = username.trim()
+            if (cleanToken.isEmpty()) {
+                prefs.remove(KEY_LISTENBRAINZ_TOKEN)
+                prefs.remove(KEY_LISTENBRAINZ_USERNAME)
+            } else {
+                prefs[KEY_LISTENBRAINZ_TOKEN] = cleanToken
+                prefs[KEY_LISTENBRAINZ_USERNAME] = cleanUser
+            }
+            prefs[KEY_LISTENBRAINZ_SCROBBLE] = scrobbleEnabled
+        }
+    }
+
     private companion object {
         val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val KEY_FAVORITE_ARTIST_IDS = stringSetPreferencesKey("favorite_artist_ids")
@@ -301,5 +319,8 @@ class DataStorePreferencesRepository @Inject constructor(
         val KEY_PROFILE_DISPLAY_NAME = stringPreferencesKey("profile_display_name")
         val KEY_PROFILE_ACCENT_INDEX = intPreferencesKey("profile_accent_index")
         val KEY_PROFILE_AVATAR_PATH = stringPreferencesKey("profile_avatar_path")
+        val KEY_LISTENBRAINZ_TOKEN = stringPreferencesKey("listenbrainz_token")
+        val KEY_LISTENBRAINZ_USERNAME = stringPreferencesKey("listenbrainz_username")
+        val KEY_LISTENBRAINZ_SCROBBLE = booleanPreferencesKey("listenbrainz_scrobble_enabled")
     }
 }

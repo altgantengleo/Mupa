@@ -282,6 +282,10 @@ class DeezerCatalogProvider(
             return maxOf(byId, byKey)
         }
 
+        internal fun recordTrackPopularityRankForTest(trackId: String, rank: Int) {
+            trackRankById[trackId] = rank
+        }
+
         fun getArtistFans(artist: Artist): Int {
             val byId = artistFansById[artist.id] ?: 0
             val normName = SmartQueueFilter.normalizeArtist(artist.name)

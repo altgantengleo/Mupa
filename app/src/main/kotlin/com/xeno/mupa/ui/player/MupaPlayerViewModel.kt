@@ -59,6 +59,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -90,6 +91,7 @@ class MupaPlayerViewModel @Inject constructor(
     private val networkConnectivityMonitor: NetworkConnectivityMonitor,
     private val autoEqRepository: com.xeno.mupa.data.audio.AutoEqRepository,
     private val songTuningStore: com.xeno.mupa.data.audio.MupaSongTuningStore,
+    private val listenBrainzClient: com.xeno.mupa.data.streaming.ListenBrainzClient,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MupaPlayerUiState())
@@ -123,6 +125,23 @@ class MupaPlayerViewModel @Inject constructor(
     private var lastPrevTapElapsedMs: Long = 0L
     private var lastListenTickElapsedMs: Long = 0L
     private var pendingListenedMs: Long = 0L
+    private var activeListenTrackId: String? = null
+    private var activeListenAccumulatedSec: Int = 0
+    private var activeListenScrobbled: Boolean = false
+    private var activeListenStartedEpochSec: Long = 0L
+
+    private fun resetListenBrainzSession(track: Track) {
+        activeListenTrackId = track.id
+        activeListenAccumulatedSec = 0
+        activeListenScrobbled = false
+        activeListenStartedEpochSec = System.currentTimeMillis() / 1000L
+        viewModelScope.launch(Dispatchers.IO) {
+            val prefs = runCatching { preferencesRepository.userPreferences.firstOrNull() }.getOrNull() ?: return@launch
+            if (prefs.listenBrainzScrobbleEnabled && prefs.listenBrainzToken.isNotBlank()) {
+                listenBrainzClient.submitPlayingNow(prefs.listenBrainzToken, track)
+            }
+        }
+    }
 
     private fun flushPendingListenedSeconds(trackOverride: Track? = null) {
         val secs = (pendingListenedMs / 1000L).toInt()
@@ -131,6 +150,21 @@ class MupaPlayerViewModel @Inject constructor(
             val target = trackOverride ?: _uiState.value.currentTrack
             if (target != null) {
                 listeningStatsRepository.addListenedSeconds(target, secs)
+                if (activeListenTrackId == target.id && !activeListenScrobbled) {
+                    activeListenAccumulatedSec += secs
+                    val durSec = ((target.durationMs.takeIf { it > 0L } ?: _uiState.value.durationMs) / 1000L).toInt()
+                    val thresholdSec = if (durSec > 0) (durSec / 2).coerceIn(30, 240) else 60
+                    if (activeListenAccumulatedSec >= thresholdSec) {
+                        activeListenScrobbled = true
+                        val startedSec = activeListenStartedEpochSec.takeIf { it > 0L } ?: (System.currentTimeMillis() / 1000L)
+                        viewModelScope.launch(Dispatchers.IO) {
+                            val prefs = runCatching { preferencesRepository.userPreferences.firstOrNull() }.getOrNull() ?: return@launch
+                            if (prefs.listenBrainzScrobbleEnabled && prefs.listenBrainzToken.isNotBlank()) {
+                                listenBrainzClient.submitSingleListen(prefs.listenBrainzToken, target, startedSec)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -214,6 +248,7 @@ class MupaPlayerViewModel @Inject constructor(
                     viewModelScope.launch { localLibraryRepository.recordPlay(track.id) }
                 }
                 listeningStatsRepository.recordTrackPlay(track)
+                resetListenBrainzSession(track)
                 persistCurrentQueue()
                 extractUltraDynamicForTrack(track)
                 applyPerSongOrDeviceTuning(track.id)

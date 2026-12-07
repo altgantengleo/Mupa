@@ -98,6 +98,7 @@ class MupaAudioCache(
         if (trackId.isBlank()) return
         listOf("m4a", "opus", "aud").forEach { tag ->
             runCatching { simpleCache.removeResource("${CACHE_KEY_PREFIX}${tag}_$trackId") }
+            runCatching { simpleCache.removeResource("mupa_stream_v2_${tag}_$trackId") }
             runCatching { simpleCache.removeResource("mupa_stream_${tag}_$trackId") }
         }
     }
@@ -107,7 +108,8 @@ class MupaAudioCache(
     }
 
     companion object {
-        private const val CACHE_KEY_PREFIX = "mupa_stream_v2_"
+        // v4.1.0: Naik ke v3 agar cache audio lama sebelum perbaikan durasi hl="id" & strict artist guard otomatis bersih!
+        private const val CACHE_KEY_PREFIX = "mupa_stream_v3_"
 
         /** Hitung total ukuran file cache audio nyata di disk (`mupa_audio_cache`). */
         fun computeDiskUsageBytes(context: Context): Long =

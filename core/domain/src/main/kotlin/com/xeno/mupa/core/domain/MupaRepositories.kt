@@ -81,4 +81,5 @@ interface PreferencesRepository {
     ) = Unit
     suspend fun setProfileIdentity(displayName: String, accentIndex: Int) = Unit
     suspend fun setProfileAvatarPath(path: String?) = Unit
+    suspend fun setListenBrainzConfig(token: String, username: String, scrobbleEnabled: Boolean) = Unit
 }

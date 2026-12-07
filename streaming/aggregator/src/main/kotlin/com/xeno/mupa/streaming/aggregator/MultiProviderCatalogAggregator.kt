@@ -519,7 +519,7 @@ class MultiProviderCatalogAggregator(
         val client = suggestHttpClient ?: return@withContext null
         if (trimmed.length < 4) return@withContext null
         val cleanOrig = trimmed.lowercase()
-            .replace(Regex("""[^a-z0-9\s]"""), " ")
+            .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
         val compactOrig = cleanOrig.replace(" ", "")
@@ -548,7 +548,7 @@ class MultiProviderCatalogAggregator(
                 for (s in suggestions.take(8)) {
                     val stripped = s.replace(noiseSuffix, "")
                         .lowercase()
-                        .replace(Regex("""[^a-z0-9\s]"""), " ")
+                        .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
                         .replace(Regex("""\s+"""), " ")
                         .trim()
                     if (stripped.length < 4 || stripped == cleanOrig) continue
@@ -645,7 +645,7 @@ class MultiProviderCatalogAggregator(
                     val coreTitle = lt
                         .replace(Regex("""\s*[\(\[][^\)\]]*[\)\]]"""), "")
                         .replace(Regex("""\s*-\s*(?:remastered|single version|album version|radio edit|official|ultra\s+slowed|super\s+slowed|slowed|sped\s+up).*$"""), "")
-                        .replace(Regex("""[^a-z0-9]+"""), "")
+                        .replace(Regex("""[^\p{L}\p{N}]+"""), "")
                     val coreArtist = SmartQueueFilter.normalizeArtist(t.artistName).replace(" ", "")
                     val dedupeKey = if (coreTitle.isNotEmpty() && coreArtist.isNotEmpty()) "$coreTitle$variantTag|$coreArtist" else t.id
                     val prev = deduped[dedupeKey]
@@ -1605,6 +1605,16 @@ class MultiProviderCatalogAggregator(
             if (existing == null) {
                 target[key] = track
             } else {
+                // v4.1.0 ID-Preservation: bila salah satu entri adalah videoId YouTube 11-char dan pasangannya
+                // berasal dari Deezer/iTunes/Audius, simpan mapping terverifikasi ke VerifiedStreamIdStore
+                // agar tap Play berlangsung 0ms re-search & 0% salah lagu!
+                val exIsYt = com.xeno.mupa.streaming.api.VerifiedStreamIdStore.isYouTubeVideoId(existing.id)
+                val trIsYt = com.xeno.mupa.streaming.api.VerifiedStreamIdStore.isYouTubeVideoId(track.id)
+                if (exIsYt && !trIsYt) {
+                    CrossProviderTrackMatcher.cacheVerifiedMapping(track.id, existing.id)
+                } else if (trIsYt && !exIsYt) {
+                    CrossProviderTrackMatcher.cacheVerifiedMapping(existing.id, track.id)
+                }
                 // Utamakan entri resmi ber-artwork HD, durasi valid, dan ID stream langsung
                 target[key] = pickRicherTrack(existing, track)
             }
@@ -1645,31 +1655,42 @@ class MultiProviderCatalogAggregator(
         )
     }
 
+    private data class TextMatchMetrics(
+        val textScore: Int,
+        val tokenCoverage: Float,
+        val isExactMatch: Boolean,
+    )
+
     /**
-     * Skor relevansi teks murni (tanpa popularitas) dengan pencocokan lintas spasi ("blue yungkai" <-> "blue" + "yung kai")
-     * serta toleransi typo Levenshtein dan penalti tegas untuk parodi/cover/re-upload tak resmi.
+     * v4.1.0 Niche-First & Unicode-Safe Text Relevance:
+     * - Mendukung penuh aksara Latin + CJK/Hangul/Arab/Thai (`\p{L}\p{N}`).
+     * - Memberi tier tinggi untuk kecocokan persis & 100% cakupan token agar lagu random/indie
+     *   yang benar-benar dicari SELALU tampil di posisi teratas, tidak pernah kalah oleh lagu viral partial-match!
      */
-    private fun textRelevanceScore(track: Track, normQuery: String): Int {
-        if (normQuery.isBlank()) return 0
+    internal fun textRelevanceScore(track: Track, normQuery: String): Int =
+        computeTextMatchMetrics(track, normQuery).textScore
+
+    private fun computeTextMatchMetrics(track: Track, normQuery: String): TextMatchMetrics {
+        if (normQuery.isBlank()) return TextMatchMetrics(0, 0f, false)
         // Normalisasi singkatan angka pengulangan bahasa Indonesia (mis. "hati2" -> "hati hati")
         val expandedQuery = normQuery.replace(Regex("""([a-z]{2,})2\b""")) { m ->
             val w = m.groupValues[1]
             "$w $w"
         }
         val cleanQuery = expandedQuery
-            .replace(Regex("""[^a-z0-9\s]"""), " ")
+            .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
-        if (cleanQuery.isEmpty()) return 0
+        if (cleanQuery.isEmpty()) return TextMatchMetrics(0, 0f, false)
 
         val rawTitle = track.title.lowercase()
         val cleanTitle = rawTitle
             .replace(Regex("""\s*[\(\[](feat\.?|ft\.?)[^\)\]]*[\)\]]"""), "")
-            .replace(Regex("""[^a-z0-9\s]"""), " ")
+            .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
         val cleanArtist = track.artistName.lowercase()
-            .replace(Regex("""[^a-z0-9\s]"""), " ")
+            .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
         val titleArtist = "$cleanTitle $cleanArtist".trim()
@@ -1681,26 +1702,34 @@ class MultiProviderCatalogAggregator(
         val compactArtistTitle = compactArtist + compactTitle
 
         var score = 0
+        var isExactMatch = false
 
         // 1. Cocok persis gabungan Judul + Artis maupun variasi tanpa spasi ("blue yungkai" <-> "blue" + "yung kai", "supershy" <-> "super shy")
         when {
             titleArtist == cleanQuery || artistTitle == cleanQuery ||
-                (compactQuery.length >= 4 && (compactTitleArtist == compactQuery || compactArtistTitle == compactQuery)) ->
-                score += 240
-            cleanTitle == cleanQuery || (compactQuery.length >= 4 && compactTitle == compactQuery) ->
-                score += 190
-            cleanArtist == cleanQuery || (compactQuery.length >= 4 && compactArtist == compactQuery) ->
-                score += 120
-            cleanTitle.startsWith(cleanQuery) || (compactQuery.length >= 4 && compactTitle.startsWith(compactQuery)) ->
-                score += 90
-            cleanTitle.contains(cleanQuery) || (compactQuery.length >= 4 && compactTitle.contains(compactQuery)) ->
-                score += 55
-            cleanArtist.contains(cleanQuery) || (compactQuery.length >= 4 && compactArtist.contains(compactQuery)) ->
-                score += 45
+                (compactQuery.length >= 4 && (compactTitleArtist == compactQuery || compactArtistTitle == compactQuery)) -> {
+                score += 420
+                isExactMatch = true
+            }
+            cleanTitle == cleanQuery || (compactQuery.length >= 2 && compactTitle == compactQuery) -> {
+                score += 340
+                isExactMatch = true
+            }
+            cleanArtist == cleanQuery || (compactQuery.length >= 2 && compactArtist == compactQuery) -> {
+                score += 180
+                isExactMatch = true
+            }
+            cleanTitle.startsWith(cleanQuery) || (compactQuery.length >= 3 && compactTitle.startsWith(compactQuery)) ->
+                score += 130
+            cleanTitle.contains(cleanQuery) || (compactQuery.length >= 3 && compactTitle.contains(compactQuery)) ->
+                score += 80
+            cleanArtist.contains(cleanQuery) || (compactQuery.length >= 3 && compactArtist.contains(compactQuery)) ->
+                score += 60
         }
 
         // 2. Pencocokan token cerdas lintas-spasi + toleransi typo (Levenshtein <= 1/2) terpisah antara Judul & Artis
-        val queryTokens = cleanQuery.split(' ').filter { it.length >= 2 }.distinct()
+        val queryTokens = cleanQuery.split(' ').filter { it.length >= 2 || it.any { c -> c.code > 0x2E7F } }.distinct()
+        var tokenCoverage = if (isExactMatch) 1.0f else 0f
         if (queryTokens.isNotEmpty()) {
             val titleTokens = cleanTitle.split(' ').filter { it.isNotEmpty() }.toSet()
             val artistTokens = cleanArtist.split(' ').filter { it.isNotEmpty() }.toSet()
@@ -1708,9 +1737,7 @@ class MultiProviderCatalogAggregator(
 
             fun matchesTokenSet(qTok: String, tokens: Set<String>, full: String, compactFull: String): Boolean {
                 if (qTok in tokens || full.contains(qTok)) return true
-                // Prefix cerdas: "bohemian r" cocok dengan "bohemian rhapsody", "yung k" cocok dengan "yung kai"
                 if (qTok.length >= 2 && tokens.any { it.startsWith(qTok) }) return true
-                // Kunci utama: "yungkai" cocok dengan "yung kai" (compactFull = "yungkai")!
                 if (qTok.length >= 4 && compactFull.contains(qTok)) return true
                 if (qTok.length >= 4) {
                     val maxD = if (qTok.length >= 6) 2 else 1
@@ -1730,7 +1757,7 @@ class MultiProviderCatalogAggregator(
             if (compactQuery.length in 3..6 && !cleanQuery.contains(' ')) {
                 val titleInitials = cleanTitle.split(' ').filter { it.isNotEmpty() }.map { it[0] }.joinToString("")
                 if (titleInitials == compactQuery || titleInitials.startsWith(compactQuery)) {
-                    score += 115
+                    score += 140
                 }
             }
 
@@ -1739,16 +1766,20 @@ class MultiProviderCatalogAggregator(
             val coveredTokens = queryTokens.count {
                 matchesTokenSet(it, combinedTokens, titleArtist, compactTitleArtist)
             }
+            tokenCoverage = (coveredTokens.toFloat() / queryTokens.size.toFloat()).coerceIn(0f, 1f)
 
-            score += (coveredTokens * 80) / queryTokens.size
-            // Bonus besar bila KEDUA judul DAN artis cocok (khas pencarian "Judul - Artis" seperti "blue yungkai"!)
+            score += (coveredTokens * 100) / queryTokens.size
+            // Tier penuh (100% semua token query cocok): mengunci lagu niche/random di atas lagu viral partial-match!
+            if (coveredTokens == queryTokens.size) {
+                score += 150
+            }
             if (exactTitleHits > 0 && exactArtistHits > 0) {
-                score += 75
-                if (coveredTokens == queryTokens.size) score += 55
+                score += 95
+                if (coveredTokens == queryTokens.size) score += 75
             } else if (exactTitleHits == queryTokens.size) {
-                score += 45
+                score += 75
             } else if (exactArtistHits == queryTokens.size) {
-                score += 35
+                score += 45
             }
         }
 
@@ -1756,12 +1787,12 @@ class MultiProviderCatalogAggregator(
         if ((cleanTitle == cleanQuery || compactTitleArtist == compactQuery || compactArtistTitle == compactQuery) &&
             !rawTitle.contains('(') && !rawTitle.contains('[')
         ) {
-            score += 20
+            score += 24
         }
 
-        // 3. Prioritas katalog resmi (Deezer / iTunes / YouTube Music) di atas unggahan komunitas Audius
+        // 3. Prioritas katalog resmi (Deezer / iTunes / YouTube Music); kurangi penalti Audius saat 100% cocok (lagu indie unik!)
         if (track.id.startsWith("au_")) {
-            score -= 40
+            score -= if (tokenCoverage >= 0.99f) 15 else 45
             if (rawTitle.contains(" - ")) score -= 50
         } else {
             score += 25
@@ -1772,69 +1803,79 @@ class MultiProviderCatalogAggregator(
             MupaTasteClassifier.isPhonkOrOfficialVariantTitle(track.title)
         val queryWantsAlt = isPhonkOrVariant || ALT_QUERY_HINTS.any { cleanQuery.contains(it) }
         if (!queryWantsAlt) {
-            // Deteksi re-upload/parodi berformat "blue - yung kai (spinning cat version)" oleh uploader bukan artis asli
             if (rawTitle.contains(" - ") && !cleanQuery.contains("-")) {
                 score -= if (rawTitle.contains('(') || rawTitle.contains('[') || rawTitle.contains("version")) 95 else 60
             }
             if (SmartQueueFilter.isAlternateVersionTitle(track.title)) {
-                score -= 80
+                score -= 90
             }
             if (UNOFFICIAL_BOOTLEG_KEYWORDS.any { rawTitle.contains(it) || cleanArtist.contains(it) }) {
-                score -= 140
+                score -= 150
             }
         }
-        return score
+        return TextMatchMetrics(textScore = score, tokenCoverage = tokenCoverage, isExactMatch = isExactMatch)
     }
 
     /**
-     * Skor akhir Smart Search ala Spotify: menggabungkan relevansi teks + popularitas global Deezer (`rank`),
-     * konsensus lintas provider resmi (Deezer + iTunes + YouTube Music), serta peringkat teratas provider.
-     * Popularitas HANYA diberikan jika lagu memang relevan secara teks (`textScore >= 40`) agar lagu populer
-     * yang tidak nyambung tidak membajak hasil pencarian.
+     * v4.1.0 Niche-First Relevance Score:
+     * - Relevansi teks & cakupan token selalu mendominasi posisi atas.
+     * - Bonus popularitas Deezer kini berskala LOGARITMIK (0..+100, bukan linear +240) dan dikalikan `coverage²`,
+     *   sehingga lagu viral yang hanya cocok 1 kata TIDAK PERNAH menyalip lagu random/indie yang cocok 100%!
      */
+    internal fun relevanceScoreForTest(track: Track, normQuery: String): Int =
+        relevanceScore(track, normQuery, null)
+
     private fun relevanceScore(
         track: Track,
         normQuery: String,
         signals: Map<String, TrackConsensusSignal>? = null,
     ): Int {
-        val textScore = textRelevanceScore(track, normQuery)
+        val metrics = computeTextMatchMetrics(track, normQuery)
+        val textScore = metrics.textScore
         if (textScore < 40) return textScore
 
         val key = SmartQueueFilter.canonicalTrackKey(track, preserveOfficialVariants = true)
         val dzRank = DeezerCatalogProvider.getTrackPopularityRank(track)
-        // Skor popularitas global Deezer (0..1_000_000 -> 0..+240 poin): lagu viral (600k-950k) langsung melesat ke puncak!
-        val dzPopBonus = (dzRank / 4_000).coerceIn(0, 240)
+        val coverageWeight = if (metrics.isExactMatch) 1.0f else (metrics.tokenCoverage * metrics.tokenCoverage)
+        val rawDzPop = if (dzRank > 0) {
+            (kotlin.math.ln(dzRank.toDouble() + 1.0) * 7.2).toInt().coerceIn(0, 100)
+        } else {
+            0
+        }
+        val dzPopBonus = (rawDzPop * coverageWeight).toInt()
 
-        // Konsensus multi-provider resmi & posisi puncak (sangat akurat untuk hits global maupun lokal/K-Pop/Indonesia)
         val signalPair = signals?.get(key)?.let { it.officialProviders.size to it.bestOfficialPos }
             ?: getConsensus(normQuery, key)
         val providerCount = signalPair?.first ?: 0
         val bestPos = signalPair?.second ?: Int.MAX_VALUE
 
-        val consensusBonus = when {
-            providerCount >= 3 -> 110
-            providerCount == 2 -> 60
+        val rawConsensus = when {
+            providerCount >= 3 -> 75
+            providerCount == 2 -> 42
             else -> 0
         }
-        val positionBonus = when {
-            bestPos == 0 -> 45
-            bestPos == 1 -> 38
-            bestPos == 2 -> 32
-            bestPos in 3..9 -> (10 - bestPos) * 4
-            else -> 0
-        }
+        val consensusBonus = (rawConsensus * coverageWeight).toInt()
 
-        // Mupa v3.6.0: Taste-Boosted Re-Ranking tie-breaker halus (+12% untuk artis/scene favorit pengguna)
+        val rawPosBonus = when {
+            bestPos == 0 -> 34
+            bestPos == 1 -> 28
+            bestPos == 2 -> 22
+            bestPos in 3..9 -> (10 - bestPos) * 3
+            else -> 0
+        }
+        val positionBonus = (rawPosBonus * metrics.tokenCoverage.coerceAtLeast(0.25f)).toInt()
+
+        // Taste-Boosted Re-Ranking tie-breaker halus untuk artis/scene favorit pengguna
         var tasteBonus = 0
         val favArtists = MupaTasteSignalHolder.topArtistNamesLower
         if (favArtists.isNotEmpty() && favArtists.any { track.artistName.contains(it, ignoreCase = true) }) {
-            tasteBonus += 24
+            tasteBonus += (20 * coverageWeight).toInt()
         }
         val favScenes = MupaTasteSignalHolder.topSceneNames
         if (favScenes.isNotEmpty()) {
             val trackScene = MupaTasteClassifier.classifyScene(track.title, track.artistName, track.albumTitle)
             if (trackScene.name in favScenes) {
-                tasteBonus += 14
+                tasteBonus += (12 * coverageWeight).toInt()
             }
         }
 

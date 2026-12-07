@@ -111,6 +111,34 @@ interface ExtendedCollectionCatalogProvider {
 }
 
 /**
+ * Cache thread-safe lintas modul (v4.1.0 — `:streaming:aggregator` <-> `:streaming:innertube`):
+ * Menyimpan pemetaan terverifikasi `catalogTrackId (dz_/it_/au_) -> youtubeVideoId (11 char)` yang
+ * sudah ditemukan saat pencarian / merge katalog sehingga pemutaran berlangsung 0ms re-search & 0% salah lagu.
+ */
+object VerifiedStreamIdStore {
+    private val map = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val ytIdRegex = Regex("""^[A-Za-z0-9_-]{11}$""")
+
+    fun isYouTubeVideoId(id: String): Boolean = ytIdRegex.matches(id)
+
+    fun get(catalogTrackId: String): String? = map[catalogTrackId]
+
+    fun put(catalogTrackId: String, videoId: String) {
+        if (catalogTrackId.isBlank() || !isYouTubeVideoId(videoId)) return
+        if (map.size > 2_000) map.clear()
+        map[catalogTrackId] = videoId
+    }
+
+    fun remove(catalogTrackId: String) {
+        map.remove(catalogTrackId)
+    }
+
+    fun clear() {
+        map.clear()
+    }
+}
+
+/**
  * Instrumentasi latensi lokal khusus debug (TIDAK pernah mengirim data ke mana pun).
  * Mencatat time-to-first-result (katalog) dan time-to-audio (resolusi stream) di memori.
  */

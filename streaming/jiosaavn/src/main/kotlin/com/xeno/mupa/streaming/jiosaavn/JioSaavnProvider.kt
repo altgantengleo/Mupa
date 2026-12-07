@@ -91,7 +91,7 @@ object JioSaavnParser {
     private const val MEDIA_DES_KEY = "38346591"
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val ALT_VERSION_REGEX = Regex(
-        pattern = """(?i)\b(cover|tribute|karaoke|instrumental|inst\.?|off[\s-]?vocal|remix|live|acoustic|piano|violin|orchestra|slowed|sped[\s-]?up|nightcore|8d|lofi|lo-fi|mashup|parody|ringtone)\b""",
+        pattern = """(?i)\b(cover|tribute|karaoke|instrumental|inst\.?|off[\s-]?vocal|remix|deep\s+house|arabic|originally\s+performed|made\s+popular\s+by|vocal\s+version|bootleg|rework|flip|edm|hardstyle|live|acoustic|piano|violin|orchestra|slowed|sped[\s-]?up|reverb|nightcore|8d|lofi|lo-fi|mashup|parody|ringtone)\b""",
     )
 
     fun parseBestStream(

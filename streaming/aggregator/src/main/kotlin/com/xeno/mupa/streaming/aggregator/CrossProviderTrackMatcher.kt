@@ -23,16 +23,19 @@ object CrossProviderTrackMatcher {
         val score: Float,
     )
 
-    fun getCachedStreamId(catalogTrackId: String): String? = verifiedIdCache[catalogTrackId]
+    fun getCachedStreamId(catalogTrackId: String): String? =
+        verifiedIdCache[catalogTrackId] ?: com.xeno.mupa.streaming.api.VerifiedStreamIdStore.get(catalogTrackId)
 
     fun cacheVerifiedMapping(catalogTrackId: String, streamTrackId: String) {
         if (catalogTrackId.isNotBlank() && streamTrackId.isNotBlank()) {
             verifiedIdCache[catalogTrackId] = streamTrackId
+            com.xeno.mupa.streaming.api.VerifiedStreamIdStore.put(catalogTrackId, streamTrackId)
         }
     }
 
     fun clearCache() {
         verifiedIdCache.clear()
+        com.xeno.mupa.streaming.api.VerifiedStreamIdStore.clear()
     }
 
     fun scoreCandidate(

@@ -78,7 +78,7 @@ object SmartQueueFilter {
     )
 
     private val alternateVersionRegex = Regex(
-        """(?i)(?:\blive\b|\bacoustic\b|\bcover\b|\bremix\b|\blyrics?\b|\blirik\b|\binstrumental\b|\bkaraoke\b|\bslowed\b|sped\s*up|\breverb\b|\b8d\b|\bnightcore\b|\bver(?:sion)?\.?\b|official\s+(?:video|audio|mv|lyric)|full\s+album|\bmix\b|\bmegamix\b|non\s*-?\s*stop|\b\d+\s*(?:hour|hours|hr|jam)\b)""",
+        """(?i)(?:\blive\b|\bacoustic\b|\bcover\b|\btribute\b|\bparody\b|\bremix\b|\bdeep\s+house\b|\barabic\b|\boriginally\s+performed\b|\bmade\s+popular\s+by\b|\bvocal\s+version\b|\bbootleg\b|\brework\b|\bflip\b|\bedm\b|\bhardstyle\b|\blyrics?\b|\blirik\b|\binstrumental\b|\bkaraoke\b|\bslowed\b|sped\s*up|\breverb\b|\b8d\b|\bnightcore\b|\bver(?:sion)?\.?\b|official\s+(?:video|audio|mv|lyric)|full\s+album|\bmix\b|\bmegamix\b|non\s*-?\s*stop|\b\d+\s*(?:hour|hours|hr|jam)\b)""",
     )
 
     // Mupa v3.6.0: Di scene Phonk/Montagem/Funk/Hardtekk/Anime, varian Slowed/Ultra Slowed/Sped Up/Movie Ver. adalah rilisan EP resmi!
