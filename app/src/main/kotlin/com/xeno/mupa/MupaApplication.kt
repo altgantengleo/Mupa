@@ -63,10 +63,13 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         FlagshipHyperEngine.initialize(this)
-        com.xeno.mupa.performance.MupaThermalGovernor.initialize(this)
-        com.xeno.mupa.performance.MupaDualNetworkEngine.initialize(this)
         com.xeno.mupa.playback.MupaMediaSessionBridge.onClearDnsCache = {
             com.xeno.mupa.performance.SmartCachedIpv4Dns.clearAll()
+        }
+        // v4.5.0 Cold Start Diet: pindahkan registrasi BroadcastReceiver & ConnectivityManager keluar Main Thread
+        appScope.launch {
+            runCatching { com.xeno.mupa.performance.MupaThermalGovernor.initialize(this@MupaApplication) }
+            runCatching { com.xeno.mupa.performance.MupaDualNetworkEngine.initialize(this@MupaApplication) }
         }
         MupaStreamingDiagnostics.isDebugLoggingEnabled = BuildConfig.DEBUG
         if (BuildConfig.DEBUG) {

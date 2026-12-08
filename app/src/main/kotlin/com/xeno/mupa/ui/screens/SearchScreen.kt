@@ -1321,7 +1321,7 @@ private fun SearchMainResultsView(
         ) {
             when {
                 uiState.isLoading -> {
-                    items(6) { MupaTrackRowSkeleton() }
+                    items(count = 6, key = { "search_skel_$it" }, contentType = { "skeleton" }) { MupaTrackRowSkeleton() }
                 }
 
                 uiState.errorMessage != null -> {
@@ -1350,6 +1350,7 @@ private fun SearchMainResultsView(
                         items(
                             items = uiState.recentTracks.take(6),
                             key = { "recent_track_${it.id}" },
+                            contentType = { "recent_track" },
                         ) { recentTrack ->
                             val disp = TrackDisplayRules.formatTrack(recentTrack, stripArtistName)
                             Row(
@@ -1630,6 +1631,7 @@ private fun SearchMainResultsView(
                         itemsIndexed(
                             items = uiState.trendingTracks.take(10),
                             key = { _, track -> "trend_${track.id}" },
+                            contentType = { _, _ -> "ranked_track" },
                         ) { idx, track ->
                             val disp = TrackDisplayRules.formatTrack(track, stripArtistName)
                             MupaRankedTrackRow(
@@ -1949,6 +1951,7 @@ private fun SearchMainResultsView(
                                 itemsIndexed(
                                     items = remainingTracks,
                                     key = { _, track -> "sr_all_${track.id}" },
+                                    contentType = { _, _ -> "search_track" },
                                 ) { _, track ->
                                     val origIdx = uiState.results.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                                     SearchTrackItemRow(
@@ -1993,6 +1996,7 @@ private fun SearchMainResultsView(
                             itemsIndexed(
                                 items = uiState.results,
                                 key = { _, track -> "sr_song_${track.id}" },
+                                contentType = { _, _ -> "search_track" },
                             ) { index, track ->
                                 SearchTrackItemRow(
                                     track = track,

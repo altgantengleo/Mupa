@@ -708,7 +708,7 @@ fun MupaSyncedLyricsList(
             ),
         ) {
             if (isIntroInstrumental) {
-                item(key = "lyrics_intro_dots") {
+                item(key = "lyrics_intro_dots", contentType = "lyrics_intro") {
                     val introProg = if (firstLineTs > 0L) {
                         (liveEffectivePosMs.toFloat() / firstLineTs.toFloat()).coerceIn(0f, 1f)
                     } else {
@@ -726,6 +726,7 @@ fun MupaSyncedLyricsList(
             itemsIndexed(
                 items = lines,
                 key = { idx, line -> "${idx}_${line.timestampMs}" },
+                contentType = { _, _ -> "lyric_line" },
             ) { index, line ->
                 val isActive = !isPlain && index == activeIndex
                 val isNext = !isPlain && activeIndex >= 0 && index == activeIndex + 1

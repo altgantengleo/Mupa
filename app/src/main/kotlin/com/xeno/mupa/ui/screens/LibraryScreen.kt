@@ -1702,7 +1702,7 @@ fun LibraryScreen(
 
         when {
             uiState.isLoading -> {
-                items(4) { MupaTrackRowSkeleton() }
+                items(count = 4, key = { "lib_skel_$it" }, contentType = { "skeleton" }) { MupaTrackRowSkeleton() }
             }
 
             uiState.errorMessage != null && uiState.tracks.isEmpty() -> {
@@ -2414,6 +2414,7 @@ fun LibraryScreen(
                             items(
                                 items = sortedPlaylists.sortedByDescending { it.isPinned },
                                 key = { "lib_pl_${it.id}" },
+                                contentType = { "lib_playlist" },
                             ) { pl ->
                                 Row(
                                     modifier = Modifier
@@ -2472,6 +2473,7 @@ fun LibraryScreen(
                             items(
                                 items = uiState.savedPublicPlaylists.sortedByDescending { it.isPinned },
                                 key = { "lib_saved_pl_${it.id}" },
+                                contentType = { "lib_saved_playlist" },
                             ) { col ->
                                 Row(
                                     modifier = Modifier
@@ -2828,6 +2830,7 @@ fun LibraryScreen(
                         itemsIndexed(
                             items = displayTracks,
                             key = { _, track -> "lib_trk_${track.id}" },
+                            contentType = { _, _ -> "lib_track" },
                         ) { index, track ->
                             val display = TrackDisplayRules.formatTrack(track, stripArtistName)
                             MupaTrackRow(

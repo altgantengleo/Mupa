@@ -87,6 +87,7 @@ object FlagshipHyperEngine {
     private var initialized: Boolean = false
 
     fun initialize(context: Context): FlagshipHardwareProfile {
+        if (initialized) return currentProfile()
         val appCtx = context.applicationContext ?: context
         val am = runCatching { appCtx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager }.getOrNull()
         val memInfo = ActivityManager.MemoryInfo()
