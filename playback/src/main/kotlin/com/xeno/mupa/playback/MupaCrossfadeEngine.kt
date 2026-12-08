@@ -77,6 +77,10 @@ object MupaCrossfadeConfig {
     private val durationSecondsAtomic = AtomicInteger(DEFAULT_SECONDS)
     private val superCrossfadeAtomic = AtomicBoolean(false)
     private val clubDjModeAtomic = AtomicBoolean(false)
+    private val sleepTimerEndOfTrackAtomic = AtomicBoolean(false)
+    private val sleepTimerSuppressCrossfadeAtomic = AtomicBoolean(false)
+    @Volatile
+    private var sleepTimerMasterGainVolatile: Float = 1f
     private val currentPlayingTrackIdAtomic = AtomicReference<String?>(null)
     private val trackFeaturesStore = ConcurrentHashMap<String, TrackAudioFeatures>()
 
@@ -102,6 +106,33 @@ object MupaCrossfadeConfig {
 
     fun setClubDjMode(enabled: Boolean) {
         clubDjModeAtomic.set(enabled)
+    }
+
+    fun isSleepTimerEndOfTrack(): Boolean = sleepTimerEndOfTrackAtomic.get()
+
+    fun setSleepTimerEndOfTrack(enabled: Boolean) {
+        sleepTimerEndOfTrackAtomic.set(enabled)
+    }
+
+    fun isSleepTimerSuppressingCrossfade(): Boolean = sleepTimerSuppressCrossfadeAtomic.get()
+
+    fun setSleepTimerSuppressCrossfade(suppress: Boolean) {
+        sleepTimerSuppressCrossfadeAtomic.set(suppress)
+    }
+
+    fun isSleepTimerBlockingNewCrossfade(): Boolean =
+        sleepTimerEndOfTrackAtomic.get() || sleepTimerSuppressCrossfadeAtomic.get()
+
+    fun getSleepTimerMasterGain(): Float = sleepTimerMasterGainVolatile
+
+    fun setSleepTimerMasterGain(gain: Float) {
+        sleepTimerMasterGainVolatile = gain.coerceIn(0f, 1f)
+    }
+
+    fun resetSleepTimerState() {
+        sleepTimerEndOfTrackAtomic.set(false)
+        sleepTimerSuppressCrossfadeAtomic.set(false)
+        sleepTimerMasterGainVolatile = 1f
     }
 
     fun getCurrentPlayingTrackId(): String? = currentPlayingTrackIdAtomic.get()
@@ -542,7 +573,16 @@ class MupaCrossfadeEngine(
         }
 
         if (isCrossfading) {
+            if (MupaCrossfadeConfig.isSleepTimerEndOfTrack()) {
+                cancelCrossfade(resetActiveVolume = true)
+                return
+            }
             stepActiveCrossfade()
+            return
+        }
+
+        if (MupaCrossfadeConfig.isSleepTimerBlockingNewCrossfade()) {
+            if (stagedMediaId != null) clearStandbyDeck()
             return
         }
 
@@ -665,9 +705,10 @@ class MupaCrossfadeEngine(
             PlaybackParameters.DEFAULT
         }
 
+        val sleepGain = MupaCrossfadeConfig.getSleepTimerMasterGain()
         if (plan.useDjFilterSweep && activeMixDsp != null && standbyMixDsp != null) {
-            activePlayer.volume = 1f
-            standby.volume = 1f
+            activePlayer.volume = sleepGain
+            standby.volume = sleepGain
             activeMixDsp?.updateMixProgress(MixDeckRole.OUTGOING, 0f, 1f, 1f)
             standbyMixDsp?.prepareIncomingDeck(loudnessTrim = plan.incomingLoudnessTrim)
         } else {
@@ -719,15 +760,18 @@ class MupaCrossfadeEngine(
 
         val progress = (elapsed.toFloat() / activeCrossfadeDurationMs.toFloat()).coerceIn(0f, 1f)
         val (outGain, inGain) = MupaCrossfadeConfig.computeEqualPowerGains(progress)
+        val sleepGain = MupaCrossfadeConfig.getSleepTimerMasterGain()
 
         if (plan.useDjFilterSweep && activeMixDsp != null && standbyMixDsp != null) {
             val trimEase = 1f - ((progress - 0.65f) / 0.35f).coerceIn(0f, 1f)
             val currentTrim = 1f + (plan.incomingLoudnessTrim - 1f) * trimEase
             activeMixDsp?.updateMixProgress(MixDeckRole.OUTGOING, progress, outGain, 1f)
             standbyMixDsp?.updateMixProgress(MixDeckRole.INCOMING, progress, inGain, currentTrim)
+            activePlayer.volume = sleepGain
+            standby.volume = sleepGain
         } else {
-            activePlayer.volume = outGain
-            standby.volume = inGain
+            activePlayer.volume = (outGain * sleepGain).coerceIn(0f, 1f)
+            standby.volume = (inGain * sleepGain).coerceIn(0f, 1f)
         }
 
         if (progress >= 1f || activeRemaining <= SWAP_LEAD_MS) {
@@ -754,7 +798,7 @@ class MupaCrossfadeEngine(
         outgoingDeck.volume = 0f
         outgoingDeck.playbackParameters = PlaybackParameters.DEFAULT
         outgoingDsp?.setPassThrough()
-        incomingDeck.volume = 1f
+        incomingDeck.volume = MupaCrossfadeConfig.getSleepTimerMasterGain()
         incomingDsp?.setPassThrough()
 
         val beforeItems = if (targetIdx > 0) {
@@ -830,7 +874,7 @@ class MupaCrossfadeEngine(
         activeMixDsp?.setPassThrough()
         standbyMixDsp?.setPassThrough()
         if (resetActiveVolume) {
-            activePlayer.volume = 1f
+            activePlayer.volume = MupaCrossfadeConfig.getSleepTimerMasterGain()
         }
         standbyPlayer?.let { standby ->
             runCatching {

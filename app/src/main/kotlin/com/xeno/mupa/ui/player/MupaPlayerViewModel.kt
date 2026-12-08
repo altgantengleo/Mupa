@@ -209,6 +209,7 @@ class MupaPlayerViewModel @Inject constructor(
             // Sleep Timer Pro: mode "Berhenti di akhir lagu ini"
             if (_uiState.value.sleepTimerEndOfTrack && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                 ctrl.pause()
+                MupaCrossfadeConfig.resetSleepTimerState()
                 _uiState.update {
                     it.copy(
                         isPlaying = false,
@@ -2027,6 +2028,7 @@ class MupaPlayerViewModel @Inject constructor(
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         if (minutes == null || minutes <= 0) {
+            MupaCrossfadeConfig.resetSleepTimerState()
             withController { it.volume = 1f }
             _uiState.update {
                 it.copy(
@@ -2039,6 +2041,10 @@ class MupaPlayerViewModel @Inject constructor(
             return
         }
         val totalSeconds = minutes * 60
+        MupaCrossfadeConfig.setSleepTimerEndOfTrack(false)
+        MupaCrossfadeConfig.setSleepTimerMasterGain(1f)
+        MupaCrossfadeConfig.setSleepTimerSuppressCrossfade(totalSeconds <= 15)
+        withController { it.volume = 1f }
         _uiState.update {
             it.copy(
                 sleepTimerMinutes = minutes,
@@ -2053,6 +2059,9 @@ class MupaPlayerViewModel @Inject constructor(
     fun setSleepTimerEndOfTrack() {
         sleepTimerJob?.cancel()
         sleepTimerJob = null
+        MupaCrossfadeConfig.setSleepTimerMasterGain(1f)
+        MupaCrossfadeConfig.setSleepTimerSuppressCrossfade(false)
+        MupaCrossfadeConfig.setSleepTimerEndOfTrack(true)
         withController { it.volume = 1f }
         _uiState.update {
             it.copy(
@@ -2067,6 +2076,11 @@ class MupaPlayerViewModel @Inject constructor(
     fun adjustSleepTimer(deltaSeconds: Int) {
         val cur = _uiState.value.sleepTimerRemainingSeconds ?: return
         val updated = (cur + deltaSeconds).coerceIn(15, 3 * 3600)
+        if (updated > 15) {
+            MupaCrossfadeConfig.setSleepTimerSuppressCrossfade(false)
+            MupaCrossfadeConfig.setSleepTimerMasterGain(1f)
+            withController { it.volume = 1f }
+        }
         _uiState.update {
             it.copy(
                 sleepTimerRemainingSeconds = updated,
@@ -2084,37 +2098,66 @@ class MupaPlayerViewModel @Inject constructor(
         sleepTimerJob?.cancel()
         sleepTimerJob = viewModelScope.launch {
             val fadeSeconds = 8
+            val crossfadeSuppressLeadSeconds = 15
             while (true) {
-                val st = _uiState.value
-                val rem = st.sleepTimerRemainingSeconds ?: return@launch
-                if (st.sleepTimerPaused) {
-                    delay(400L)
-                    continue
+                // Fase 1: Countdown normal sebelum masuk jendela fade-out 8 detik
+                while (true) {
+                    val st = _uiState.value
+                    val rem = st.sleepTimerRemainingSeconds ?: run {
+                        MupaCrossfadeConfig.resetSleepTimerState()
+                        return@launch
+                    }
+                    if (st.sleepTimerPaused) {
+                        delay(400L)
+                        continue
+                    }
+                    MupaCrossfadeConfig.setSleepTimerSuppressCrossfade(rem <= crossfadeSuppressLeadSeconds)
+                    if (rem <= fadeSeconds) break
+                    delay(1_000L)
+                    if (!_uiState.value.sleepTimerPaused) {
+                        val nextRem = ((_uiState.value.sleepTimerRemainingSeconds ?: rem) - 1).coerceAtLeast(0)
+                        _uiState.update { it.copy(sleepTimerRemainingSeconds = nextRem) }
+                    }
                 }
-                if (rem <= fadeSeconds) break
-                delay(1_000L)
-                if (!_uiState.value.sleepTimerPaused) {
-                    val nextRem = ((_uiState.value.sleepTimerRemainingSeconds ?: rem) - 1).coerceAtLeast(0)
-                    _uiState.update { it.copy(sleepTimerRemainingSeconds = nextRem) }
+
+                // Fase 2: Fade-out halus 8 detik sinkron pada kedua dek Super Crossfade
+                MupaCrossfadeConfig.setSleepTimerSuppressCrossfade(true)
+                val steps = fadeSeconds * 2
+                var extendedBackToCountdown = false
+                for (step in 1..steps) {
+                    while (_uiState.value.sleepTimerPaused) {
+                        delay(350L)
+                    }
+                    val currentRem = _uiState.value.sleepTimerRemainingSeconds ?: run {
+                        MupaCrossfadeConfig.resetSleepTimerState()
+                        withController { it.volume = 1f }
+                        return@launch
+                    }
+                    // Jika user menekan +5 mnt saat sedang fade-out -> pulihkan volume penuh & kembali ke countdown!
+                    if (currentRem > fadeSeconds) {
+                        MupaCrossfadeConfig.setSleepTimerMasterGain(1f)
+                        MupaCrossfadeConfig.setSleepTimerSuppressCrossfade(currentRem <= crossfadeSuppressLeadSeconds)
+                        withController { it.volume = 1f }
+                        extendedBackToCountdown = true
+                        break
+                    }
+                    val vol = ((steps - step).toFloat() / steps.toFloat()).coerceIn(0f, 1f)
+                    MupaCrossfadeConfig.setSleepTimerMasterGain(vol)
+                    withController { ctrl ->
+                        if (ctrl.isPlaying) ctrl.volume = vol
+                    }
+                    if (step % 2 == 0) {
+                        val nextRem = ((_uiState.value.sleepTimerRemainingSeconds ?: 1) - 1).coerceAtLeast(0)
+                        _uiState.update { it.copy(sleepTimerRemainingSeconds = nextRem) }
+                    }
+                    delay(500L)
                 }
+                if (!extendedBackToCountdown) break
             }
-            val steps = fadeSeconds * 2
-            for (step in 1..steps) {
-                while (_uiState.value.sleepTimerPaused) {
-                    delay(350L)
-                }
-                val vol = ((steps - step).toFloat() / steps.toFloat()).coerceIn(0f, 1f)
-                withController { ctrl ->
-                    if (ctrl.isPlaying) ctrl.volume = vol
-                }
-                if (step % 2 == 0) {
-                    val nextRem = ((_uiState.value.sleepTimerRemainingSeconds ?: 1) - 1).coerceAtLeast(0)
-                    _uiState.update { it.copy(sleepTimerRemainingSeconds = nextRem) }
-                }
-                delay(500L)
-            }
+
             withController { ctrl ->
                 if (ctrl.isPlaying) ctrl.pause()
+                MupaCrossfadeConfig.resetSleepTimerState()
                 ctrl.volume = 1f
             }
             _uiState.update {

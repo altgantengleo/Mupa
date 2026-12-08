@@ -83,6 +83,13 @@ fun MupaSleepTimerProSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (playerState.superCrossfadeEnabled) {
+                        Text(
+                            text = "Super Crossfade otomatis dijeda saat fade-out & akhir lagu",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
+                        )
+                    }
                 }
             }
 
