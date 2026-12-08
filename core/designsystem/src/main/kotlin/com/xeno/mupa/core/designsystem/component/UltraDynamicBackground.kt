@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -110,22 +112,22 @@ fun UltraDynamicBackground(
         label = "udInt",
     )
 
-    // Living Ambient Mesh 3.1 + OLED 3.0 (v3.2): tetap hidup di atas latar #000000 saat OLED aktif,
-    // otomatis membeku saat lagu dijeda / background / Mode Performa sehingga 0% pemborosan GPU & baterai.
+    // Living Ambient Mesh 3.1 + v4.5.0 GPU Diet: throttle drift 16 dtk ke ~25 fps (hemat 4-5x fill-rate GPU di layar 120 Hz!),
+    // dibaca hanya di fase draw (0 rekomposisi) & otomatis membeku saat jeda / background / Mode Performa.
     val shouldDrift = enableDrift && isPlaying && !headerOnly && isUdEnabled && !isPerformance && isAppVisible && animatorScale > 0.01f
-    val driftProgressState = if (shouldDrift) {
-        val infinite = rememberInfiniteTransition(label = "udDrift")
-        infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 16_000, easing = EaseInOutSine),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "udPhase",
-        )
-    } else {
-        remember { mutableStateOf(0.5f) }
+    val driftProgressState = remember { mutableFloatStateOf(0.5f) }
+    LaunchedEffect(shouldDrift) {
+        if (!shouldDrift) return@LaunchedEffect
+        val startMs = android.os.SystemClock.uptimeMillis()
+        val initialPhase = driftProgressState.floatValue.coerceIn(0f, 1f)
+        // Mulai dari posisi fase saat ini agar tidak melompat saat resume
+        val startAngle = kotlin.math.acos((1.0 - 2.0 * initialPhase).coerceIn(-1.0, 1.0))
+        while (true) {
+            val elapsedMs = android.os.SystemClock.uptimeMillis() - startMs
+            val angle = startAngle + (elapsedMs.toDouble() / 16_000.0) * kotlin.math.PI
+            driftProgressState.floatValue = ((1.0 - cos(angle)) * 0.5).toFloat()
+            kotlinx.coroutines.delay(40L)
+        }
     }
 
     val grainTile = remember { createStaticGrainTile() }

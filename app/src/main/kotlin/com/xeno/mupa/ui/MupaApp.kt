@@ -279,10 +279,12 @@ fun MupaApp(
                     .then(if (activeHazeSource) Modifier.hazeSource(state = hazeState) else Modifier)
                     .background(bgColor),
             ) {
-                UltraDynamicBackground(
-                    palette = LocalMupaAppearance.current.effectiveUltraDynamicPalette,
-                    headerOnly = true,
-                )
+                if (!isPlayerSheetFullyExpanded) {
+                    UltraDynamicBackground(
+                        palette = LocalMupaAppearance.current.effectiveUltraDynamicPalette,
+                        headerOnly = true,
+                    )
+                }
 
                 MupaNavHost(
                     navController = navController,

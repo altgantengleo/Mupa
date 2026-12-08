@@ -168,6 +168,10 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         val memPercent = MupaHyperEngineConfig.artworkMemoryPercent(isLowRamDevice)
+        val tierCapBytes = MupaHyperEngineConfig.artworkMemoryMaxBytes(isLowRamDevice)
+        val am = runCatching { getSystemService(ACTIVITY_SERVICE) as? ActivityManager }.getOrNull()
+        val heapBytes = (am?.memoryClass?.toLong() ?: 256L) * 1024L * 1024L
+        val maxMemBytes = minOf((heapBytes * memPercent).toLong(), tierCapBytes).coerceAtLeast(16L * 1024L * 1024L)
         val diskBytes = MupaHyperEngineConfig.artworkDiskCacheBytes
         val crossfadeMs = MupaHyperEngineConfig.imageCrossfadeMs
         return ImageLoader.Builder(context)
@@ -178,7 +182,7 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
             }
             .memoryCache {
                 MemoryCache.Builder()
-                    .maxSizePercent(context, memPercent)
+                    .maxSizeBytes(maxMemBytes)
                     .build()
             }
             .diskCache {
@@ -202,7 +206,9 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                 }
             }
         }
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+        // v4.5.0 VRAM Diet: di Android 14-16 sistem mengirim TRIM_MEMORY_UI_HIDDEN (20) saat pindah app.
+        // Bersihkan RAM cache Coil agar ratusan MB AHardwareBuffer langsung dilepas (Disk Cache 384MB-1GB tetap utuh!).
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             runCatching {
                 SingletonImageLoader.get(this).memoryCache?.clear()
             }

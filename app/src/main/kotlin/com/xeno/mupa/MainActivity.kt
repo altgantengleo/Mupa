@@ -124,10 +124,13 @@ class MainActivity : ComponentActivity() {
 
             keepSplash = !uiState.isReady
 
-            LaunchedEffect(uiState.preferences.flagshipHyperEngineEnabled) {
+            val isThermalSaver by com.xeno.mupa.performance.MupaThermalGovernor.isThermalSaverActive.collectAsStateWithLifecycle()
+            LaunchedEffect(uiState.preferences.flagshipHyperEngineEnabled, uiState.preferences.isPerformanceMode, isThermalSaver) {
                 FlagshipHyperEngine.applyWindowRefreshRate(
                     activity = this@MainActivity,
-                    enabled = uiState.preferences.flagshipHyperEngineEnabled,
+                    enabled = uiState.preferences.flagshipHyperEngineEnabled &&
+                        !uiState.preferences.isPerformanceMode &&
+                        !isThermalSaver,
                 )
             }
 

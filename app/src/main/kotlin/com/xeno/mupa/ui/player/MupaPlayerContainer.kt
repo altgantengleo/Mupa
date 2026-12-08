@@ -1181,7 +1181,7 @@ fun MupaPlayerOverlayHost(
                                         val dissolve = ((m - 0.14f) / 0.56f).coerceIn(0f, 1f)
                                         shape = RoundedCornerShape(0.dp)
                                         clip = true
-                                        compositingStrategy = if (dissolve > 0.004f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+                                        compositingStrategy = if (visible && dissolve > 0.004f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
                                     } else {
                                         val s = 0.93f + (0.07f * frac)
                                         scaleX = s
@@ -1281,7 +1281,7 @@ fun MupaPlayerOverlayHost(
                                         val dissolve = ((m - 0.14f) / 0.56f).coerceIn(0f, 1f)
                                         shape = RoundedCornerShape(0.dp)
                                         clip = true
-                                        compositingStrategy = if (dissolve > 0.004f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+                                        compositingStrategy = if (visible && dissolve > 0.004f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
                                     } else {
                                         val s = 0.93f + (0.07f * frac)
                                         scaleX = s

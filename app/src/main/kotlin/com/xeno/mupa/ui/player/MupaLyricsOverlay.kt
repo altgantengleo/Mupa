@@ -647,8 +647,15 @@ fun MupaSyncedLyricsList(
         res.onSuccess { translatedLines = it }
     }
 
+    val hasActiveWordSync = remember(lines, activeIndex) {
+        lines.getOrNull(activeIndex)?.wordTimings?.isNotEmpty() == true
+    }
+
     Box(modifier = modifier) {
-        MupaHighRefreshWhile(active = !isPlain && lines.isNotEmpty() && isAppForeground && isPlaying && !isThermalSaver)
+        MupaHighRefreshWhile(
+            active = !isPlain && lines.isNotEmpty() && isAppForeground && isPlaying && !isThermalSaver &&
+                (hasActiveWordSync || listState.isScrollInProgress),
+        )
         LazyColumn(
             state = listState,
             modifier = Modifier
