@@ -4031,11 +4031,18 @@ private fun LibraryMultiDownloadSheet(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.weight(1f),
                             ) {
-                                IconButton(onClick = onClearArtist, modifier = Modifier.size(36.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onClearArtist),
+                                    contentAlignment = Alignment.Center,
+                                ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                         contentDescription = "Ganti artis",
                                         tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(20.dp),
                                     )
                                 }
                                 MupaArtworkBox(

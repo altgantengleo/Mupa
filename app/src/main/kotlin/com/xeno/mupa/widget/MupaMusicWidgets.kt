@@ -28,6 +28,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -122,6 +124,12 @@ class MupaWidgetActionReceiver : BroadcastReceiver() {
  * - Responsive height collapse pada 2×2 agar tidak pernah terpotong di grid kecil HyperOS.
  */
 object MupaWidgetUpdater {
+    @Volatile
+    private var sharedHttpClient: OkHttpClient? = null
+
+    fun attachHttpClient(client: OkHttpClient) {
+        sharedHttpClient = client
+    }
     private const val PREFS_NAME = "mupa_widget_state"
     private const val KEY_TITLE = "title"
     private const val KEY_ARTIST = "artist"
@@ -629,12 +637,25 @@ object MupaWidgetUpdater {
                 if (!f.exists()) return@runCatching null
                 BitmapFactory.decodeFile(f.absolutePath)
             } else if (artworkUrl.startsWith("http")) {
-                val conn = (URL(artworkUrl).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 4_000
-                    readTimeout = 5_000
-                    instanceFollowRedirects = true
+                val client = sharedHttpClient
+                if (client != null) {
+                    val req = Request.Builder().url(artworkUrl).get().build()
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) null
+                        else resp.body?.byteStream()?.use { BitmapFactory.decodeStream(it) }
+                    }
+                } else {
+                    val conn = (URL(artworkUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 4_000
+                        readTimeout = 5_000
+                        instanceFollowRedirects = true
+                    }
+                    try {
+                        conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                    } finally {
+                        conn.disconnect()
+                    }
                 }
-                conn.inputStream.use { BitmapFactory.decodeStream(it) }
             } else {
                 null
             }

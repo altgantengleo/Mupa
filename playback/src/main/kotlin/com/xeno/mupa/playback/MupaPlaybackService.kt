@@ -1057,6 +1057,9 @@ class MupaPlaybackService : MediaLibraryService() {
         mediaLibrarySession = null
         crossfadeEngine?.release()
         crossfadeEngine = null
+        runCatching { streamingHttpClient?.connectionPool?.evictAll() }
+        streamingHttpClient = null
+        resilientBitmapLoader = null
         player = null
         super.onDestroy()
     }

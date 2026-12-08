@@ -77,6 +77,8 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
             com.xeno.mupa.data.pulse.MupaPulseReporter.attachHttpClient(okHttpClient)
             com.xeno.mupa.data.lyrics.MupaLyricsRomanizer.attachHttpClient(okHttpClient)
             com.xeno.mupa.data.lyrics.MupaLyricsTranslator.attachHttpClient(okHttpClient)
+            com.xeno.mupa.data.recognition.MupaSongRecognizer.attachHttpClient(okHttpClient)
+            com.xeno.mupa.widget.MupaWidgetUpdater.attachHttpClient(okHttpClient)
             updateMeteredCellularState()
             appScope.launch {
                 // Hangatkan visitorData VISIONOS segera di IO (1 POST ~150ms) agar lagu pertama langsung 0ms tunggu!

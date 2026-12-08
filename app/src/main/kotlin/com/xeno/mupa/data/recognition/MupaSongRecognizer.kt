@@ -13,6 +13,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
@@ -58,6 +62,12 @@ sealed interface SongRecognitionPhase {
  * 4. Helper peluncur Google Song Search / Hum-to-Search bawaan Android untuk senandung tanpa lirik.
  */
 object MupaSongRecognizer {
+    @Volatile
+    private var sharedHttpClient: OkHttpClient? = null
+
+    fun attachHttpClient(client: OkHttpClient) {
+        sharedHttpClient = client
+    }
     private const val TARGET_SAMPLE_RATE = 16_000
     private const val FFT_SIZE = 2048
     private const val FFT_OUT = FFT_SIZE / 2 + 1
@@ -322,21 +332,40 @@ object MupaSongRecognizer {
 
         val endpoint = "https://amp.shazam.com/discovery/v5/en/US/android/-/tag/$uuid1/$uuid2" +
             "?sync=true&webv3=true&sampling=true&connected=&shazamapiversion=v3&sharehub=true&video=v3"
-        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 8_000
-            readTimeout = 10_000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("User-Agent", USER_AGENTS.random())
-            setRequestProperty("Content-Language", "en_US")
+        val ua = USER_AGENTS.random()
+        val client = sharedHttpClient
+        val body: String = if (client != null) {
+            val req = Request.Builder()
+                .url(endpoint)
+                .header("User-Agent", ua)
+                .header("Content-Language", "en_US")
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.code == 429) error("Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.")
+                if (!resp.isSuccessful) return null
+                resp.body?.string().orEmpty()
+            }
+        } else {
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 8_000
+                readTimeout = 10_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("User-Agent", ua)
+                setRequestProperty("Content-Language", "en_US")
+            }
+            try {
+                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                if (code == 429) error("Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.")
+                if (code !in 200..299) return null
+                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } finally {
+                conn.disconnect()
+            }
         }
-        conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-
-        val code = conn.responseCode
-        if (code == 429) error("Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.")
-        if (code !in 200..299) return null
-        val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         val root = JSONObject(body)
         val track = root.optJSONObject("track") ?: return null
         val title = track.optString("title").trim()

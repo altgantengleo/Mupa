@@ -3,6 +3,7 @@ package com.xeno.mupa.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.ui.draw.clip
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
@@ -365,6 +366,13 @@ fun MupaApp(
 
                 // Scrim status bar global agar konten scroll di Cari/Pustaka/Akun/Pengaturan tidak terpotong di bawah jam (N3)
                 if (currentRoute != MupaTopLevelDestination.HOME.route) {
+                    val topStatusScrimBrush = remember(bgColor) {
+                        Brush.verticalGradient(
+                            0.0f to bgColor.copy(alpha = 0.98f),
+                            0.55f to bgColor.copy(alpha = 0.80f),
+                            1.0f to Color.Transparent,
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -375,13 +383,7 @@ fun MupaApp(
                                 val p = playerSheetState.progress
                                 alpha = (1f - p / 0.30f).coerceIn(0f, 1f)
                             }
-                            .background(
-                                Brush.verticalGradient(
-                                    0.0f to bgColor.copy(alpha = 0.98f),
-                                    0.55f to bgColor.copy(alpha = 0.80f),
-                                    1.0f to Color.Transparent,
-                                ),
-                            ),
+                            .background(topStatusScrimBrush),
                     )
                 }
 
@@ -485,6 +487,7 @@ fun MupaApp(
                             style = MaterialTheme.typography.labelSmall,
                             color = com.xeno.mupa.core.designsystem.theme.MupaPalette.LogoCharcoal,
                             modifier = Modifier
+                                .clip(com.xeno.mupa.core.designsystem.theme.MupaRadii.Pill)
                                 .background(
                                     color = MaterialTheme.colorScheme.primary,
                                     shape = com.xeno.mupa.core.designsystem.theme.MupaRadii.Pill,
@@ -511,27 +514,29 @@ fun MupaApp(
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     val appearance = LocalMupaAppearance.current
-                    val bottomScrimBrush = when {
-                        appearance.glassStyle == com.xeno.mupa.core.model.GlassStyle.SOLID ->
-                            Brush.verticalGradient(
-                                0.0f to Color.Transparent,
-                                0.16f to bgColor.copy(alpha = 0.90f),
-                                0.45f to bgColor.copy(alpha = 0.97f),
-                                1.0f to bgColor.copy(alpha = 0.99f),
-                            )
-                        appearance.glassStyle == com.xeno.mupa.core.model.GlassStyle.CRYSTAL ->
-                            Brush.verticalGradient(
-                                0.0f to Color.Transparent,
-                                0.45f to bgColor.copy(alpha = 0.30f),
-                                1.0f to bgColor.copy(alpha = 0.64f),
-                            )
-                        else ->
-                            // iOS 26 Crystal Liquid Glass: biarkan sampul & konten tembus jernih penuh warna di belakang kaca
-                            Brush.verticalGradient(
-                                0.0f to Color.Transparent,
-                                0.80f to bgColor.copy(alpha = 0.05f),
-                                1.0f to bgColor.copy(alpha = 0.18f),
-                            )
+                    val bottomScrimBrush = remember(appearance.glassStyle, bgColor) {
+                        when {
+                            appearance.glassStyle == com.xeno.mupa.core.model.GlassStyle.SOLID ->
+                                Brush.verticalGradient(
+                                    0.0f to Color.Transparent,
+                                    0.16f to bgColor.copy(alpha = 0.90f),
+                                    0.45f to bgColor.copy(alpha = 0.97f),
+                                    1.0f to bgColor.copy(alpha = 0.99f),
+                                )
+                            appearance.glassStyle == com.xeno.mupa.core.model.GlassStyle.CRYSTAL ->
+                                Brush.verticalGradient(
+                                    0.0f to Color.Transparent,
+                                    0.45f to bgColor.copy(alpha = 0.30f),
+                                    1.0f to bgColor.copy(alpha = 0.64f),
+                                )
+                            else ->
+                                // iOS 26 Crystal Liquid Glass: biarkan sampul & konten tembus jernih penuh warna di belakang kaca
+                                Brush.verticalGradient(
+                                    0.0f to Color.Transparent,
+                                    0.80f to bgColor.copy(alpha = 0.05f),
+                                    1.0f to bgColor.copy(alpha = 0.18f),
+                                )
+                        }
                     }
                     Box(
                         modifier = Modifier

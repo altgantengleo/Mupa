@@ -1130,12 +1130,14 @@ class MupaPlayerViewModel @Inject constructor(
                 transportFadeJob?.cancel()
                 transportFadeJob = viewModelScope.launch {
                     val steps = 6
+                    val startGain = MupaCrossfadeConfig.getSleepTimerMasterGain()
                     for (s in 1..steps) {
-                        ctrl.volume = ((steps - s).toFloat() / steps.toFloat()).coerceIn(0f, 1f)
+                        val frac = ((steps - s).toFloat() / steps.toFloat()).coerceIn(0f, 1f)
+                        ctrl.volume = (frac * startGain).coerceIn(0f, 1f)
                         delay(25L)
                     }
                     ctrl.pause()
-                    ctrl.volume = 1f
+                    ctrl.volume = MupaCrossfadeConfig.getSleepTimerMasterGain()
                 }
             } else {
                 awaitingNetworkResumeTrackId = null
@@ -1145,15 +1147,17 @@ class MupaPlayerViewModel @Inject constructor(
                 }
                 // v3.8.0 Transport Fade-In halus (~150ms) saat mulai memutar
                 transportFadeJob?.cancel()
-                ctrl.volume = 0.08f
+                val targetGain = MupaCrossfadeConfig.getSleepTimerMasterGain()
+                ctrl.volume = (0.08f * targetGain).coerceIn(0f, 1f)
                 ctrl.play()
                 transportFadeJob = viewModelScope.launch {
                     val steps = 6
                     for (s in 1..steps) {
-                        ctrl.volume = (s.toFloat() / steps.toFloat()).coerceIn(0.08f, 1f)
+                        val frac = (s.toFloat() / steps.toFloat()).coerceIn(0.08f, 1f)
+                        ctrl.volume = (frac * MupaCrossfadeConfig.getSleepTimerMasterGain()).coerceIn(0f, 1f)
                         delay(25L)
                     }
-                    ctrl.volume = 1f
+                    ctrl.volume = MupaCrossfadeConfig.getSleepTimerMasterGain()
                 }
             }
         }

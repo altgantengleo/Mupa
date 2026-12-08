@@ -53,6 +53,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -405,8 +406,14 @@ fun MupaInlineLyricsPanel(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            IconButton(onClick = { onAdjustOffset(-250L) }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Rounded.Remove, contentDescription = "Mundur 0.25 dtk", tint = Color.White)
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onAdjustOffset(-250L) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.Remove, contentDescription = "Mundur 0.25 dtk", tint = Color.White, modifier = Modifier.size(18.dp))
                             }
                             val secStr = String.format(Locale.US, "%+.2fs", playerState.lyricsOffsetMs / 1000f)
                             Text(
@@ -415,8 +422,14 @@ fun MupaInlineLyricsPanel(
                                 color = if (playerState.lyricsOffsetMs == 0L) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.clickable { onResetOffset() }.padding(horizontal = 6.dp),
                             )
-                            IconButton(onClick = { onAdjustOffset(250L) }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Rounded.Add, contentDescription = "Maju 0.25 dtk", tint = Color.White)
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onAdjustOffset(250L) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = "Maju 0.25 dtk", tint = Color.White, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -523,7 +536,7 @@ fun MupaSyncedLyricsList(
     var activeLineProgress by remember(lines) { mutableFloatStateOf(0f) }
     var liveEffectivePosMs by remember(lines) { mutableLongStateOf(0L) }
 
-    val isAppForeground by com.xeno.mupa.performance.MupaAppLifecycle.isForeground.collectAsState()
+    val isAppForeground by com.xeno.mupa.performance.MupaAppLifecycle.isForeground.collectAsStateWithLifecycle()
     LaunchedEffect(lines, offsetMs, isPlain, isAppForeground) {
         if (isPlain || lines.isEmpty()) {
             activeIndex = -1
