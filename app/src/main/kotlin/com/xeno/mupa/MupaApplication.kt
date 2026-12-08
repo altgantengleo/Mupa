@@ -41,6 +41,9 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
     lateinit var catalogAggregator: MultiProviderCatalogAggregator
 
     @Inject
+    lateinit var providerRegistry: com.xeno.mupa.streaming.aggregator.ProviderRegistry
+
+    @Inject
     lateinit var innerTubeProvider: com.xeno.mupa.streaming.innertube.InnerTubeProvider
 
     val isLowRamDevice: Boolean
@@ -110,15 +113,22 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
             cm.registerDefaultNetworkCallback(
                 object : ConnectivityManager.NetworkCallback() {
                     private var lastNetHandle: Long = -1L
+                    private var wasOffline: Boolean = cm.activeNetwork == null
 
                     override fun onAvailable(network: Network) {
                         val handle = network.networkHandle
-                        if (lastNetHandle != -1L && lastNetHandle != handle) {
+                        val switched = lastNetHandle != -1L && lastNetHandle != handle
+                        if (switched || wasOffline) {
+                            wasOffline = false
                             com.xeno.mupa.performance.SmartCachedIpv4Dns.clearAll()
                             appScope.launch {
                                 runCatching { okHttpClient.connectionPool.evictAll() }
                                 if (::catalogAggregator.isInitialized) {
                                     catalogAggregator.resetCircuitBreakers()
+                                }
+                                if (::providerRegistry.isInitialized) {
+                                    providerRegistry.resetCircuitBreakers()
+                                    if (switched) providerRegistry.clearCachedStreams()
                                 }
                                 ProviderPrewarmer.prewarm(okHttpClient)
                             }
@@ -127,18 +137,25 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                     }
 
                     override fun onLost(network: Network) {
+                        wasOffline = true
                         com.xeno.mupa.performance.SmartCachedIpv4Dns.clearAll()
                         com.xeno.mupa.performance.MupaDualNetworkEngine.triggerTemporaryCellularFailover(6_000L)
+                        appScope.launch {
+                            runCatching { okHttpClient.connectionPool.evictAll() }
+                        }
                     }
 
                     override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                         val isMeteredCell = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
                             !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                         MupaHyperEngineConfig.isCurrentlyOnMeteredCellular = isMeteredCell
-                        if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
-                            ::catalogAggregator.isInitialized
-                        ) {
-                            catalogAggregator.resetCircuitBreakers()
+                        if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                            if (::catalogAggregator.isInitialized) {
+                                catalogAggregator.resetCircuitBreakers()
+                            }
+                            if (::providerRegistry.isInitialized) {
+                                providerRegistry.resetCircuitBreakers()
+                            }
                         }
                     }
                 },

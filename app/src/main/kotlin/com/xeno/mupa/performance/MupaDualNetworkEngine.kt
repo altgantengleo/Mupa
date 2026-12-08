@@ -7,6 +7,8 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.SystemClock
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
+import okhttp3.Interceptor
+import okhttp3.Response
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -30,6 +32,9 @@ object MupaDualNetworkEngine {
     private var cellularNetwork: Network? = null
 
     @Volatile
+    private var cellularValidated: Boolean = false
+
+    @Volatile
     private var cellCallback: ConnectivityManager.NetworkCallback? = null
 
     @Volatile
@@ -38,7 +43,10 @@ object MupaDualNetworkEngine {
     private val failoverCounter = AtomicLong(0L)
 
     val isCellularWarm: Boolean
-        get() = cellularNetwork != null && MupaHyperEngineConfig.dualNetworkBoostEnabled
+        get() = cellularNetwork != null && cellularValidated && MupaHyperEngineConfig.dualNetworkBoostEnabled
+
+    val isCellularFailoverActive: Boolean
+        get() = isCellularWarm && SystemClock.elapsedRealtime() < preferCellularUntilElapsedMs
 
     val failoverCount: Long
         get() = failoverCounter.get()
@@ -72,16 +80,30 @@ object MupaDualNetworkEngine {
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 cellularNetwork = network
+                val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
+                cellularValidated = caps != null &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                if (cellularNetwork == null || cellularNetwork == network) {
+                    cellularNetwork = network
+                    cellularValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                }
             }
 
             override fun onLost(network: Network) {
                 if (cellularNetwork == network) {
                     cellularNetwork = null
+                    cellularValidated = false
                 }
             }
 
             override fun onUnavailable() {
                 cellularNetwork = null
+                cellularValidated = false
             }
         }
         runCatching {
@@ -95,6 +117,7 @@ object MupaDualNetworkEngine {
         val cb = cellCallback ?: return
         cellCallback = null
         cellularNetwork = null
+        cellularValidated = false
         preferCellularUntilElapsedMs = 0L
         val ctx = appContext ?: return
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
@@ -103,8 +126,32 @@ object MupaDualNetworkEngine {
 
     /** Dipanggil saat Wi-Fi terputus/goyah agar jalur 4G/5G yang sudah hangat langsung mengambil alih. */
     fun triggerTemporaryCellularFailover(durationMs: Long = 6_000L) {
-        if (MupaHyperEngineConfig.dualNetworkBoostEnabled && cellularNetwork != null) {
+        if (isCellularWarm) {
             preferCellularUntilElapsedMs = SystemClock.elapsedRealtime() + durationMs
+        }
+    }
+
+    /**
+     * OkHttp Interceptor Conscrypt-safe: saat Wi-Fi blackhole / timeout (IOException) sementara jalur
+     * seluler 4G/5G sudah warm & tervalidasi, langsung pindahkan ke jalur seluler dan retry 1x.
+     */
+    fun createFailoverInterceptor(): Interceptor = Interceptor { chain ->
+        val req = chain.request()
+        val wasFailover = isCellularFailoverActive
+        try {
+            chain.proceed(req)
+        } catch (io: IOException) {
+            val body = req.body
+            val canRetry = !wasFailover &&
+                isCellularWarm &&
+                (body == null || !body.isOneShot())
+            if (canRetry) {
+                failoverCounter.incrementAndGet()
+                triggerTemporaryCellularFailover(8_000L)
+                chain.proceed(req)
+            } else {
+                throw io
+            }
         }
     }
 
@@ -114,7 +161,7 @@ object MupaDualNetworkEngine {
         private val defaultFactory = getDefault()
 
         private fun pickFactory(): SocketFactory {
-            if (!MupaHyperEngineConfig.dualNetworkBoostEnabled) return defaultFactory
+            if (!MupaHyperEngineConfig.dualNetworkBoostEnabled || !cellularValidated) return defaultFactory
             val cell = cellularNetwork ?: return defaultFactory
             val now = SystemClock.elapsedRealtime()
             if (now < preferCellularUntilElapsedMs) {

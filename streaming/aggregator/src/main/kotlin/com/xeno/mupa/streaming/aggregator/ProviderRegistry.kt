@@ -37,6 +37,10 @@ class ProviderCircuitBreaker(
         states.remove(providerId)
     }
 
+    fun resetAll() {
+        states.clear()
+    }
+
     fun recordFailure(providerId: String) {
         states.compute(providerId) { _, existing ->
             val current = existing ?: BreakerState()
@@ -123,6 +127,11 @@ class ProviderRegistry(
     /** Hapus seluruh URL stream tersimpan (wajib saat ganti Wi-Fi <-> 4G karena URL googlevideo terikat IP!). */
     fun clearCachedStreams() {
         urlCache.clear()
+    }
+
+    /** Reset seluruh circuit breaker penyedia stream (dipanggil saat jaringan pulih / handover). */
+    fun resetCircuitBreakers() {
+        circuitBreaker.resetAll()
     }
 
     suspend fun resolve(request: StreamLookupRequest, forceRefresh: Boolean = false): Result<ResolutionOutcome> {

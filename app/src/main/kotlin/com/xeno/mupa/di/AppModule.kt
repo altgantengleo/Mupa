@@ -103,6 +103,7 @@ object AppInfrastructureModule {
         return OkHttpClient.Builder()
             .dns(SmartCachedIpv4Dns())
             .socketFactory(com.xeno.mupa.performance.MupaDualNetworkEngine.createSocketFactory())
+            .addInterceptor(com.xeno.mupa.performance.MupaDualNetworkEngine.createFailoverInterceptor())
             .dispatcher(dispatcher)
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .connectTimeout(if (flagship) 4 else 6, TimeUnit.SECONDS)

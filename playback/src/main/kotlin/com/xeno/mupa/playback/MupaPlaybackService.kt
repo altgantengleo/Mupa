@@ -596,8 +596,11 @@ class MupaPlaybackService : MediaLibraryService() {
                     serviceScope.launch {
                         runCatching { MupaMediaSessionBridge.onClearDnsCache?.invoke() }
                         runCatching { providerRegistry.clearCachedStreams() }
+                        runCatching { providerRegistry.resetCircuitBreakers() }
                         runCatching { streamingHttpClient?.connectionPool?.evictAll() }
                     }
+                } else {
+                    runCatching { providerRegistry.resetCircuitBreakers() }
                 }
                 lastNetHandle = handle
                 notifyNetworkRestored()
@@ -605,6 +608,7 @@ class MupaPlaybackService : MediaLibraryService() {
 
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                    runCatching { providerRegistry.resetCircuitBreakers() }
                     notifyNetworkRestored()
                 }
             }
@@ -616,6 +620,7 @@ class MupaPlaybackService : MediaLibraryService() {
                     serviceScope.launch {
                         runCatching { MupaMediaSessionBridge.onClearDnsCache?.invoke() }
                         runCatching { providerRegistry.clearCachedStreams() }
+                        runCatching { providerRegistry.resetCircuitBreakers() }
                         runCatching { streamingHttpClient?.connectionPool?.evictAll() }
                     }
                     notifyNetworkRestored()

@@ -39,10 +39,17 @@ class NetworkConnectivityMonitor @Inject constructor(
 
     fun checkCurrentlyOnline(): Boolean {
         val cm = connectivityManager ?: return true
-        val net = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(net) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        val net = cm.activeNetwork
+        if (net != null) {
+            val caps = cm.getNetworkCapabilities(net)
+            if (caps != null &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            ) {
+                return true
+            }
+        }
+        return MupaDualNetworkEngine.isCellularWarm
     }
 
     private fun registerCallback() {
@@ -68,7 +75,7 @@ class NetworkConnectivityMonitor @Inject constructor(
                             mainHandler.removeCallbacks(recheckRunnable)
                             _isOnline.value = true
                         } else if (cm.activeNetwork == null || cm.activeNetwork == network) {
-                            _isOnline.value = false
+                            _isOnline.value = MupaDualNetworkEngine.isCellularWarm
                             mainHandler.removeCallbacks(recheckRunnable)
                             mainHandler.postDelayed(recheckRunnable, 350L)
                         }
@@ -78,7 +85,7 @@ class NetworkConnectivityMonitor @Inject constructor(
                         // Di HyperOS/Android, cm.activeNetwork kadang masih menunjuk `network` yang baru saja hilang -> langsung offline!
                         val activeNow = cm.activeNetwork
                         if (activeNow == null || activeNow == network) {
-                            _isOnline.value = false
+                            _isOnline.value = MupaDualNetworkEngine.isCellularWarm
                         } else {
                             _isOnline.value = checkCurrentlyOnline()
                         }
