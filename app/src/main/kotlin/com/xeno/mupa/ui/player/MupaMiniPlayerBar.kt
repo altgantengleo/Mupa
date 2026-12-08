@@ -1,0 +1,378 @@
+package com.xeno.mupa.ui.player
+
+import androidx.activity.compose.BackHandler
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import coil3.SingletonImageLoader
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.request.crossfade
+import coil3.toBitmap
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.verticalDrag
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.sp
+import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.MupaKineticFavoriteButton
+import com.xeno.mupa.core.designsystem.component.MupaGlassSurface
+import com.xeno.mupa.core.designsystem.component.UltraDynamicBackground
+import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
+import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
+import com.xeno.mupa.core.designsystem.theme.MupaAppearance
+import com.xeno.mupa.core.designsystem.theme.MupaMotion
+import com.xeno.mupa.core.designsystem.theme.MupaPalette
+import com.xeno.mupa.core.designsystem.theme.MupaRadii
+import com.xeno.mupa.core.designsystem.theme.MupaTheme
+import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
+import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.FullPlayerStyle
+import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.TrackDisplayRules
+import java.util.Locale
+import kotlin.math.roundToInt
+
+
+/**
+ * Mini Player Mupa Calm dengan tint Ultra Dynamic tipis di sudut & progres 2dp.
+ */
+@Composable
+fun MiniPlayerBar(
+    track: Track,
+    isPlaying: Boolean,
+    progressFraction: Float,
+    onExpand: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    modifier: Modifier = Modifier,
+    stripArtistName: Boolean = true,
+    isBuffering: Boolean = false,
+    showArtwork: Boolean = true,
+    swipeContentOffsetPx: Float = 0f,
+    onArtworkSlotPositioned: ((Float, Float) -> Unit)? = null,
+) {
+    val disp = remember(track, stripArtistName) { TrackDisplayRules.formatTrack(track, stripArtistName) }
+    val appearance = LocalMupaAppearance.current
+    val udPalette = appearance.effectiveUltraDynamicPalette
+
+    MupaGlassSurface(
+        shape = MupaRadii.MiniPlayer,
+        modifier = modifier
+            .testTag("mupa_mini_player")
+            .semantics { contentDescription = "Mini player: ${disp.title}, ${disp.subtitle}. Ketuk untuk membuka pemutar penuh" }
+            .clickable(onClick = onExpand),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    if (appearance.shouldRenderUltraDynamic && udPalette.glowIntensity > 0.05f) {
+                        val isLiquid = appearance.glassStyle == com.xeno.mupa.core.model.GlassStyle.LIQUID_PLUS
+                        val g1Alpha = if (isLiquid) 0.20f else 0.22f
+                        val g2Alpha = if (isLiquid) 0.14f else 0.15f
+                        if (isLiquid) {
+                            // Wash tipis Ultra Dynamic di atas kaca bening agar nuansa warna album terasa tanpa keruh
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        udPalette.glow1.copy(alpha = 0.07f),
+                                        udPalette.glow2.copy(alpha = 0.05f),
+                                    ),
+                                ),
+                            )
+                        }
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(udPalette.glow1.copy(alpha = g1Alpha), Color.Transparent),
+                                center = Offset(size.width * 0.08f, 0f),
+                                radius = size.width * 0.68f,
+                            ),
+                        )
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(udPalette.glow2.copy(alpha = g2Alpha), Color.Transparent),
+                                center = Offset(size.width * 0.94f, size.height),
+                                radius = size.width * 0.58f,
+                            ),
+                        )
+                    }
+                },
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .onGloballyPositioned { coords ->
+                            val pos = coords.positionInRoot()
+                            onArtworkSlotPositioned?.invoke(pos.x, pos.y)
+                        },
+                ) {
+                    if (showArtwork) {
+                        MupaArtworkBox(
+                            artworkUrl = track.artworkUrl,
+                            contentDescription = disp.title,
+                            size = 44.dp,
+                            shape = MupaRadii.ArtworkSmall,
+                            iconSize = 20.dp,
+                            memoryCacheKey = "mupa_cover_${track.id}",
+                            enableCrossfade = false,
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .graphicsLayer { translationX = swipeContentOffsetPx },
+                ) {
+                    Text(
+                        text = disp.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = disp.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                        .clickable(onClick = onTogglePlayPause),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isBuffering) {
+                        CircularProgressIndicator(
+                            color = MupaPalette.LogoCharcoal,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPlaying) "Jeda" else "Putar",
+                            tint = MupaPalette.LogoCharcoal,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onSkipNext,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = "Lagu berikutnya",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .height(2.4.dp)
+                    .background(Color.White.copy(alpha = 0.08f)),
+            ) {
+                val liveProgress by LocalPlaybackProgressFlow.current.collectAsStateWithLifecycle()
+                val effectiveFraction = if (liveProgress.durationMs > 0L) liveProgress.progressFraction else progressFraction
+                val hairlineAccent = if (appearance.shouldRenderUltraDynamic && udPalette.glowIntensity > 0.08f) {
+                    udPalette.glow1
+                } else {
+                    MaterialTheme.colorScheme.primary
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(effectiveFraction.coerceIn(0f, 1f))
+                        .height(2.4.dp)
+                        .clip(RoundedCornerShape(topEnd = 2.dp, bottomEnd = 2.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                0.0f to hairlineAccent.copy(alpha = 0.85f),
+                                0.82f to hairlineAccent,
+                                1.0f to MupaPalette.LogoCream,
+                            ),
+                        ),
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "Mupa Mini Player Calm", showBackground = true, backgroundColor = 0xFF16161A)
+@Composable
+private fun MiniPlayerPreview() {
+    MupaTheme(appearance = MupaAppearance()) {
+        Box(modifier = Modifier.padding(16.dp)) {
+            MiniPlayerBar(
+                track = Track(id = "1", title = "blue", artistName = "yung kai"),
+                isPlaying = true,
+                progressFraction = 0.42f,
+                onExpand = {},
+                onTogglePlayPause = {},
+                onSkipNext = {},
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(MupaPlayerSheetState.MiniPlayerHeight),
+            )
+        }
+    }
+}
