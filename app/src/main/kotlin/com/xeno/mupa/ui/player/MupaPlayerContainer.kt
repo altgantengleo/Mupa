@@ -314,12 +314,13 @@ fun MupaPlayerOverlayHost(
         val defaultFullX = ((fullWidthPx - with(density) { fullCoverSizeDp.toPx() }) / 2f).coerceAtLeast(0f)
         val defaultFullY = statusTopPx + with(density) { 104.dp.toPx() }
 
-        var hostOriginX by remember { mutableFloatStateOf(0f) }
-        var hostOriginY by remember { mutableFloatStateOf(0f) }
-        var measuredMiniX by remember { mutableFloatStateOf(Float.NaN) }
-        var measuredMiniY by remember { mutableFloatStateOf(Float.NaN) }
-        var measuredFullX by remember { mutableFloatStateOf(Float.NaN) }
-        var measuredFullY by remember { mutableFloatStateOf(Float.NaN) }
+        var hostOriginX by remember(isLandscapeLayout, containerMaxWidth, containerMaxHeight) { mutableFloatStateOf(0f) }
+        var hostOriginY by remember(isLandscapeLayout, containerMaxWidth, containerMaxHeight) { mutableFloatStateOf(0f) }
+        var measuredMiniX by remember(isLandscapeLayout, containerMaxWidth, containerMaxHeight) { mutableFloatStateOf(Float.NaN) }
+        var measuredMiniY by remember(isLandscapeLayout, containerMaxWidth, containerMaxHeight) { mutableFloatStateOf(Float.NaN) }
+        var measuredFullX by remember(isLandscapeLayout, containerMaxWidth, containerMaxHeight) { mutableFloatStateOf(Float.NaN) }
+        var measuredFullY by remember(isLandscapeLayout, containerMaxWidth, containerMaxHeight) { mutableFloatStateOf(Float.NaN) }
+        val isThermalSaver by com.xeno.mupa.performance.MupaThermalGovernor.isThermalSaverActive.collectAsStateWithLifecycle()
 
         var miniSwipeDragPx by remember { mutableFloatStateOf(0f) }
         val animatedMiniSwipePx by animateFloatAsState(
@@ -772,8 +773,10 @@ fun MupaPlayerOverlayHost(
                     UltraDynamicBackground(
                         palette = udPalette,
                         headerOnly = false,
-                        // Hentikan animasi drift saat Full Bleed menutup layar penuh atau saat dijeda (Living Ambient Mesh 3.1)
-                        enableDrift = !(isFullBleedMode && sheetState.isSettledExpanded && (!showInlineLyrics || isLandscapeLayout)),
+                        // Hentikan animasi drift saat Full Bleed menutup layar penuh, dijeda, atau Thermal Saver aktif (v4.4.0)
+                        enableDrift = !isThermalSaver &&
+                            playerState.isPlaying &&
+                            !(isFullBleedMode && sheetState.isSettledExpanded && (!showInlineLyrics || isLandscapeLayout)),
                         isPlaying = playerState.isPlaying,
                     )
 
@@ -870,6 +873,7 @@ fun MupaPlayerOverlayHost(
                     onSkipNext = skipNextWithDir,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        .displayCutoutPadding()
                         .padding(start = 14.dp, end = 14.dp, bottom = bottomBarClearance)
                         .fillMaxWidth()
                         .height(MupaPlayerSheetState.MiniPlayerHeight)
@@ -914,9 +918,9 @@ fun MupaPlayerOverlayHost(
                 coverCarouselAnim.snapTo(1f)
             }
 
-            LaunchedEffect(track.id, track.artworkUrl, isFullBleedMode) {
-                if (!sheetState.isExpanded || isFullBleedMode) {
-                    // Di Mini Player atau Full Bleed: perbarui cover langsung di tempat tanpa menunggu kartu samping carousel
+            LaunchedEffect(track.id, track.artworkUrl, isFullBleedMode, isLandscapeLayout) {
+                if (!sheetState.isExpanded || (isFullBleedMode && isLandscapeLayout)) {
+                    // Di Mini Player atau Landscape Full Bleed: perbarui cover langsung di tempat
                     settledCoverTrack = track
                     incomingCoverTrack = null
                     incomingCoverReady = false
@@ -1012,8 +1016,17 @@ fun MupaPlayerOverlayHost(
                                 val breathScale = 1f + (coverPlayBreath - 1f) * m
                                 scaleX = breathScale
                                 scaleY = breathScale
+                                if (isLandscapeLayout) {
+                                    // Di Landscape Aura: clip di batas bingkai cover agar kartu Next/Prev meluncur rapi tanpa menabrak teks judul/artis!
+                                    val cornerPx = lerp(12.dp, 28.dp, m).toPx()
+                                    shape = RoundedCornerShape(cornerPx)
+                                    clip = true
+                                } else {
+                                    clip = false
+                                }
+                            } else {
+                                clip = false
                             }
-                            clip = false
                         }
                         .then(
                             if (isExpandedNow) {
@@ -1038,10 +1051,13 @@ fun MupaPlayerOverlayHost(
                                 if (isBleedMorphActive) {
                                     val dissolve = ((m - 0.14f) / 0.56f).coerceIn(0f, 1f)
                                     val slideActive = incomingCoverTrack != null && incomingCoverReady
+                                    val bleedStride = if (!isLandscapeLayout) fullWidthPx else fullWidthPx * 0.35f
                                     val baseOffset = if (slideActive) {
-                                        -coverCarouselAnim.value * fullWidthPx * 0.35f * trackTransitionDir.toFloat() * m
+                                        -coverCarouselAnim.value * bleedStride * trackTransitionDir.toFloat() * m
                                     } else {
-                                        fullCoverDragAnim.value * 0.42f * m
+                                        val d = fullCoverDragAnim.value
+                                        val hasNeighbor = (d < 0f && rightCardTrack != null) || (d > 0f && leftCardTrack != null)
+                                        (if (!isLandscapeLayout && hasNeighbor) d else d * 0.42f) * m
                                     }
                                     translationX = baseOffset
                                     val cornerPx = lerp(12.dp, 0.dp, m).toPx()
@@ -1054,7 +1070,7 @@ fun MupaPlayerOverlayHost(
                                     }
                                 } else {
                                     val currentSizePx = lerp(miniCoverSizeDp, fullCoverSizeDp, m).toPx()
-                                    val stridePx = currentSizePx + coverCardGapPx * m
+                                    val stridePx = if (isLandscapeLayout) currentSizePx else currentSizePx + coverCardGapPx * m
                                     val slideActive = incomingCoverTrack != null && incomingCoverReady
                                     val baseOffset = if (slideActive) {
                                         -coverCarouselAnim.value * stridePx * trackTransitionDir.toFloat() * m
@@ -1068,6 +1084,9 @@ fun MupaPlayerOverlayHost(
                                     val s = 1f - (0.06f * frac * m)
                                     scaleX = s
                                     scaleY = s
+                                    if (isLandscapeLayout) {
+                                        alpha = (1f - 0.28f * frac * m).coerceIn(0f, 1f)
+                                    }
                                     val cornerPx = lerp(12.dp, 28.dp, m).toPx()
                                     val elevationPx = (22.dp * MupaPlayerMorphMath.coverShadowFraction(m)).toPx()
                                     shadowElevation = elevationPx
@@ -1131,15 +1150,19 @@ fun MupaPlayerOverlayHost(
                         }
                     }
 
-                    // Kartu Kanan (Next Preview / Incoming Next): aktif pada Mupa Aura (0 recomposition saat drag!)
-                    if (!isBleedMorphActive && isExpandedNow && rightCardTrack != null) {
+                    // Kartu Kanan (Next Preview / Incoming Next): aktif di Aura (Portrait & Landscape) + Portrait Full Bleed!
+                    if ((!isBleedMorphActive || !isLandscapeLayout) && isExpandedNow && rightCardTrack != null) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
                                     val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
                                     val currentSizePx = lerp(miniCoverSizeDp, fullCoverSizeDp, m).toPx()
-                                    val stridePx = currentSizePx + coverCardGapPx * m
+                                    val stridePx = when {
+                                        isBleedMorphActive -> fullWidthPx
+                                        isLandscapeLayout -> currentSizePx
+                                        else -> currentSizePx + coverCardGapPx * m
+                                    }
                                     val slideActive = incomingCoverTrack != null && incomingCoverReady && trackTransitionDir > 0
                                     val baseOffset = if (slideActive) {
                                         -coverCarouselAnim.value * stridePx
@@ -1147,28 +1170,56 @@ fun MupaPlayerOverlayHost(
                                         fullCoverDragAnim.value.coerceAtMost(0f)
                                     }
                                     val visible = m > 0.6f && (baseOffset < -0.5f || slideActive)
-                                    alpha = if (visible) 1f else 0f
-                                    translationX = baseOffset + stridePx
                                     val frac = ((-baseOffset) / stridePx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                    val s = 0.93f + (0.07f * frac)
-                                    scaleX = s
-                                    scaleY = s
-                                    val cornerPx = lerp(12.dp, 28.dp, m).toPx()
-                                    shadowElevation = (20.dp * m).toPx()
-                                    ambientShadowColor = Color.Black.copy(alpha = 0.60f)
-                                    spotShadowColor = Color.Black.copy(alpha = 0.68f)
-                                    shape = RoundedCornerShape(cornerPx)
-                                    clip = true
+                                    alpha = when {
+                                        !visible -> 0f
+                                        isLandscapeLayout -> (0.35f + 0.65f * frac).coerceIn(0f, 1f)
+                                        else -> 1f
+                                    }
+                                    translationX = baseOffset + stridePx
+                                    if (isBleedMorphActive) {
+                                        val dissolve = ((m - 0.14f) / 0.56f).coerceIn(0f, 1f)
+                                        shape = RoundedCornerShape(0.dp)
+                                        clip = true
+                                        compositingStrategy = if (dissolve > 0.004f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+                                    } else {
+                                        val s = 0.93f + (0.07f * frac)
+                                        scaleX = s
+                                        scaleY = s
+                                        val cornerPx = lerp(12.dp, 28.dp, m).toPx()
+                                        shadowElevation = if (isLandscapeLayout) 0f else (20.dp * m).toPx()
+                                        ambientShadowColor = Color.Black.copy(alpha = 0.60f)
+                                        spotShadowColor = Color.Black.copy(alpha = 0.68f)
+                                        shape = RoundedCornerShape(cornerPx)
+                                        clip = true
+                                        compositingStrategy = CompositingStrategy.Auto
+                                    }
                                 }
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                .drawWithContent {
+                                    drawContent()
+                                    if (isBleedMorphActive) {
+                                        val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
+                                        val dissolve = ((m - 0.14f) / 0.56f).coerceIn(0f, 1f)
+                                        if (dissolve > 0.004f) {
+                                            drawRect(
+                                                brush = quinticBottomEraseMask,
+                                                alpha = dissolve,
+                                                blendMode = BlendMode.DstOut,
+                                            )
+                                        }
+                                    }
+                                }
+                                .background(if (isBleedMorphActive) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MusicNote,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                                modifier = Modifier.size(52.dp),
-                            )
+                            if (!isBleedMorphActive) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MusicNote,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                    modifier = Modifier.size(52.dp),
+                                )
+                            }
                             val art = rightCardTrack.artworkUrl
                             if (!art.isNullOrBlank()) {
                                 val dataModel: Any = if (art.startsWith("/")) File(art) else art
@@ -1176,7 +1227,7 @@ fun MupaPlayerOverlayHost(
                                 AsyncImage(
                                     model = ImageRequest.Builder(coverContext)
                                         .data(dataModel)
-                                        .size(768)
+                                        .size(if (isBleedMorphActive) 1024 else 768)
                                         .memoryCacheKey(cacheKey)
                                         .placeholderMemoryCacheKey(cacheKey)
                                         .crossfade(false)
@@ -1199,15 +1250,19 @@ fun MupaPlayerOverlayHost(
                         }
                     }
 
-                    // Kartu Kiri (Prev Preview / Incoming Prev): aktif pada Mupa Aura (0 recomposition saat drag!)
-                    if (!isBleedMorphActive && isExpandedNow && leftCardTrack != null) {
+                    // Kartu Kiri (Prev Preview / Incoming Prev): aktif di Aura (Portrait & Landscape) + Portrait Full Bleed!
+                    if ((!isBleedMorphActive || !isLandscapeLayout) && isExpandedNow && leftCardTrack != null) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
                                     val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
                                     val currentSizePx = lerp(miniCoverSizeDp, fullCoverSizeDp, m).toPx()
-                                    val stridePx = currentSizePx + coverCardGapPx * m
+                                    val stridePx = when {
+                                        isBleedMorphActive -> fullWidthPx
+                                        isLandscapeLayout -> currentSizePx
+                                        else -> currentSizePx + coverCardGapPx * m
+                                    }
                                     val slideActive = incomingCoverTrack != null && incomingCoverReady && trackTransitionDir < 0
                                     val baseOffset = if (slideActive) {
                                         coverCarouselAnim.value * stridePx
@@ -1215,28 +1270,56 @@ fun MupaPlayerOverlayHost(
                                         fullCoverDragAnim.value.coerceAtLeast(0f)
                                     }
                                     val visible = m > 0.6f && (baseOffset > 0.5f || slideActive)
-                                    alpha = if (visible) 1f else 0f
-                                    translationX = baseOffset - stridePx
                                     val frac = (baseOffset / stridePx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                    val s = 0.93f + (0.07f * frac)
-                                    scaleX = s
-                                    scaleY = s
-                                    val cornerPx = lerp(12.dp, 28.dp, m).toPx()
-                                    shadowElevation = (20.dp * m).toPx()
-                                    ambientShadowColor = Color.Black.copy(alpha = 0.60f)
-                                    spotShadowColor = Color.Black.copy(alpha = 0.68f)
-                                    shape = RoundedCornerShape(cornerPx)
-                                    clip = true
+                                    alpha = when {
+                                        !visible -> 0f
+                                        isLandscapeLayout -> (0.35f + 0.65f * frac).coerceIn(0f, 1f)
+                                        else -> 1f
+                                    }
+                                    translationX = baseOffset - stridePx
+                                    if (isBleedMorphActive) {
+                                        val dissolve = ((m - 0.14f) / 0.56f).coerceIn(0f, 1f)
+                                        shape = RoundedCornerShape(0.dp)
+                                        clip = true
+                                        compositingStrategy = if (dissolve > 0.004f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+                                    } else {
+                                        val s = 0.93f + (0.07f * frac)
+                                        scaleX = s
+                                        scaleY = s
+                                        val cornerPx = lerp(12.dp, 28.dp, m).toPx()
+                                        shadowElevation = if (isLandscapeLayout) 0f else (20.dp * m).toPx()
+                                        ambientShadowColor = Color.Black.copy(alpha = 0.60f)
+                                        spotShadowColor = Color.Black.copy(alpha = 0.68f)
+                                        shape = RoundedCornerShape(cornerPx)
+                                        clip = true
+                                        compositingStrategy = CompositingStrategy.Auto
+                                    }
                                 }
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                .drawWithContent {
+                                    drawContent()
+                                    if (isBleedMorphActive) {
+                                        val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
+                                        val dissolve = ((m - 0.14f) / 0.56f).coerceIn(0f, 1f)
+                                        if (dissolve > 0.004f) {
+                                            drawRect(
+                                                brush = quinticBottomEraseMask,
+                                                alpha = dissolve,
+                                                blendMode = BlendMode.DstOut,
+                                            )
+                                        }
+                                    }
+                                }
+                                .background(if (isBleedMorphActive) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MusicNote,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                                modifier = Modifier.size(52.dp),
-                            )
+                            if (!isBleedMorphActive) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MusicNote,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                    modifier = Modifier.size(52.dp),
+                                )
+                            }
                             val art = leftCardTrack.artworkUrl
                             if (!art.isNullOrBlank()) {
                                 val dataModel: Any = if (art.startsWith("/")) File(art) else art
@@ -1244,7 +1327,7 @@ fun MupaPlayerOverlayHost(
                                 AsyncImage(
                                     model = ImageRequest.Builder(coverContext)
                                         .data(dataModel)
-                                        .size(768)
+                                        .size(if (isBleedMorphActive) 1024 else 768)
                                         .memoryCacheKey(cacheKey)
                                         .placeholderMemoryCacheKey(cacheKey)
                                         .crossfade(false)
@@ -3075,6 +3158,10 @@ private fun MupaLandscapeNowPlayingContent(
             modifier = Modifier
                 .weight(0.56f)
                 .fillMaxHeight()
+                .graphicsLayer {
+                    val p = progressProvider()
+                    alpha = MupaPlayerMorphMath.staggeredElementProgress(p, stepIndex = 1)
+                }
                 .clip(lyricsPanelShape)
                 .then(
                     if (showBleedVisual) {

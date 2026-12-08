@@ -537,26 +537,48 @@ fun MupaSyncedLyricsList(
     var liveEffectivePosMs by remember(lines) { mutableLongStateOf(0L) }
 
     val isAppForeground by com.xeno.mupa.performance.MupaAppLifecycle.isForeground.collectAsStateWithLifecycle()
-    LaunchedEffect(lines, offsetMs, isPlain, isAppForeground) {
+    val isThermalSaver by com.xeno.mupa.performance.MupaThermalGovernor.isThermalSaverActive.collectAsStateWithLifecycle()
+    LaunchedEffect(lines, offsetMs, isPlain, isAppForeground, isPlaying, isThermalSaver) {
         if (isPlain || lines.isEmpty()) {
             activeIndex = -1
             activeLineProgress = 0f
             return@LaunchedEffect
         }
-        if (!isAppForeground) return@LaunchedEffect
+        // Evaluasi 1x instan agar saat jeda / seek baris aktif tetap sinkron, lalu hentikan loop (0% CPU saat jeda!)
+        val initialPos = positionProvider()
+        val initialEff = (initialPos + offsetMs).coerceAtLeast(0L)
+        liveEffectivePosMs = initialEff
+        val initialComputed = LyricsSyncCalculator.compute(lines, initialPos, offsetMs)
+        activeIndex = initialComputed.index
+        activeLineProgress = initialComputed.lineProgress
+
+        if (!isAppForeground || !isPlaying) return@LaunchedEffect
+
         while (true) {
             val pos = positionProvider()
             val eff = (pos + offsetMs).coerceAtLeast(0L)
-            liveEffectivePosMs = eff
             val computed = LyricsSyncCalculator.compute(lines, pos, offsetMs)
-            if (computed.index != activeIndex) {
+            val idxChanged = computed.index != activeIndex
+            if (idxChanged) {
                 activeIndex = computed.index
             }
-            activeLineProgress = computed.lineProgress
+            val activeLine = lines.getOrNull(computed.index)
+            val hasWordSync = activeLine?.wordTimings?.isNotEmpty() == true
+            val isIntroWait = computed.index < 0 && (lines.firstOrNull()?.timestampMs ?: 0L) >= 6_000L
+            // Hemat rekomposisi Compose: perbarui liveEffectivePosMs terus-menerus HANYA saat word-sync atau intro/interlude!
+            if (hasWordSync || idxChanged || isIntroWait || kotlin.math.abs(computed.lineProgress - activeLineProgress) >= 0.04f) {
+                liveEffectivePosMs = eff
+                activeLineProgress = computed.lineProgress
+            }
             if (userScrolledAway && System.currentTimeMillis() - lastUserScrollMs >= 3_500L) {
                 userScrolledAway = false
             }
-            delay(33L)
+            val tickMs = when {
+                isThermalSaver -> 120L
+                hasWordSync -> 50L
+                else -> 140L
+            }
+            delay(tickMs)
         }
     }
 
@@ -626,7 +648,7 @@ fun MupaSyncedLyricsList(
     }
 
     Box(modifier = modifier) {
-        MupaHighRefreshWhile(active = !isPlain && lines.isNotEmpty() && isAppForeground)
+        MupaHighRefreshWhile(active = !isPlain && lines.isNotEmpty() && isAppForeground && isPlaying && !isThermalSaver)
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -722,6 +744,7 @@ fun MupaSyncedLyricsList(
                 // otomatis hilang jadi 0dp saat user scroll manual agar tetap tajam saat mencari baris.
                 val canDepthBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                     !appearance.isPerformanceMode &&
+                    !isThermalSaver &&
                     !isPlain &&
                     activeIndex >= 0 &&
                     !userScrolledAway
