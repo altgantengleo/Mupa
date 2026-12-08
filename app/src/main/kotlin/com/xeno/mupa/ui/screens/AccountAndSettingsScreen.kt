@@ -481,6 +481,17 @@ fun AccountScreen(
             }
         }
 
+        // 2.4. Mupa v4.6.0 Music Passport Card (Persona + Ritme 7 Hari + Bagikan PNG)
+        item(key = "acc_music_passport", contentType = "music_passport") {
+            com.xeno.mupa.ui.wrapped.MupaMusicPassportCard(
+                displayName = preferences.profileDisplayName,
+                accentStart = accentPair.first,
+                accentEnd = accentPair.second,
+                stats = listeningStats,
+                onOpenWrapped = { showMupaWrappedStory = true },
+            )
+        }
+
         // 2.5. Mupa Wrapped 3.3 Holographic Banner Card + v3.8 3D Spatial Press Tilt
         item(key = "acc_mupa_wrapped_banner") {
             Box(modifier = Modifier.fillMaxWidth().mupaPress3D(maxTiltDeg = 4.5f)) {

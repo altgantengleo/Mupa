@@ -106,16 +106,28 @@ class MupaPlayerViewModel @Inject constructor(
     private var pendingCommand: ((MediaController) -> Unit)? = null
     private var positionSyncJob: Job? = null
     private var lyricsFetchJob: Job? = null
-    private var udExtractJob: Job? = null
     private var radioLoadJob: Job? = null
     private var smartPickerJob: Job? = null
     private val dismissedSmartPickIds = LinkedHashSet<String>()
     private val quickSkippedTrackIds = LinkedHashSet<String>()
     private var preResolveJob: Job? = null
-    private var udPrewarmJob: Job? = null
     private var bpmAnalyzeJob: Job? = null
-    private var sleepTimerJob: Job? = null
     private var transportFadeJob: Job? = null
+    private val sleepTimerCoordinator by lazy {
+        MupaSleepTimerCoordinator(
+            scope = viewModelScope,
+            uiState = _uiState,
+            withController = ::withController,
+        )
+    }
+    private val ultraDynamicPrewarmer by lazy {
+        MupaUltraDynamicPrewarmer(
+            appContext = appContext,
+            scope = viewModelScope,
+            uiState = _uiState,
+            awaitActiveTrackReady = ::awaitActiveTrackReady,
+        )
+    }
     private var autoEqSearchJob: Job? = null
     private var lastAutoRetriedTrackId: String? = null
     private var autoRetryCountForTrack: Int = 0
@@ -1639,60 +1651,22 @@ class MupaPlayerViewModel @Inject constructor(
     private var activeDeviceProfileKey: String = "speaker"
     private var audioDeviceCallback: android.media.AudioDeviceCallback? = null
 
-    private fun detectActiveAudioDeviceProfile(): Pair<String, String> {
-        return runCatching {
-            val am = appContext.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
-                ?: return@runCatching "speaker" to "Speaker HP"
-            val outputs = am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
-            val bt = outputs.firstOrNull { d ->
-                d.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                    d.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                    d.type == android.media.AudioDeviceInfo.TYPE_BLE_SPEAKER
-            }
-            if (bt != null) {
-                val name = bt.productName?.toString()?.trim()?.takeIf { it.isNotBlank() } ?: "TWS / Bluetooth"
-                return@runCatching "bluetooth" to name
-            }
-            val wired = outputs.firstOrNull { d ->
-                d.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                    d.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                    d.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET ||
-                    d.type == android.media.AudioDeviceInfo.TYPE_USB_DEVICE
-            }
-            if (wired != null) {
-                return@runCatching "wired" to "Audio Kabel / USB"
-            }
-            "speaker" to "Speaker HP"
-        }.getOrDefault("speaker" to "Speaker HP")
-    }
+    private fun detectActiveAudioDeviceProfile(): Pair<String, String> =
+        MupaAudioDeviceProfileHelper.detectActiveProfile(appContext)
 
     private fun loadAndApplyDeviceAudioProfile(profileKey: String, displayLabel: String) {
         activeDeviceProfileKey = profileKey
         runCatching {
-            val prefs = appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
-            val presetName = prefs.getString("eq_${profileKey}_preset", null)
-            val preset = EqPreset.entries.firstOrNull { it.name == presetName } ?: EqPreset.FLAT
-            val gainsCsv = prefs.getString("eq_${profileKey}_gains", null)
-            val gains = gainsCsv?.split(',')?.mapNotNull { it.toFloatOrNull() }
-                ?.takeIf { it.size == FiveBandEqualizerProcessor.BAND_COUNT }
-                ?: preset.gainsDb
-            val subBass = prefs.getFloat("eq_${profileKey}_subbass", 0f).coerceIn(0f, FiveBandEqualizerProcessor.MAX_GAIN_DB)
-            val boost = prefs.getInt(
-                "eq_${profileKey}_boost",
-                prefs.getInt("volume_boost_percent", 100),
-            ).coerceIn(
-                FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT,
-                FiveBandEqualizerProcessor.MAX_VOLUME_BOOST_PERCENT,
-            )
-            equalizerProcessor.setBandGains(gains)
-            equalizerProcessor.setSubBassPunchDb(subBass)
-            equalizerProcessor.setVolumeBoostPercent(boost)
+            val loaded = MupaAudioDeviceProfileHelper.loadProfile(appContext, profileKey)
+            equalizerProcessor.setBandGains(loaded.gainsDb)
+            equalizerProcessor.setSubBassPunchDb(loaded.subBassDb)
+            equalizerProcessor.setVolumeBoostPercent(loaded.volumeBoostPercent)
             _uiState.update {
                 it.copy(
-                    eqPreset = preset,
-                    eqGainsDb = gains,
-                    eqSubBassDb = subBass,
-                    volumeBoostPercent = boost,
+                    eqPreset = loaded.preset,
+                    eqGainsDb = loaded.gainsDb,
+                    eqSubBassDb = loaded.subBassDb,
+                    volumeBoostPercent = loaded.volumeBoostPercent,
                     activeAudioProfileLabel = displayLabel,
                 )
             }
@@ -1714,17 +1688,14 @@ class MupaPlayerViewModel @Inject constructor(
             )
             return
         }
-        val key = activeDeviceProfileKey
-        runCatching {
-            appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
-                .edit()
-                .putString("eq_${key}_preset", st.eqPreset.name)
-                .putString("eq_${key}_gains", st.eqGainsDb.joinToString(","))
-                .putFloat("eq_${key}_subbass", st.eqSubBassDb)
-                .putInt("eq_${key}_boost", st.volumeBoostPercent)
-                .putInt("volume_boost_percent", st.volumeBoostPercent)
-                .apply()
-        }
+        MupaAudioDeviceProfileHelper.saveProfile(
+            context = appContext,
+            profileKey = activeDeviceProfileKey,
+            preset = st.eqPreset,
+            gainsDb = st.eqGainsDb,
+            subBassDb = st.eqSubBassDb,
+            volumeBoostPercent = st.volumeBoostPercent,
+        )
     }
 
     private fun applyPerSongOrDeviceTuning(trackId: String?) {
@@ -2018,162 +1989,15 @@ class MupaPlayerViewModel @Inject constructor(
      * v3.8.0 Sleep Timer Pro: preset menit, -1/+1m live, Pause/Resume, & "Berhenti di akhir lagu ini",
      * dengan Fade-Out 8 detik halus sebelum auto-pause lalu mengembalikan volume ke 1.0f.
      */
-    fun cycleSleepTimer() {
-        val next = when (_uiState.value.sleepTimerMinutes) {
-            null -> 15
-            15 -> 30
-            30 -> 60
-            else -> null
-        }
-        setSleepTimerMinutes(next)
-    }
+    fun cycleSleepTimer() = sleepTimerCoordinator.cycleSleepTimer()
 
-    fun setSleepTimerMinutes(minutes: Int?) {
-        sleepTimerJob?.cancel()
-        sleepTimerJob = null
-        if (minutes == null || minutes <= 0) {
-            MupaCrossfadeConfig.resetSleepTimerState()
-            withController { it.volume = 1f }
-            _uiState.update {
-                it.copy(
-                    sleepTimerMinutes = null,
-                    sleepTimerRemainingSeconds = null,
-                    sleepTimerPaused = false,
-                    sleepTimerEndOfTrack = false,
-                )
-            }
-            return
-        }
-        val totalSeconds = minutes * 60
-        MupaCrossfadeConfig.setSleepTimerEndOfTrack(false)
-        MupaCrossfadeConfig.setSleepTimerMasterGain(1f)
-        MupaCrossfadeConfig.setSleepTimerSuppressCrossfade(totalSeconds <= 15)
-        withController { it.volume = 1f }
-        _uiState.update {
-            it.copy(
-                sleepTimerMinutes = minutes,
-                sleepTimerRemainingSeconds = totalSeconds,
-                sleepTimerPaused = false,
-                sleepTimerEndOfTrack = false,
-            )
-        }
-        startSleepTimerCountdown()
-    }
+    fun setSleepTimerMinutes(minutes: Int?) = sleepTimerCoordinator.setSleepTimerMinutes(minutes)
 
-    fun setSleepTimerEndOfTrack() {
-        sleepTimerJob?.cancel()
-        sleepTimerJob = null
-        MupaCrossfadeConfig.setSleepTimerMasterGain(1f)
-        MupaCrossfadeConfig.setSleepTimerSuppressCrossfade(false)
-        MupaCrossfadeConfig.setSleepTimerEndOfTrack(true)
-        withController { it.volume = 1f }
-        _uiState.update {
-            it.copy(
-                sleepTimerMinutes = null,
-                sleepTimerRemainingSeconds = null,
-                sleepTimerPaused = false,
-                sleepTimerEndOfTrack = true,
-            )
-        }
-    }
+    fun setSleepTimerEndOfTrack() = sleepTimerCoordinator.setSleepTimerEndOfTrack()
 
-    fun adjustSleepTimer(deltaSeconds: Int) {
-        val cur = _uiState.value.sleepTimerRemainingSeconds ?: return
-        val updated = (cur + deltaSeconds).coerceIn(15, 3 * 3600)
-        if (updated > 15) {
-            MupaCrossfadeConfig.setSleepTimerSuppressCrossfade(false)
-            MupaCrossfadeConfig.setSleepTimerMasterGain(1f)
-            withController { it.volume = 1f }
-        }
-        _uiState.update {
-            it.copy(
-                sleepTimerRemainingSeconds = updated,
-                sleepTimerMinutes = ((updated + 59) / 60).coerceAtLeast(1),
-            )
-        }
-    }
+    fun adjustSleepTimer(deltaSeconds: Int) = sleepTimerCoordinator.adjustSleepTimer(deltaSeconds)
 
-    fun toggleSleepTimerPaused() {
-        if (_uiState.value.sleepTimerRemainingSeconds == null) return
-        _uiState.update { it.copy(sleepTimerPaused = !it.sleepTimerPaused) }
-    }
-
-    private fun startSleepTimerCountdown() {
-        sleepTimerJob?.cancel()
-        sleepTimerJob = viewModelScope.launch {
-            val fadeSeconds = 8
-            val crossfadeSuppressLeadSeconds = 15
-            while (true) {
-                // Fase 1: Countdown normal sebelum masuk jendela fade-out 8 detik
-                while (true) {
-                    val st = _uiState.value
-                    val rem = st.sleepTimerRemainingSeconds ?: run {
-                        MupaCrossfadeConfig.resetSleepTimerState()
-                        return@launch
-                    }
-                    if (st.sleepTimerPaused) {
-                        delay(400L)
-                        continue
-                    }
-                    MupaCrossfadeConfig.setSleepTimerSuppressCrossfade(rem <= crossfadeSuppressLeadSeconds)
-                    if (rem <= fadeSeconds) break
-                    delay(1_000L)
-                    if (!_uiState.value.sleepTimerPaused) {
-                        val nextRem = ((_uiState.value.sleepTimerRemainingSeconds ?: rem) - 1).coerceAtLeast(0)
-                        _uiState.update { it.copy(sleepTimerRemainingSeconds = nextRem) }
-                    }
-                }
-
-                // Fase 2: Fade-out halus 8 detik sinkron pada kedua dek Super Crossfade
-                MupaCrossfadeConfig.setSleepTimerSuppressCrossfade(true)
-                val steps = fadeSeconds * 2
-                var extendedBackToCountdown = false
-                for (step in 1..steps) {
-                    while (_uiState.value.sleepTimerPaused) {
-                        delay(350L)
-                    }
-                    val currentRem = _uiState.value.sleepTimerRemainingSeconds ?: run {
-                        MupaCrossfadeConfig.resetSleepTimerState()
-                        withController { it.volume = 1f }
-                        return@launch
-                    }
-                    // Jika user menekan +5 mnt saat sedang fade-out -> pulihkan volume penuh & kembali ke countdown!
-                    if (currentRem > fadeSeconds) {
-                        MupaCrossfadeConfig.setSleepTimerMasterGain(1f)
-                        MupaCrossfadeConfig.setSleepTimerSuppressCrossfade(currentRem <= crossfadeSuppressLeadSeconds)
-                        withController { it.volume = 1f }
-                        extendedBackToCountdown = true
-                        break
-                    }
-                    val vol = ((steps - step).toFloat() / steps.toFloat()).coerceIn(0f, 1f)
-                    MupaCrossfadeConfig.setSleepTimerMasterGain(vol)
-                    withController { ctrl ->
-                        if (ctrl.isPlaying) ctrl.volume = vol
-                    }
-                    if (step % 2 == 0) {
-                        val nextRem = ((_uiState.value.sleepTimerRemainingSeconds ?: 1) - 1).coerceAtLeast(0)
-                        _uiState.update { it.copy(sleepTimerRemainingSeconds = nextRem) }
-                    }
-                    delay(500L)
-                }
-                if (!extendedBackToCountdown) break
-            }
-
-            withController { ctrl ->
-                if (ctrl.isPlaying) ctrl.pause()
-                MupaCrossfadeConfig.resetSleepTimerState()
-                ctrl.volume = 1f
-            }
-            _uiState.update {
-                it.copy(
-                    sleepTimerMinutes = null,
-                    sleepTimerRemainingSeconds = null,
-                    sleepTimerPaused = false,
-                    sleepTimerEndOfTrack = false,
-                )
-            }
-        }
-    }
+    fun toggleSleepTimerPaused() = sleepTimerCoordinator.toggleSleepTimerPaused()
 
     /** v3.0 Kontrol kecepatan putar bersih & permanen (1.0× -> 1.25× -> 1.5× -> 2.0× -> 0.75× -> 1.0×). */
     fun cyclePlaybackSpeed() {
@@ -2487,114 +2311,9 @@ class MupaPlayerViewModel @Inject constructor(
         positionSyncJob = null
     }
 
-    private fun extractUltraDynamicForTrack(track: Track) {
-        val art = track.artworkUrl
-        if (art.isNullOrBlank()) {
-            _uiState.update { it.copy(ultraDynamicPalette = UltraDynamicPalette.BrandNoCover) }
-            prewarmUpcomingUltraDynamic()
-            return
-        }
-        val cacheKey = "${track.id}|$art"
-        UltraDynamicPaletteCache.get(cacheKey)?.let { cached ->
-            _uiState.update { it.copy(ultraDynamicPalette = cached) }
-            prewarmUpcomingUltraDynamic()
-            return
-        }
-        udExtractJob?.cancel()
-        udExtractJob = viewModelScope.launch(Dispatchers.IO) {
-            val model: Any = if (art.startsWith("/")) File(art) else art
-            val loader = SingletonImageLoader.get(appContext)
-            // Prefetch resolusi penuh (768px) dengan memoryCacheKey bersama sebelum animasi cover (anti-kedip S2)
-            runCatching {
-                loader.enqueue(
-                    ImageRequest.Builder(appContext)
-                        .data(model)
-                        .size(768)
-                        .memoryCacheKey("mupa_cover_${track.id}")
-                        .build(),
-                )
-            }
-            var bmp = loadSoftBitmapForUd(loader, model, sizePx = 128)
-            if (bmp == null) {
-                delay(350L)
-                bmp = loadSoftBitmapForUd(loader, model, sizePx = 128)
-            }
-            val palette = if (bmp != null) {
-                UltraDynamicPaletteCache.extractOrGet(cacheKey, bmp)
-            } else {
-                UltraDynamicPalette.BrandNoCover
-            }
-            if (_uiState.value.currentTrack?.id == track.id) {
-                _uiState.update { it.copy(ultraDynamicPalette = palette) }
-            }
-            prewarmUpcomingUltraDynamic()
-        }
-    }
+    private fun extractUltraDynamicForTrack(track: Track) = ultraDynamicPrewarmer.extractForTrack(track)
 
-    private suspend fun loadSoftBitmapForUd(
-        loader: coil3.ImageLoader,
-        model: Any,
-        sizePx: Int,
-    ): android.graphics.Bitmap? = runCatching {
-        val req = ImageRequest.Builder(appContext)
-            .data(model)
-            .size(sizePx)
-            .allowHardware(false)
-            .build()
-        val result = loader.execute(req)
-        result.image?.toBitmap()
-    }.getOrNull()
-
-    /**
-     * Pra-panas palet Ultra Dynamic + sampul 768px untuk 3 lagu berikutnya di antrean
-     * agar pergantian warna latar & cover saat Next / Crossfade terjadi instan (0 ms).
-     */
-    private fun prewarmUpcomingUltraDynamic() {
-        val prewarmCount = MupaHyperEngineConfig.coverPrewarmCount
-        if (MupaHyperEngineConfig.isDataSaverEnabled || prewarmCount <= 0) {
-            udPrewarmJob?.cancel()
-            return
-        }
-        val state = _uiState.value
-        val prevTrack = state.queue.getOrNull(state.currentIndex - 1)
-        val nextTracks = state.queue.drop(state.currentIndex + 1).take(prewarmCount)
-        val neighbors = (listOfNotNull(prevTrack) + nextTracks).distinctBy { it.id }
-        val toWarm = neighbors.filter { next ->
-            val art = next.artworkUrl
-            !art.isNullOrBlank()
-        }
-        if (toWarm.isEmpty()) return
-
-        val activeTrackId = state.currentTrack?.id
-        udPrewarmJob?.cancel()
-        udPrewarmJob = viewModelScope.launch(Dispatchers.IO) {
-            // Tunggu lagu aktif mulai lancar dulu sebelum pra-unduh sampul 768px antrean berikutnya
-            if (!awaitActiveTrackReady(activeTrackId, minBufferedMs = 2_000L, maxWaitMs = 4_500L)) {
-                return@launch
-            }
-            val loader = SingletonImageLoader.get(appContext)
-            for (next in toWarm) {
-                val art = next.artworkUrl ?: continue
-                val cacheKey = "${next.id}|$art"
-                val model: Any = if (art.startsWith("/")) File(art) else art
-                runCatching {
-                    loader.enqueue(
-                        ImageRequest.Builder(appContext)
-                            .data(model)
-                            .size(768)
-                            .memoryCacheKey("mupa_cover_${next.id}")
-                            .build(),
-                    )
-                    if (UltraDynamicPaletteCache.get(cacheKey) == null) {
-                        val bmp = loadSoftBitmapForUd(loader, model, sizePx = 96)
-                        if (bmp != null) {
-                            UltraDynamicPaletteCache.extractOrGet(cacheKey, bmp)
-                        }
-                    }
-                }
-            }
-        }
-    }
+    private fun prewarmUpcomingUltraDynamic() = ultraDynamicPrewarmer.prewarmUpcoming()
 
     override fun onCleared() {
         isCleared = true
@@ -2610,10 +2329,9 @@ class MupaPlayerViewModel @Inject constructor(
         pendingCommand = null
         stopPositionSync()
         lyricsFetchJob?.cancel()
-        udExtractJob?.cancel()
-        udPrewarmJob?.cancel()
+        ultraDynamicPrewarmer.cancel()
         bpmAnalyzeJob?.cancel()
-        sleepTimerJob?.cancel()
+        sleepTimerCoordinator.cancel()
         mediaController?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         mediaController = null

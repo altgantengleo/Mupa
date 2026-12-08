@@ -21,6 +21,9 @@ HSPLcom/xeno/mupa/ui/player/MupaPortraitNowPlayingKt;->**(**)**
 HSPLcom/xeno/mupa/ui/player/MupaLandscapeNowPlayingKt;->**(**)**
 HSPLcom/xeno/mupa/ui/player/MupaPlayerControlsKt;->**(**)**
 HSPLcom/xeno/mupa/ui/player/MupaLyricsOverlayKt;->**(**)**
+HSPLcom/xeno/mupa/ui/player/MupaSleepTimerCoordinator;->**(**)**
+HSPLcom/xeno/mupa/ui/player/MupaAudioDeviceProfileHelper;->**(**)**
+HSPLcom/xeno/mupa/ui/player/MupaUltraDynamicPrewarmer;->**(**)**
 HSPLcom/xeno/mupa/ui/player/MupaPlayerViewModel;->**(**)**
 HSPLcom/xeno/mupa/ui/player/MupaPlayerUiState;->**(**)**
 HSPLcom/xeno/mupa/ui/player/PlaybackProgressState;->**(**)**

@@ -230,6 +230,7 @@ fun MupaWrappedStoryDialog(
     var currentBeat by remember { mutableIntStateOf(0) }
     var isPaused by remember { mutableStateOf(false) }
     var isSharingReceipt by remember { mutableStateOf(false) }
+    var receiptTheme by remember { mutableStateOf(WrappedReceiptTheme.THERMAL) }
     val beatBarProgress = remember { Animatable(0f) }
     val beatEnterAnim = remember { Animatable(0f) }
     val dragOffsetX = remember { Animatable(0f) }
@@ -280,13 +281,15 @@ fun MupaWrappedStoryDialog(
         label = "wrappedEditorialAccent",
     )
 
+    // v4.6.0 GPU Diet: throttle clock ke ~30 fps (hemat 4x GPU fill-rate di layar 120 Hz, vinyl & EQ tetap mulus!)
     var clockNanos by remember { mutableLongStateOf(System.nanoTime()) }
     LaunchedEffect(isPaused) {
         while (true) {
             if (!isPaused) {
-                withInfiniteAnimationFrameNanos { clockNanos = it }
+                clockNanos = System.nanoTime()
+                delay(33L)
             } else {
-                delay(60L)
+                delay(80L)
             }
         }
     }
@@ -563,8 +566,17 @@ fun MupaWrappedStoryDialog(
                                 stats = stats,
                                 displayName = displayName,
                                 yearLabel = yearLabel,
+                                theme = receiptTheme,
+                                onSelectTheme = { receiptTheme = it },
                                 enterProgress = p,
                                 isSharing = isSharingReceipt,
+                                onPlayTop5 = stats.topTracks.firstOrNull()?.track?.let { top1 ->
+                                    {
+                                        haptics.confirm()
+                                        activeSoundtrack = top1
+                                        onPlayTrack(top1)
+                                    }
+                                },
                                 onShareReceipt = {
                                     if (!isSharingReceipt) {
                                         isSharingReceipt = true
@@ -574,6 +586,7 @@ fun MupaWrappedStoryDialog(
                                                 stats = stats,
                                                 displayName = displayName,
                                                 yearLabel = yearLabel,
+                                                theme = receiptTheme,
                                             )
                                             isSharingReceipt = false
                                             if (!ok) {
@@ -1555,13 +1568,62 @@ private fun EditorialSpectrumRow(
     }
 }
 
+private enum class WrappedReceiptTheme(
+    val label: String,
+    val paperColor: Color,
+    val inkColor: Color,
+    val mutedColor: Color,
+    val paperArgb: Int,
+    val inkArgb: Int,
+    val mutedArgb: Int,
+    val canvasArgb: Int,
+    val dotArgb: Int,
+) {
+    THERMAL(
+        label = "Thermal",
+        paperColor = Color(0xFFEEECE6),
+        inkColor = Color(0xFF17171B),
+        mutedColor = Color(0xFF62605A),
+        paperArgb = 0xFFEEECE6.toInt(),
+        inkArgb = 0xFF17171B.toInt(),
+        mutedArgb = 0xFF62605A.toInt(),
+        canvasArgb = 0xFF0A0A0C.toInt(),
+        dotArgb = 0xFF1A1A20.toInt(),
+    ),
+    OBSIDIAN(
+        label = "Obsidian",
+        paperColor = Color(0xFF121216),
+        inkColor = Color(0xFFF6F2EA),
+        mutedColor = Color(0xFFA1A1AA),
+        paperArgb = 0xFF121216.toInt(),
+        inkArgb = 0xFFF6F2EA.toInt(),
+        mutedArgb = 0xFFA1A1AA.toInt(),
+        canvasArgb = 0xFF050507.toInt(),
+        dotArgb = 0xFF22222A.toInt(),
+    ),
+    EDITORIAL(
+        label = "Krem",
+        paperColor = Color(0xFFF6EFE4),
+        inkColor = Color(0xFF261E18),
+        mutedColor = Color(0xFF7C6D5E),
+        paperArgb = 0xFFF6EFE4.toInt(),
+        inkArgb = 0xFF261E18.toInt(),
+        mutedArgb = 0xFF7C6D5E.toInt(),
+        canvasArgb = 0xFF16110E.toInt(),
+        dotArgb = 0xFF2A211B.toInt(),
+    ),
+}
+
 @Composable
 private fun BeatThermalReceiptEditorial(
     stats: ListeningStatsSnapshot,
     displayName: String,
     yearLabel: String,
+    theme: WrappedReceiptTheme,
+    onSelectTheme: (WrappedReceiptTheme) -> Unit,
     enterProgress: () -> Float,
     isSharing: Boolean,
+    onPlayTop5: (() -> Unit)?,
     onShareReceipt: () -> Unit,
 ) {
     val peakHourText = String.format("%02d:00", stats.peakHour)
@@ -1569,7 +1631,7 @@ private fun BeatThermalReceiptEditorial(
         fontFamily = FontFamily.Monospace,
         fontSize = 12.sp,
         lineHeight = 16.sp,
-        color = PaperInk,
+        color = theme.inkColor,
         fontFeatureSettings = TABULAR_NUMS_FEATURE,
     )
 
@@ -1578,8 +1640,36 @@ private fun BeatThermalReceiptEditorial(
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // Pemilih 3 Tema Struk Editorial (Thermal / Obsidian / Krem)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            WrappedReceiptTheme.entries.forEach { option ->
+                val selected = option == theme
+                Box(
+                    modifier = Modifier
+                        .clip(MupaRadii.Pill)
+                        .background(if (selected) EditorialCream else Color.White.copy(alpha = 0.08f))
+                        .border(
+                            1.dp,
+                            if (selected) EditorialCream else Color.White.copy(alpha = 0.14f),
+                            MupaRadii.Pill,
+                        )
+                        .clickable { onSelectTheme(option) }
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = option.label,
+                        style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                        color = if (selected) ObsidianCanvas else EditorialCream.copy(alpha = 0.82f),
+                    )
+                }
+            }
+        }
+
         // Efek thermal printer: kertas dicetak turun secara halus + meluncur ke tempatnya
         Column(
             modifier = Modifier
@@ -1595,7 +1685,7 @@ private fun BeatThermalReceiptEditorial(
                     translationY = (1f - e) * 44.dp.toPx()
                 }
                 .clip(ZigzagReceiptShape)
-                .background(PaperBg)
+                .background(theme.paperColor)
                 .padding(horizontal = 20.dp, vertical = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -1610,15 +1700,15 @@ private fun BeatThermalReceiptEditorial(
                 )
                 Text(
                     text = "ORDER #$yearLabel-${stats.totalPlays.toString().padStart(4, '0')} · ${displayName.ifBlank { "GUEST" }.uppercase().take(18)}",
-                    style = receiptMono.copy(fontSize = 11.sp, color = PaperMuted),
+                    style = receiptMono.copy(fontSize = 11.sp, color = theme.mutedColor),
                 )
             }
 
-            ReceiptDashedLine()
+            ReceiptDashedLine(color = theme.mutedColor.copy(alpha = 0.45f))
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("QTY  ITEM", style = receiptMono.copy(fontSize = 11.sp, color = PaperMuted, fontWeight = FontWeight.Bold))
-                Text("PLAYS", style = receiptMono.copy(fontSize = 11.sp, color = PaperMuted, fontWeight = FontWeight.Bold))
+                Text("QTY  ITEM", style = receiptMono.copy(fontSize = 11.sp, color = theme.mutedColor, fontWeight = FontWeight.Bold))
+                Text("PLAYS", style = receiptMono.copy(fontSize = 11.sp, color = theme.mutedColor, fontWeight = FontWeight.Bold))
             }
 
             if (stats.topTracks.isEmpty()) {
@@ -1639,7 +1729,7 @@ private fun BeatThermalReceiptEditorial(
                             )
                             Text(
                                 text = "     ${t.track.artistName}",
-                                style = receiptMono.copy(fontSize = 11.sp, color = PaperMuted),
+                                style = receiptMono.copy(fontSize = 11.sp, color = theme.mutedColor),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -1652,7 +1742,7 @@ private fun BeatThermalReceiptEditorial(
                 }
             }
 
-            ReceiptDashedLine()
+            ReceiptDashedLine(color = theme.mutedColor.copy(alpha = 0.45f))
 
             ReceiptKeyValRow("TOTAL TIME", "${stats.totalMinutes} MIN", receiptMono)
             ReceiptKeyValRow("TOP ARTIST", (stats.topArtists.firstOrNull()?.artistName ?: "-").uppercase().take(18), receiptMono)
@@ -1664,7 +1754,7 @@ private fun BeatThermalReceiptEditorial(
             ReceiptKeyValRow("PEAK TIME", "${stats.favoriteWeekdayLabel.uppercase()} $peakHourText", receiptMono)
             ReceiptKeyValRow("STREAK", "${stats.longestStreakDays} DAYS", receiptMono)
 
-            ReceiptDashedLine()
+            ReceiptDashedLine(color = theme.mutedColor.copy(alpha = 0.45f))
 
             Canvas(
                 modifier = Modifier
@@ -1679,7 +1769,7 @@ private fun BeatThermalReceiptEditorial(
                     val barW = ((seed ushr 24) % 4 + 1) * 2.2f
                     val gapW = ((seed ushr 16) % 3 + 1) * 2.0f
                     if (x + barW <= size.width) {
-                        drawRect(color = PaperInk, topLeft = Offset(x, 0f), size = Size(barW, size.height))
+                        drawRect(color = theme.inkColor, topLeft = Offset(x, 0f), size = Size(barW, size.height))
                     }
                     x += barW + gapW
                 }
@@ -1687,7 +1777,7 @@ private fun BeatThermalReceiptEditorial(
 
             Text(
                 text = "THANK YOU FOR LISTENING · MUPA BY KOVA",
-                style = receiptMono.copy(fontSize = 10.sp, color = PaperMuted, letterSpacing = 1.sp),
+                style = receiptMono.copy(fontSize = 10.sp, color = theme.mutedColor, letterSpacing = 1.sp),
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -1706,16 +1796,38 @@ private fun BeatThermalReceiptEditorial(
             Icon(Icons.Rounded.Share, contentDescription = null, tint = ObsidianCanvas, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = if (isSharing) "Menyiapkan Struk PNG..." else "Bagikan Struk Musik (PNG)",
+                text = if (isSharing) "Menyiapkan Struk PNG..." else "Bagikan Struk ${theme.label} (PNG)",
                 style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold),
                 color = ObsidianCanvas,
             )
+        }
+
+        if (onPlayTop5 != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MupaRadii.Pill)
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), MupaRadii.Pill)
+                    .clickable(onClick = onPlayTop5)
+                    .padding(horizontal = 20.dp, vertical = 11.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = EditorialCream, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Putar Top 5 Saya",
+                    style = TextStyle(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
+                    color = EditorialCream,
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun ReceiptDashedLine() {
+private fun ReceiptDashedLine(color: Color = PaperMuted.copy(alpha = 0.45f)) {
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
@@ -1724,7 +1836,7 @@ private fun ReceiptDashedLine() {
         var x = 0f
         while (x < size.width) {
             drawLine(
-                color = PaperMuted.copy(alpha = 0.45f),
+                color = color,
                 start = Offset(x, 0f),
                 end = Offset((x + 8f).coerceAtMost(size.width), 0f),
                 strokeWidth = 2f,
@@ -1817,6 +1929,7 @@ private suspend fun shareThermalReceiptPng(
     stats: ListeningStatsSnapshot,
     displayName: String,
     yearLabel: String,
+    theme: WrappedReceiptTheme = WrappedReceiptTheme.THERMAL,
 ): Boolean = runCatching {
     val file = withContext(Dispatchers.Default) {
         val w = 1080
@@ -1824,8 +1937,8 @@ private suspend fun shareThermalReceiptPng(
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bmp)
 
-        canvas.drawColor(0xFF0A0A0C.toInt())
-        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1A1A20.toInt() }
+        canvas.drawColor(theme.canvasArgb)
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = theme.dotArgb }
         var gx = 24f
         while (gx < w) {
             var gy = 24f
@@ -1856,41 +1969,41 @@ private suspend fun shareThermalReceiptPng(
             }
             close()
         }
-        val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFEEECE6.toInt() }
+        val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = theme.paperArgb }
         canvas.drawPath(paperPath, paperPaint)
 
         val monoBold = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         val monoReg = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
         val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF17171B.toInt()
+            color = theme.inkArgb
             textSize = 44f
             typeface = monoBold
             textAlign = Paint.Align.CENTER
         }
         val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF62605A.toInt()
+            color = theme.mutedArgb
             textSize = 27f
             typeface = monoReg
             textAlign = Paint.Align.CENTER
         }
         val rowBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF17171B.toInt()
+            color = theme.inkArgb
             textSize = 31f
             typeface = monoBold
         }
         val rowMuted = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF62605A.toInt()
+            color = theme.mutedArgb
             textSize = 26f
             typeface = monoReg
         }
         val rowRight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF17171B.toInt()
+            color = theme.inkArgb
             textSize = 31f
             typeface = monoBold
             textAlign = Paint.Align.RIGHT
         }
         val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x8862605A.toInt()
+            color = (theme.mutedArgb and 0x00FFFFFF) or 0x88000000.toInt()
             strokeWidth = 3f
         }
 
@@ -1949,7 +2062,7 @@ private suspend fun shareThermalReceiptPng(
 
         val barTop = sy + 54f
         val barH = 104f
-        val barPaint = Paint().apply { color = 0xFF17171B.toInt() }
+        val barPaint = Paint().apply { color = theme.inkArgb }
         var seed = (stats.totalPlays * 7919 + stats.totalMinutes * 104729 + 0x4D555041)
         var bx = xL + 16f
         while (bx < xR - 16f) {
