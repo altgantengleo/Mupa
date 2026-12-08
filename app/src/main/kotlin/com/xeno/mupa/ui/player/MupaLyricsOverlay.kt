@@ -125,6 +125,7 @@ fun MupaInlineLyricsPanel(
     onToggleTranslation: () -> Unit = {},
     showRomaji: Boolean = false,
     onToggleRomaji: () -> Unit = {},
+    isLandscapeMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val hasCjkOrKorean = remember(playerState.lyrics) {
@@ -481,6 +482,7 @@ fun MupaInlineLyricsPanel(
                         isPlaying = playerState.isPlaying,
                         showTranslation = showTranslation,
                         showRomaji = showRomaji,
+                        isLandscapeMode = isLandscapeMode,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -507,6 +509,7 @@ fun MupaSyncedLyricsList(
     isPlaying: Boolean = true,
     showTranslation: Boolean = false,
     showRomaji: Boolean = false,
+    isLandscapeMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -552,9 +555,13 @@ fun MupaSyncedLyricsList(
         }
     }
 
-    LaunchedEffect(activeIndex, viewportHeightPx, userScrolledAway) {
+    LaunchedEffect(activeIndex, viewportHeightPx, userScrolledAway, isLandscapeMode) {
         if (isPlain || activeIndex < 0 || viewportHeightPx <= 0 || userScrolledAway) return@LaunchedEffect
-        val targetOffset = (viewportHeightPx * 0.32f).toInt()
+        val targetOffset = if (isLandscapeMode && !isCinemaScale) {
+            (viewportHeightPx * 0.06f).toInt()
+        } else {
+            (viewportHeightPx * 0.32f).toInt()
+        }
         listState.animateScrollToItem(index = activeIndex, scrollOffset = -targetOffset)
     }
 
@@ -564,8 +571,16 @@ fun MupaSyncedLyricsList(
     } else {
         LyricsSyncCalculator.ensureReadableWipeColor(appearance.effectiveUltraDynamicPalette.onAccent)
     }
-    val textSize = if (isCinemaScale) 28.sp else 23.sp
-    val lineHeight = if (isCinemaScale) 38.sp else 32.sp
+    val textSize = when {
+        isCinemaScale -> 28.sp
+        isLandscapeMode -> 24.5.sp
+        else -> 23.sp
+    }
+    val lineHeight = when {
+        isCinemaScale -> 38.sp
+        isLandscapeMode -> 32.sp
+        else -> 32.sp
+    }
     val textAlign = if (isCinemaScale) TextAlign.Center else TextAlign.Start
 
     // Deteksi jeda instrumental intro yang benar-benar panjang (>= 6 detik sebelum vokal pertama)
@@ -607,29 +622,48 @@ fun MupaSyncedLyricsList(
                 .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                 .drawWithContent {
                     drawContent()
-                    val fadeHeight = (size.height * 0.12f).coerceIn(24f, 96f)
+                    val topFade = if (isLandscapeMode && !isCinemaScale) {
+                        (size.height * 0.04f).coerceIn(8f, 20f)
+                    } else {
+                        (size.height * 0.12f).coerceIn(24f, 96f)
+                    }
+                    val bottomFade = if (isLandscapeMode && !isCinemaScale) {
+                        (size.height * 0.16f).coerceIn(32f, 84f)
+                    } else {
+                        (size.height * 0.12f).coerceIn(24f, 96f)
+                    }
                     drawRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(Color.Transparent, Color.Black),
                             startY = 0f,
-                            endY = fadeHeight,
+                            endY = topFade,
                         ),
                         blendMode = BlendMode.DstIn,
                     )
                     drawRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(Color.Black, Color.Transparent),
-                            startY = size.height - fadeHeight,
+                            startY = size.height - bottomFade,
                             endY = size.height,
                         ),
                         blendMode = BlendMode.DstIn,
                     )
                 },
-            contentPadding = PaddingValues(
-                horizontal = if (isCinemaScale) 24.dp else 6.dp,
-                vertical = if (isCinemaScale) 80.dp else 44.dp,
+            contentPadding = if (isLandscapeMode && !isCinemaScale) {
+                PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 140.dp)
+            } else {
+                PaddingValues(
+                    horizontal = if (isCinemaScale) 24.dp else 6.dp,
+                    vertical = if (isCinemaScale) 80.dp else 44.dp,
+                )
+            },
+            verticalArrangement = Arrangement.spacedBy(
+                when {
+                    isCinemaScale -> 26.dp
+                    isLandscapeMode -> 16.dp
+                    else -> 20.dp
+                },
             ),
-            verticalArrangement = Arrangement.spacedBy(if (isCinemaScale) 26.dp else 20.dp),
         ) {
             if (isIntroInstrumental) {
                 item(key = "lyrics_intro_dots") {
@@ -660,10 +694,10 @@ fun MupaSyncedLyricsList(
                     isPlain -> 0.92f
                     userScrolledAway -> if (isActive) 1.0f else 0.72f
                     isActive -> 1.0f
-                    isNext -> 0.56f
+                    isNext -> if (isLandscapeMode && !isCinemaScale) 0.74f else 0.56f
                     isPast -> 0.24f
-                    lineDistance == 2 -> 0.34f
-                    else -> 0.26f
+                    lineDistance == 2 -> if (isLandscapeMode && !isCinemaScale) 0.50f else 0.34f
+                    else -> if (isLandscapeMode && !isCinemaScale) 0.32f else 0.26f
                 }
                 val targetScale = when {
                     isPlain -> 1.0f
@@ -680,6 +714,9 @@ fun MupaSyncedLyricsList(
                     !userScrolledAway
                 val targetBlurDp = when {
                     !canDepthBlur || lineDistance == 0 -> 0.dp
+                    isLandscapeMode && !isCinemaScale && isNext -> 0.dp
+                    isLandscapeMode && !isCinemaScale && !isPast && lineDistance == 2 -> 0.6.dp
+                    isLandscapeMode && !isCinemaScale -> 1.4.dp
                     lineDistance == 1 -> 1.1.dp
                     lineDistance == 2 -> 2.1.dp
                     else -> 3.0.dp
@@ -812,9 +849,9 @@ fun MupaSyncedLyricsList(
                                     lineHeight = lineHeight,
                                     fontWeight = FontWeight.ExtraBold,
                                     shadow = Shadow(
-                                        color = activeAccentColor.copy(alpha = 0.42f),
+                                        color = activeAccentColor.copy(alpha = if (isLandscapeMode && !isCinemaScale) 0.48f else 0.42f),
                                         offset = Offset(0f, 2f),
-                                        blurRadius = 18f,
+                                        blurRadius = if (isLandscapeMode && !isCinemaScale) 22f else 18f,
                                     ),
                                 ),
                                 textAlign = textAlign,

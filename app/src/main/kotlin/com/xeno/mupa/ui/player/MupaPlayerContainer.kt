@@ -3258,6 +3258,7 @@ private fun MupaLandscapeNowPlayingContent(
                 onToggleTranslation = onToggleLyricsTranslation,
                 showRomaji = showLyricsRomaji,
                 onToggleRomaji = onToggleLyricsRomaji,
+                isLandscapeMode = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
