@@ -305,7 +305,7 @@ fun MupaPlayerOverlayHost(
         // Koordinat slot cover mini & full (diukur langsung agar 0.0px jump pada layar apa pun!)
         val miniCoverSizeDp = 44.dp
         val fullCoverSizeDp = if (isLandscapeLayout) {
-            (containerMaxHeight * 0.36f).coerceIn(104.dp, 152.dp)
+            (containerMaxHeight - 268.dp).coerceIn(88.dp, 144.dp)
         } else {
             (containerMaxWidth - 48.dp).coerceIn(220.dp, 340.dp)
         }
@@ -1856,7 +1856,7 @@ internal fun FullNowPlayingContent(
     val showInlineLyrics = playerState.activeOverlay == PlayerOverlayPane.LYRICS
     val isLandscapeLayout = maxWidthDp > maxHeightDp && maxWidthDp >= 560.dp
     val coverSize = if (isLandscapeLayout) {
-        (maxHeightDp * 0.36f).coerceIn(104.dp, 152.dp)
+        (maxHeightDp - 268.dp).coerceIn(88.dp, 144.dp)
     } else {
         (maxWidthDp - 48.dp).coerceIn(220.dp, 340.dp)
     }
@@ -2797,7 +2797,7 @@ private fun MupaLandscapeNowPlayingContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -2915,7 +2915,7 @@ private fun MupaLandscapeNowPlayingContent(
                 )
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
             // Transport Controls seimbang (Shuffle · Prev · Play/Pause · Next · Repeat)
             Row(
@@ -3011,7 +3011,7 @@ private fun MupaLandscapeNowPlayingContent(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             // Secondary Action Dock seragam & anti-overflow (4 slot merata: Antrean · EQ · Cinema · Aura/Bleed)
             Row(
