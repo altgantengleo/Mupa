@@ -847,7 +847,7 @@ class MupaPlaybackService : MediaLibraryService() {
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink = DefaultAudioSink.Builder(context)
-                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableFloatOutput(enableFloatOutput || MupaHyperEngineConfig.losslessFlacEnabled)
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                 .setAudioProcessors(customAudioProcessors.toTypedArray())
                 .build()
@@ -1117,11 +1117,15 @@ class MupaPlaybackService : MediaLibraryService() {
         }
 
         // Hanya simpan permanen ke cache disk bila berasal dari InnerTube terverifikasi;
-        // hasil fallback sementara memakai kunci sementara agar tidak pernah mencemari lagu secara permanen!
-        val cacheKey = if (outcome.providerId == "innertube" || outcome.providerId == "cache") {
-            audioCache.buildCacheKey(trackId, outcome.stream.mimeType)
-        } else {
-            "mupa_tmp_${outcome.providerId}_${trackId}_${System.currentTimeMillis() / 60_000L}"
+        // hasil fallback sementara maupun FLAC besar memakai kunci sementara agar cache reguler tidak tergusur!
+        val isFlacStream = outcome.providerId == "monochrome" ||
+            outcome.stream.mimeType?.contains("flac", ignoreCase = true) == true
+        val cacheKey = when {
+            isFlacStream -> "mupa_tmp_flac_${trackId}_${System.currentTimeMillis() / 300_000L}"
+            outcome.providerId == "innertube" || outcome.providerId == "cache" ->
+                audioCache.buildCacheKey(trackId, outcome.stream.mimeType)
+            else ->
+                "mupa_tmp_${outcome.providerId}_${trackId}_${System.currentTimeMillis() / 60_000L}"
         }
 
         return dataSpec.buildUpon()

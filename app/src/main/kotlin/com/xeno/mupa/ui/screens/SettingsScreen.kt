@@ -1251,7 +1251,8 @@ fun SettingsScreen(
 
                                 MupaSegmentedTabs(
                                     items = FullPlayerStyle.entries.map { it.displayName },
-                                    selectedIndex = FullPlayerStyle.entries.indexOf(preferences.fullPlayerStyle).coerceIn(0, 1),
+                                    selectedIndex = FullPlayerStyle.entries.indexOf(preferences.fullPlayerStyle)
+                                        .coerceIn(0, FullPlayerStyle.entries.lastIndex),
                                     onSelect = { idx ->
                                         FullPlayerStyle.entries.getOrNull(idx)?.let(onFullPlayerStyleChange)
                                     },
@@ -1458,6 +1459,158 @@ fun SettingsScreen(
                                             com.xeno.mupa.playback.MupaCrossfadeConfig.setClubDjMode(nextClub)
                                         },
                                     )
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            // Android 16 Live Update / HyperOS 3.0 Super Island Lyrics (v4.7.0)
+                            run {
+                                val islandCtx = LocalContext.current
+                                var liveIslandEnabled by remember {
+                                    mutableStateOf(
+                                        com.xeno.mupa.performance.MupaLiveIslandLyricsManager.isEnabled(islandCtx),
+                                    )
+                                }
+                                val canPromote = remember(liveIslandEnabled) {
+                                    com.xeno.mupa.performance.MupaLiveIslandLyricsManager.canPostPromoted(islandCtx)
+                                }
+                                MupaSettingRow(
+                                    title = "Lirik Live Island",
+                                    subtitle = "Tampilkan baris lirik aktif di kapsul status bar Android 16 / HyperOS Super Island saat di latar belakang",
+                                    checked = liveIslandEnabled,
+                                    onCheckedChange = { enabled ->
+                                        liveIslandEnabled = enabled
+                                        com.xeno.mupa.performance.MupaLiveIslandLyricsManager.setEnabled(islandCtx, enabled)
+                                    },
+                                )
+                                if (liveIslandEnabled && android.os.Build.VERSION.SDK_INT >= 36 && !canPromote) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = "Izin Live Update sistem belum aktif",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = themePrimary,
+                                        )
+                                        MupaTextButton(
+                                            text = "Izinkan",
+                                            accent = true,
+                                            onClick = {
+                                                runCatching {
+                                                    islandCtx.startActivity(
+                                                        com.xeno.mupa.performance.MupaLiveIslandLyricsManager.buildPromotionSettingsIntent(islandCtx),
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            // Audio Lossless FLAC Opt-In (v4.7.0 — default OFF, fallback instan ke standar)
+                            run {
+                                val losslessCtx = LocalContext.current
+                                val losslessScope = rememberCoroutineScope()
+                                val audioPrefs = remember(losslessCtx) {
+                                    losslessCtx.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
+                                }
+                                var losslessEnabled by remember {
+                                    mutableStateOf(
+                                        audioPrefs.getBoolean("lossless_flac_enabled", com.xeno.mupa.core.model.MupaHyperEngineConfig.losslessFlacEnabled),
+                                    )
+                                }
+                                var wifiOnly by remember {
+                                    mutableStateOf(
+                                        audioPrefs.getBoolean("lossless_wifi_only", com.xeno.mupa.core.model.MupaHyperEngineConfig.losslessWifiOnly),
+                                    )
+                                }
+                                var serverUrl by remember {
+                                    mutableStateOf(
+                                        audioPrefs.getString("lossless_server_url", com.xeno.mupa.core.model.MupaHyperEngineConfig.losslessServerUrl).orEmpty(),
+                                    )
+                                }
+                                var probeStatus by remember { mutableStateOf<String?>(null) }
+                                var isProbing by remember { mutableStateOf(false) }
+
+                                MupaSettingRow(
+                                    title = "Audio Lossless FLAC (Opt-In)",
+                                    subtitle = "Prioritaskan stream FLAC lewat relay HiFi/Monochrome + output 24-bit Float untuk LDAC/DAC USB. Otomatis fallback ke standar bila server sibuk.",
+                                    checked = losslessEnabled,
+                                    onCheckedChange = { enabled ->
+                                        losslessEnabled = enabled
+                                        com.xeno.mupa.core.model.MupaHyperEngineConfig.losslessFlacEnabled = enabled
+                                        audioPrefs.edit().putBoolean("lossless_flac_enabled", enabled).apply()
+                                    },
+                                )
+                                if (losslessEnabled) {
+                                    Column(
+                                        modifier = Modifier.padding(top = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        MupaSettingRow(
+                                            title = "Hanya di Wi-Fi",
+                                            subtitle = "Matikan jalur FLAC saat di data seluler 4G/5G agar kuota tetap aman",
+                                            checked = wifiOnly,
+                                            onCheckedChange = { onlyWifi ->
+                                                wifiOnly = onlyWifi
+                                                com.xeno.mupa.core.model.MupaHyperEngineConfig.losslessWifiOnly = onlyWifi
+                                                audioPrefs.edit().putBoolean("lossless_wifi_only", onlyWifi).apply()
+                                            },
+                                        )
+                                        OutlinedTextField(
+                                            value = serverUrl,
+                                            onValueChange = { next ->
+                                                serverUrl = next
+                                                com.xeno.mupa.core.model.MupaHyperEngineConfig.losslessServerUrl = next.trim()
+                                                audioPrefs.edit().putString("lossless_server_url", next.trim()).apply()
+                                            },
+                                            singleLine = true,
+                                            label = { Text("URL Server HiFi / Monochrome (Opsional)") },
+                                            placeholder = { Text("https://tracks.monochrome.st") },
+                                            textStyle = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = probeStatus ?: "Kosongkan untuk server bawaan; fallback otomatis aktif.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                            )
+                                            MupaTextButton(
+                                                text = if (isProbing) "Menguji…" else "Tes Server",
+                                                accent = true,
+                                                onClick = {
+                                                    if (isProbing) return@MupaTextButton
+                                                    val provider = com.xeno.mupa.streaming.aggregator.providers.MonochromeLosslessProvider.activeInstance
+                                                    if (provider == null) {
+                                                        probeStatus = "Provider belum siap"
+                                                        return@MupaTextButton
+                                                    }
+                                                    isProbing = true
+                                                    probeStatus = "Menghubungi server…"
+                                                    losslessScope.launch {
+                                                        val (_, msg) = provider.probeServer(
+                                                            serverUrl,
+                                                            com.xeno.mupa.core.model.MupaHyperEngineConfig.losslessBearerToken,
+                                                        )
+                                                        probeStatus = msg
+                                                        isProbing = false
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

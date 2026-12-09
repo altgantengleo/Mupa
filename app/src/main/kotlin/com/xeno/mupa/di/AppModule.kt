@@ -34,6 +34,7 @@ import com.xeno.mupa.streaming.aggregator.ProviderRegistry
 import com.xeno.mupa.streaming.aggregator.providers.AudiusCatalogProvider
 import com.xeno.mupa.streaming.aggregator.providers.DeezerCatalogProvider
 import com.xeno.mupa.streaming.aggregator.providers.ItunesCatalogProvider
+import com.xeno.mupa.streaming.aggregator.providers.MonochromeLosslessProvider
 import com.xeno.mupa.streaming.aggregator.providers.PipedInvidiousStreamProvider
 import com.xeno.mupa.streaming.api.StreamingLyricsProvider
 import com.xeno.mupa.streaming.api.StreamingRadioProvider
@@ -164,17 +165,28 @@ object AppInfrastructureModule {
 
     @Provides
     @Singleton
+    fun provideMonochromeLosslessProvider(client: OkHttpClient): MonochromeLosslessProvider =
+        MonochromeLosslessProvider(client).also { MonochromeLosslessProvider.activeInstance = it }
+
+    @Provides
+    @Singleton
     fun providePipedInvidiousStreamProvider(client: OkHttpClient): PipedInvidiousStreamProvider =
         PipedInvidiousStreamProvider(client)
 
     @Provides
     @Singleton
     fun provideProviderRegistry(
+        monochromeLosslessProvider: MonochromeLosslessProvider,
         innerTubeProvider: InnerTubeProvider,
         pipedInvidiousStreamProvider: PipedInvidiousStreamProvider,
         jioSaavnProvider: JioSaavnProvider,
     ): ProviderRegistry = ProviderRegistry(
-        providers = listOf(innerTubeProvider, pipedInvidiousStreamProvider, jioSaavnProvider),
+        providers = listOf(
+            monochromeLosslessProvider,
+            innerTubeProvider,
+            pipedInvidiousStreamProvider,
+            jioSaavnProvider,
+        ),
         hedgeDelayMs = MupaHyperEngineConfig.providerHedgeDelayMs,
     )
 

@@ -58,6 +58,13 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
         super.attachBaseContext(base)
         // Deteksi hardware flagship & muat status HyperEngine SEBELUM Hilt membentuk OkHttp/Cache/AudioEngine!
         runCatching { FlagshipHyperEngine.initialize(base) }
+        runCatching {
+            val audioPrefs = base.getSharedPreferences("mupa_audio_prefs", Context.MODE_PRIVATE)
+            MupaHyperEngineConfig.losslessFlacEnabled = audioPrefs.getBoolean("lossless_flac_enabled", false)
+            MupaHyperEngineConfig.losslessWifiOnly = audioPrefs.getBoolean("lossless_wifi_only", true)
+            MupaHyperEngineConfig.losslessServerUrl = audioPrefs.getString("lossless_server_url", "").orEmpty()
+            MupaHyperEngineConfig.losslessBearerToken = audioPrefs.getString("lossless_bearer_token", "").orEmpty()
+        }
     }
 
     override fun onCreate() {

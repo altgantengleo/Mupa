@@ -134,10 +134,14 @@ class ProviderRegistry(
         circuitBreaker.resetAll()
     }
 
+    private fun cacheKeyFor(trackId: String): String =
+        if (com.xeno.mupa.core.model.MupaHyperEngineConfig.effectiveLosslessFlacEnabled) "flac:$trackId" else trackId
+
     suspend fun resolve(request: StreamLookupRequest, forceRefresh: Boolean = false): Result<ResolutionOutcome> {
         val startMs = System.currentTimeMillis()
+        val cacheKey = cacheKeyFor(request.trackId)
         if (!forceRefresh) {
-            urlCache.get(request.trackId)?.let { cached ->
+            urlCache.get(cacheKey)?.let { cached ->
                 MupaStreamingDiagnostics.recordTimeToAudio(request.title, "cache", 0L, fromCache = true)
                 return Result.success(
                     ResolutionOutcome(
@@ -149,7 +153,7 @@ class ProviderRegistry(
             }
             // Single-flight dedup: bila prefetch/caller lain sedang me-resolve trackId ini, ikut tunggu hasilnya (0 request ganda!)
             val newDeferred = CompletableDeferred<Result<ResolutionOutcome>>()
-            val existing = inFlightResolutions.putIfAbsent(request.trackId, newDeferred)
+            val existing = inFlightResolutions.putIfAbsent(cacheKey, newDeferred)
             if (existing != null) {
                 val joined = try {
                     existing.await()
@@ -159,7 +163,7 @@ class ProviderRegistry(
                 }
                 if (joined != null) return joined
                 // Pastikan jika sudah masuk cache, langsung kembalikan
-                urlCache.get(request.trackId)?.let { cached ->
+                urlCache.get(cacheKey)?.let { cached ->
                     return Result.success(ResolutionOutcome("cache", cached, fromCache = true))
                 }
                 return resolveUncached(request, startMs)
@@ -175,10 +179,10 @@ class ProviderRegistry(
                 newDeferred.complete(Result.failure(t))
                 throw t
             } finally {
-                inFlightResolutions.remove(request.trackId, newDeferred)
+                inFlightResolutions.remove(cacheKey, newDeferred)
             }
         } else {
-            urlCache.invalidate(request.trackId)
+            urlCache.invalidate(cacheKey)
             return resolveUncached(request, startMs)
         }
     }
@@ -187,7 +191,27 @@ class ProviderRegistry(
         request: StreamLookupRequest,
         startMs: Long,
     ): Result<ResolutionOutcome> {
-        val activeProviders = orderedProviders.filterNot { circuitBreaker.isOpen(it.providerId) }
+        val losslessOn = com.xeno.mupa.core.model.MupaHyperEngineConfig.effectiveLosslessFlacEnabled
+        // Opt-In Lossless FLAC: saat aktif, coba provider "monochrome" lebih dulu (fail-fast 0 retry);
+        // saat nonaktif, filter keluar sepenuhnya (0 ms overhead & hedging InnerTube tetap utuh!).
+        if (losslessOn) {
+            val losslessProvider = orderedProviders.firstOrNull {
+                it.providerId == com.xeno.mupa.streaming.aggregator.providers.MonochromeLosslessProvider.PROVIDER_ID &&
+                    !circuitBreaker.isOpen(it.providerId)
+            }
+            if (losslessProvider != null) {
+                val res = losslessProvider.resolveAudio(request)
+                val flacStream = res.getOrNull()
+                if (flacStream != null) {
+                    return Result.success(finalizeSuccess(losslessProvider.providerId, flacStream, request, startMs))
+                }
+                recordError(losslessProvider.providerId, res.exceptionOrNull())
+            }
+        }
+
+        val activeProviders = orderedProviders
+            .filterNot { it.providerId == com.xeno.mupa.streaming.aggregator.providers.MonochromeLosslessProvider.PROVIDER_ID }
+            .filterNot { circuitBreaker.isOpen(it.providerId) }
         if (activeProviders.isEmpty()) {
             val firstId = orderedProviders.firstOrNull()?.providerId ?: "none"
             return Result.failure(
@@ -225,7 +249,7 @@ class ProviderRegistry(
             val stream = result.getOrNull()
             if (stream != null) {
                 circuitBreaker.recordSuccess(provider.providerId)
-                urlCache.put(request.trackId, stream)
+                urlCache.put(cacheKeyFor(request.trackId), stream)
                 MupaStreamingDiagnostics.recordTimeToAudio(
                     label = request.title,
                     providerId = provider.providerId,
@@ -316,7 +340,7 @@ class ProviderRegistry(
         startMs: Long,
     ): ResolutionOutcome {
         circuitBreaker.recordSuccess(providerId)
-        urlCache.put(request.trackId, stream)
+        urlCache.put(cacheKeyFor(request.trackId), stream)
         MupaStreamingDiagnostics.recordTimeToAudio(
             label = request.title,
             providerId = providerId,

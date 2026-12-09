@@ -188,6 +188,7 @@ internal fun MupaLandscapeNowPlayingContent(
     playerState: MupaPlayerUiState,
     coverSize: Dp,
     isFullBleed: Boolean,
+    fullPlayerStyle: FullPlayerStyle = if (isFullBleed) FullPlayerStyle.FULL_BLEED else FullPlayerStyle.MUPA_AURA,
     bleedSwipeModifier: Modifier,
     progressProvider: () -> Float,
     positionProvider: () -> Long,
@@ -210,6 +211,7 @@ internal fun MupaLandscapeNowPlayingContent(
     onOpenArtist: (com.xeno.mupa.core.model.Artist) -> Unit,
     onAdjustLyricsOffset: (Long) -> Unit,
     onResetLyricsOffset: () -> Unit,
+    onAutoSyncLyricsOffset: () -> Unit = {},
     onRetryLyrics: () -> Unit,
     onSelectLyricsProvider: (String) -> Unit,
     onImportLyricsUri: (android.net.Uri) -> Unit,
@@ -342,11 +344,19 @@ internal fun MupaLandscapeNowPlayingContent(
                             modifier = Modifier.size(14.dp),
                         )
                     }
+                    val isPlayingFlacLandscape = com.xeno.mupa.playback.MupaMediaSessionBridge.latestAudioStats.let { st ->
+                        st.mediaId == track.id && st.mimeType.contains("flac", ignoreCase = true)
+                    }
                     Text(
-                        text = if (audioOutput.isExternalConnected) {
-                            audioOutput.activeDevice.name
-                        } else {
-                            playerState.queueSource.displayLabel.ifBlank { dispSourceLabel }
+                        text = buildString {
+                            append(
+                                if (audioOutput.isExternalConnected) {
+                                    audioOutput.activeDevice.name
+                                } else {
+                                    playerState.queueSource.displayLabel.ifBlank { dispSourceLabel }
+                                },
+                            )
+                            if (isPlayingFlacLandscape) append(" · FLAC")
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = if (audioOutput.isExternalConnected) Color(0xFF34D399) else MupaPalette.LogoCream.copy(alpha = 0.88f),
@@ -729,8 +739,12 @@ internal fun MupaLandscapeNowPlayingContent(
                 )
                 LandscapeMiniActionChip(
                     icon = Icons.Rounded.Layers,
-                    label = if (isFullBleed) "Bleed" else "Aura",
-                    active = isFullBleed,
+                    label = when (fullPlayerStyle) {
+                        FullPlayerStyle.FULL_BLEED -> "Bleed"
+                        FullPlayerStyle.MUPA_MINIMAL -> "Minimal"
+                        FullPlayerStyle.MUPA_AURA -> "Aura"
+                    },
+                    active = fullPlayerStyle != FullPlayerStyle.MUPA_AURA,
                     translucentBackdrop = showBleedVisual,
                     onClick = {
                         haptics.tick()
@@ -925,6 +939,7 @@ internal fun MupaLandscapeNowPlayingContent(
                 onSeekTo = onSeekTo,
                 onAdjustOffset = onAdjustLyricsOffset,
                 onResetOffset = onResetLyricsOffset,
+                onAutoSyncOffset = onAutoSyncLyricsOffset,
                 onRetry = onRetryLyrics,
                 onSelectProvider = onSelectLyricsProvider,
                 onImportLyricsUri = onImportLyricsUri,

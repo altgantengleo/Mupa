@@ -30,14 +30,14 @@ val mupaPulseBaseUrl: String = (
 
 android {
     namespace = "com.xeno.mupa"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.xeno.mupa"
         minSdk = 26
         targetSdk = 35
-        versionCode = 43
-        versionName = "4.6.1"
+        versionCode = 44
+        versionName = "4.7.0"
         buildConfigField("String", "MUPA_PULSE_BASE_URL", "\"$mupaPulseBaseUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

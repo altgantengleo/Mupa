@@ -187,7 +187,10 @@ class MupaPlayerViewModel @Inject constructor(
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _uiState.update { it.copy(isPlaying = isPlaying) }
+            val hasSyncedLyrics = !_uiState.value.lyricsIsPlain && _uiState.value.lyrics.isNotEmpty()
+            com.xeno.mupa.playback.MupaAudioEnergyBridge.captureEnabled = isPlaying && hasSyncedLyrics
             if (isPlaying) {
+                com.xeno.mupa.playback.MupaAudioEnergyBridge.markPlaybackSegmentBoundary()
                 startPositionSync()
             } else {
                 stopPositionSync()
@@ -552,6 +555,7 @@ class MupaPlayerViewModel @Inject constructor(
         viewModelScope.launch {
             com.xeno.mupa.performance.MupaAppLifecycle.isForeground.collect { fg ->
                 if (fg) {
+                    com.xeno.mupa.performance.MupaLiveIslandLyricsManager.cancel(appContext)
                     val ctrl = mediaController
                     if (ctrl != null) {
                         val pos = ctrl.currentPosition.coerceAtLeast(0L)
@@ -567,6 +571,14 @@ class MupaPlayerViewModel @Inject constructor(
                             positionSyncJob = null
                             startPositionSync()
                         }
+                    }
+                } else {
+                    // Saat berpindah ke background saat memutar: bangunkan loop agar Live Island Lyrics langsung muncul!
+                    val ctrl = mediaController
+                    if (ctrl != null && ctrl.isPlaying && com.xeno.mupa.performance.MupaLiveIslandLyricsManager.isEnabled(appContext)) {
+                        positionSyncJob?.cancel()
+                        positionSyncJob = null
+                        startPositionSync()
                     }
                 }
             }
@@ -1178,6 +1190,7 @@ class MupaPlayerViewModel @Inject constructor(
     fun seekTo(positionMs: Long) {
         val dur = _uiState.value.durationMs.coerceAtLeast(1L)
         val clamped = positionMs.coerceIn(0L, dur)
+        com.xeno.mupa.playback.MupaAudioEnergyBridge.markPlaybackSegmentBoundary()
         _playbackProgress.value = _playbackProgress.value.copy(positionMs = clamped, durationMs = dur)
         _uiState.update { it.copy(positionMs = clamped) }
         withController { it.seekTo(clamped) }
@@ -1639,13 +1652,47 @@ class MupaPlayerViewModel @Inject constructor(
     }
 
     fun adjustLyricsOffset(deltaMs: Long) {
+        val trackId = _uiState.value.currentTrack?.id.orEmpty()
+        var saved = 0L
         _uiState.update {
-            it.copy(lyricsOffsetMs = (it.lyricsOffsetMs + deltaMs).coerceIn(-15_000L, 15_000L))
+            saved = (it.lyricsOffsetMs + deltaMs).coerceIn(-15_000L, 15_000L)
+            it.copy(lyricsOffsetMs = saved, lyricsAutoSyncNote = null)
+        }
+        if (trackId.isNotBlank()) {
+            com.xeno.mupa.data.lyrics.MupaLyricsOffsetStore.save(appContext, trackId, saved)
         }
     }
 
     fun resetLyricsOffset() {
-        _uiState.update { it.copy(lyricsOffsetMs = 0L) }
+        val trackId = _uiState.value.currentTrack?.id.orEmpty()
+        _uiState.update { it.copy(lyricsOffsetMs = 0L, lyricsAutoSyncNote = null) }
+        if (trackId.isNotBlank()) {
+            com.xeno.mupa.data.lyrics.MupaLyricsOffsetStore.save(appContext, trackId, 0L)
+        }
+    }
+
+    fun autoSyncLyricsOffset() {
+        val state = _uiState.value
+        val track = state.currentTrack ?: return
+        if (state.lyricsIsPlain || state.lyrics.isEmpty()) return
+        com.xeno.mupa.playback.MupaAudioEnergyBridge.captureEnabled = true
+        val samples = com.xeno.mupa.playback.MupaAudioEnergyBridge.snapshotRecentTrackSamples(
+            currentTrackPositionMs = currentPlaybackPositionMs(),
+        )
+        val res = com.xeno.mupa.data.lyrics.MupaLyricsAutoSyncEngine.estimateOptimalOffset(
+            samples = samples,
+            lines = state.lyrics,
+            currentOffsetMs = state.lyricsOffsetMs,
+        )
+        _uiState.update {
+            it.copy(
+                lyricsOffsetMs = res.offsetMs,
+                lyricsAutoSyncNote = res.statusMessage,
+            )
+        }
+        if (res.changed) {
+            com.xeno.mupa.data.lyrics.MupaLyricsOffsetStore.save(appContext, track.id, res.offsetMs)
+        }
     }
 
     private var activeDeviceProfileKey: String = "speaker"
@@ -1885,6 +1932,11 @@ class MupaPlayerViewModel @Inject constructor(
                 val doc = update.bestDocument
                 if (doc != null) {
                     gotAnyDoc = true
+                    val savedOffset = com.xeno.mupa.data.lyrics.MupaLyricsOffsetStore.load(appContext, track.id)
+                    com.xeno.mupa.playback.MupaAudioEnergyBridge.captureEnabled = doc.isSynced && _uiState.value.isPlaying
+                    if (doc.isSynced) {
+                        com.xeno.mupa.playback.MupaAudioEnergyBridge.markPlaybackSegmentBoundary()
+                    }
                     _uiState.update {
                         it.copy(
                             lyrics = doc.lines,
@@ -1893,6 +1945,8 @@ class MupaPlayerViewModel @Inject constructor(
                             lyricsProviderLabel = doc.providerLabel,
                             lyricsSyncQuality = doc.syncQuality(),
                             lyricsProviderAttempts = update.attempts,
+                            lyricsOffsetMs = if (it.lyricsOffsetMs != 0L) it.lyricsOffsetMs else savedOffset,
+                            lyricsAutoSyncNote = null,
                             lyricsLoading = false,
                             lyricsError = null,
                         )
@@ -2264,28 +2318,57 @@ class MupaPlayerViewModel @Inject constructor(
                 } else {
                     val st = _uiState.value
                     val hasWidget = MupaWidgetUpdater.hasAnyWidget(appContext)
-                    if (hasWidget) {
-                        val (curLyric, nextLyric) = resolveWidgetLyricCue(st, pos)
+                    val liveIslandOn = com.xeno.mupa.performance.MupaLiveIslandLyricsManager.isEnabled(appContext)
+                    val cue = if (hasWidget || liveIslandOn) resolveBackgroundLyricCue(st, pos) else null
+                    if (hasWidget && cue != null) {
                         MupaWidgetUpdater.updateLiveTick(
                             context = appContext,
                             positionMs = pos,
                             durationMs = effectiveDur,
-                            currentLyric = curLyric,
-                            nextLyric = nextLyric,
+                            currentLyric = cue.currentLyric,
+                            nextLyric = cue.nextLyric,
                         )
-                        delay(900L)
-                    } else {
-                        // v2.4 Battery: saat layar mati / background tanpa widget, hemat wakeup 10x
-                        delay(2_500L)
                     }
+                    if (liveIslandOn && cue != null && st.currentTrack != null && !st.lyricsIsPlain && st.lyrics.isNotEmpty()) {
+                        com.xeno.mupa.performance.MupaLiveIslandLyricsManager.update(
+                            context = appContext,
+                            trackId = st.currentTrack.id,
+                            trackTitle = st.currentTrack.title,
+                            artistName = st.currentTrack.artistName,
+                            lineIndex = cue.activeIndex,
+                            currentLyric = cue.currentLyric,
+                            nextLyric = cue.nextLyric,
+                        )
+                    } else if (liveIslandOn) {
+                        com.xeno.mupa.performance.MupaLiveIslandLyricsManager.cancel(appContext)
+                    }
+                    val nextDelayMs = when {
+                        liveIslandOn && cue != null && cue.msUntilNextLine > 0L ->
+                            cue.msUntilNextLine.coerceIn(350L, 2_200L)
+                        hasWidget -> 900L
+                        else -> 2_500L
+                    }
+                    delay(nextDelayMs)
                 }
             }
             flushPendingListenedSeconds()
         }
     }
 
-    private fun resolveWidgetLyricCue(state: MupaPlayerUiState, positionMs: Long): Pair<String, String> {
-        if (state.lyricsIsPlain || state.lyrics.isEmpty()) return "" to ""
+    private data class BackgroundLyricCue(
+        val activeIndex: Int,
+        val currentLyric: String,
+        val nextLyric: String,
+        val msUntilNextLine: Long,
+    )
+
+    private fun resolveWidgetLyricCue(state: MupaPlayerUiState, positionMs: Long): Pair<String, String> =
+        resolveBackgroundLyricCue(state, positionMs).let { it.currentLyric to it.nextLyric }
+
+    private fun resolveBackgroundLyricCue(state: MupaPlayerUiState, positionMs: Long): BackgroundLyricCue {
+        if (state.lyricsIsPlain || state.lyrics.isEmpty()) {
+            return BackgroundLyricCue(-1, "", "", -1L)
+        }
         val effectivePos = positionMs + state.lyricsOffsetMs + 220L
         var activeIdx = -1
         for (i in state.lyrics.indices) {
@@ -2295,13 +2378,15 @@ class MupaPlayerViewModel @Inject constructor(
                 break
             }
         }
+        val nextTimestamp = state.lyrics.getOrNull(activeIdx + 1)?.timestampMs
+        val msUntilNext = if (nextTimestamp != null) (nextTimestamp - effectivePos).coerceAtLeast(300L) else -1L
         if (activeIdx < 0) {
             val first = state.lyrics.firstOrNull { it.text.isNotBlank() }?.text?.trim().orEmpty()
-            return "♪" to first
+            return BackgroundLyricCue(-1, "♪", first, msUntilNext)
         }
         val cur = state.lyrics[activeIdx].text.trim().ifBlank { "♪" }
         val next = state.lyrics.drop(activeIdx + 1).firstOrNull { it.text.isNotBlank() }?.text?.trim().orEmpty()
-        return cur to next
+        return BackgroundLyricCue(activeIdx, cur, next, msUntilNext)
     }
 
     private fun stopPositionSync() {
@@ -2309,6 +2394,7 @@ class MupaPlayerViewModel @Inject constructor(
         lastListenTickElapsedMs = 0L
         positionSyncJob?.cancel()
         positionSyncJob = null
+        com.xeno.mupa.performance.MupaLiveIslandLyricsManager.cancel(appContext)
     }
 
     private fun extractUltraDynamicForTrack(track: Track) = ultraDynamicPrewarmer.extractForTrack(track)

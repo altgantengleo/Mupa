@@ -81,6 +81,7 @@ data class MupaPlayerUiState(
     val lyricsSyncQuality: LyricsSyncQuality? = null,
     val lyricsProviderAttempts: List<LyricsProviderAttempt> = emptyList(),
     val lyricsOffsetMs: Long = 0L,
+    val lyricsAutoSyncNote: String? = null,
     val eqPreset: EqPreset = EqPreset.FLAT,
     val eqGainsDb: List<Float> = EqPreset.FLAT.gainsDb,
     val eqSubBassDb: Float = 0f,

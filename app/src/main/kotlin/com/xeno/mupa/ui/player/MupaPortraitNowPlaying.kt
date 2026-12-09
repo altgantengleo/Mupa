@@ -201,6 +201,7 @@ internal fun FullNowPlayingContent(
     onOpenCinema: () -> Unit,
     onAdjustLyricsOffset: (Long) -> Unit,
     onResetLyricsOffset: () -> Unit,
+    onAutoSyncLyricsOffset: () -> Unit = {},
     onCycleSleepTimer: () -> Unit,
     onCyclePlaybackSpeed: () -> Unit = {},
     onSetPlaybackSpeed: (Float) -> Unit = {},
@@ -232,6 +233,12 @@ internal fun FullNowPlayingContent(
         (maxWidthDp - 48.dp).coerceIn(220.dp, 340.dp)
     }
     val isFullBleed = fullPlayerStyle == FullPlayerStyle.FULL_BLEED
+    val isMinimalMode = fullPlayerStyle == FullPlayerStyle.MUPA_MINIMAL
+    val effectiveCoverSize = if (isMinimalMode && !isLandscapeLayout) {
+        (maxWidthDp - 72.dp).coerceIn(200.dp, 304.dp)
+    } else {
+        coverSize
+    }
 
     if (isLandscapeLayout) {
         MupaLandscapeNowPlayingContent(
@@ -242,6 +249,7 @@ internal fun FullNowPlayingContent(
             playerState = playerState,
             coverSize = coverSize,
             isFullBleed = isFullBleed,
+            fullPlayerStyle = fullPlayerStyle,
             bleedSwipeModifier = bleedSwipeModifier,
             progressProvider = progressProvider,
             positionProvider = positionProvider,
@@ -264,6 +272,7 @@ internal fun FullNowPlayingContent(
             onOpenArtist = onOpenArtist,
             onAdjustLyricsOffset = onAdjustLyricsOffset,
             onResetLyricsOffset = onResetLyricsOffset,
+            onAutoSyncLyricsOffset = onAutoSyncLyricsOffset,
             onRetryLyrics = onRetryLyrics,
             onSelectLyricsProvider = onSelectLyricsProvider,
             onImportLyricsUri = onImportLyricsUri,
@@ -507,7 +516,7 @@ internal fun FullNowPlayingContent(
                 // Slot anchor presisi untuk cover tunggal
                 Box(
                     modifier = Modifier
-                        .size(coverSize)
+                        .size(effectiveCoverSize)
                         .onGloballyPositioned { coords ->
                             val pos = coords.positionInRoot()
                             onCoverSlotPositioned?.invoke(pos.x, pos.y)
@@ -515,15 +524,21 @@ internal fun FullNowPlayingContent(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (renderEmbeddedCover && !showInlineLyrics && (!isFullBleed || track.artworkUrl.isNullOrBlank())) {
+                        val artShape = if (isMinimalMode) RoundedCornerShape(18.dp) else MupaRadii.ArtworkLarge
                         MupaArtworkBox(
                             artworkUrl = track.artworkUrl,
                             contentDescription = disp.title,
-                            size = coverSize,
-                            shape = MupaRadii.ArtworkLarge,
+                            size = effectiveCoverSize,
+                            shape = artShape,
                             iconSize = 68.dp,
                             memoryCacheKey = "mupa_cover_${track.id}",
                             enableCrossfade = false,
                             decodeSizePxOverride = 768,
+                            modifier = if (isMinimalMode) {
+                                Modifier.border(1.dp, Color.White.copy(alpha = 0.14f), artShape)
+                            } else {
+                                Modifier
+                            },
                         )
                     }
                 }
@@ -535,6 +550,7 @@ internal fun FullNowPlayingContent(
                     onSeekTo = onSeekTo,
                     onAdjustOffset = onAdjustLyricsOffset,
                     onResetOffset = onResetLyricsOffset,
+                    onAutoSyncOffset = onAutoSyncLyricsOffset,
                     onRetry = onRetryLyrics,
                     onSelectProvider = onSelectLyricsProvider,
                     onImportLyricsUri = onImportLyricsUri,
@@ -645,6 +661,22 @@ internal fun FullNowPlayingContent(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
+                    val isPlayingFlac = com.xeno.mupa.playback.MupaMediaSessionBridge.latestAudioStats.let { st ->
+                        st.mediaId == track.id && st.mimeType.contains("flac", ignoreCase = true)
+                    }
+                    if (isPlayingFlac) {
+                        Text(
+                            text = "FLAC",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .padding(start = 6.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                        )
+                    }
                     if (canOpenArtistCatalog) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,

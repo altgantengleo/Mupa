@@ -117,6 +117,10 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
     private var fluxFilled = 0
     private var hopsSinceBpm = 0
 
+    // State 1-pole ringan untuk pita vokal (300 Hz - 3.4 kHz) khusus LyricsAutoSync
+    private var vocalLowState = 0.0
+    private var vocalHighState = 0.0
+
     fun setPassThrough() {
         role = MixDeckRole.PASS_THROUGH
         targetProgress = 0f
@@ -180,8 +184,9 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
         val activeRole = role
         val superOn = MupaCrossfadeConfig.isSuperCrossfadeEnabled()
 
-        // Fast-path: 0% CPU saat tidak crossfade dan Super Crossfade mati
-        if (activeRole == MixDeckRole.PASS_THROUGH && !superOn) {
+        // Fast-path: 0% CPU saat tidak crossfade, Super Crossfade mati, dan LyricsAutoSync tidak merekam
+        val captureVocal = MupaAudioEnergyBridge.captureEnabled
+        if (activeRole == MixDeckRole.PASS_THROUGH && !superOn && !captureVocal) {
             val out = replaceOutputBuffer(remaining)
             out.put(inputBuffer)
             out.flip()
@@ -205,7 +210,12 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
                 resetFilterState()
             }
             smoothedGain = 1f
-            analyzeBeatAndEnergy(inputBuffer, startPos, totalFrames, bytesPerFrame)
+            if (superOn) {
+                analyzeBeatAndEnergy(inputBuffer, startPos, totalFrames, bytesPerFrame)
+            }
+            if (captureVocal) {
+                sampleVocalEnvelopeDecimated(inputBuffer, startPos, totalFrames, bytesPerFrame)
+            }
             return
         }
 
@@ -340,6 +350,41 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
                 cutoff to wet
             }
             MixDeckRole.PASS_THROUGH -> 1_000.0 to 0f
+        }
+    }
+
+    private fun sampleVocalEnvelopeDecimated(
+        buf: ByteBuffer,
+        startPos: Int,
+        totalFrames: Int,
+        bytesPerFrame: Int,
+    ) {
+        if (totalFrames <= 0) return
+        val stride = 8
+        var count = 0
+        var fullAcc = 0.0
+        var vocalAcc = 0.0
+        var f = 0
+        while (f < totalFrames) {
+            val offset = startPos + f * bytesPerFrame
+            val sample = if (isFloatEncoding) {
+                buf.getFloat(offset).toDouble()
+            } else {
+                buf.getShort(offset).toDouble() / 32768.0
+            }
+            // Bandpass 1-pole kasar di pita vokal (~300 Hz .. 3.4 kHz pada 48 kHz / stride 8 = 6 kHz)
+            vocalLowState += (sample - vocalLowState) * 0.28
+            vocalHighState += (sample - vocalHighState) * 0.82
+            val vocalBand = vocalHighState - vocalLowState
+            fullAcc += sample * sample
+            vocalAcc += vocalBand * vocalBand
+            count++
+            f += stride
+        }
+        if (count > 0) {
+            val fullRms = sqrt(fullAcc / count).toFloat()
+            val vocalRms = sqrt(vocalAcc / count).toFloat()
+            MupaAudioEnergyBridge.recordAudioBlock(vocalRms = vocalRms, fullRms = fullRms)
         }
     }
 

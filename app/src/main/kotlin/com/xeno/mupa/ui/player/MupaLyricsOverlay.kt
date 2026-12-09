@@ -116,6 +116,7 @@ fun MupaInlineLyricsPanel(
     onSeekTo: (Long) -> Unit,
     onAdjustOffset: (Long) -> Unit,
     onResetOffset: () -> Unit,
+    onAutoSyncOffset: () -> Unit = {},
     onRetry: () -> Unit,
     onSelectProvider: (String) -> Unit = {},
     onImportLyricsUri: (Uri) -> Unit = {},
@@ -397,15 +398,42 @@ fun MupaInlineLyricsPanel(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text = "Sinkronisasi Waktu",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.78f),
-                        )
+                        Column(modifier = Modifier.weight(1f, fill = false)) {
+                            Text(
+                                text = "Sinkronisasi Waktu",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.78f),
+                                maxLines = 1,
+                            )
+                            if (!playerState.lyricsAutoSyncNote.isNullOrBlank()) {
+                                Text(
+                                    text = playerState.lyricsAutoSyncNote,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(MupaRadii.Pill)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
+                                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), MupaRadii.Pill)
+                                    .clickable { onAutoSyncOffset() }
+                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "Auto",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                )
+                            }
                             Box(
                                 modifier = Modifier
                                     .size(34.dp)
@@ -420,7 +448,7 @@ fun MupaInlineLyricsPanel(
                                 text = secStr,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = if (playerState.lyricsOffsetMs == 0L) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.clickable { onResetOffset() }.padding(horizontal = 6.dp),
+                                modifier = Modifier.clickable { onResetOffset() }.padding(horizontal = 4.dp),
                             )
                             Box(
                                 modifier = Modifier

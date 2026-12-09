@@ -26,6 +26,24 @@ object MupaHyperEngineConfig {
     @Volatile
     var dualNetworkBoostEnabled: Boolean = false
 
+    // --- Audio Lossless / FLAC Opt-In (v4.7.0 — default OFF, 0ms overhead saat mati) ---
+    @Volatile
+    var losslessFlacEnabled: Boolean = false
+
+    @Volatile
+    var losslessWifiOnly: Boolean = true
+
+    @Volatile
+    var losslessServerUrl: String = ""
+
+    @Volatile
+    var losslessBearerToken: String = ""
+
+    val effectiveLosslessFlacEnabled: Boolean
+        get() = losslessFlacEnabled &&
+            !effectiveDataSaverEnabled &&
+            (!losslessWifiOnly || !isCurrentlyOnMeteredCellular)
+
     /** Status efektif Data Saver (manual ON atau otomatis di jaringan seluler 4G/5G). */
     val effectiveDataSaverEnabled: Boolean
         get() = isDataSaverEnabled || (autoDataSaverOnCellular && isCurrentlyOnMeteredCellular)

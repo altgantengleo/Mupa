@@ -143,6 +143,7 @@ fun MupaApp(
     positionProvider: () -> Long = { playerState.positionMs },
     onAdjustLyricsOffset: (Long) -> Unit,
     onResetLyricsOffset: () -> Unit,
+    onAutoSyncLyricsOffset: () -> Unit = {},
     onCycleSleepTimer: () -> Unit,
     onSetSleepTimerMinutes: (Int?) -> Unit = {},
     onSetSleepTimerEndOfTrack: () -> Unit = {},
@@ -575,6 +576,7 @@ fun MupaApp(
                         onImportLyricsUri = onImportLyricsUri,
                         onAdjustLyricsOffset = onAdjustLyricsOffset,
                         onResetLyricsOffset = onResetLyricsOffset,
+                        onAutoSyncLyricsOffset = onAutoSyncLyricsOffset,
                         onCycleSleepTimer = onCycleSleepTimer,
                         onSetSleepTimerMinutes = onSetSleepTimerMinutes,
                         onSetSleepTimerEndOfTrack = onSetSleepTimerEndOfTrack,
@@ -604,11 +606,9 @@ fun MupaApp(
                         swipeSensitivity = uiState.preferences.playerSwipeSensitivity,
                         fullPlayerStyle = uiState.preferences.fullPlayerStyle,
                         onToggleFullPlayerStyle = {
-                            val next = if (uiState.preferences.fullPlayerStyle == com.xeno.mupa.core.model.FullPlayerStyle.MUPA_AURA) {
-                                com.xeno.mupa.core.model.FullPlayerStyle.FULL_BLEED
-                            } else {
-                                com.xeno.mupa.core.model.FullPlayerStyle.MUPA_AURA
-                            }
+                            val entries = com.xeno.mupa.core.model.FullPlayerStyle.entries
+                            val idx = entries.indexOf(uiState.preferences.fullPlayerStyle).coerceAtLeast(0)
+                            val next = entries[(idx + 1) % entries.size]
                             onFullPlayerStyleChange(next)
                         },
                     )

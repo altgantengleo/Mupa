@@ -311,6 +311,7 @@ class MainActivity : ComponentActivity() {
                     positionProvider = playerViewModel::currentPlaybackPositionMs,
                     onAdjustLyricsOffset = playerViewModel::adjustLyricsOffset,
                     onResetLyricsOffset = playerViewModel::resetLyricsOffset,
+                    onAutoSyncLyricsOffset = playerViewModel::autoSyncLyricsOffset,
                     onCycleSleepTimer = playerViewModel::cycleSleepTimer,
                     onSetSleepTimerMinutes = playerViewModel::setSleepTimerMinutes,
                     onSetSleepTimerEndOfTrack = playerViewModel::setSleepTimerEndOfTrack,

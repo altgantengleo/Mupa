@@ -44,6 +44,7 @@ enum class FullPlayerStyle(
 ) {
     MUPA_AURA("Mupa Aura", "Gaya khas Mupa — sampul berbingkai presisi dengan aura Ultra Dynamic"),
     FULL_BLEED("Full Bleed", "Sampul penuh tepi-ke-tepi meleleh mulus ke panel kontrol"),
+    MUPA_MINIMAL("Minimalis", "Kanvas bersih, sampul berbingkai tipis, nol distraksi & super hemat GPU"),
 }
 
 enum class SearchRegion(
