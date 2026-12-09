@@ -157,6 +157,15 @@ class MainActivity : ComponentActivity() {
             var pendingUpdateRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
             LaunchedEffect(uiState.isReady) {
                 if (!uiState.isReady) return@LaunchedEffect
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                    com.xeno.mupa.performance.MupaLiveIslandLyricsManager.shouldAutoRequestNotificationPermission(applicationContext)
+                ) {
+                    androidx.core.app.ActivityCompat.requestPermissions(
+                        this@MainActivity,
+                        arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                        1044,
+                    )
+                }
                 delay(1_800L)
                 val channel = MupaGitHubUpdater.getChannel(applicationContext)
                 val result = MupaGitHubUpdater.checkLatestRelease(channel = channel)

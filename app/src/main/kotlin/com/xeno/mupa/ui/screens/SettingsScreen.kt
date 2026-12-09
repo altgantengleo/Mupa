@@ -1463,17 +1463,51 @@ fun SettingsScreen(
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                            // Android 16 Live Update / HyperOS 3.0 Super Island Lyrics (v4.7.0)
+                            // Android 16 Live Update / HyperOS 3.0 Super Island Lyrics (v4.7.1)
                             run {
                                 val islandCtx = LocalContext.current
+                                val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
                                 var liveIslandEnabled by remember {
                                     mutableStateOf(
                                         com.xeno.mupa.performance.MupaLiveIslandLyricsManager.isEnabled(islandCtx),
                                     )
                                 }
-                                val canPromote = remember(liveIslandEnabled) {
-                                    com.xeno.mupa.performance.MupaLiveIslandLyricsManager.canPostPromoted(islandCtx)
+                                var notifPermGranted by remember {
+                                    mutableStateOf(
+                                        com.xeno.mupa.performance.MupaLiveIslandLyricsManager.hasNotificationPermission(islandCtx),
+                                    )
                                 }
+                                var canPromote by remember {
+                                    mutableStateOf(
+                                        com.xeno.mupa.performance.MupaLiveIslandLyricsManager.canPostPromoted(islandCtx),
+                                    )
+                                }
+                                var islandTestFeedback by remember { mutableStateOf<String?>(null) }
+
+                                val notifPermissionLauncher = rememberLauncherForActivityResult(
+                                    contract = ActivityResultContracts.RequestPermission(),
+                                ) { granted ->
+                                    notifPermGranted = granted &&
+                                        com.xeno.mupa.performance.MupaLiveIslandLyricsManager.hasNotificationPermission(islandCtx)
+                                    canPromote = com.xeno.mupa.performance.MupaLiveIslandLyricsManager.canPostPromoted(islandCtx)
+                                    if (!notifPermGranted) {
+                                        islandTestFeedback = "Izin notifikasi ditolak — buka Pengaturan Notifikasi untuk mengaktifkan"
+                                    } else {
+                                        islandTestFeedback = null
+                                    }
+                                }
+
+                                DisposableEffect(lifecycleOwner, islandCtx) {
+                                    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                                        if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                                            notifPermGranted = com.xeno.mupa.performance.MupaLiveIslandLyricsManager.hasNotificationPermission(islandCtx)
+                                            canPromote = com.xeno.mupa.performance.MupaLiveIslandLyricsManager.canPostPromoted(islandCtx)
+                                        }
+                                    }
+                                    lifecycleOwner.lifecycle.addObserver(observer)
+                                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                                }
+
                                 MupaSettingRow(
                                     title = "Lirik Live Island",
                                     subtitle = "Tampilkan baris lirik aktif di kapsul status bar Android 16 / HyperOS Super Island saat di latar belakang",
@@ -1481,9 +1515,12 @@ fun SettingsScreen(
                                     onCheckedChange = { enabled ->
                                         liveIslandEnabled = enabled
                                         com.xeno.mupa.performance.MupaLiveIslandLyricsManager.setEnabled(islandCtx, enabled)
+                                        if (enabled && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU && !notifPermGranted) {
+                                            notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                        }
                                     },
                                 )
-                                if (liveIslandEnabled && android.os.Build.VERSION.SDK_INT >= 36 && !canPromote) {
+                                if (liveIslandEnabled) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1491,22 +1528,72 @@ fun SettingsScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
+                                        val statusText = when {
+                                            !notifPermGranted -> islandTestFeedback ?: "Izin notifikasi HP belum aktif (wajib untuk Live Island)"
+                                            android.os.Build.VERSION.SDK_INT >= 36 && !canPromote ->
+                                                "Izin Live Update sistem belum aktif"
+                                            else -> islandTestFeedback ?: "Siap — tampil otomatis saat pindah aplikasi"
+                                        }
                                         Text(
-                                            text = "Izin Live Update sistem belum aktif",
+                                            text = statusText,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = themePrimary,
-                                        )
-                                        MupaTextButton(
-                                            text = "Izinkan",
-                                            accent = true,
-                                            onClick = {
-                                                runCatching {
-                                                    islandCtx.startActivity(
-                                                        com.xeno.mupa.performance.MupaLiveIslandLyricsManager.buildPromotionSettingsIntent(islandCtx),
-                                                    )
-                                                }
+                                            color = if (!notifPermGranted || (android.os.Build.VERSION.SDK_INT >= 36 && !canPromote)) {
+                                                themePrimary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
                                             },
+                                            maxLines = 2,
+                                            modifier = Modifier.weight(1f).padding(end = 8.dp),
                                         )
+                                        when {
+                                            !notifPermGranted -> MupaTextButton(
+                                                text = "Izinkan",
+                                                accent = true,
+                                                onClick = {
+                                                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                                                        val act = islandCtx as? android.app.Activity
+                                                        val permanentlyDenied = act != null &&
+                                                            !androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(
+                                                                act,
+                                                                android.Manifest.permission.POST_NOTIFICATIONS,
+                                                            ) && islandTestFeedback != null
+                                                        if (permanentlyDenied) {
+                                                            runCatching {
+                                                                islandCtx.startActivity(
+                                                                    com.xeno.mupa.performance.MupaLiveIslandLyricsManager.buildNotificationSettingsIntent(islandCtx),
+                                                                )
+                                                            }
+                                                        } else {
+                                                            notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                                        }
+                                                    } else {
+                                                        runCatching {
+                                                            islandCtx.startActivity(
+                                                                com.xeno.mupa.performance.MupaLiveIslandLyricsManager.buildNotificationSettingsIntent(islandCtx),
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                            )
+                                            android.os.Build.VERSION.SDK_INT >= 36 && !canPromote -> MupaTextButton(
+                                                text = "Izinkan",
+                                                accent = true,
+                                                onClick = {
+                                                    runCatching {
+                                                        islandCtx.startActivity(
+                                                            com.xeno.mupa.performance.MupaLiveIslandLyricsManager.buildPromotionSettingsIntent(islandCtx),
+                                                        )
+                                                    }
+                                                },
+                                            )
+                                            else -> MupaTextButton(
+                                                text = "Tes",
+                                                accent = true,
+                                                onClick = {
+                                                    islandTestFeedback = com.xeno.mupa.performance.MupaLiveIslandLyricsManager.postTestPreview(islandCtx)
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }

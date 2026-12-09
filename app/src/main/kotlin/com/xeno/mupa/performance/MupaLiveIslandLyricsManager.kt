@@ -11,26 +11,28 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.xeno.mupa.R
 import com.xeno.mupa.playback.MupaPlaybackService
-import org.json.JSONObject
 
 /**
  * Pengelola Lirik Live Update untuk Android 16 (API 36) & Xiaomi HyperOS 3.0 Super Island.
  *
- * Prinsip hemat daya & anti-spam:
- * - Hanya aktif saat aplikasi berada di background, lagu sedang diputar, dan lirik tersinkron tersedia.
- * - Deduplikasi ketat berdasarkan (trackId, lineIndex, text) -> hanya memanggil notify() saat baris berubah.
- * - Otomatis membatalkan notifikasi begitu kembali ke foreground, jeda, atau dimatikan.
+ * Menggunakan protokol standar Android 16 Promoted Ongoing (`EXTRA_REQUEST_PROMOTED_ONGOING`,
+ * `Notification.ProgressStyle`, `setShortCriticalText`) agar diterjemahkan langsung oleh
+ * `PromotedNotificationParamUtils` HyperOS 3.0 ke kapsul Super Island tanpa bentrok signature OEM.
  */
 object MupaLiveIslandLyricsManager {
+    private const val TAG = "MupaLiveIsland"
     private const val PREFS_NAME = "mupa_audio_prefs"
     private const val KEY_ENABLED = "live_island_lyrics_enabled"
-    private const val CHANNEL_ID = "mupa_live_island_lyrics_v1"
+    private const val KEY_ASKED_NOTIF_PERM = "asked_notif_perm_v47"
+    private const val CHANNEL_ID = "mupa_live_island_lyrics_v2"
     private const val NOTIFICATION_ID = 1042
     private const val CONTENT_INTENT_REQ = 1043
     private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
+    private const val PROGRESS_MAX = 1000
 
     @Volatile
     private var cachedEnabled: Boolean? = null
@@ -71,11 +73,40 @@ object MupaLiveIslandLyricsManager {
         }
     }
 
+    fun shouldAutoRequestNotificationPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+        if (!isEnabled(context) || hasNotificationPermission(context)) return false
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_ASKED_NOTIF_PERM, false)) return false
+        prefs.edit().putBoolean(KEY_ASKED_NOTIF_PERM, true).apply()
+        return true
+    }
+
+    fun hasNotificationPermission(context: Context): Boolean {
+        val appCtx = context.applicationContext
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                appCtx,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return false
+        }
+        val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        return nm?.areNotificationsEnabled() != false
+    }
+
     fun canPostPromoted(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < 36) return true
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+        val nm = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return false
         return runCatching { nm.canPostPromotedNotifications() }.getOrDefault(false)
     }
+
+    fun buildNotificationSettingsIntent(context: Context): Intent =
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
 
     fun buildPromotionSettingsIntent(context: Context): Intent {
         if (Build.VERSION.SDK_INT >= 36) {
@@ -84,9 +115,45 @@ object MupaLiveIslandLyricsManager {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         }
-        return Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return buildNotificationSettingsIntent(context)
+    }
+
+    fun postTestPreview(context: Context): String {
+        if (!hasNotificationPermission(context)) {
+            return "Izin notifikasi belum aktif — ketuk Izinkan dulu"
+        }
+        val appCtx = context.applicationContext
+        val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return "NotificationManager tidak tersedia"
+        ensureChannel(nm)
+
+        val notif = buildLiveLyricNotification(
+            context = appCtx,
+            lyricLine = "♪ Lirik Live Mupa aktif di Island",
+            nextLine = "Putar lagu & pindah aplikasi untuk melihat lirik langsung",
+            trackTitle = "Mupa Live Island",
+            artistName = "Siap digunakan",
+            progressRatio = 0.45f,
+        )
+        val promotable = if (Build.VERSION.SDK_INT >= 36) {
+            runCatching { notif.hasPromotableCharacteristics() }.getOrDefault(false)
+        } else {
+            true
+        }
+        return runCatching {
+            nm.notify(NOTIFICATION_ID, notif)
+            isCurrentlyPosted = true
+            lastTrackId = "__test__"
+            lastLineIndex = -1
+            lastLyricText = "test"
+            Log.d(TAG, "postTestPreview: posted promotable=$promotable canPromote=${canPostPromoted(appCtx)}")
+            if (Build.VERSION.SDK_INT >= 36 && !canPostPromoted(appCtx)) {
+                "Notifikasi terkirim, aktifkan izin Live Update agar masuk Super Island"
+            } else {
+                "Terkirim! Cek kapsul status bar / Super Island sekarang"
+            }
+        }.getOrElse { err ->
+            "Gagal mengirim notifikasi: ${err.message}"
         }
     }
 
@@ -98,29 +165,28 @@ object MupaLiveIslandLyricsManager {
         lineIndex: Int,
         currentLyric: String,
         nextLyric: String,
+        positionMs: Long = 0L,
+        durationMs: Long = 0L,
     ) {
         if (!isEnabled(context)) {
             if (isCurrentlyPosted) cancel(context)
             return
         }
-        val cleanLine = currentLyric.replace(Regex("""\s+"""), " ").trim()
-        if (cleanLine.isBlank() || cleanLine == "♪") {
-            if (isCurrentlyPosted && lastTrackId != trackId) {
-                cancel(context)
-            }
-            return
+        if (!hasNotificationPermission(context)) return
+
+        val cleanedCur = currentLyric.replace(Regex("""\s+"""), " ").trim()
+        val cleanedNext = nextLyric.replace(Regex("""\s+"""), " ").trim()
+        val displayLine = when {
+            cleanedCur.isNotBlank() && cleanedCur != "♪" -> cleanedCur
+            cleanedNext.isNotBlank() && cleanedNext != "♪" -> "♪ $cleanedNext"
+            trackTitle.isNotBlank() -> "♪ $trackTitle"
+            else -> return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return
-        }
+
         if (isCurrentlyPosted &&
             trackId == lastTrackId &&
             lineIndex == lastLineIndex &&
-            cleanLine == lastLyricText
+            displayLine == lastLyricText
         ) {
             return
         }
@@ -129,60 +195,26 @@ object MupaLiveIslandLyricsManager {
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         ensureChannel(nm)
 
-        val pillText = compactPillText(cleanLine, maxChars = 32)
-        val subtitle = buildString {
-            append(trackTitle.ifBlank { "Mupa" })
-            if (artistName.isNotBlank()) {
-                append(" · ")
-                append(artistName)
-            }
+        val ratio = if (durationMs > 0L) {
+            (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
         }
-        val expandedBody = buildString {
-            append(cleanLine)
-            val cleanNext = nextLyric.replace(Regex("""\s+"""), " ").trim()
-            if (cleanNext.isNotBlank() && cleanNext != "♪") {
-                append("\n")
-                append(cleanNext)
-            }
-            append("\n")
-            append(subtitle)
-        }
-
-        val contentIntent = buildOpenNowPlayingIntent(appCtx)
-        val extras = Bundle().apply {
-            putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true)
-            if (isXiaomiHyperOsDevice()) {
-                runCatching {
-                    putString("miui.focus.param", buildHyperOsIslandJson(pillText, cleanLine, subtitle))
-                }
-            }
-        }
-
-        val builder = Notification.Builder(appCtx, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(cleanLine)
-            .setContentText(subtitle)
-            .setSubText("Lirik Live")
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setShowWhen(false)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setCategory(Notification.CATEGORY_STATUS)
-            .setStyle(Notification.BigTextStyle().bigText(expandedBody).setBigContentTitle(trackTitle.ifBlank { "Mupa" }))
-            .addExtras(extras)
-            .apply {
-                if (contentIntent != null) setContentIntent(contentIntent)
-                if (Build.VERSION.SDK_INT >= 36) {
-                    setShortCriticalText(pillText)
-                }
-            }
+        val notif = buildLiveLyricNotification(
+            context = appCtx,
+            lyricLine = displayLine,
+            nextLine = cleanedNext,
+            trackTitle = trackTitle,
+            artistName = artistName,
+            progressRatio = ratio,
+        )
 
         runCatching {
-            nm.notify(NOTIFICATION_ID, builder.build())
+            nm.notify(NOTIFICATION_ID, notif)
             isCurrentlyPosted = true
             lastTrackId = trackId
             lastLineIndex = lineIndex
-            lastLyricText = cleanLine
+            lastLyricText = displayLine
         }
     }
 
@@ -198,7 +230,72 @@ object MupaLiveIslandLyricsManager {
         }
     }
 
-    internal fun compactPillText(raw: String, maxChars: Int = 32): String {
+    private fun buildLiveLyricNotification(
+        context: Context,
+        lyricLine: String,
+        nextLine: String,
+        trackTitle: String,
+        artistName: String,
+        progressRatio: Float,
+    ): Notification {
+        val pillText = compactPillText(lyricLine, maxChars = 26)
+        val subtitle = buildString {
+            append(trackTitle.ifBlank { "Mupa" })
+            if (artistName.isNotBlank()) {
+                append(" · ")
+                append(artistName)
+            }
+        }
+        val expandedBody = buildString {
+            append(lyricLine)
+            if (nextLine.isNotBlank() && nextLine != "♪" && nextLine != lyricLine) {
+                append("\n")
+                append(nextLine)
+            }
+            append("\n")
+            append(subtitle)
+        }
+
+        val contentIntent = buildOpenNowPlayingIntent(context)
+        val extras = Bundle().apply {
+            putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true)
+        }
+
+        val builder = Notification.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(lyricLine)
+            .setContentText(subtitle)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setColorized(false)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .addExtras(extras)
+            .apply {
+                if (contentIntent != null) setContentIntent(contentIntent)
+                if (Build.VERSION.SDK_INT >= 36) {
+                    setShortCriticalText(pillText)
+                    val progressVal = (progressRatio * PROGRESS_MAX).toInt().coerceIn(0, PROGRESS_MAX)
+                    val progressStyle = Notification.ProgressStyle()
+                        .setStyledByProgress(true)
+                        .setProgress(progressVal)
+                        .setProgressSegments(
+                            listOf(Notification.ProgressStyle.Segment(PROGRESS_MAX)),
+                        )
+                    setStyle(progressStyle)
+                } else {
+                    setStyle(
+                        Notification.BigTextStyle()
+                            .bigText(expandedBody)
+                            .setBigContentTitle(trackTitle.ifBlank { "Mupa" }),
+                    )
+                }
+            }
+
+        return builder.build()
+    }
+
+    internal fun compactPillText(raw: String, maxChars: Int = 26): String {
         val cleaned = raw.replace(Regex("""\s+"""), " ").trim()
         if (cleaned.length <= maxChars) return cleaned
         val cut = cleaned.substring(0, maxChars - 1)
@@ -214,7 +311,7 @@ object MupaLiveIslandLyricsManager {
             "Lirik Live Island",
             NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
-            description = "Menampilkan baris lirik aktif pada kapsul Android 16 Live Update / HyperOS Super Island"
+            description = "Menampilkan baris lirik aktif di kapsul Android 16 Live Update / HyperOS Super Island"
             setSound(null, null)
             enableVibration(false)
             enableLights(false)
@@ -236,42 +333,5 @@ object MupaLiveIslandLyricsManager {
             launch,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-    }
-
-    private fun isXiaomiHyperOsDevice(): Boolean {
-        val m = Build.MANUFACTURER.lowercase()
-        val b = Build.BRAND.lowercase()
-        return m.contains("xiaomi") || b.contains("xiaomi") || b.contains("redmi") || b.contains("poco")
-    }
-
-    private fun buildHyperOsIslandJson(pillText: String, fullLine: String, subtitle: String): String {
-        val textInfo = JSONObject().apply {
-            put("title", pillText)
-            put("content", subtitle)
-            put("showHighlightColor", true)
-        }
-        val paramIsland = JSONObject().apply {
-            put("islandProperty", 1)
-            put("bigIslandArea", JSONObject().apply {
-                put("textInfo", textInfo)
-            })
-            put("smallIslandArea", JSONObject().apply {
-                put("combinePicInfo", JSONObject().apply {
-                    put("title", pillText)
-                })
-            })
-        }
-        val paramV2 = JSONObject().apply {
-            put("protocol", 3)
-            put("business", "media")
-            put("ticker", pillText)
-            put("enableFloat", false)
-            put("islandFirstFloat", false)
-            put("aodTitle", fullLine)
-            put("param_island", paramIsland)
-        }
-        return JSONObject().apply {
-            put("param_v2", paramV2)
-        }.toString()
     }
 }

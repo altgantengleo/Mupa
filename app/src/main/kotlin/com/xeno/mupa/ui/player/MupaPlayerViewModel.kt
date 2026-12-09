@@ -2338,6 +2338,8 @@ class MupaPlayerViewModel @Inject constructor(
                             lineIndex = cue.activeIndex,
                             currentLyric = cue.currentLyric,
                             nextLyric = cue.nextLyric,
+                            positionMs = pos,
+                            durationMs = effectiveDur,
                         )
                     } else if (liveIslandOn) {
                         com.xeno.mupa.performance.MupaLiveIslandLyricsManager.cancel(appContext)
