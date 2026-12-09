@@ -31,7 +31,7 @@ class KugouAndJapanLyricsProvider @Inject constructor(
 ) : LyricsProvider {
 
     override val providerId: String = PROVIDER_ID
-    override val providerLabel: String = "Kugou · JP/Asia"
+    override val providerLabel: String = "Kugou · KR/JP/Asia"
     override val priority: Int = 28
 
     private val client: OkHttpClient = baseClient.newBuilder()
@@ -41,7 +41,7 @@ class KugouAndJapanLyricsProvider @Inject constructor(
         .build()
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-    private val jpAliasCache = object : LruCache<String, Pair<String, String>>(64) {}
+    private val aliasCache = object : LruCache<String, Pair<String, String>>(96) {}
 
     override suspend fun fetch(request: LyricsRequest): Result<LyricsDocument> = withContext(Dispatchers.IO) {
         val cleanTitle = cleanJapaneseTitle(request.title)
@@ -50,17 +50,29 @@ class KugouAndJapanLyricsProvider @Inject constructor(
             return@withContext Result.failure(StreamingError.Unavailable("Judul kosong"))
         }
 
-        // 1. Cari alias Kanji/Kana asli lewat iTunes Japan (cepat & gratis)
-        val nativeAlias = resolveJapaneseNativeAlias(cleanTitle, cleanArtist)
+        // 1. Pisahkan judul/artis dwibahasa (mis. "밤양갱 (Bam Yang Gang)", "아이유 (IU)", "夜に駆ける (Into The Night)")
+        val bilingualVariants = extractBilingualVariants(cleanTitle, cleanArtist)
+
+        // 2. Cari alias asli Korea (country=kr) & Jepang (country=jp) lewat iTunes (cepat, gratis, cached)
+        val hasHangul = containsHangul(cleanTitle) || containsHangul(cleanArtist)
+        val hasKana = containsKana(cleanTitle) || containsKana(cleanArtist)
+        val krAlias = if (!hasKana) resolveRegionalNativeAlias(cleanTitle, cleanArtist, country = "kr") else null
+        val jpAlias = if (!hasHangul && (krAlias == null || !containsHangul(krAlias.first))) {
+            resolveRegionalNativeAlias(cleanTitle, cleanArtist, country = "jp")
+        } else {
+            null
+        }
 
         val candidateQueries = buildList {
-            if (nativeAlias != null) {
-                add(nativeAlias)
-            }
+            if (krAlias != null && containsHangul(krAlias.first)) add(krAlias)
+            if (jpAlias != null && (containsKana(jpAlias.first) || containsHanzi(jpAlias.first))) add(jpAlias)
+            addAll(bilingualVariants)
+            if (krAlias != null) add(krAlias)
+            if (jpAlias != null) add(jpAlias)
             add(cleanTitle to cleanArtist)
-        }.distinctBy { "${it.first.lowercase()}|${it.second.lowercase()}" }
+        }.distinctBy { "${it.first.lowercase()}|${it.second.lowercase()}" }.take(4)
 
-        // 2. Coba Kugou Lyrics API (sangat akurat untuk J-Pop, Anime, Vocaloid, Mandopop, K-Pop)
+        // 3. Coba Kugou Lyrics API (sangat akurat untuk K-Pop, J-Pop, Anime, Vocaloid, Mandopop)
         for ((qTitle, qArtist) in candidateQueries) {
             val kugouDoc = fetchFromKugou(qTitle, qArtist, request.durationMs)
             if (kugouDoc != null) {
@@ -68,23 +80,28 @@ class KugouAndJapanLyricsProvider @Inject constructor(
             }
         }
 
-        // 3. Jika berhasil dapat alias Kanji/Kana yang berbeda dari judul asli, coba LRCLIB dengan judul Kanji/Kana!
-        if (nativeAlias != null &&
-            (!nativeAlias.first.equals(cleanTitle, ignoreCase = true) ||
-                !nativeAlias.second.equals(cleanArtist, ignoreCase = true))
-        ) {
-            val jpLrcLib = fetchFromLrcLibWithAlias(nativeAlias.first, nativeAlias.second, request.durationMs)
-            if (jpLrcLib != null) {
-                return@withContext Result.success(jpLrcLib)
+        // 4. Fallback LRCLIB menggunakan alias asli Korea/Jepang atau varian skrip bersih yang berbeda dari judul asli
+        val altAliases = candidateQueries.filter { (t, a) ->
+            !t.equals(cleanTitle, ignoreCase = true) || !a.equals(cleanArtist, ignoreCase = true)
+        }.take(2)
+        for ((altTitle, altArtist) in altAliases) {
+            val aliasLabel = when {
+                containsHangul(altTitle) || containsHangul(altArtist) -> "KR Alias · LRCLIB"
+                containsKana(altTitle) || containsHanzi(altTitle) -> "JP/CJK Alias · LRCLIB"
+                else -> "Asia Alias · LRCLIB"
+            }
+            val aliasLrcLib = fetchFromLrcLibWithAlias(altTitle, altArtist, request.durationMs, aliasLabel)
+            if (aliasLrcLib != null) {
+                return@withContext Result.success(aliasLrcLib)
             }
         }
 
-        Result.failure(StreamingError.Unavailable("Lirik JP/Kugou tidak ditemukan"))
+        Result.failure(StreamingError.Unavailable("Lirik KR/JP/Kugou tidak ditemukan"))
     }
 
-    private fun resolveJapaneseNativeAlias(title: String, artist: String): Pair<String, String>? {
-        val cacheKey = "${title.lowercase()}|${artist.lowercase()}"
-        jpAliasCache.get(cacheKey)?.let { return it }
+    private fun resolveRegionalNativeAlias(title: String, artist: String, country: String): Pair<String, String>? {
+        val cacheKey = "$country|${title.lowercase()}|${artist.lowercase()}"
+        aliasCache.get(cacheKey)?.let { return it }
 
         val query = listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
         if (query.isBlank()) return null
@@ -92,7 +109,7 @@ class KugouAndJapanLyricsProvider @Inject constructor(
         return runCatching {
             val encoded = URLEncoder.encode(query, "UTF-8")
             val req = Request.Builder()
-                .url("https://itunes.apple.com/search?term=$encoded&country=jp&media=music&entity=song&limit=3")
+                .url("https://itunes.apple.com/search?term=$encoded&country=$country&media=music&entity=song&limit=3")
                 .header("User-Agent", USER_AGENT)
                 .get()
                 .build()
@@ -101,11 +118,11 @@ class KugouAndJapanLyricsProvider @Inject constructor(
                 val body = resp.body?.string().orEmpty()
                 val results = json.parseToJsonElement(body).jsonObject["results"]?.jsonArray ?: return@use null
                 val best = results.firstOrNull()?.jsonObject ?: return@use null
-                val jpTitle = cleanJapaneseTitle(best["trackName"]?.jsonPrimitive?.contentOrNull.orEmpty())
-                val jpArtist = cleanJapaneseArtist(best["artistName"]?.jsonPrimitive?.contentOrNull.orEmpty())
-                if (jpTitle.isNotBlank()) {
-                    val pair = jpTitle to jpArtist.ifBlank { artist }
-                    jpAliasCache.put(cacheKey, pair)
+                val nativeTitle = cleanJapaneseTitle(best["trackName"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                val nativeArtist = cleanJapaneseArtist(best["artistName"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                if (nativeTitle.isNotBlank()) {
+                    val pair = nativeTitle to nativeArtist.ifBlank { artist }
+                    aliasCache.put(cacheKey, pair)
                     pair
                 } else {
                     null
@@ -170,11 +187,12 @@ class KugouAndJapanLyricsProvider @Inject constructor(
     }.getOrNull()
 
     private fun fetchFromLrcLibWithAlias(
-        jpTitle: String,
-        jpArtist: String,
+        aliasTitle: String,
+        aliasArtist: String,
         durationMs: Long,
+        label: String = "Asia Alias · LRCLIB",
     ): LyricsDocument? = runCatching {
-        val q = URLEncoder.encode("$jpTitle $jpArtist".trim(), "UTF-8")
+        val q = URLEncoder.encode("$aliasTitle $aliasArtist".trim(), "UTF-8")
         val req = Request.Builder()
             .url("https://lrclib.net/api/search?q=$q")
             .header("User-Agent", USER_AGENT)
@@ -202,23 +220,58 @@ class KugouAndJapanLyricsProvider @Inject constructor(
                 rawText = best.first,
                 isSynced = parsed.isSynced,
                 providerId = providerId,
-                providerLabel = "JP Alias · LRCLIB",
+                providerLabel = label,
             )
         }
     }.getOrNull()
 
     internal companion object {
         const val PROVIDER_ID = "kugou_jp"
-        const val USER_AGENT = "Mupa/4.0.0 (Android; PureKotlin)"
+        const val USER_AGENT = "Mupa/5.0.1 (Android; PureKotlin)"
 
         private val NOISE_PARENS_REGEX = Regex(
-            """[\(\[【][^)\]】]*(official|music video|mv|lyric|audio|tv size|anime|first take|romanized|romaji|ver\.|version|feat\.|ft\.|prod\.)[^)\]】]*[\)\]】]""",
+            """[\(\[【][^)\]】]*(official|music video|m/?v|lyric|audio|tv size|anime|first take|romanized|romaji|ver\.|version|feat\.|ft\.|prod\.|color\s*coded|han\s*/?\s*rom|가사|뮤직비디오|live\s*clip|special\s*clip|performance|ost\s*part\.?\s*\d+)[^)\]】]*[\)\]】]""",
             RegexOption.IGNORE_CASE,
         )
         private val TRAILING_NOISE_REGEX = Regex(
-            """\s*[-–—|]\s*(from\s+the\s+first\s+take|official.*|tv\s*size|full\s*ver\.?)$""",
+            """\s*[-–—|]\s*(from\s+the\s+first\s+take|official.*|m/?v|tv\s*size|full\s*ver\.?|color\s*coded.*|live\s*clip|special\s*clip)$""",
             RegexOption.IGNORE_CASE,
         )
+        private val BILINGUAL_PARENS_REGEX = Regex("""^(.+?)\s*[\(\[【]([^)\]】]+)[\)\]】]\s*$""")
+
+        fun containsHangul(s: String): Boolean = s.any { it.code in 0xAC00..0xD7A3 }
+        fun containsKana(s: String): Boolean = s.any { it.code in 0x3040..0x30FF }
+        fun containsHanzi(s: String): Boolean = s.any { it.code in 0x4E00..0x9FFF }
+        private fun containsAsianScript(s: String): Boolean = containsHangul(s) || containsKana(s) || containsHanzi(s)
+
+        /**
+         * Memecah judul/artis dwibahasa (mis. "밤양갱 (Bam Yang Gang)" & "비비 (BIBI)") menjadi pasangan
+         * kueri murni asli + murni Latin agar pencarian K-Pop/J-Pop/C-Pop jauh lebih akurat.
+         */
+        fun extractBilingualVariants(title: String, artist: String): List<Pair<String, String>> {
+            val titleMatch = BILINGUAL_PARENS_REGEX.matchEntire(title.trim())
+            val artistMatch = BILINGUAL_PARENS_REGEX.matchEntire(artist.trim())
+            val tOuter = titleMatch?.groupValues?.get(1)?.trim()
+            val tInner = titleMatch?.groupValues?.get(2)?.trim()
+            val aOuter = artistMatch?.groupValues?.get(1)?.trim()
+            val aInner = artistMatch?.groupValues?.get(2)?.trim()
+
+            val titleParts = listOfNotNull(tOuter, tInner).filter { it.isNotBlank() }
+            val artistParts = listOfNotNull(aOuter, aInner).filter { it.isNotBlank() }
+            if (titleParts.isEmpty() && artistParts.isEmpty()) return emptyList()
+
+            val nativeTitle = titleParts.firstOrNull { containsAsianScript(it) } ?: tOuter ?: title
+            val latinTitle = titleParts.firstOrNull { !containsAsianScript(it) } ?: tInner ?: title
+            val nativeArtist = artistParts.firstOrNull { containsAsianScript(it) } ?: aOuter ?: artist
+            val latinArtist = artistParts.firstOrNull { !containsAsianScript(it) } ?: aInner ?: artist
+
+            return buildList {
+                add(nativeTitle to nativeArtist)
+                add(nativeTitle to latinArtist)
+                add(latinTitle to latinArtist)
+            }.filter { it.first.isNotBlank() }
+                .distinctBy { "${it.first.lowercase()}|${it.second.lowercase()}" }
+        }
 
         fun cleanJapaneseTitle(raw: String): String = raw
             .replace(NOISE_PARENS_REGEX, " ")

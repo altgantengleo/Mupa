@@ -281,20 +281,36 @@ class NetEaseLyricsProvider @Inject constructor(
             val id = obj["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
             val name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 .lowercase().replace(Regex("""[^a-z0-9\p{L}]"""), "")
+            val songAliases = obj["alias"]?.let { runCatching { it.jsonArray }.getOrNull() }
+                ?.joinToString(" ") { it.jsonPrimitive.contentOrNull.orEmpty() }
+                .orEmpty().lowercase().replace(Regex("""[^a-z0-9\p{L}]"""), "")
             val artistStr = obj["artists"]?.let { runCatching { it.jsonArray }.getOrNull() }
                 ?.joinToString(" ") { a ->
-                    runCatching { a.jsonObject["name"]?.jsonPrimitive?.contentOrNull.orEmpty() }.getOrDefault("")
+                    val aObj = runCatching { a.jsonObject }.getOrNull()
+                    val aName = aObj?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val aAlias = aObj?.get("alias")?.let { runCatching { it.jsonArray }.getOrNull() }
+                        ?.joinToString(" ") { it.jsonPrimitive.contentOrNull.orEmpty() }
+                        .orEmpty()
+                    "$aName $aAlias"
                 }.orEmpty().lowercase().replace(Regex("""[^a-z0-9\p{L}]"""), "")
             val durMs = obj["duration"]?.jsonPrimitive?.longOrNull ?: 0L
 
-            if (normTitle.isNotEmpty() && !name.contains(normTitle) && !normTitle.contains(name)) {
+            val titleMatches = normTitle.isEmpty() ||
+                name.contains(normTitle) ||
+                normTitle.contains(name) ||
+                (songAliases.isNotEmpty() && (songAliases.contains(normTitle) || normTitle.contains(songAliases)))
+            if (!titleMatches) {
                 return@mapNotNull null
             }
             var score = 0
-            if (name == normTitle) score += 50 else if (normTitle.isNotEmpty()) score += 25
-            if (normArtist.isNotEmpty() && (artistStr.contains(normArtist) || normArtist.contains(artistStr))) {
+            if (name == normTitle) score += 50 else if (normTitle.isNotEmpty()) score += 28
+            val artistMatches = normArtist.isNotEmpty() &&
+                (artistStr.contains(normArtist) || normArtist.contains(artistStr))
+            val tightDurationMatch = request.durationMs > 0L && durMs > 0L && abs(durMs - request.durationMs) <= 4_000L
+            if (artistMatches) {
                 score += 40
-            } else if (normArtist.isNotEmpty()) {
+            } else if (normArtist.isNotEmpty() && !tightDurationMatch) {
+                // Izinkan perbedaan skrip artis (mis. "IU" vs "아이유" / "李知恩") HANYA jika judul + durasi cocok ketat!
                 return@mapNotNull null
             }
             if (request.durationMs > 0L && durMs > 0L) {

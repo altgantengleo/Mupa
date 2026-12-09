@@ -53,6 +53,15 @@ object MupaLyricsRomanizer {
         "", "k", "k", "k", "n", "n", "n", "t", "l", "l", "l", "l", "l", "l", "l", "l",
         "m", "p", "p", "t", "t", "ng", "t", "t", "k", "t", "p", "t",
     )
+    // Liaison (연음) saat batchim diikuti huruf vokal (ㅇ): bunyi akhir mengalir ke suku kata berikutnya
+    private val hangulLiaisonNextInitial = arrayOf(
+        "", "g", "kk", "s", "n", "j", "h", "d", "r", "g", "m", "b", "s", "t", "p", "h",
+        "m", "b", "s", "s", "ss", "", "j", "ch", "k", "t", "p", "h",
+    )
+    private val hangulLiaisonRemainFinal = arrayOf(
+        "", "", "", "k", "", "n", "n", "", "", "l", "l", "l", "l", "l", "l", "l",
+        "", "", "p", "", "", "ng", "", "", "", "", "", "",
+    )
 
     private val kanaDigraphs = mapOf(
         "きゃ" to "kya", "きゅ" to "kyu", "きょ" to "kyo",
@@ -155,17 +164,18 @@ object MupaLyricsRomanizer {
             }
             if (current.isNotEmpty()) batches += current
 
+            val dominantLang = detectDominantScriptLang(lines)
             val sem = Semaphore(4)
             for (batch in batches) {
                 val joined = batch.joinToString(DELIMITER) { lines[it].text.trim() }
-                val raw = runCatching { fetchTransliterationRaw(joined) }.getOrNull()
+                val raw = runCatching { fetchTransliterationRaw(joined, dominantLang) }.getOrNull()
                 val split = raw
                     ?.split(Regex("""\s*@@@\s*"""))
                     ?.map { it.trim() }
 
                 if (split != null && split.size == batch.size) {
                     batch.forEachIndexed { pos, origIdx ->
-                        val rm = split[pos].takeIf { it.isNotBlank() }
+                        val rm = split[pos].takeIf { it.isNotBlank() && it != lines[origIdx].text.trim() }
                         out[origIdx] = rm ?: romanize(lines[origIdx].text)
                     }
                 } else {
@@ -174,10 +184,11 @@ object MupaLyricsRomanizer {
                             async {
                                 sem.withPermit {
                                     val orig = lines[origIdx].text.trim()
-                                    val rm = runCatching { fetchTransliterationRaw(orig) }
+                                    val lineLang = detectDominantScriptLang(listOf(lines[origIdx]))
+                                    val rm = runCatching { fetchTransliterationRaw(orig, lineLang) }
                                         .getOrNull()
                                         ?.trim()
-                                        ?.takeIf { it.isNotBlank() }
+                                        ?.takeIf { it.isNotBlank() && it != orig }
                                     origIdx to (rm ?: romanize(orig))
                                 }
                             }
@@ -193,9 +204,31 @@ object MupaLyricsRomanizer {
         }
     }
 
-    private fun fetchTransliterationRaw(text: String): String {
+    internal fun detectDominantScriptLang(lines: List<LyricsLine>): String {
+        var hangul = 0
+        var kana = 0
+        var hanzi = 0
+        for (line in lines) {
+            for (ch in line.text) {
+                val c = ch.code
+                when {
+                    c in 0xAC00..0xD7A3 -> hangul++
+                    c in 0x3040..0x30FF -> kana++
+                    c in 0x4E00..0x9FFF -> hanzi++
+                }
+            }
+        }
+        return when {
+            hangul > 0 && hangul >= kana -> "ko"
+            kana > 0 -> "ja"
+            hanzi > 0 -> "zh-CN"
+            else -> "auto"
+        }
+    }
+
+    private fun fetchTransliterationRaw(text: String, sourceLang: String = "auto"): String {
         val encoded = URLEncoder.encode(text, "UTF-8")
-        val endpoint = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=rm&q=$encoded"
+        val endpoint = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=$sourceLang&tl=en&dt=rm&q=$encoded"
         val body = sharedClient?.let { client ->
             val req = Request.Builder()
                 .url(endpoint)
@@ -257,17 +290,44 @@ object MupaLyricsRomanizer {
             val ch = normalized[i]
             val code = ch.code
 
-            // 1. Hangul syllable (U+AC00..U+D7A3)
+            // 1. Hangul syllable (U+AC00..U+D7A3) — Revised Romanization + Liaison (연음) natural tanpa strip per suku kata
             if (code in 0xAC00..0xD7A3) {
                 val sIndex = code - 0xAC00
                 val ini = sIndex / 588
                 val med = (sIndex % 588) / 28
                 val fin = sIndex % 28
-                sb.append(hangulInitials[ini])
-                sb.append(hangulMedials[med])
-                sb.append(hangulFinals[fin])
-                if (i + 1 < normalized.length && normalized[i + 1].code in 0xAC00..0xD7A3) {
+                val prevWasHangul = i > 0 && normalized[i - 1].code in 0xAC00..0xD7A3
+                val prevFin = if (prevWasHangul) (normalized[i - 1].code - 0xAC00) % 28 else 0
+                val prevWasVowel = prevWasHangul && prevFin == 0
+
+                val iniRoman = if (ini == 11 && prevWasHangul && prevFin != 0 && prevFin != 21) {
+                    // Liaison (연음): konsonan akhir sebelumnya mengalir sebagai awal suku kata vokal ini
+                    hangulLiaisonNextInitial[prevFin]
+                } else if (ini == 5 && prevWasHangul && (prevFin == 8 || prevFin in 9..15)) {
+                    // ㄹ + ㄹ -> ll
+                    "l"
+                } else if (ini == 0 && prevWasVowel) {
+                    "g"
+                } else {
+                    hangulInitials[ini]
+                }
+
+                // Hindari ambiguitas 'n' + 'g' (bedakan dari 'ng')
+                if (sb.endsWith("n") && iniRoman.startsWith("g")) {
                     sb.append('-')
+                }
+                sb.append(iniRoman)
+                sb.append(hangulMedials[med])
+
+                val nextCode = if (i + 1 < normalized.length) normalized[i + 1].code else -1
+                val nextIsHangul = nextCode in 0xAC00..0xD7A3
+                val nextIni = if (nextIsHangul) (nextCode - 0xAC00) / 588 else -1
+                if (fin != 0) {
+                    if (nextIsHangul && nextIni == 11 && fin != 21) {
+                        sb.append(hangulLiaisonRemainFinal[fin])
+                    } else {
+                        sb.append(hangulFinals[fin])
+                    }
                 }
                 i++
                 continue

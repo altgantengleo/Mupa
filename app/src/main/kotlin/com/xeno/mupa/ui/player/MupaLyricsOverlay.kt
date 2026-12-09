@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -372,7 +373,7 @@ fun MupaInlineLyricsPanel(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Romaji (Jepang / Korea)",
+                                    text = "Romanisasi (Korea / Jepang / Mandarin)",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = Color.White,
                                 )
@@ -604,8 +605,12 @@ fun MupaSyncedLyricsList(
             val activeLine = lines.getOrNull(computed.index)
             val hasWordSync = activeLine?.wordTimings?.isNotEmpty() == true
             val isIntroWait = computed.index < 0 && (lines.firstOrNull()?.timestampMs ?: 0L) >= 6_000L
-            // Hemat rekomposisi Compose: perbarui liveEffectivePosMs terus-menerus HANYA saat word-sync atau intro/interlude!
-            if (hasWordSync || idxChanged || isIntroWait || kotlin.math.abs(computed.lineProgress - activeLineProgress) >= 0.04f) {
+            val nextTsForInterlude = lines.getOrNull(computed.index + 1)?.timestampMs
+            val maybeInterlude = activeLine != null && nextTsForInterlude != null &&
+                (nextTsForInterlude - activeLine.timestampMs) >= 4_000L
+            // v5.0.1: MupaKaraokeSweepText menjalankan frame-clock PLL sendiri (0 rekomposisi parent).
+            // Parent hanya memperbarui state saat baris aktif berubah atau jeda intro/interlude aktif.
+            if (idxChanged || isIntroWait || maybeInterlude) {
                 liveEffectivePosMs = eff
                 activeLineProgress = computed.lineProgress
             }
@@ -613,9 +618,10 @@ fun MupaSyncedLyricsList(
                 userScrolledAway = false
             }
             val tickMs = when {
-                isThermalSaver -> 120L
-                hasWordSync -> 50L
-                else -> 140L
+                isThermalSaver -> 140L
+                hasWordSync -> 60L
+                isIntroWait || maybeInterlude -> 90L
+                else -> 110L
             }
             delay(tickMs)
         }
@@ -694,7 +700,7 @@ fun MupaSyncedLyricsList(
     Box(modifier = modifier) {
         MupaHighRefreshWhile(
             active = !isPlain && lines.isNotEmpty() && isAppForeground && isPlaying && !isThermalSaver &&
-                (hasActiveWordSync || listState.isScrollInProgress),
+                (activeIndex >= 0 || listState.isScrollInProgress),
         )
         LazyColumn(
             state = listState,
@@ -899,9 +905,9 @@ fun MupaSyncedLyricsList(
                         if (isActive) {
                             MupaKaraokeSweepText(
                                 line = line,
+                                nextLineTimestampMs = nextLineTs,
                                 positionProvider = positionProvider,
                                 offsetMs = offsetMs,
-                                lineProgress = activeLineProgress,
                                 isPlaying = isPlaying,
                                 isAppForeground = isAppForeground,
                                 isThermalSaver = isThermalSaver,
@@ -1024,17 +1030,38 @@ fun MupaSyncedLyricsList(
 }
 
 /**
- * Renderer Karaoke Sweep fase-draw (`clipRect` per baris visual) (v4.9.0):
- * - Menggerakkan sapuan cahaya mulus DI DALAM huruf/kata pada 60/120 Hz via `withFrameNanos`
- *   dengan 0 rekomposisi Compose per frame!
+ * Renderer Karaoke Sweep fase-draw dengan feathered gradient mask (`BlendMode.DstIn`) per baris visual (v5.0.1):
+ * - Menjalankan frame-clock PLL 60/120 Hz (`withFrameNanos`) untuk Word-Sync MAUPUN Line-Sync
+ *   tanpa pernah memutus coroutine saat progres berjalan (0 rekomposisi Compose per frame!).
+ * - Tepi kanan sapuan menggunakan gradasi halus (feathered light sweep ~22dp) agar huruf Hangul/CJK/Latin
+ *   menyala lembut seperti cahaya cair, bukan terpotong tajam seperti pisau.
  * - Otomatis membeku saat jeda/background/Thermal Saver.
  */
+internal fun estimateLineVocalSpanMs(text: String, rawSpanMs: Long): Long {
+    val safeRaw = rawSpanMs.coerceAtLeast(450L)
+    if (text.isBlank()) return safeRaw
+    var estimatedMs = 0L
+    for (ch in text) {
+        val c = ch.code
+        estimatedMs += when {
+            ch.isWhitespace() -> 28L
+            c in 0xAC00..0xD7A3 -> 245L // Suku kata Hangul Korea
+            c in 0x3040..0x30FF -> 215L // Hiragana / Katakana Jepang
+            c in 0x4E00..0x9FFF -> 265L // Kanji / Hanzi CJK
+            else -> 76L // Karakter alfabet Latin / lainnya
+        }
+    }
+    // Jaga agar baris yang diikuti jeda instrumental panjang tetap selesai tepat saat vokal berakhir
+    val upperBound = (estimatedMs + 900L).coerceAtLeast(1_200L)
+    return safeRaw.coerceAtMost(upperBound).coerceAtLeast(min(safeRaw, 700L))
+}
+
 @Composable
 private fun MupaKaraokeSweepText(
     line: LyricsLine,
+    nextLineTimestampMs: Long?,
     positionProvider: () -> Long,
     offsetMs: Long,
-    lineProgress: Float,
     isPlaying: Boolean,
     isAppForeground: Boolean,
     isThermalSaver: Boolean,
@@ -1061,14 +1088,22 @@ private fun MupaKaraokeSweepText(
 
     val litCharFloatState = remember(line) { mutableFloatStateOf(0f) }
     var textLayout by remember(displayText) { mutableStateOf<TextLayoutResult?>(null) }
+    val hostView = LocalView.current
 
-    LaunchedEffect(line, offsetMs, isPlaying, isAppForeground, isThermalSaver, lineProgress) {
+    val lineVocalSpanMs = remember(line, nextLineTimestampMs, displayText) {
+        val explicitEnd = line.endTimestampMs?.takeIf { it > line.timestampMs + 250L }
+        val fallbackEnd = explicitEnd ?: nextLineTimestampMs ?: (line.timestampMs + 3_500L)
+        val rawSpan = (fallbackEnd - line.timestampMs).coerceAtLeast(450L)
+        if (explicitEnd != null) rawSpan else estimateLineVocalSpanMs(displayText, rawSpan)
+    }
+
+    LaunchedEffect(line, nextLineTimestampMs, offsetMs, isPlaying, isAppForeground, isThermalSaver) {
         val totalChars = displayText.length.toFloat()
         if (totalChars <= 0f) {
             litCharFloatState.floatValue = 0f
             return@LaunchedEffect
         }
-        val computeLitChars = { effMs: Long ->
+        val computeLitChars = { effMs: Double ->
             val words = line.wordTimings
             if (words.isNotEmpty()) {
                 var cursor = 0f
@@ -1078,13 +1113,14 @@ private fun MupaKaraokeSweepText(
                     if (idx > 0 && !w.attachToPrevious) cursor += 1f
                     val len = w.text.length.toFloat()
                     when {
-                        effMs >= w.endMs -> lit = cursor + len
-                        effMs <= w.startMs -> {
+                        effMs >= w.endMs.toDouble() -> lit = cursor + len
+                        effMs <= w.startMs.toDouble() -> {
                             lit = lit.coerceAtLeast(cursor)
                             break
                         }
                         else -> {
-                            val frac = ((effMs - w.startMs).toFloat() / (w.endMs - w.startMs).coerceAtLeast(1L).toFloat())
+                            val frac = ((effMs - w.startMs.toDouble()) / (w.endMs - w.startMs).coerceAtLeast(1L).toDouble())
+                                .toFloat()
                                 .coerceIn(0f, 1f)
                             lit = cursor + len * frac
                             break
@@ -1094,33 +1130,62 @@ private fun MupaKaraokeSweepText(
                 }
                 lit.coerceIn(0f, totalChars)
             } else {
-                (totalChars * (lineProgress * 1.12f).coerceIn(0f, 1f))
+                val elapsed = (effMs - line.timestampMs.toDouble()).coerceAtLeast(0.0)
+                val linear = (elapsed / lineVocalSpanMs.toDouble()).toFloat().coerceIn(0f, 1f)
+                (totalChars * linear).coerceIn(0f, totalChars)
             }
         }
 
-        // Evaluasi instan (jeda / seek)
-        litCharFloatState.floatValue = computeLitChars((positionProvider() + offsetMs).coerceAtLeast(0L))
+        // Evaluasi instan saat baris baru aktif / jeda / seek
+        var smoothPosMs = (positionProvider() + offsetMs).coerceAtLeast(0L).toDouble()
+        litCharFloatState.floatValue = computeLitChars(smoothPosMs)
 
-        // Frame-clock sweep hanya untuk baris aktif yang punya wordTimings saat memutar & foreground
-        if (!isPlaying || !isAppForeground || isThermalSaver || line.wordTimings.isEmpty()) {
+        // Frame-clock sweep halus 60/120 Hz hanya pada perangkat nyata saat memutar & foreground
+        // (lewati infinite Choreographer loop pada Robolectric test harness)
+        val isRobolectric = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+        if (!isPlaying || !isAppForeground || !hostView.isHardwareAccelerated || isRobolectric) {
             return@LaunchedEffect
         }
 
-        var smoothPosMs = (positionProvider() + offsetMs).coerceAtLeast(0L).toDouble()
         var lastFrameNs = withFrameNanos { it }
+        var lastReportedMs = smoothPosMs
+        var stalledMs = 0.0
+        var thermalSkip = false
         while (true) {
             val nowNs = withFrameNanos { it }
             val dtMs = ((nowNs - lastFrameNs) / 1_000_000.0).coerceIn(0.0, 64.0)
             lastFrameNs = nowNs
+            if (isThermalSaver) {
+                thermalSkip = !thermalSkip
+                if (thermalSkip) {
+                    smoothPosMs += dtMs
+                    continue
+                }
+            }
             val reportedMs = (positionProvider() + offsetMs).coerceAtLeast(0L).toDouble()
-            // PLL lembut: maju mulus antar tick ExoPlayer, snap jika seek > 320ms
-            smoothPosMs = if (kotlin.math.abs(reportedMs - smoothPosMs) > 320.0) {
+            if (kotlin.math.abs(reportedMs - lastReportedMs) < 0.5) {
+                stalledMs += dtMs
+            } else {
+                lastReportedMs = reportedMs
+                stalledMs = 0.0
+            }
+            // PLL lembut: maju mulus antar tick ExoPlayer, snap instan jika seek > 280ms
+            smoothPosMs = if (kotlin.math.abs(reportedMs - smoothPosMs) > 280.0) {
+                reportedMs
+            } else if (stalledMs >= 320.0) {
+                // Audio sedang buffering: hentikan prediksi maju agar sapuan tidak meluncur duluan
                 reportedMs
             } else {
                 val predicted = smoothPosMs + dtMs
-                predicted + (reportedMs - predicted) * 0.22
+                predicted + (reportedMs - predicted) * 0.24
             }
-            litCharFloatState.floatValue = computeLitChars(smoothPosMs.toLong())
+            val nextLit = computeLitChars(smoothPosMs)
+            litCharFloatState.floatValue = nextLit
+            // Hemat Choreographer wakeup saat buffering atau baris sudah 100% menyala penuh
+            if (stalledMs >= 320.0 || (nextLit >= totalChars && reportedMs >= line.timestampMs + lineVocalSpanMs)) {
+                delay(160L)
+                lastFrameNs = System.nanoTime()
+            }
         }
     }
 
@@ -1134,7 +1199,7 @@ private fun MupaKaraokeSweepText(
             onTextLayout = { textLayout = it },
             modifier = Modifier.fillMaxWidth(),
         )
-        // Lapisan lit bersinar yang di-clip presisi per baris visual di fase draw (0 rekomposisi!)
+        // Lapisan lit bersinar dengan feathered horizontal gradient mask per baris visual (0 rekomposisi!)
         Text(
             text = displayText,
             style = textStyle.copy(shadow = glowShadow),
@@ -1142,6 +1207,7 @@ private fun MupaKaraokeSweepText(
             textAlign = textAlign,
             modifier = Modifier
                 .fillMaxWidth()
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                 .drawWithContent {
                     val layout = textLayout
                     val litChars = litCharFloatState.floatValue
@@ -1150,39 +1216,66 @@ private fun MupaKaraokeSweepText(
                         drawContent()
                         return@drawWithContent
                     }
-                    if (litChars <= 0.01f) return@drawWithContent
-                    if (litChars >= totalLen - 0.01f) {
+                    if (litChars <= 0.005f) return@drawWithContent
+                    if (litChars >= totalLen - 0.005f) {
                         drawContent()
                         return@drawWithContent
                     }
 
-                    val pad = 16f
+                    drawContent()
+
+                    val pad = 20f
+                    val featherPx = 22.dp.toPx().coerceAtLeast(14f)
                     for (lineIdx in 0 until layout.lineCount) {
                         val lineStart = layout.getLineStart(lineIdx)
                         val lineEnd = layout.getLineEnd(lineIdx, visibleEnd = true)
-                        if (litChars <= lineStart.toFloat()) break
+                        val top = if (lineIdx == 0) -pad else layout.getLineTop(lineIdx)
+                        val bottom = if (lineIdx == layout.lineCount - 1) size.height + pad else layout.getLineBottom(lineIdx)
+                        val bandHeight = (bottom - top).coerceAtLeast(1f)
 
-                        val top = layout.getLineTop(lineIdx) - pad
-                        val bottom = layout.getLineBottom(lineIdx) + pad
                         if (litChars >= lineEnd.toFloat()) {
-                            clipRect(left = -pad, top = top, right = size.width + pad, bottom = bottom) {
-                                this@drawWithContent.drawContent()
-                            }
+                            // Baris ini sudah 100% menyala — pertahankan penuh
+                            continue
+                        } else if (litChars <= lineStart.toFloat()) {
+                            // Baris ini belum tersentuh — hapus bersih dari lapisan lit
+                            drawRect(
+                                color = Color.Transparent,
+                                topLeft = Offset(-pad, top),
+                                size = androidx.compose.ui.geometry.Size(size.width + pad * 2f, bandHeight),
+                                blendMode = BlendMode.Clear,
+                            )
                         } else {
+                            // Baris sedang disapu kiri -> kanan dengan tepi gradasi halus (liquid feather)
                             val charFloor = floor(litChars).toInt().coerceIn(lineStart, (lineEnd - 1).coerceAtLeast(lineStart))
                             val charFrac = (litChars - charFloor.toFloat()).coerceIn(0f, 1f)
                             val box = layout.getBoundingBox(charFloor)
-                            val sweepX = box.left + (box.right - box.left) * charFrac
-                            val lineLeft = layout.getLineLeft(lineIdx) - pad
-                            clipRect(
-                                left = min(lineLeft, sweepX),
-                                top = top,
-                                right = sweepX.coerceAtLeast(lineLeft),
-                                bottom = bottom,
-                            ) {
-                                this@drawWithContent.drawContent()
+                            val charLeft = min(box.left, box.right)
+                            val charWidth = kotlin.math.abs(box.right - box.left)
+                            val sweepX = charLeft + charWidth * charFrac
+                            val fadeStart = (sweepX - featherPx * 0.55f).coerceAtLeast(-pad)
+                            val fadeEnd = (sweepX + featherPx * 0.45f).coerceAtLeast(fadeStart + 2f)
+
+                            // Gradasi lembut pada zona sapuan
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(Color.Black, Color.Transparent),
+                                    startX = fadeStart,
+                                    endX = fadeEnd,
+                                ),
+                                topLeft = Offset(fadeStart, top),
+                                size = androidx.compose.ui.geometry.Size((fadeEnd - fadeStart).coerceAtLeast(1f), bandHeight),
+                                blendMode = BlendMode.DstIn,
+                            )
+                            // Bersihkan sisi kanan setelah fadeEnd
+                            val clearRightWidth = (size.width + pad - fadeEnd).coerceAtLeast(0f)
+                            if (clearRightWidth > 0f) {
+                                drawRect(
+                                    color = Color.Transparent,
+                                    topLeft = Offset(fadeEnd, top),
+                                    size = androidx.compose.ui.geometry.Size(clearRightWidth, bandHeight),
+                                    blendMode = BlendMode.Clear,
+                                )
                             }
-                            break
                         }
                     }
                 },

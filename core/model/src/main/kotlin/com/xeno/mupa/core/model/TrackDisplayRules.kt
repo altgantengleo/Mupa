@@ -11,11 +11,11 @@ object TrackDisplayRules {
     private val extensionRegex = Regex("""\.(?:mp3|flac|m4a|wav|ogg|opus|aac|webm)$""", RegexOption.IGNORE_CASE)
     private val separatorRegex = Regex("""\s+[-–—|]\s+""")
     private val bracketClutterRegex = Regex(
-        """\s*[\(\[\{][^)\]}]*(?:official|audio|video|lyrics?|lirik|slowed|reverb|nightcore|remaster|hd|hq|4k|320kbps|flac|mv|visualizer|explicit)[^)\]}]*[\)\]\}]""",
+        """\s*[\(\[\{【][^)\]\}】]*(?:official|audio|video|lyrics?|lirik|slowed|reverb|nightcore|remaster|hd|hq|4k|320kbps|flac|m/?v|visualizer|explicit|color\s*coded|han\s*/?\s*rom|가사|뮤직비디오|live\s*clip|special\s*clip|performance\s*video|ost\s*part\.?\s*\d+|from\s+the\s+first\s+take)[^)\]\}】]*[\)\]\}】]""",
         RegexOption.IGNORE_CASE,
     )
     private val trailingClutterRegex = Regex(
-        """\s*[-–—|]\s*(?:official\s*(?:video|audio|mv|lyric\s*video)|lyrics?|slowed(?:\s*\+?\s*reverb)?|reverb|nightcore|remastered|hd|hq)\s*$""",
+        """\s*[-–—|]\s*(?:official\s*(?:video|audio|m/?v|lyric\s*video)|m/?v|lyrics?|slowed(?:\s*\+?\s*reverb)?|reverb|nightcore|remastered|hd|hq|color\s*coded.*|live\s*clip|special\s*clip|from\s+the\s+first\s+take)\s*$""",
         RegexOption.IGNORE_CASE,
     )
     private val unknownArtistTokens = setOf(

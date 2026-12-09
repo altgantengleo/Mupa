@@ -422,11 +422,14 @@ class LrcLibLyricsProvider(
         ): LyricsDocument? {
             if (candidates.isEmpty()) return null
 
-            val normExpectedTitle = expectedTitle.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").trim()
-            val normExpectedArtist = expectedArtist.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").trim()
+            // v5.0.1: Normalisasi Unicode-aware (\p{L}\p{N}) agar Hangul Korea, Kana/Kanji Jepang,
+            // Hanzi Mandarin, Thailand, Sirilik, dll. TIDAK terhapus seperti regex ASCII lama!
+            val nonWordRegex = Regex("""[^\p{L}\p{N}\s]""")
+            val normExpectedTitle = expectedTitle.lowercase().replace(nonWordRegex, " ").replace(Regex("""\s+"""), " ").trim()
+            val normExpectedArtist = expectedArtist.lowercase().replace(nonWordRegex, " ").replace(Regex("""\s+"""), " ").trim()
             val queryTokens = (normExpectedTitle + " " + normExpectedArtist)
                 .split(Regex("""\s+"""))
-                .filter { it.length >= 2 }
+                .filter { tok -> tok.length >= 2 || tok.any { isCjkOrHangulChar(it) } }
                 .toSet()
 
             data class ScoredDoc(val doc: LyricsDocument, val score: Int)
@@ -434,9 +437,9 @@ class LrcLibLyricsProvider(
             val scored = candidates.mapNotNull { obj ->
                 val doc = candidateToDocument(obj) ?: return@mapNotNull null
                 val candTitle = obj["trackName"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    .lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").trim()
+                    .lowercase().replace(nonWordRegex, " ").replace(Regex("""\s+"""), " ").trim()
                 val candArtist = obj["artistName"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    .lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").trim()
+                    .lowercase().replace(nonWordRegex, " ").replace(Regex("""\s+"""), " ").trim()
                 val candCombined = "$candTitle $candArtist"
 
                 var score = 0
@@ -457,17 +460,24 @@ class LrcLibLyricsProvider(
                     }
                 }
 
-                // Kecocokan judul & artis berbasis token
+                // Kecocokan judul & artis berbasis token Unicode (mendukung Hangul/CJK 1 karakter & skrip campuran)
                 if (queryTokens.isNotEmpty()) {
                     val hits = queryTokens.count { candCombined.contains(it) }
                     val ratio = hits.toFloat() / queryTokens.size.toFloat()
-                    if (ratio < 0.35f) return@mapNotNull null
+                    val titleDirectMatch = normExpectedTitle.isNotEmpty() &&
+                        candTitle.isNotEmpty() &&
+                        (candTitle == normExpectedTitle || candTitle.contains(normExpectedTitle) || normExpectedTitle.contains(candTitle))
+                    if (ratio < 0.35f && !titleDirectMatch) return@mapNotNull null
                     score += (ratio * 50f).toInt()
                 }
-                if (normExpectedTitle.isNotEmpty() && (candTitle == normExpectedTitle || normExpectedTitle.contains(candTitle))) {
-                    score += 20
+                if (normExpectedTitle.isNotEmpty() && candTitle.isNotEmpty() &&
+                    (candTitle == normExpectedTitle || normExpectedTitle.contains(candTitle) || candTitle.contains(normExpectedTitle))
+                ) {
+                    score += 22
                 }
-                if (normExpectedArtist.isNotEmpty() && (candArtist.contains(normExpectedArtist) || normExpectedArtist.contains(candArtist))) {
+                if (normExpectedArtist.isNotEmpty() && candArtist.isNotEmpty() &&
+                    (candArtist.contains(normExpectedArtist) || normExpectedArtist.contains(candArtist))
+                ) {
                     score += 20
                 }
 
@@ -475,6 +485,11 @@ class LrcLibLyricsProvider(
             }
 
             return scored.maxByOrNull { it.score }?.doc
+        }
+
+        private fun isCjkOrHangulChar(ch: Char): Boolean {
+            val c = ch.code
+            return c in 0xAC00..0xD7A3 || c in 0x3040..0x30FF || c in 0x4E00..0x9FFF
         }
 
         private fun candidateToDocument(obj: JsonObject): LyricsDocument? {
