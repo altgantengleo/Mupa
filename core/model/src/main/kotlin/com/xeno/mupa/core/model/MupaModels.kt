@@ -44,7 +44,13 @@ enum class FullPlayerStyle(
 ) {
     MUPA_AURA("Mupa Aura", "Gaya khas Mupa — sampul berbingkai presisi dengan aura Ultra Dynamic"),
     FULL_BLEED("Full Bleed", "Sampul penuh tepi-ke-tepi meleleh mulus ke panel kontrol"),
-    MUPA_MINIMAL("Minimalis", "Kanvas bersih, sampul berbingkai tipis, nol distraksi & super hemat GPU"),
+    ;
+
+    companion object {
+        /** Migrasi aman: preferensi/backup lama ("MUPA_MINIMAL" atau nilai tidak dikenal) otomatis kembali ke MUPA_AURA. */
+        fun fromPersistedName(name: String?): FullPlayerStyle =
+            entries.firstOrNull { it.name == name } ?: MUPA_AURA
+    }
 }
 
 enum class SearchRegion(

@@ -913,7 +913,9 @@ class MupaPlaybackService : MediaLibraryService() {
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                 .setAudioProcessors(customAudioProcessors.toTypedArray())
                 .build()
-        }.setEnableDecoderFallback(true)
+        }
+            .setEnableDecoderFallback(true)
+            .setMediaCodecSelector(MupaAudioDecoderPolicy)
 
         val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
             .setLoadControl(loadControl)
@@ -929,6 +931,8 @@ class MupaPlaybackService : MediaLibraryService() {
                 true,
             )
             .setHandleAudioBecomingNoisy(true)
+            // v4.9.0 Battery Diet: bangunkan loop ExoPlayer berdasarkan kebutuhan buffer (bukan polling 10ms)
+            .experimentalSetDynamicSchedulingEnabled(true)
             // v2.4 Adaptive WakeMode: mulai di WAKE_MODE_NONE, naik otomatis ke NETWORK/LOCAL hanya saat memutar
             .setWakeMode(C.WAKE_MODE_NONE)
             .build()

@@ -13,8 +13,12 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
+import coil3.intercept.Interceptor
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.CachePolicy
+import coil3.request.ErrorResult
+import coil3.request.ImageResult
 import coil3.request.crossfade
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.performance.FlagshipHyperEngine
@@ -202,6 +206,7 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
         val crossfadeMs = MupaHyperEngineConfig.imageCrossfadeMs
         return ImageLoader.Builder(context)
             .components {
+                add(MupaOfflineSafeImageInterceptor())
                 if (::okHttpClient.isInitialized) {
                     add(OkHttpNetworkFetcherFactory(callFactory = { okHttpClient }))
                 }
@@ -232,12 +237,38 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                 }
             }
         }
-        // v4.5.0 VRAM Diet: di Android 14-16 sistem mengirim TRIM_MEMORY_UI_HIDDEN (20) saat pindah app.
-        // Bersihkan RAM cache Coil agar ratusan MB AHardwareBuffer langsung dilepas (Disk Cache 384MB-1GB tetap utuh!).
+        // v4.5.0 + v4.9.0 VRAM Diet: bersihkan RAM cache Coil & RenderEffect Blur Cache saat UI hidden
+        // (Disk Cache 384MB-1GB tetap utuh!).
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             runCatching {
                 SingletonImageLoader.get(this).memoryCache?.clear()
             }
+            runCatching {
+                com.xeno.mupa.core.designsystem.component.MupaBlurEffectCache.clear()
+            }
+        }
+    }
+
+    /**
+     * Interceptor Coil 3 anti-clobber (v4.9.0):
+     * Jika fetch jaringan gagal (offline / HTTP 404 / timeout CDN), coba muat ulang dari disk cache lokal
+     * tanpa menulis ulang cache agar sampul album offline tidak pernah hilang atau tertimpa error.
+     */
+    private class MupaOfflineSafeImageInterceptor : Interceptor {
+        override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+            val result = chain.proceed()
+            if (result is ErrorResult &&
+                chain.request.networkCachePolicy.readEnabled &&
+                chain.request.diskCachePolicy.readEnabled
+            ) {
+                val offlineRetry = chain.request.newBuilder()
+                    .networkCachePolicy(CachePolicy.DISABLED)
+                    .diskCachePolicy(CachePolicy.READ_ONLY)
+                    .build()
+                val cached = chain.withRequest(offlineRetry).proceed()
+                if (cached !is ErrorResult) return cached
+            }
+            return result
         }
     }
 

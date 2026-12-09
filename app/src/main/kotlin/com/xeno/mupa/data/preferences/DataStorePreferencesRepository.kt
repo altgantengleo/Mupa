@@ -46,8 +46,7 @@ class DataStorePreferencesRepository @Inject constructor(
             val themePreset = MupaThemePreset.entries.firstOrNull { it.name == themeName }
                 ?: MupaThemePreset.AMBER
             val fullStyleName = prefs[KEY_FULL_PLAYER_STYLE] ?: FullPlayerStyle.MUPA_AURA.name
-            val fullPlayerStyle = FullPlayerStyle.entries.firstOrNull { it.name == fullStyleName }
-                ?: FullPlayerStyle.MUPA_AURA
+            val fullPlayerStyle = FullPlayerStyle.fromPersistedName(fullStyleName)
             val searchRegionName = prefs[KEY_SEARCH_REGION] ?: SearchRegion.INDONESIA.name
             val searchRegion = SearchRegion.entries.firstOrNull { it.name == searchRegionName }
                 ?: SearchRegion.INDONESIA

@@ -192,8 +192,7 @@ object MupaBackupCodec {
         val glass = GlassStyle.entries.firstOrNull { it.name == payload.glassStyle } ?: GlassStyle.LIQUID_PLUS
         val themePreset = MupaThemePreset.entries.firstOrNull { it.name == payload.themePreset }
             ?: MupaThemePreset.AMBER
-        val fullPlayerStyle = FullPlayerStyle.entries.firstOrNull { it.name == payload.fullPlayerStyle }
-            ?: FullPlayerStyle.MUPA_AURA
+        val fullPlayerStyle = FullPlayerStyle.fromPersistedName(payload.fullPlayerStyle)
         val searchRegion = SearchRegion.entries.firstOrNull { it.name == payload.searchRegion }
             ?: SearchRegion.INDONESIA
         val preset = EqPreset.entries.firstOrNull { it.name == payload.eqPreset } ?: EqPreset.FLAT

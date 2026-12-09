@@ -9,6 +9,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.xeno.mupa.core.designsystem.component.MupaBackdropState
 import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.MupaThemePreset
 import dev.chrisbanes.haze.HazeState
@@ -77,6 +78,8 @@ data class PlayerChromeInsets(
 val LocalMupaAppearance = staticCompositionLocalOf { MupaAppearance() }
 val LocalPlayerChromeInsets = compositionLocalOf { PlayerChromeInsets() }
 val LocalMupaHazeState = compositionLocalOf<HazeState?> { null }
+val LocalMupaBackdropState = compositionLocalOf<MupaBackdropState?> { null }
+val LocalMupaThermalSaver = compositionLocalOf { false }
 
 @Composable
 fun MupaTheme(

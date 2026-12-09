@@ -101,6 +101,17 @@ import com.xeno.mupa.data.lyrics.MupaLyricsRomanizer
 import com.xeno.mupa.data.lyrics.MupaLyricsTranslator
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.min
 import java.util.Locale
 
 /**
@@ -629,10 +640,45 @@ fun MupaSyncedLyricsList(
     }
 
     val appearance = LocalMupaAppearance.current
+    val udPalette = appearance.effectiveUltraDynamicPalette
     val activeAccentColor = if (!appearance.shouldRenderUltraDynamic) {
         Color.White
     } else {
-        LyricsSyncCalculator.ensureReadableWipeColor(appearance.effectiveUltraDynamicPalette.onAccent)
+        LyricsSyncCalculator.ensureReadableWipeColor(udPalette.onAccent)
+    }
+    val canUseSoftlightBlend = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        !appearance.isOledMode &&
+        appearance.shouldRenderUltraDynamic &&
+        !appearance.isPerformanceMode &&
+        !isThermalSaver &&
+        (udPalette.bgDeep.luminance() > 0.03f || udPalette.glow1.luminance() * udPalette.glowIntensity > 0.14f)
+    val softlightPaint = remember { Paint().apply { blendMode = BlendMode.Softlight } }
+
+    // Closed-form critically-damped LyricsStagger (v4.9.0): berjalan hanya ~480ms saat ganti baris aktif (0% CPU saat diam!)
+    var prevActiveIdx by remember(lines) { mutableIntStateOf(-1) }
+    var staggerDirection by remember(lines) { mutableFloatStateOf(1f) }
+    var staggerElapsedMs by remember(lines) { mutableFloatStateOf(999f) }
+    LaunchedEffect(activeIndex, isPlain, userScrolledAway, isThermalSaver) {
+        if (isPlain || activeIndex < 0 || userScrolledAway || isThermalSaver) {
+            prevActiveIdx = activeIndex
+            staggerElapsedMs = 999f
+            return@LaunchedEffect
+        }
+        val prev = prevActiveIdx
+        prevActiveIdx = activeIndex
+        if (prev < 0 || prev == activeIndex) return@LaunchedEffect
+        staggerDirection = if (activeIndex > prev) 1f else -1f
+        val startNs = withFrameNanos { it }
+        staggerElapsedMs = 0f
+        while (true) {
+            val nowNs = withFrameNanos { it }
+            val dtMs = ((nowNs - startNs) / 1_000_000f).coerceAtLeast(0f)
+            staggerElapsedMs = dtMs
+            if (dtMs >= 520f) {
+                staggerElapsedMs = 999f
+                break
+            }
+        }
     }
     val textSize = when {
         isCinemaScale -> 28.sp
@@ -688,37 +734,7 @@ fun MupaSyncedLyricsList(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .onSizeChanged { viewportHeightPx = it.height }
-                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                .drawWithContent {
-                    drawContent()
-                    val topFade = if (isLandscapeMode && !isCinemaScale) {
-                        (size.height * 0.04f).coerceIn(8f, 20f)
-                    } else {
-                        (size.height * 0.12f).coerceIn(24f, 96f)
-                    }
-                    val bottomFade = if (isLandscapeMode && !isCinemaScale) {
-                        (size.height * 0.16f).coerceIn(32f, 84f)
-                    } else {
-                        (size.height * 0.12f).coerceIn(24f, 96f)
-                    }
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black),
-                            startY = 0f,
-                            endY = topFade,
-                        ),
-                        blendMode = BlendMode.DstIn,
-                    )
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(Color.Black, Color.Transparent),
-                            startY = size.height - bottomFade,
-                            endY = size.height,
-                        ),
-                        blendMode = BlendMode.DstIn,
-                    )
-                },
+                .onSizeChanged { viewportHeightPx = it.height },
             contentPadding = if (isLandscapeMode && !isCinemaScale) {
                 PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 140.dp)
             } else {
@@ -810,38 +826,19 @@ fun MupaSyncedLyricsList(
                     label = "lyrBlur_$index",
                 )
                 val baseInactiveColor by animateColorAsState(
-                    targetValue = Color.White.copy(alpha = animAlpha),
+                    targetValue = Color.White.copy(
+                        alpha = if (canUseSoftlightBlend && !isActive && !isPlain) {
+                            (animAlpha * 1.25f).coerceIn(0.28f, 0.92f)
+                        } else {
+                            animAlpha
+                        },
+                    ),
                     animationSpec = MupaMotion.standardTween(220),
                     label = "lyrColor_$index",
                 )
 
-                val styledText = if (isActive) {
-                    buildProgressiveLyricText(
-                        line = line,
-                        effectivePosMs = liveEffectivePosMs,
-                        lineProgress = activeLineProgress,
-                        litColor = activeAccentColor,
-                        unlitColor = Color.White.copy(alpha = 0.44f),
-                    )
-                } else {
-                    null
-                }
-
-                // v3.8.0: Cascade halus ala Apple Music (baris di bawah baris aktif menyusul halus di graphicsLayer)
-                val cascadeTargetY = when {
-                    isPlain || userScrolledAway || activeIndex < 0 -> 0f
-                    isActive -> 0f
-                    index > activeIndex -> ((index - activeIndex).coerceAtMost(6) * 2.4f)
-                    else -> -2.0f
-                }
-                val animCascadeY by animateFloatAsState(
-                    targetValue = cascadeTargetY,
-                    animationSpec = tween(
-                        durationMillis = (260 + (lineDistance.coerceAtMost(6) * 45)),
-                        easing = androidx.compose.animation.core.CubicBezierEasing(0.16f, 1f, 0.3f, 1f),
-                    ),
-                    label = "lyrCascade_$index",
-                )
+                val useRowSoftlight = canUseSoftlightBlend && !isActive && !isPlain && !userScrolledAway
+                val rowIdxOffset = if (isIntroInstrumental) index + 1 else index
 
                 // v3.8.0 Fix: Titik 3 interlude HANYA muncul saat jeda instrumental BENAR-BENAR nyata (tidak pernah saat vokal masih menyanyi!)
                 val nextLineTs = lines.getOrNull(index + 1)?.timestampMs
@@ -900,10 +897,47 @@ fun MupaSyncedLyricsList(
                             .graphicsLayer {
                                 scaleX = animScale
                                 scaleY = animScale
-                                translationY = animCascadeY
+                                // Closed-form critically-damped LyricsStagger (0 overshoot, dibaca murni di draw phase!)
+                                val staggerPx = if (!isPlain && !userScrolledAway && activeIndex >= 0 && lineDistance in 1..7 && staggerElapsedMs < 520f) {
+                                    val tSec = staggerElapsedMs / 1000f
+                                    val omega = 1000f / (55f * (1f + lineDistance * 0.42f))
+                                    val u = omega * tSec
+                                    val decay = (1f + u) * exp(-u)
+                                    staggerDirection * (lineDistance * 8.5f) * decay
+                                } else {
+                                    0f
+                                }
+                                translationY = staggerPx
+
+                                // Per-row edge fade tanpa full-screen LazyColumn Offscreen FBO (hemat VRAM & mendukung Softlight!)
+                                val vh = viewportHeightPx.toFloat()
+                                if (vh > 1f) {
+                                    val itemInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == rowIdxOffset }
+                                    if (itemInfo != null) {
+                                        val topFade = if (isLandscapeMode && !isCinemaScale) (vh * 0.04f).coerceIn(8f, 22f) else (vh * 0.13f).coerceIn(28f, 108f)
+                                        val bottomFade = if (isLandscapeMode && !isCinemaScale) (vh * 0.15f).coerceIn(32f, 88f) else (vh * 0.13f).coerceIn(28f, 108f)
+                                        val itemCenterY = itemInfo.offset + itemInfo.size * 0.5f
+                                        val topFactor = (itemCenterY / topFade.coerceAtLeast(1f)).coerceIn(0.08f, 1f)
+                                        val bottomFactor = ((vh - itemCenterY) / bottomFade.coerceAtLeast(1f)).coerceIn(0.08f, 1f)
+                                        alpha = min(topFactor, bottomFactor)
+                                    }
+                                }
                                 clip = false
                                 transformOrigin = if (isCinemaScale) TransformOrigin.Center else TransformOrigin(0f, 0.5f)
                             }
+                            .then(
+                                if (useRowSoftlight) {
+                                    Modifier.drawWithContent {
+                                        drawIntoCanvas { canvas ->
+                                            canvas.saveLayer(Rect(0f, 0f, size.width, size.height), softlightPaint)
+                                            this@drawWithContent.drawContent()
+                                            canvas.restore()
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .then(
                                 if (animBlurDp > 0.1.dp) {
                                     Modifier.blur(radius = animBlurDp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
@@ -913,18 +947,26 @@ fun MupaSyncedLyricsList(
                             ),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        if (styledText != null) {
-                            Text(
-                                text = styledText,
-                                style = MaterialTheme.typography.titleLarge.copy(
+                        if (isActive) {
+                            MupaKaraokeSweepText(
+                                line = line,
+                                positionProvider = positionProvider,
+                                offsetMs = offsetMs,
+                                lineProgress = activeLineProgress,
+                                isPlaying = isPlaying,
+                                isAppForeground = isAppForeground,
+                                isThermalSaver = isThermalSaver,
+                                litColor = activeAccentColor,
+                                unlitColor = Color.White.copy(alpha = 0.40f),
+                                textStyle = MaterialTheme.typography.titleLarge.copy(
                                     fontSize = textSize,
                                     lineHeight = lineHeight,
                                     fontWeight = FontWeight.ExtraBold,
-                                    shadow = Shadow(
-                                        color = activeAccentColor.copy(alpha = if (isLandscapeMode && !isCinemaScale) 0.48f else 0.42f),
-                                        offset = Offset(0f, 2f),
-                                        blurRadius = if (isLandscapeMode && !isCinemaScale) 22f else 18f,
-                                    ),
+                                ),
+                                glowShadow = Shadow(
+                                    color = activeAccentColor.copy(alpha = if (isLandscapeMode && !isCinemaScale) 0.48f else 0.42f),
+                                    offset = Offset(0f, 2f),
+                                    blurRadius = if (isLandscapeMode && !isCinemaScale) 22f else 18f,
                                 ),
                                 textAlign = textAlign,
                                 modifier = Modifier.fillMaxWidth(),
@@ -1033,64 +1075,169 @@ fun MupaSyncedLyricsList(
 }
 
 /**
- * Membangun teks lirik dengan sorotan kata-per-kata & suku-kata nyata (TTML / YouLyPlus / YRC / Enhanced LRC)
- * atau aliran kata halus saat sumber hanya line-synced.
+ * Renderer Karaoke Sweep fase-draw (`clipRect` per baris visual) (v4.9.0):
+ * - Menggerakkan sapuan cahaya mulus DI DALAM huruf/kata pada 60/120 Hz via `withFrameNanos`
+ *   dengan 0 rekomposisi Compose per frame!
+ * - Otomatis membeku saat jeda/background/Thermal Saver.
  */
-private fun buildProgressiveLyricText(
+@Composable
+private fun MupaKaraokeSweepText(
     line: LyricsLine,
-    effectivePosMs: Long,
+    positionProvider: () -> Long,
+    offsetMs: Long,
     lineProgress: Float,
+    isPlaying: Boolean,
+    isAppForeground: Boolean,
+    isThermalSaver: Boolean,
     litColor: Color,
     unlitColor: Color,
-) = buildAnnotatedString {
-    val words = line.wordTimings
-    if (words.isNotEmpty()) {
-        words.forEachIndexed { idx, w ->
-            if (idx > 0 && !w.attachToPrevious) append(" ")
-            val wordProgress = when {
-                effectivePosMs >= w.endMs -> 1f
-                effectivePosMs <= w.startMs -> 0f
-                else -> ((effectivePosMs - w.startMs).toFloat() / (w.endMs - w.startMs).coerceAtLeast(1L).toFloat())
-                    .coerceIn(0f, 1f)
-            }
-            val color = androidx.compose.ui.graphics.lerp(unlitColor, litColor, wordProgress)
-            withStyle(SpanStyle(color = color)) {
-                append(w.text)
+    textStyle: TextStyle,
+    glowShadow: Shadow,
+    textAlign: TextAlign,
+    modifier: Modifier = Modifier,
+) {
+    val displayText = remember(line) {
+        val words = line.wordTimings
+        if (words.isEmpty()) {
+            line.text
+        } else {
+            buildString {
+                words.forEachIndexed { idx, w ->
+                    if (idx > 0 && !w.attachToPrevious) append(' ')
+                    append(w.text)
+                }
             }
         }
-        return@buildAnnotatedString
     }
 
-    // LRC standar (per baris): distribusikan aliran cahaya halus antar kata berdasarkan panjang huruf
-    val tokens = line.text.split(" ").filter { it.isNotEmpty() }
-    if (tokens.size <= 1) {
-        withStyle(SpanStyle(color = litColor)) {
-            append(line.text)
+    val litCharFloatState = remember(line) { mutableFloatStateOf(0f) }
+    var textLayout by remember(displayText) { mutableStateOf<TextLayoutResult?>(null) }
+
+    LaunchedEffect(line, offsetMs, isPlaying, isAppForeground, isThermalSaver, lineProgress) {
+        val totalChars = displayText.length.toFloat()
+        if (totalChars <= 0f) {
+            litCharFloatState.floatValue = 0f
+            return@LaunchedEffect
         }
-        return@buildAnnotatedString
+        val computeLitChars = { effMs: Long ->
+            val words = line.wordTimings
+            if (words.isNotEmpty()) {
+                var cursor = 0f
+                var lit = 0f
+                for (idx in words.indices) {
+                    val w = words[idx]
+                    if (idx > 0 && !w.attachToPrevious) cursor += 1f
+                    val len = w.text.length.toFloat()
+                    when {
+                        effMs >= w.endMs -> lit = cursor + len
+                        effMs <= w.startMs -> {
+                            lit = lit.coerceAtLeast(cursor)
+                            break
+                        }
+                        else -> {
+                            val frac = ((effMs - w.startMs).toFloat() / (w.endMs - w.startMs).coerceAtLeast(1L).toFloat())
+                                .coerceIn(0f, 1f)
+                            lit = cursor + len * frac
+                            break
+                        }
+                    }
+                    cursor += len
+                }
+                lit.coerceIn(0f, totalChars)
+            } else {
+                (totalChars * (lineProgress * 1.12f).coerceIn(0f, 1f))
+            }
+        }
+
+        // Evaluasi instan (jeda / seek)
+        litCharFloatState.floatValue = computeLitChars((positionProvider() + offsetMs).coerceAtLeast(0L))
+
+        // Frame-clock sweep hanya untuk baris aktif yang punya wordTimings saat memutar & foreground
+        if (!isPlaying || !isAppForeground || isThermalSaver || line.wordTimings.isEmpty()) {
+            return@LaunchedEffect
+        }
+
+        var smoothPosMs = (positionProvider() + offsetMs).coerceAtLeast(0L).toDouble()
+        var lastFrameNs = withFrameNanos { it }
+        while (true) {
+            val nowNs = withFrameNanos { it }
+            val dtMs = ((nowNs - lastFrameNs) / 1_000_000.0).coerceIn(0.0, 64.0)
+            lastFrameNs = nowNs
+            val reportedMs = (positionProvider() + offsetMs).coerceAtLeast(0L).toDouble()
+            // PLL lembut: maju mulus antar tick ExoPlayer, snap jika seek > 320ms
+            smoothPosMs = if (kotlin.math.abs(reportedMs - smoothPosMs) > 320.0) {
+                reportedMs
+            } else {
+                val predicted = smoothPosMs + dtMs
+                predicted + (reportedMs - predicted) * 0.22
+            }
+            litCharFloatState.floatValue = computeLitChars(smoothPosMs.toLong())
+        }
     }
 
-    val totalWeight = tokens.sumOf { (it.length + 1) }.coerceAtLeast(1).toFloat()
-    val boostedProgress = (lineProgress * 1.12f).coerceIn(0f, 1f)
-    var cumulative = 0f
+    Box(modifier = modifier) {
+        // Lapisan dasar unlit
+        Text(
+            text = displayText,
+            style = textStyle,
+            color = unlitColor,
+            textAlign = textAlign,
+            onTextLayout = { textLayout = it },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        // Lapisan lit bersinar yang di-clip presisi per baris visual di fase draw (0 rekomposisi!)
+        Text(
+            text = displayText,
+            style = textStyle.copy(shadow = glowShadow),
+            color = litColor,
+            textAlign = textAlign,
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawWithContent {
+                    val layout = textLayout
+                    val litChars = litCharFloatState.floatValue
+                    val totalLen = displayText.length
+                    if (layout == null || totalLen == 0) {
+                        drawContent()
+                        return@drawWithContent
+                    }
+                    if (litChars <= 0.01f) return@drawWithContent
+                    if (litChars >= totalLen - 0.01f) {
+                        drawContent()
+                        return@drawWithContent
+                    }
 
-    tokens.forEachIndexed { idx, token ->
-        val weight = (token.length + 1).toFloat()
-        val startFrac = cumulative / totalWeight
-        val endFrac = (cumulative + weight) / totalWeight
-        cumulative += weight
+                    val pad = 16f
+                    for (lineIdx in 0 until layout.lineCount) {
+                        val lineStart = layout.getLineStart(lineIdx)
+                        val lineEnd = layout.getLineEnd(lineIdx, visibleEnd = true)
+                        if (litChars <= lineStart.toFloat()) break
 
-        val tokenLit = when {
-            boostedProgress >= endFrac -> 1f
-            boostedProgress <= startFrac -> 0f
-            else -> ((boostedProgress - startFrac) / (endFrac - startFrac).coerceAtLeast(0.001f))
-                .coerceIn(0f, 1f)
-        }
-        val color = androidx.compose.ui.graphics.lerp(unlitColor, litColor, tokenLit)
-        withStyle(SpanStyle(color = color)) {
-            append(token)
-            if (idx < tokens.lastIndex) append(" ")
-        }
+                        val top = layout.getLineTop(lineIdx) - pad
+                        val bottom = layout.getLineBottom(lineIdx) + pad
+                        if (litChars >= lineEnd.toFloat()) {
+                            clipRect(left = -pad, top = top, right = size.width + pad, bottom = bottom) {
+                                this@drawWithContent.drawContent()
+                            }
+                        } else {
+                            val charFloor = floor(litChars).toInt().coerceIn(lineStart, (lineEnd - 1).coerceAtLeast(lineStart))
+                            val charFrac = (litChars - charFloor.toFloat()).coerceIn(0f, 1f)
+                            val box = layout.getBoundingBox(charFloor)
+                            val sweepX = box.left + (box.right - box.left) * charFrac
+                            val lineLeft = layout.getLineLeft(lineIdx) - pad
+                            clipRect(
+                                left = min(lineLeft, sweepX),
+                                top = top,
+                                right = sweepX.coerceAtLeast(lineLeft),
+                                bottom = bottom,
+                            ) {
+                                this@drawWithContent.drawContent()
+                            }
+                            break
+                        }
+                    }
+                },
+        )
     }
 }
 

@@ -741,7 +741,6 @@ internal fun MupaLandscapeNowPlayingContent(
                     icon = Icons.Rounded.Layers,
                     label = when (fullPlayerStyle) {
                         FullPlayerStyle.FULL_BLEED -> "Bleed"
-                        FullPlayerStyle.MUPA_MINIMAL -> "Minimal"
                         FullPlayerStyle.MUPA_AURA -> "Aura"
                     },
                     active = fullPlayerStyle != FullPlayerStyle.MUPA_AURA,

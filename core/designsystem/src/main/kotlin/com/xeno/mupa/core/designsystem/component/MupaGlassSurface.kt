@@ -15,9 +15,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
+import com.xeno.mupa.core.designsystem.theme.LocalMupaBackdropState
 import com.xeno.mupa.core.designsystem.theme.LocalMupaHazeState
+import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
@@ -31,16 +36,20 @@ import dev.chrisbanes.haze.hazeEffect
 /**
  * Permukaan lapisan melayang Mupa (Mini Player, Floating Bottom Bar, Sheet) terpisah dari Tema:
  * - SOLID: Permukaan solid satin bertingkat mengikuti palet tema aktif tanpa lag.
- * - CRYSTAL (Frosted): Kaca buram matte dengan Haze blur 26dp, grain halus, dan rim frost.
- * - LIQUID_PLUS (Liquid): iOS Liquid Glass — kaca optik bening jernih (Haze 13dp, 0 grain),
- *   meniskus kilau atas cembung, pantulan cahaya bawah, dan tepian spekular prismatik 1.35dp.
+ * - CRYSTAL (Frosted): Kaca buram matte dengan Haze blur 26dp + FrostGrain 64x64 anti-banding & rim frost.
+ * - LIQUID_PLUS (Mupa Optical Liquid Glass v4.9.0): AGSL RuntimeShader API 33+ dengan pembiasan lensa
+ *   SDF superellipse bebas garis medial, dispersi kromatik RGB, kilau Fresnel spekular, caustic sentuh
+ *   interaktif di GPU, luminance adaptif bebas stall, & auto-degradasi aman saat Thermal Saver / API < 33.
  */
 @Composable
 fun MupaGlassSurface(
     modifier: Modifier = Modifier,
     shape: Shape = MupaRadii.FloatingNavBar,
+    cornerRadiusDp: Dp = 28.dp,
     styleOverride: GlassStyle? = null,
     themeOverride: MupaThemePreset? = null,
+    interactive: Boolean = true,
+    pressedScale: Float = 1.018f,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val appearance = LocalMupaAppearance.current
@@ -51,10 +60,32 @@ fun MupaGlassSurface(
     val isOled = appearance.isOledMode
     val udPalette = appearance.effectiveUltraDynamicPalette
     val hazeState = LocalMupaHazeState.current
+    val backdropState = LocalMupaBackdropState.current
+    val isThermalSaver = LocalMupaThermalSaver.current
+    val density = LocalDensity.current
+
+    val useOpticalAgslGlass = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        LocalView.current.isHardwareAccelerated &&
+        style == GlassStyle.LIQUID_PLUS &&
+        appearance.shouldUseBlurEffect &&
+        !isThermalSaver &&
+        backdropState != null &&
+        backdropState.isCaptureActive
+
     val canUseBackdropBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
         style != GlassStyle.SOLID &&
         appearance.shouldUseBlurEffect &&
+        !isThermalSaver &&
+        !useOpticalAgslGlass &&
         hazeState != null
+
+    val glassInteraction = if (interactive && useOpticalAgslGlass) rememberMupaGlassInteraction() else null
+    val adaptiveLuminance = MupaGlassLuminance.estimateAdaptiveLuminance(
+        baseColor = if (isOled) MupaPalette.OledBackground else themeSpec.background,
+        udPalette = udPalette,
+        useUltraDynamic = appearance.shouldRenderUltraDynamic,
+        isOled = isOled,
+    )
 
     val borderWidth = when {
         style == GlassStyle.LIQUID_PLUS -> 1.15.dp
@@ -106,6 +137,26 @@ fun MupaGlassSurface(
 
     val effectiveBackdropBase = if (isOled) MupaPalette.OledBackground else themeSpec.background
     val baseSurfaceModifier = when {
+        useOpticalAgslGlass -> {
+            val cornerPx = with(density) { cornerRadiusDp.toPx() }
+            val blurPx = with(density) { 10.5.dp.toPx() }
+            val bezelPx = with(density) { 20.dp.toPx() }
+            val refractPx = with(density) { 9.5.dp.toPx() }
+            val dispersionPx = with(density) { 2.4.dp.toPx() }
+            Modifier.mupaOpticalLiquidGlass(
+                backdropState = backdropState!!,
+                cornerRadiusPxProvider = { cornerPx },
+                blurRadiusPx = blurPx,
+                bezelWidthPx = bezelPx,
+                refractStrengthPx = refractPx,
+                dispersionPx = dispersionPx,
+                luminanceProvider = { adaptiveLuminance },
+                accentColorProvider = { accentRim },
+                isOled = isOled,
+                interaction = glassInteraction,
+                pressedScale = pressedScale,
+            )
+        }
         canUseBackdropBlur && style == GlassStyle.CRYSTAL -> {
             Modifier.hazeEffect(
                 state = hazeState!!,
@@ -113,7 +164,7 @@ fun MupaGlassSurface(
                     backgroundColor = effectiveBackdropBase,
                     tint = HazeTint((if (isOled) Color(0xFF0A0C12) else themeSpec.crystalGlassTint).copy(alpha = 0.46f)),
                     blurRadius = 26.dp,
-                    noiseFactor = 0.08f,
+                    noiseFactor = 0.04f,
                 ),
             )
         }
@@ -165,9 +216,28 @@ fun MupaGlassSurface(
         }
     }
 
-    val opticalHighlightModifier = if (isOled && style == GlassStyle.SOLID) {
-        Modifier
-    } else {
+    val opticalHighlightModifier = when {
+        isOled && style == GlassStyle.SOLID -> Modifier
+        useOpticalAgslGlass -> {
+            // Shader AGSL sudah menggambar refraksi, dispersi, Fresnel, & micro-dither;
+            // cukup tambahkan garis kilau atas tipis 1px agar OLED pitch-black tetap tampak kristal.
+            Modifier.drawBehind {
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        0.0f to Color.Transparent,
+                        0.16f to Color.White.copy(alpha = 0.42f),
+                        0.50f to Color.White.copy(alpha = 0.16f),
+                        0.84f to accentRim.copy(alpha = 0.28f),
+                        1.0f to Color.Transparent,
+                    ),
+                    start = Offset(0f, 0.75f),
+                    end = Offset(size.width, 0.75f),
+                    strokeWidth = 1.15f,
+                )
+            }
+        }
+        else -> {
+        val frostGrainBrush = if (style == GlassStyle.CRYSTAL) MupaBlurEffectCache.getFrostGrainBrush() else null
         Modifier.drawBehind {
             when (style) {
                 GlassStyle.SOLID -> {
@@ -187,6 +257,9 @@ fun MupaGlassSurface(
                             1.0f to Color.Black.copy(alpha = 0.10f),
                         ),
                     )
+                    if (frostGrainBrush != null) {
+                        drawRect(brush = frostGrainBrush)
+                    }
                 }
                 GlassStyle.LIQUID_PLUS -> {
                     // 1. Bibir kaca super tipis hanya di 5% tepi atas & 6% tepi bawah (tengah tetap 100% bening!)
@@ -239,6 +312,7 @@ fun MupaGlassSurface(
                     )
                 }
             }
+        }
         }
     }
 

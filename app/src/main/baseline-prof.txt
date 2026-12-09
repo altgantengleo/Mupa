@@ -35,9 +35,12 @@ HSPLcom/xeno/mupa/ui/player/PlaybackProgressState;->**(**)**
 HSPLcom/xeno/mupa/core/designsystem/theme/MupaThemeKt;->**(**)**
 HSPLcom/xeno/mupa/core/designsystem/component/UltraDynamicBackgroundKt;->**(**)**
 HSPLcom/xeno/mupa/core/designsystem/component/MupaGlassSurfaceKt;->**(**)**
+HSPLcom/xeno/mupa/core/designsystem/component/MupaBlurEffectCache;->**(**)**
+HSPLcom/xeno/mupa/core/designsystem/component/MupaLiquidGlassEngineKt;->**(**)**
 HSPLcom/xeno/mupa/core/designsystem/component/MupaComponentsKt;->**(**)**
 HSPLcom/xeno/mupa/core/model/MupaHyperEngineConfig;->**(**)**
 HSPLcom/xeno/mupa/playback/MupaPlaybackService;->**(**)**
+HSPLcom/xeno/mupa/playback/MupaAudioDecoderPolicy;->**(**)**
 HSPLcom/xeno/mupa/playback/MupaChunkedRangeDataSource;->**(**)**
 HSPLcom/xeno/mupa/playback/MupaAudioCache;->**(**)**
 HSPLcom/xeno/mupa/playback/MupaCrossfadeEngine;->**(**)**

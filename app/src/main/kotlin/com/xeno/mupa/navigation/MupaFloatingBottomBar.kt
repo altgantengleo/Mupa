@@ -60,10 +60,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import android.os.Build
 import com.xeno.mupa.R
+import com.xeno.mupa.core.designsystem.component.MupaGlassLuminance
 import com.xeno.mupa.core.designsystem.component.MupaGlassSurface
+import com.xeno.mupa.core.designsystem.component.mupaOpticalLiquidGlass
 import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
+import com.xeno.mupa.core.designsystem.theme.LocalMupaBackdropState
+import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
 import com.xeno.mupa.core.designsystem.theme.MupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
@@ -127,8 +132,20 @@ fun MupaFloatingBottomBar(
     val portalLensPath = remember { Path() }
     val crossfadePaint = remember { Paint() }
 
+    val backdropState = LocalMupaBackdropState.current
+    val isThermalSaver = LocalMupaThermalSaver.current
+    val useOpticalLoupe = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        appearance.glassStyle == GlassStyle.LIQUID_PLUS &&
+        appearance.shouldUseBlurEffect &&
+        !isThermalSaver &&
+        backdropState != null &&
+        backdropState.isCaptureActive
+
     MupaGlassSurface(
         shape = MupaRadii.FloatingNavBar,
+        cornerRadiusDp = 32.dp,
+        interactive = true,
+        pressedScale = 1.014f,
         modifier = modifier
             .widthIn(max = 420.dp)
             .fillMaxWidth()
@@ -195,8 +212,19 @@ fun MupaFloatingBottomBar(
                     ),
             )
 
-            // 2. Liquid Glass Lens (loupe) dengan sub-pixel translationX (120Hz smooth, tanpa patah 1px)
+            // 2. Liquid Glass Lens (loupe) dengan sub-pixel translationX + real AGSL optical refraction (v4.9.0)
             if (lensAlpha > 0.01f) {
+                val loupeCornerPx = with(density) { 26.dp.toPx() }
+                val loupeBlurPx = with(density) { 5.dp.toPx() }
+                val loupeBezelPx = with(density) { 18.dp.toPx() }
+                val loupeRefractPx = with(density) { 13.dp.toPx() }
+                val loupeDispersionPx = with(density) { 3.6.dp.toPx() }
+                val loupeLum = MupaGlassLuminance.estimateAdaptiveLuminance(
+                    baseColor = MaterialTheme.colorScheme.background,
+                    udPalette = appearance.effectiveUltraDynamicPalette,
+                    useUltraDynamic = appearance.shouldRenderUltraDynamic,
+                    isOled = appearance.isOledMode,
+                )
                 Box(
                     modifier = Modifier
                         .width(lensWidthDp)
@@ -213,12 +241,31 @@ fun MupaFloatingBottomBar(
                             shape = MupaRadii.Pill
                         }
                         .clip(MupaRadii.Pill)
+                        .then(
+                            if (useOpticalLoupe) {
+                                Modifier.mupaOpticalLiquidGlass(
+                                    backdropState = backdropState!!,
+                                    cornerRadiusPxProvider = { loupeCornerPx },
+                                    blurRadiusPx = loupeBlurPx,
+                                    bezelWidthPx = loupeBezelPx,
+                                    refractStrengthPx = loupeRefractPx,
+                                    dispersionPx = loupeDispersionPx,
+                                    luminanceProvider = { loupeLum },
+                                    accentColorProvider = { primaryAccent },
+                                    isOled = appearance.isOledMode,
+                                    interaction = null,
+                                    pressedScale = 1f,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        )
                         .background(
                             Brush.verticalGradient(
                                 colorStops = arrayOf(
-                                    0.0f to Color.White.copy(alpha = if (appearance.isOledMode) 0.16f else 0.18f),
-                                    0.45f to primaryAccent.copy(alpha = if (appearance.isOledMode) 0.12f else 0.20f),
-                                    1.0f to Color.White.copy(alpha = 0.05f),
+                                    0.0f to Color.White.copy(alpha = if (useOpticalLoupe) 0.10f else if (appearance.isOledMode) 0.16f else 0.18f),
+                                    0.45f to primaryAccent.copy(alpha = if (useOpticalLoupe) 0.10f else if (appearance.isOledMode) 0.12f else 0.20f),
+                                    1.0f to Color.White.copy(alpha = 0.04f),
                                 ),
                             ),
                         )
@@ -226,9 +273,9 @@ fun MupaFloatingBottomBar(
                             width = 1.dp,
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.48f),
-                                    primaryAccent.copy(alpha = 0.28f),
-                                    Color.White.copy(alpha = 0.10f),
+                                    Color.White.copy(alpha = 0.56f),
+                                    primaryAccent.copy(alpha = 0.32f),
+                                    Color.White.copy(alpha = 0.14f),
                                 ),
                             ),
                             shape = MupaRadii.Pill,

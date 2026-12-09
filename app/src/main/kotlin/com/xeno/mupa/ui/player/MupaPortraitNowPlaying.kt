@@ -233,12 +233,7 @@ internal fun FullNowPlayingContent(
         (maxWidthDp - 48.dp).coerceIn(220.dp, 340.dp)
     }
     val isFullBleed = fullPlayerStyle == FullPlayerStyle.FULL_BLEED
-    val isMinimalMode = fullPlayerStyle == FullPlayerStyle.MUPA_MINIMAL
-    val effectiveCoverSize = if (isMinimalMode && !isLandscapeLayout) {
-        (maxWidthDp - 72.dp).coerceIn(200.dp, 304.dp)
-    } else {
-        coverSize
-    }
+    val effectiveCoverSize = coverSize
 
     if (isLandscapeLayout) {
         MupaLandscapeNowPlayingContent(
@@ -524,21 +519,15 @@ internal fun FullNowPlayingContent(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (renderEmbeddedCover && !showInlineLyrics && (!isFullBleed || track.artworkUrl.isNullOrBlank())) {
-                        val artShape = if (isMinimalMode) RoundedCornerShape(18.dp) else MupaRadii.ArtworkLarge
                         MupaArtworkBox(
                             artworkUrl = track.artworkUrl,
                             contentDescription = disp.title,
                             size = effectiveCoverSize,
-                            shape = artShape,
+                            shape = MupaRadii.ArtworkLarge,
                             iconSize = 68.dp,
                             memoryCacheKey = "mupa_cover_${track.id}",
                             enableCrossfade = false,
                             decodeSizePxOverride = 768,
-                            modifier = if (isMinimalMode) {
-                                Modifier.border(1.dp, Color.White.copy(alpha = 0.14f), artShape)
-                            } else {
-                                Modifier
-                            },
                         )
                     }
                 }

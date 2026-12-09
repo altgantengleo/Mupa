@@ -8,6 +8,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
+import java.io.EOFException
 import java.io.IOException
 
 /**
@@ -36,6 +37,7 @@ class MupaChunkedRangeDataSource(
     private var currentChunkRequested: Long = 0L
     private var currentChunkRemaining: Long = 0L
     private var currentChunkRead: Long = 0L
+    private var consecutiveShortChunks: Int = 0
     private var upstreamOpened: Boolean = false
 
     class Factory(
@@ -117,9 +119,28 @@ class MupaChunkedRangeDataSource(
 
             if (readCount == C.RESULT_END_OF_INPUT) {
                 val shortChunk = currentChunkRead < currentChunkRequested
+                val hasKnownMoreBytes = totalContentLength != C.LENGTH_UNSET.toLong() && nextPosition < totalContentLength
                 closeUpstreamOnly()
-                if (totalContentLength != C.LENGTH_UNSET.toLong() && nextPosition < totalContentLength) {
+                if (hasKnownMoreBytes) {
+                    if (shortChunk || currentChunkRead == 0L) {
+                        consecutiveShortChunks += 1
+                        if (consecutiveShortChunks > MAX_SHORT_CHUNK_RETRIES) {
+                            // v4.9.0 Cache Integrity Guard: lempar EOFException (BUKAN RESULT_END_OF_INPUT)
+                            // agar SimpleCache tidak menyimpan ukuran file terpotong secara permanen!
+                            throw EOFException(
+                                "Truncated Range chunk at $nextPosition/$totalContentLength after $consecutiveShortChunks retries",
+                            )
+                        }
+                    } else {
+                        consecutiveShortChunks = 0
+                    }
                     continue
+                }
+                if (shortChunk && currentChunkRead == 0L) {
+                    consecutiveShortChunks += 1
+                    if (consecutiveShortChunks > MAX_SHORT_CHUNK_RETRIES) {
+                        throw EOFException("Zero-byte short chunk at offset $nextPosition")
+                    }
                 }
                 if (shortChunk || currentChunkRead == 0L) {
                     return C.RESULT_END_OF_INPUT
@@ -131,6 +152,9 @@ class MupaChunkedRangeDataSource(
             currentChunkRead += readCount
             if (currentChunkRemaining > 0L) {
                 currentChunkRemaining = (currentChunkRemaining - readCount).coerceAtLeast(0L)
+                if (currentChunkRemaining == 0L) {
+                    consecutiveShortChunks = 0
+                }
             }
             if (requestedRemaining != C.LENGTH_UNSET.toLong()) {
                 requestedRemaining = (requestedRemaining - readCount).coerceAtLeast(0L)
@@ -222,10 +246,12 @@ class MupaChunkedRangeDataSource(
         currentChunkRequested = 0L
         currentChunkRemaining = 0L
         currentChunkRead = 0L
+        consecutiveShortChunks = 0
     }
 
     companion object {
         const val DEFAULT_CHUNK_SIZE_BYTES: Long = 1_048_576L // 1 MB — terbukti ~4.8 MB/s di googlevideo.com
+        const val MAX_SHORT_CHUNK_RETRIES: Int = 2
         private val CONTENT_RANGE_TOTAL_REGEX = Regex("""bytes\s+\d+-\d+/(\d+)""", RegexOption.IGNORE_CASE)
 
         fun isGoogleVideoHost(host: String): Boolean =

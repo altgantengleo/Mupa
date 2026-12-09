@@ -54,11 +54,16 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import android.os.Build
 import com.xeno.mupa.core.designsystem.component.UltraDynamicBackground
+import com.xeno.mupa.core.designsystem.component.mupaBackdropSource
+import com.xeno.mupa.core.designsystem.component.rememberMupaBackdropState
 import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.haptic.rememberMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
+import com.xeno.mupa.core.designsystem.theme.LocalMupaBackdropState
 import com.xeno.mupa.core.designsystem.theme.LocalMupaHazeState
+import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
 import com.xeno.mupa.core.designsystem.theme.LocalPlayerChromeInsets
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.PlayerChromeInsets
@@ -252,6 +257,8 @@ fun MupaApp(
     )
     val screenContentPadding = chromeInsets.screenPaddingValues()
     val hazeState = remember { HazeState() }
+    val backdropState = rememberMupaBackdropState()
+    val isThermalSaver by com.xeno.mupa.performance.MupaThermalGovernor.isThermalSaverActive.collectAsStateWithLifecycle()
     val bgColor = MaterialTheme.colorScheme.background
     val mupaHaptics = rememberMupaHaptics(
         enabled = uiState.preferences.hapticEnabled,
@@ -261,6 +268,8 @@ fun MupaApp(
     CompositionLocalProvider(
         LocalPlayerChromeInsets provides chromeInsets,
         LocalMupaHazeState provides hazeState,
+        LocalMupaBackdropState provides backdropState,
+        LocalMupaThermalSaver provides isThermalSaver,
         LocalMupaHaptics provides mupaHaptics,
     ) {
         Box(
@@ -268,15 +277,22 @@ fun MupaApp(
                 .fillMaxSize()
                 .background(bgColor),
         ) {
-            val useHazeSource = LocalMupaAppearance.current.shouldUseBlurEffect
+            val appearance = LocalMupaAppearance.current
+            val useHazeSource = appearance.shouldUseBlurEffect
             val isPlayerSheetDraggingOrOpen by remember { derivedStateOf { playerSheetState.progress > 0.001f } }
             val isPlayerSheetMostlyCollapsed by remember { derivedStateOf { playerSheetState.progress < 0.2f } }
-            // v2.9 VRAM Diet Tahap 2: matikan offscreen hazeSource saat Full Player menutup layar penuh (hemat ~30-40 MB GL mtrack!)
+            // v2.9 + v4.9.0 ADR-010 VRAM Diet: matikan tangkapan backdrop/Haze saat Full Player penuh (>96%) atau Thermal Saver aktif!
             val isPlayerSheetFullyExpanded by remember { derivedStateOf { playerSheetState.progress > 0.96f } }
-            val activeHazeSource = useHazeSource && !isPlayerSheetFullyExpanded
+            val activeOpticalBackdrop = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                appearance.glassStyle == GlassStyle.LIQUID_PLUS &&
+                useHazeSource &&
+                !isPlayerSheetFullyExpanded &&
+                !isThermalSaver
+            val activeHazeSource = useHazeSource && !isPlayerSheetFullyExpanded && !isThermalSaver && !activeOpticalBackdrop
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .mupaBackdropSource(state = backdropState, active = activeOpticalBackdrop)
                     .then(if (activeHazeSource) Modifier.hazeSource(state = hazeState) else Modifier)
                     .background(bgColor),
             ) {

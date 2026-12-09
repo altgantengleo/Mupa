@@ -1,15 +1,12 @@
 package com.xeno.mupa.core.designsystem.component
 
 import android.graphics.Bitmap
+import android.graphics.RuntimeShader
+import android.os.Build
 import android.provider.Settings
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.EaseInOutSine
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -30,16 +27,24 @@ import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
+import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.UltraDynamicPalette
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
@@ -85,6 +90,14 @@ fun UltraDynamicBackground(
     val isOled = appearance.isOledMode
     val isUdEnabled = appearance.isUltraDynamicEnabled
     val isPerformance = appearance.isPerformanceMode
+    val isThermalSaver = LocalMupaThermalSaver.current
+    val isHardwareAccel = LocalView.current.isHardwareAccelerated
+    val useDownscaledAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        isHardwareAccel &&
+        !headerOnly &&
+        isUdEnabled &&
+        !isPerformance &&
+        !isThermalSaver
 
     val targetPalette = when {
         !isUdEnabled -> UltraDynamicPalette(
@@ -112,9 +125,9 @@ fun UltraDynamicBackground(
         label = "udInt",
     )
 
-    // Living Ambient Mesh 3.1 + v4.5.0 GPU Diet: throttle drift 16 dtk ke ~25 fps (hemat 4-5x fill-rate GPU di layar 120 Hz!),
-    // dibaca hanya di fase draw (0 rekomposisi) & otomatis membeku saat jeda / background / Mode Performa.
-    val shouldDrift = enableDrift && isPlaying && !headerOnly && isUdEnabled && !isPerformance && isAppVisible && animatorScale > 0.01f
+    // Living Ambient Mesh 4.9 (v4.9.0): 4x downscale (1/16 fill rate GPU!) & dikunci 30 Hz (33ms),
+    // dibaca hanya di fase draw (0 rekomposisi) & otomatis membeku saat jeda / background / Thermal Saver / Mode Performa.
+    val shouldDrift = enableDrift && isPlaying && !headerOnly && isUdEnabled && !isPerformance && !isThermalSaver && isAppVisible && animatorScale > 0.01f
     val driftProgressState = remember { mutableFloatStateOf(0.5f) }
     LaunchedEffect(shouldDrift) {
         if (!shouldDrift) return@LaunchedEffect
@@ -124,13 +137,21 @@ fun UltraDynamicBackground(
         val startAngle = kotlin.math.acos((1.0 - 2.0 * initialPhase).coerceIn(-1.0, 1.0))
         while (true) {
             val elapsedMs = android.os.SystemClock.uptimeMillis() - startMs
-            val angle = startAngle + (elapsedMs.toDouble() / 16_000.0) * kotlin.math.PI
+            val angle = startAngle + (elapsedMs.toDouble() / 18_000.0) * kotlin.math.PI
             driftProgressState.floatValue = ((1.0 - cos(angle)) * 0.5).toFloat()
-            kotlinx.coroutines.delay(40L)
+            kotlinx.coroutines.delay(33L)
         }
     }
 
     val grainTile = remember { createStaticGrainTile() }
+    val downscaledLayer = if (useDownscaledAgsl) rememberGraphicsLayer() else null
+    val agslHolder = remember(useDownscaledAgsl) {
+        if (useDownscaledAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            MupaAmbientShaderApi33.createShaderHolder()
+        } else {
+            null
+        }
+    }
 
     Box(
         modifier = modifier
@@ -155,6 +176,43 @@ fun UltraDynamicBackground(
                     val w = size.width
                     val h = if (headerOnly) (size.height * 0.46f).coerceAtLeast(w * 0.85f) else size.height
                     val maxDim = max(w, h)
+
+                    // v4.9.0: AGSL Living Ambient Shader pada 1/4 resolusi (1/16 fill rate GPU!) + Glare Protection + 1/255 dither
+                    if (useDownscaledAgsl &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        drawContext.canvas.nativeCanvas.isHardwareAccelerated &&
+                        downscaledLayer != null &&
+                        agslHolder != null &&
+                        w >= 16f &&
+                        h >= 16f
+                    ) {
+                        val downW = (w * 0.25f).roundToInt().coerceAtLeast(16)
+                        val downH = (h * 0.25f).roundToInt().coerceAtLeast(16)
+                        val brush = MupaAmbientShaderApi33.updateAndGetBrush(
+                            shaderHolder = agslHolder,
+                            widthPx = downW.toFloat(),
+                            heightPx = downH.toFloat(),
+                            phase = phase,
+                            intensity = k,
+                            bgDeep = bg,
+                            glow1 = g1,
+                            glow2 = g2,
+                            glow3 = g3,
+                        )
+                        if (brush != null) {
+                            downscaledLayer.record(size = IntSize(downW, downH)) {
+                                drawRect(brush = brush)
+                            }
+                            scale(
+                                scaleX = w / downW.toFloat(),
+                                scaleY = h / downH.toFloat(),
+                                pivot = Offset.Zero,
+                            ) {
+                                drawLayer(downscaledLayer)
+                            }
+                            return@onDrawBehind
+                        }
+                    }
 
                     // Mode Performa: 1 gradient statis murah, tanpa drift & tanpa grain
                     if (isPerformance) {
@@ -284,4 +342,102 @@ private fun createStaticGrainTile(): ImageBitmap {
         pixels[i] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
     }
     return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888).asImageBitmap()
+}
+
+/**
+ * AGSL Living Ambient Shader (API 33+, Any-boxed agar ART verifier Android <13 aman):
+ * - 4 Gaussian color pools + 2-octave liquid domain warp + proteksi silau putih (GlareLuma) + vignette + dither 1/255.
+ * - Dirender pada resolusi 1/4 (1/16 jumlah piksel!) & dikunci 30 Hz -> super dingin di layar 120 Hz.
+ */
+private object MupaAmbientShaderApi33 {
+
+    private const val AMBIENT_MESH_AGSL = """
+        uniform float2 uSize;
+        uniform float uPhase;
+        uniform float uIntensity;
+        uniform float3 uBgDeep;
+        uniform float3 uGlow1;
+        uniform float3 uGlow2;
+        uniform float3 uGlow3;
+
+        float pool(float2 uv, float2 center, float radius) {
+            float2 d = (uv - center) / max(radius, 0.05);
+            return exp(-dot(d, d) * 1.35);
+        }
+
+        half4 main(float2 fragCoord) {
+            float2 uv = fragCoord / max(uSize, float2(1.0));
+            float t = (uPhase - 0.5) * 6.283185;
+
+            // 2-octave liquid domain warp organik tanpa pola berulang tajam
+            float2 warp = float2(
+                sin(uv.y * 3.1 + t * 0.8) * 0.045 + cos(uv.x * 2.4 - t * 0.6) * 0.025,
+                cos(uv.x * 2.9 - t * 0.7) * 0.045 + sin(uv.y * 2.2 + t * 0.5) * 0.025
+            );
+            float2 wuv = uv + warp;
+
+            float2 c1 = float2(0.14 + sin(t) * 0.10, 0.10 + cos(t * 1.3) * 0.06);
+            float2 c2 = float2(0.88 - sin(t * 1.1) * 0.09, 0.88 - cos(t * 0.9) * 0.07);
+            float2 c3 = float2(0.50 - sin(t * 0.8) * 0.07, 0.36 + cos(t * 1.2) * 0.06);
+            float2 c4 = float2(0.84 + cos(t * 1.4) * 0.07, 0.24 + sin(t * 1.1) * 0.05);
+
+            float p1 = pool(wuv, c1, 0.68);
+            float p2 = pool(wuv, c2, 0.64);
+            float p3 = pool(wuv, c3, 0.54);
+            float p4 = pool(wuv, c4, 0.48);
+
+            float breath = 0.92 + 0.10 * uPhase;
+            float k = clamp(uIntensity * breath, 0.0, 1.25);
+
+            // Proteksi silau putih (GlareLuma): redam warna sampul terlampau terang agar teks putih selalu kontras
+            float l1 = dot(uGlow1, float3(0.2126, 0.7152, 0.0722));
+            float l2 = dot(uGlow2, float3(0.2126, 0.7152, 0.0722));
+            float3 g1Safe = uGlow1 * mix(1.0, 0.66, smoothstep(0.60, 0.92, l1));
+            float3 g2Safe = uGlow2 * mix(1.0, 0.68, smoothstep(0.60, 0.92, l2));
+            float3 g3Safe = uGlow3 * 0.85;
+
+            float3 col = uBgDeep;
+            col = mix(col, g1Safe, clamp(p1 * 0.54 * k, 0.0, 0.68));
+            col = mix(col, g2Safe, clamp(p2 * 0.48 * k, 0.0, 0.60));
+            col += g3Safe * (p3 * 0.22 * k);
+            col += mix(g1Safe, g2Safe, 0.45) * (p4 * 0.16 * k);
+
+            // Vignette lembut menjaga keterbacaan lirik & kontrol bawah
+            float2 vDist = (uv - float2(0.5, 0.40)) * float2(1.05, 1.18);
+            float vig = smoothstep(0.45, 1.05, length(vDist));
+            col *= (1.0 - vig * 0.36);
+
+            // Micro-dither 1/255 bebas color banding 8-bit OLED
+            float grain = fract(sin(dot(fragCoord, float2(12.9898, 78.233))) * 43758.5453);
+            col += float3((grain - 0.5) / 255.0);
+
+            return half4(half3(clamp(col, 0.0, 1.0)), 1.0);
+        }
+    """
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    fun createShaderHolder(): Any = RuntimeShader(AMBIENT_MESH_AGSL)
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    fun updateAndGetBrush(
+        shaderHolder: Any,
+        widthPx: Float,
+        heightPx: Float,
+        phase: Float,
+        intensity: Float,
+        bgDeep: Color,
+        glow1: Color,
+        glow2: Color,
+        glow3: Color,
+    ): ShaderBrush? {
+        val shader = shaderHolder as? RuntimeShader ?: return null
+        shader.setFloatUniform("uSize", widthPx, heightPx)
+        shader.setFloatUniform("uPhase", phase)
+        shader.setFloatUniform("uIntensity", intensity)
+        shader.setFloatUniform("uBgDeep", bgDeep.red, bgDeep.green, bgDeep.blue)
+        shader.setFloatUniform("uGlow1", glow1.red, glow1.green, glow1.blue)
+        shader.setFloatUniform("uGlow2", glow2.red, glow2.green, glow2.blue)
+        shader.setFloatUniform("uGlow3", glow3.red, glow3.green, glow3.blue)
+        return ShaderBrush(shader)
+    }
 }

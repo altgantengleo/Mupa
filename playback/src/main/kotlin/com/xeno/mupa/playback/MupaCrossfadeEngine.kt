@@ -298,6 +298,21 @@ object MupaCrossfadeConfig {
         val inGain = sin(angle).coerceAtLeast(0.0).pow(1.12).toFloat().coerceIn(0f, 1f)
         return outGain to inGain
     }
+
+    /**
+     * Unity Sum-Cap Crossfade (v4.9.0): menjamin `outGain + inGain <= 1.0f` secara simetris di seluruh titik kurva
+     * sehingga penjumlahan dua dek tidak pernah clipping atau melonjak loudness pada master lagu modern.
+     */
+    fun computeUnityCappedGains(progress: Float): Pair<Float, Float> {
+        val (rawOut, rawIn) = computeEqualPowerGains(progress)
+        val sum = rawOut + rawIn
+        return if (sum > 1f) {
+            val inv = 1f / sum
+            (rawOut * inv).coerceIn(0f, 1f) to (rawIn * inv).coerceIn(0f, 1f)
+        } else {
+            rawOut to rawIn
+        }
+    }
 }
 
 /**
@@ -543,6 +558,7 @@ class MupaCrossfadeEngine(
                 .setAudioProcessors(freshProcessors.toTypedArray())
                 .build()
         }.setEnableDecoderFallback(true)
+            .setMediaCodecSelector(MupaAudioDecoderPolicy)
 
         return ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
@@ -552,6 +568,7 @@ class MupaCrossfadeEngine(
             )
             .setAudioAttributes(musicAudioAttributes, /* handleAudioFocus = */ false)
             .setHandleAudioBecomingNoisy(true)
+            .experimentalSetDynamicSchedulingEnabled(true)
             .setWakeMode(C.WAKE_MODE_NONE)
             .build()
             .also { created ->
@@ -759,7 +776,7 @@ class MupaCrossfadeEngine(
         }
 
         val progress = (elapsed.toFloat() / activeCrossfadeDurationMs.toFloat()).coerceIn(0f, 1f)
-        val (outGain, inGain) = MupaCrossfadeConfig.computeEqualPowerGains(progress)
+        val (outGain, inGain) = MupaCrossfadeConfig.computeUnityCappedGains(progress)
         val sleepGain = MupaCrossfadeConfig.getSleepTimerMasterGain()
 
         if (plan.useDjFilterSweep && activeMixDsp != null && standbyMixDsp != null) {

@@ -305,10 +305,10 @@ fun MupaPlayerOverlayHost(
 
         // Koordinat slot cover mini & full (diukur langsung agar 0.0px jump pada layar apa pun!)
         val miniCoverSizeDp = 44.dp
-        val fullCoverSizeDp = when {
-            isLandscapeLayout -> (containerMaxHeight - 268.dp).coerceIn(88.dp, 144.dp)
-            fullPlayerStyle == FullPlayerStyle.MUPA_MINIMAL -> (containerMaxWidth - 72.dp).coerceIn(200.dp, 304.dp)
-            else -> (containerMaxWidth - 48.dp).coerceIn(220.dp, 340.dp)
+        val fullCoverSizeDp = if (isLandscapeLayout) {
+            (containerMaxHeight - 268.dp).coerceIn(88.dp, 144.dp)
+        } else {
+            (containerMaxWidth - 48.dp).coerceIn(220.dp, 340.dp)
         }
         val defaultMiniX = with(density) { (20.dp + 10.dp).toPx() }
         val defaultMiniY = (fullHeightPx - bottomClearancePx - miniHeightPx + with(density) { 10.dp.toPx() }).coerceAtLeast(0f)
@@ -649,7 +649,6 @@ fun MupaPlayerOverlayHost(
             label = "singleCoverLyricsFade",
         )
         val isFullBleedMode = fullPlayerStyle == FullPlayerStyle.FULL_BLEED
-        val isMinimalMode = fullPlayerStyle == FullPlayerStyle.MUPA_MINIMAL
         val bleedContext = LocalContext.current
         // Pre-warm bitmap ambient blur 96px DI LUAR showFullLayer agar sudah siap di RAM sebelum jari menyentuh Mini Player (0 lag frame-1!)
         val bleedArtUrl = track.artworkUrl
@@ -772,32 +771,15 @@ fun MupaPlayerOverlayHost(
                         }
                         .then(fullDragDownModifier),
                 ) {
-                    if (isMinimalMode) {
-                        val minimalBase = if (appearance.isOledMode) Color.Black else Color(0xFF0A0B0F)
-                        val minimalTopTint = udPalette.glow1.copy(alpha = if (appearance.isOledMode) 0.05f else 0.09f)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(minimalBase)
-                                .background(
-                                    Brush.verticalGradient(
-                                        0.0f to minimalTopTint,
-                                        0.48f to Color.Transparent,
-                                        1.0f to Color.Transparent,
-                                    ),
-                                ),
-                        )
-                    } else {
-                        UltraDynamicBackground(
-                            palette = udPalette,
-                            headerOnly = false,
-                            // Hentikan animasi drift saat Full Bleed menutup layar penuh, dijeda, atau Thermal Saver aktif (v4.4.0)
-                            enableDrift = !isThermalSaver &&
-                                playerState.isPlaying &&
-                                !(isFullBleedMode && sheetState.isSettledExpanded && (!showInlineLyrics || isLandscapeLayout)),
-                            isPlaying = playerState.isPlaying,
-                        )
-                    }
+                    UltraDynamicBackground(
+                        palette = udPalette,
+                        headerOnly = false,
+                        // Hentikan animasi drift saat Full Bleed menutup layar penuh, dijeda, atau Thermal Saver aktif (v4.4.0)
+                        enableDrift = !isThermalSaver &&
+                            playerState.isPlaying &&
+                            !(isFullBleedMode && sheetState.isSettledExpanded && (!showInlineLyrics || isLandscapeLayout)),
+                        isPlaying = playerState.isPlaying,
+                    )
 
                     if (isFullBleedMode && !track.artworkUrl.isNullOrBlank()) {
                         // LAYER 1: Kanvas ambient blur penuh 0..100% layar (utuh tanpa potongan, 0 live GPU blur!)
@@ -1106,8 +1088,8 @@ fun MupaPlayerOverlayHost(
                                     if (isLandscapeLayout) {
                                         alpha = (1f - 0.28f * frac * m).coerceIn(0f, 1f)
                                     }
-                                    val cornerPx = lerp(12.dp, if (isMinimalMode) 18.dp else 28.dp, m).toPx()
-                                    val elevationPx = if (isMinimalMode) 0f else (22.dp * MupaPlayerMorphMath.coverShadowFraction(m)).toPx()
+                                    val cornerPx = lerp(12.dp, 28.dp, m).toPx()
+                                    val elevationPx = (22.dp * MupaPlayerMorphMath.coverShadowFraction(m)).toPx()
                                     shadowElevation = elevationPx
                                     ambientShadowColor = Color.Black.copy(alpha = 0.62f)
                                     spotShadowColor = Color.Black.copy(alpha = 0.70f)

@@ -13,6 +13,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.EOFException
 import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
@@ -130,5 +131,48 @@ class MupaChunkedRangeDataSourceTest {
         assertTrue(MupaChunkedRangeDataSource.isGoogleVideoHost("rr3---sn-npoe7n7z.googlevideo.com"))
         assertTrue(MupaChunkedRangeDataSource.isGoogleVideoHost("googlevideo.com"))
         assertEquals(2_968_865L, MupaChunkedRangeDataSource.parseTotalLengthFromHeaders(mapOf("content-range" to listOf("bytes 0-1048575/2968865"))))
+    }
+
+    @Test(expected = EOFException::class)
+    fun throwsEofExceptionWhenServerRepeatedlyTruncatesRangeChunks() {
+        val truncatedUpstream = object : BaseDataSource(/* isNetwork = */ true) {
+            private var left = 0
+            override fun open(dataSpec: DataSpec): Long {
+                // Server mengklaim total 200.000 byte tapi selalu putus setelah 10 byte (short chunk!)
+                left = 10
+                return 100_000L
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (left <= 0) return C.RESULT_END_OF_INPUT
+                val n = minOf(length, left)
+                left -= n
+                return n
+            }
+
+            override fun getUri(): Uri? = null
+            override fun getResponseHeaders(): Map<String, List<String>> = mapOf(
+                "Content-Range" to listOf("bytes 0-99999/200000"),
+            )
+
+            override fun close() {
+                left = 0
+            }
+        }
+        val ds = MupaChunkedRangeDataSource(truncatedUpstream, chunkSizeBytes = 100_000L)
+        val spec = DataSpec.Builder()
+            .setUri("https://rr2---sn-abc.googlevideo.com/videoplayback?id=trunc")
+            .setPosition(0L)
+            .setLength(C.LENGTH_UNSET.toLong())
+            .build()
+        ds.open(spec)
+        val buf = ByteArray(1024)
+        try {
+            repeat(10) {
+                if (ds.read(buf, 0, buf.size) == C.RESULT_END_OF_INPUT) return@repeat
+            }
+        } finally {
+            ds.close()
+        }
     }
 }
