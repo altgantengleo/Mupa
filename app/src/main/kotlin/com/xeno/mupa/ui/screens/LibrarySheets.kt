@@ -1,0 +1,943 @@
+package com.xeno.mupa.ui.screens
+
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.FlightTakeoff
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.xeno.mupa.core.model.Artist
+import com.xeno.mupa.core.model.QueueSource
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
+import com.xeno.mupa.core.designsystem.component.MupaChipRow
+import com.xeno.mupa.core.designsystem.component.MupaCollageCover
+import com.xeno.mupa.core.designsystem.component.MupaEmptyState
+import com.xeno.mupa.core.designsystem.component.MupaErrorState
+import com.xeno.mupa.core.designsystem.component.MupaFilterChip
+import com.xeno.mupa.core.designsystem.component.MupaFilterSheet
+import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
+import com.xeno.mupa.core.designsystem.component.MupaSecondaryButton
+import com.xeno.mupa.core.designsystem.component.MupaSectionHeader
+import com.xeno.mupa.core.designsystem.component.MupaSegmentedTabs
+import com.xeno.mupa.core.designsystem.component.MupaSourceSwitch
+import com.xeno.mupa.core.designsystem.component.MupaTextButton
+import com.xeno.mupa.core.designsystem.component.MupaTrackContextSheet
+import com.xeno.mupa.core.designsystem.component.MupaTrackRow
+import com.xeno.mupa.core.designsystem.component.MupaTrackRowSkeleton
+import com.xeno.mupa.core.designsystem.theme.MupaMotion
+import com.xeno.mupa.core.designsystem.theme.MupaPalette
+import com.xeno.mupa.core.designsystem.theme.MupaRadii
+import com.xeno.mupa.core.designsystem.theme.MupaSpacing
+import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
+import com.xeno.mupa.core.domain.ArtistRepository
+import com.xeno.mupa.core.domain.MusicSource
+import com.xeno.mupa.core.domain.PreferencesRepository
+import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.TrackDisplayRules
+import com.xeno.mupa.data.favorites.FavoritesRepository
+import com.xeno.mupa.data.local.LocalImportProgress
+import com.xeno.mupa.data.local.LocalLibraryRepository
+import com.xeno.mupa.data.local.db.LocalFolderEntity
+import com.xeno.mupa.data.local.db.UserPlaylistEntity
+import com.xeno.mupa.data.offline.ActiveDownloadItem
+import com.xeno.mupa.data.offline.OfflineDownloadRepository
+import com.xeno.mupa.data.playlists.MupaSavedCollection
+import com.xeno.mupa.data.playlists.MupaUserPlaylist
+import com.xeno.mupa.data.playlists.UserPlaylistStore
+import com.xeno.mupa.data.stats.ListeningStatsRepository
+import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
+import com.xeno.mupa.ui.components.MupaAddToPlaylistSheet
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LibraryAddSongsToPlaylistSheet(
+    playlist: MupaUserPlaylist,
+    availableTracks: List<Track>,
+    searchQuery: String,
+    searchResults: List<Track>,
+    isSearching: Boolean,
+    isStreamingMode: Boolean,
+    stripArtistName: Boolean,
+    onSearchQueryChange: (String) -> Unit,
+    onToggleTrack: (Track, Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val inPlaylistIds = remember(playlist.tracks) { playlist.tracks.mapTo(HashSet()) { it.id } }
+    val hasQuery = searchQuery.isNotBlank()
+    val displayedTracks = if (hasQuery) searchResults else availableTracks
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Tambah ke ${playlist.name}",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (isStreamingMode) {
+                            "Cari lagu apa pun secara langsung atau pilih dari pustakamu"
+                        } else {
+                            "Cari lagu lokal berdasarkan judul, artis, atau album"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                MupaTextButton(text = "Selesai", accent = true, onClick = onDismiss)
+            }
+
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                placeholder = {
+                    Text(
+                        if (isStreamingMode) "Cari lagu, artis, phonk, anime..." else "Cari lagu lokal...",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                trailingIcon = {
+                    if (hasQuery) {
+                        IconButton(onClick = { onSearchQueryChange("") }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Hapus pencarian",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = MupaRadii.Pill,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            if (isSearching) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MupaRadii.Pill),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (hasQuery) "HASIL PENCARIAN (${displayedTracks.size})" else "SARAN DARI PUSTAKA (${displayedTracks.size})",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "${playlist.tracks.size} lagu di playlist",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (displayedTracks.isEmpty() && !isSearching) {
+                Text(
+                    text = if (hasQuery) {
+                        "Lagu \"$searchQuery\" tidak ditemukan. Coba kata kunci judul atau artis lain."
+                    } else {
+                        "Ketik judul lagu atau artis di kolom cari di atas untuk langsung menambahkannya ke playlist."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 18.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(
+                        items = displayedTracks,
+                        key = { "pick_${it.id}" },
+                    ) { tr ->
+                        val inside = tr.id in inPlaylistIds
+                        val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MupaRadii.ArtworkSmall)
+                                .clickable { onToggleTrack(tr, inside) }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            MupaArtworkBox(
+                                artworkUrl = tr.artworkUrl,
+                                contentDescription = disp.title,
+                                size = 44.dp,
+                                shape = MupaRadii.ArtworkSmall,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = disp.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = disp.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Icon(
+                                imageVector = if (inside) Icons.Rounded.Check else Icons.Rounded.Add,
+                                contentDescription = if (inside) "Sudah ditambahkan" else "Tambahkan",
+                                tint = if (inside) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+/**
+ * Sheet "Artis di Perangkatmu" — menampilkan HANYA lagu milik artis tersebut yang benar-benar ada di perangkat
+ * (lagu lokal impor + unduhan offline), BUKAN katalog resmi online.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LibraryOfflineArtistSheet(
+    artist: Artist,
+    tracks: List<Track>,
+    stripArtistName: Boolean,
+    currentPlayingTrackId: String?,
+    onPlayTrack: (List<Track>, Int) -> Unit,
+    onPlayShuffled: (List<Track>) -> Unit,
+    onTrackMore: (Track) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                MupaArtworkBox(
+                    artworkUrl = artist.artworkUrl,
+                    contentDescription = artist.name,
+                    size = 64.dp,
+                    shape = CircleShape,
+                    iconSize = 24.dp,
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "DI PERANGKATMU · ${tracks.size} LAGU",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = artist.name,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "Hanya lagu impor & unduhan offline yang tersimpan di HP ini",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (tracks.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    MupaPrimaryButton(
+                        text = "Putar Semua",
+                        icon = Icons.Rounded.PlayArrow,
+                        onClick = { onPlayTrack(tracks, 0) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    MupaSecondaryButton(
+                        text = "Acak",
+                        icon = Icons.Rounded.Shuffle,
+                        onClick = { onPlayShuffled(tracks) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                itemsIndexed(
+                    items = tracks,
+                    key = { _, tr -> "lib_off_art_trk_${tr.id}" },
+                ) { idx, tr ->
+                    val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
+                    val tag = if (tr.sourceType == AudioSourceType.LOCAL) "Lokal" else "Offline"
+                    MupaTrackRow(
+                        title = disp.title,
+                        subtitle = "$tag · ${disp.subtitle}",
+                        durationText = disp.durationText,
+                        artworkUrl = tr.artworkUrl,
+                        isPlaying = tr.id == currentPlayingTrackId,
+                        onClick = { onPlayTrack(tracks, idx) },
+                        onMoreClick = { onTrackMore(tr) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Sheet Multi-Download Massal Mupa V2.1:
+ * Unduh banyak lagu sekaligus dari:
+ * 1) Artis (Artis Favorit + Cari Artis bebas -> pilih lagu dengan checkbox / Pilih Semua)
+ * 2) Favorit Streamingmu (centang / Unduh Semua Favorit)
+ * 3) Playlist Streamingmu (1-tap Unduh satu playlist penuh!)
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LibraryMultiDownloadSheet(
+    uiState: LibraryUiState,
+    stripArtistName: Boolean,
+    onQueryChange: (String) -> Unit,
+    onSelectArtist: (Artist) -> Unit,
+    onClearArtist: () -> Unit,
+    onDownloadSelected: (List<Track>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var activeTab by remember { mutableStateOf(0) } // 0 = Artis, 1 = Favorit, 2 = Playlist
+    var selectedTrackIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    LaunchedEffect(uiState.batchSelectedArtist?.id, uiState.batchArtistTracks, uiState.onDeviceTrackKeys) {
+        // Otomatis centang 10 lagu terpopuler yang BELUM ada di perangkat (lewati yang sudah diimpor / diunduh!)
+        if (uiState.batchSelectedArtist != null && uiState.batchArtistTracks.isNotEmpty()) {
+            selectedTrackIds = uiState.batchArtistTracks
+                .filter { !uiState.isTrackAlreadyOnDevice(it) && !uiState.downloadProgress.containsKey(it.id) }
+                .take(10)
+                .mapTo(LinkedHashSet()) { it.id }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column {
+                    Text(
+                        text = "Unduh Massal Offline",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Pilih dari Artis, Favorit, atau Playlist (paralel 4-segmen)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Tutup",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf("Artis", "Favorit (${uiState.streamingFavorites.size})", "Playlist (${uiState.streamingPlaylists.size})")
+                    .forEachIndexed { idx, label ->
+                        MupaFilterChip(
+                            label = label,
+                            selected = activeTab == idx,
+                            onClick = {
+                                activeTab = idx
+                                selectedTrackIds = emptySet()
+                            },
+                        )
+                    }
+            }
+
+            when (activeTab) {
+                0 -> {
+                    val chosenArtist = uiState.batchSelectedArtist
+                    if (chosenArtist == null) {
+                        OutlinedTextField(
+                            value = uiState.batchArtistQuery,
+                            onValueChange = onQueryChange,
+                            placeholder = { Text("Cari artis (mis. yung kai, Hindia, Billie Eilish)...") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
+                            trailingIcon = if (uiState.batchArtistQuery.isNotEmpty()) {
+                                {
+                                    IconButton(onClick = { onQueryChange("") }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Bersihkan")
+                                    }
+                                }
+                            } else null,
+                            singleLine = true,
+                            shape = MupaRadii.Pill,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        Text(
+                            text = if (uiState.batchArtistQuery.isBlank()) "Artis Favoritmu" else "Hasil Pencarian Artis",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        if (uiState.isBatchLoading) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(140.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, strokeWidth = 2.5.dp)
+                            }
+                        } else if (uiState.batchArtists.isEmpty()) {
+                            Text(
+                                text = "Ketik nama artis di atas untuk mencari dan mengunduh banyak lagunya sekaligus.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 24.dp),
+                            )
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 330.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                items(
+                                    items = uiState.batchArtists,
+                                    key = { "batch_art_${it.id}_${it.name}" },
+                                ) { artist ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(MupaRadii.ArtworkMedium)
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f))
+                                            .clickable { onSelectArtist(artist) }
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        MupaArtworkBox(
+                                            artworkUrl = artist.artworkUrl,
+                                            contentDescription = artist.name,
+                                            size = 44.dp,
+                                            shape = CircleShape,
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = artist.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = "Ketuk untuk pilih lagu yang ingin diunduh",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.DownloadForOffline,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        // Tampilan pilih lagu dari Artis yang dipilih
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onClearArtist),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = "Ganti artis",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                MupaArtworkBox(
+                                    artworkUrl = chosenArtist.artworkUrl,
+                                    contentDescription = chosenArtist.name,
+                                    size = 36.dp,
+                                    shape = CircleShape,
+                                )
+                                Text(
+                                    text = chosenArtist.name,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            val downloadable = uiState.batchArtistTracks.filter { !uiState.isTrackAlreadyOnDevice(it) }
+                            if (downloadable.isNotEmpty()) {
+                                val allSelected = downloadable.all { it.id in selectedTrackIds }
+                                MupaTextButton(
+                                    text = if (allSelected) "Batal Semua" else "Pilih Semua",
+                                    accent = true,
+                                    onClick = {
+                                        selectedTrackIds = if (allSelected) {
+                                            emptySet()
+                                        } else {
+                                            downloadable.mapTo(LinkedHashSet()) { it.id }
+                                        }
+                                    },
+                                )
+                            }
+                        }
+
+                        if (uiState.isBatchLoading) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(160.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, strokeWidth = 2.5.dp)
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 280.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                items(
+                                    items = uiState.batchArtistTracks,
+                                    key = { "ba_trk_${it.id}" },
+                                ) { tr ->
+                                    val already = uiState.isTrackAlreadyOnDevice(tr)
+                                    val checked = already || tr.id in selectedTrackIds
+                                    val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(MupaRadii.ArtworkSmall)
+                                            .clickable(enabled = !already) {
+                                                selectedTrackIds = if (tr.id in selectedTrackIds) {
+                                                    selectedTrackIds - tr.id
+                                                } else {
+                                                    selectedTrackIds + tr.id
+                                                }
+                                            }
+                                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Checkbox(
+                                            checked = checked,
+                                            enabled = !already,
+                                            onCheckedChange = { isChecked ->
+                                                selectedTrackIds = if (isChecked) {
+                                                    selectedTrackIds + tr.id
+                                                } else {
+                                                    selectedTrackIds - tr.id
+                                                }
+                                            },
+                                            colors = CheckboxDefaults.colors(
+                                                checkedColor = MaterialTheme.colorScheme.primary,
+                                                checkmarkColor = MupaPalette.LogoCharcoal,
+                                            ),
+                                        )
+                                        MupaArtworkBox(
+                                            artworkUrl = tr.artworkUrl,
+                                            contentDescription = disp.title,
+                                            size = 40.dp,
+                                            shape = MupaRadii.ArtworkSmall,
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = disp.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = if (already) "Sudah ada di perangkat ✓" else disp.subtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (already) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            val pickedTracks = uiState.batchArtistTracks.filter {
+                                it.id in selectedTrackIds && !uiState.isTrackAlreadyOnDevice(it)
+                            }
+                            MupaPrimaryButton(
+                                text = if (pickedTracks.isEmpty()) "Pilih Lagu Dulu" else "Unduh ${pickedTracks.size} Lagu Sekarang",
+                                icon = Icons.Rounded.DownloadForOffline,
+                                enabled = pickedTracks.isNotEmpty(),
+                                onClick = { onDownloadSelected(pickedTracks) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+
+                1 -> {
+                    val notDownloadedFavs = uiState.streamingFavorites.filter { !uiState.isTrackAlreadyOnDevice(it) }
+                    if (uiState.streamingFavorites.isEmpty()) {
+                        Text(
+                            text = "Belum ada lagu streaming di Favoritmu.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 24.dp),
+                        )
+                    } else if (notDownloadedFavs.isEmpty()) {
+                        Text(
+                            text = "Semua ${uiState.streamingFavorites.size} lagu favoritmu sudah tersimpan offline!",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(vertical = 20.dp),
+                        )
+                    } else {
+                        val effectiveSelected = selectedTrackIds.ifEmpty { notDownloadedFavs.mapTo(LinkedHashSet()) { it.id } }
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 280.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            items(notDownloadedFavs, key = { "bfav_${it.id}" }) { tr ->
+                                val checked = tr.id in effectiveSelected
+                                val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(MupaRadii.ArtworkSmall)
+                                        .clickable {
+                                            selectedTrackIds = if (checked) effectiveSelected - tr.id else effectiveSelected + tr.id
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = { isChecked ->
+                                            selectedTrackIds = if (isChecked) effectiveSelected + tr.id else effectiveSelected - tr.id
+                                        },
+                                        colors = CheckboxDefaults.colors(
+                                            checkedColor = MaterialTheme.colorScheme.primary,
+                                            checkmarkColor = MupaPalette.LogoCharcoal,
+                                        ),
+                                    )
+                                    MupaArtworkBox(
+                                        artworkUrl = tr.artworkUrl,
+                                        contentDescription = disp.title,
+                                        size = 40.dp,
+                                        shape = MupaRadii.ArtworkSmall,
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = disp.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = disp.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        val pickedFavs = notDownloadedFavs.filter { it.id in effectiveSelected }
+                        MupaPrimaryButton(
+                            text = "Unduh ${pickedFavs.size} Lagu Favorit",
+                            icon = Icons.Rounded.DownloadForOffline,
+                            enabled = pickedFavs.isNotEmpty(),
+                            onClick = { onDownloadSelected(pickedFavs) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
+                else -> {
+                    if (uiState.streamingPlaylists.isEmpty()) {
+                        Text(
+                            text = "Belum ada playlist streaming. Buat playlist di Pustaka terlebih dahulu.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 24.dp),
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(uiState.streamingPlaylists, key = { "bpl_${it.id}" }) { pl ->
+                                val pendingTracks = pl.tracks.filter { !uiState.isTrackAlreadyOnDevice(it) }
+                                val pendingCount = pendingTracks.size
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(MupaRadii.ArtworkMedium)
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f))
+                                        .clickable(enabled = pendingCount > 0) {
+                                            onDownloadSelected(pendingTracks)
+                                        }
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    MupaCollageCover(
+                                        artworkUrls = pl.tracks.map { it.artworkUrl },
+                                        size = 48.dp,
+                                        shape = RoundedCornerShape(10.dp),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = pl.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = if (pendingCount > 0) {
+                                                "$pendingCount dari ${pl.tracks.size} lagu belum ada di perangkat"
+                                            } else {
+                                                "Semua ${pl.tracks.size} lagu sudah ada di perangkat ✓"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (pendingCount > 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    if (pendingCount > 0) {
+                                        MupaTextButton(
+                                            text = "Unduh ($pendingCount)",
+                                            accent = true,
+                                            onClick = { onDownloadSelected(pendingTracks) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
