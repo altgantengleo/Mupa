@@ -463,6 +463,27 @@ fun AccountScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (listeningStats.totalPlays > 0) {
+                        val personaMicro = remember(listeningStats.peakHour, listeningStats.longestStreakDays, listeningStats.totalPlays) {
+                            val topArtistPlays = listeningStats.topArtists.firstOrNull()?.playCount ?: 0
+                            val loyalty = topArtistPlays.toFloat() / listeningStats.totalPlays.coerceAtLeast(1).toFloat()
+                            val label = when {
+                                listeningStats.peakHour >= 22 || listeningStats.peakHour <= 3 -> "Burung Hantu Malam"
+                                listeningStats.peakHour in 5..10 -> "Pencinta Melodi Pagi"
+                                loyalty >= 0.35f -> "Loyalis Artis"
+                                listeningStats.longestStreakDays >= 7 -> "Penjaga Ritme"
+                                else -> "Kurator Bebas"
+                            }
+                            "$label · Puncak ${String.format(Locale.US, "%02d:00", listeningStats.peakHour)}"
+                        }
+                        Text(
+                            text = personaMicro,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accentPair.first.copy(alpha = 0.90f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -479,17 +500,6 @@ fun AccountScreen(
                     )
                 }
             }
-        }
-
-        // 2.4. Mupa v4.6.0 Music Passport Card (Persona + Ritme 7 Hari + Bagikan PNG)
-        item(key = "acc_music_passport", contentType = "music_passport") {
-            com.xeno.mupa.ui.wrapped.MupaMusicPassportCard(
-                displayName = preferences.profileDisplayName,
-                accentStart = accentPair.first,
-                accentEnd = accentPair.second,
-                stats = listeningStats,
-                onOpenWrapped = { showMupaWrappedStory = true },
-            )
         }
 
         // 2.5. Mupa Wrapped 3.3 Holographic Banner Card + v3.8 3D Spatial Press Tilt
