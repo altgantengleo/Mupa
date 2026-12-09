@@ -49,7 +49,7 @@ fun MupaGlassSurface(
     styleOverride: GlassStyle? = null,
     themeOverride: MupaThemePreset? = null,
     interactive: Boolean = true,
-    pressedScale: Float = 1.018f,
+    pressedScale: Float = 1.0f,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val appearance = LocalMupaAppearance.current

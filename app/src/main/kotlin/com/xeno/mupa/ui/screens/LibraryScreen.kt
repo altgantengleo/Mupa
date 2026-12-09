@@ -56,11 +56,13 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FlightTakeoff
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -94,6 +96,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -141,6 +144,9 @@ import com.xeno.mupa.data.local.LocalLibraryRepository
 import com.xeno.mupa.data.local.db.LocalFolderEntity
 import com.xeno.mupa.data.local.db.UserPlaylistEntity
 import com.xeno.mupa.data.offline.ActiveDownloadItem
+import com.xeno.mupa.data.offline.OfflineArtistBucket
+import com.xeno.mupa.data.offline.OfflineArtistGrouping
+import com.xeno.mupa.data.offline.OfflineArtistOriginFilter
 import com.xeno.mupa.data.offline.OfflineDownloadRepository
 import com.xeno.mupa.data.playlists.MupaSavedCollection
 import com.xeno.mupa.data.playlists.MupaUserPlaylist
@@ -205,6 +211,7 @@ fun LibraryScreen(
     onClearPlaylistImportFeedback: () -> Unit = {},
     onToggleDownloadTrack: (Track) -> Unit = {},
     onDownloadTracks: (List<Track>) -> Unit = {},
+    onDownloadMissingOfflineLyrics: (List<Track>) -> Unit = {},
     onClearAllDownloads: () -> Unit = {},
     onCancelDownload: (String) -> Unit = {},
     onRetryFailedDownloads: () -> Unit = {},
@@ -229,6 +236,9 @@ fun LibraryScreen(
     var showClearDownloadsDialog by remember { mutableStateOf(false) }
     var showMultiDownloadSheet by remember { mutableStateOf(false) }
     var openOfflineArtist by remember { mutableStateOf<Pair<Artist, List<Track>>?>(null) }
+    var openFolderDetail by remember { mutableStateOf<Pair<String, List<Track>>?>(null) }
+    var downloadsSubTab by remember { mutableIntStateOf(0) }
+    var offlineArtistOrigin by remember { mutableStateOf(OfflineArtistOriginFilter.ALL) }
     var openSavedCollection by remember { mutableStateOf<MupaSavedCollection?>(null) }
     var playlistPendingCoverId by remember { mutableStateOf<String?>(null) }
     val playlistCoverPicker = rememberLauncherForActivityResult(
@@ -541,6 +551,37 @@ fun LibraryScreen(
                 showMultiDownloadSheet = false
             },
             onDismiss = { showMultiDownloadSheet = false },
+        )
+    }
+
+    // Sheet Detail Folder Lokal (Lagu | Artis di dalam folder tersebut) — Mupa v5.0.0
+    openFolderDetail?.let { (folderTitle, folderTracks) ->
+        LibraryFolderDetailSheet(
+            folderTitle = folderTitle,
+            tracks = folderTracks,
+            offlineLyricsTrackIds = uiState.offlineLyricsTrackIds,
+            lyricsBackfillProgress = uiState.lyricsBackfillProgress,
+            stripArtistName = stripArtistName,
+            currentPlayingTrackId = currentPlayingTrackId,
+            onPlayTrack = { list, idx ->
+                onPlayTrack(list, idx)
+                openFolderDetail = null
+            },
+            onPlayShuffled = { list ->
+                if (onPlayShuffled != null) {
+                    onPlayShuffled(list, QueueSource.Local(folderTitle))
+                } else {
+                    onPlayTrack(list.shuffled(), 0)
+                }
+                openFolderDetail = null
+            },
+            onOpenArtist = { artist, artistTracks ->
+                openFolderDetail = null
+                openOfflineArtist = artist to artistTracks
+            },
+            onDownloadMissingLyrics = { onDownloadMissingOfflineLyrics(folderTracks) },
+            onTrackMore = { tr -> contextTrack = tr },
+            onDismiss = { openFolderDetail = null },
         )
     }
 
@@ -864,6 +905,47 @@ fun LibraryScreen(
                     )
                 }
             }
+            val downloadArtistBuckets = remember(
+                uiState.offlineTracks,
+                uiState.offlineTrackIds,
+                uiState.offlineLyricsTrackIds,
+                uiState.offlineTrackSizes,
+                offlineSearchQuery,
+                uiState.sort,
+            ) {
+                val q = offlineSearchQuery.trim().lowercase()
+                OfflineArtistGrouping.groupArtists(
+                    tracks = uiState.offlineTracks,
+                    downloadedTrackIds = uiState.offlineTrackIds,
+                    offlineLyricsTrackIds = uiState.offlineLyricsTrackIds,
+                    trackSizes = uiState.offlineTrackSizes,
+                    sortAlphabetical = uiState.sort == LibrarySort.TITLE_ASC || uiState.sort == LibrarySort.ARTIST,
+                ).filter { bucket ->
+                    q.isEmpty() || bucket.artist.name.lowercase().contains(q)
+                }
+            }
+            val offlineOriginArtistBuckets = remember(
+                sortedTracks,
+                uiState.offlineTracks,
+                uiState.offlineTrackIds,
+                uiState.offlineLyricsTrackIds,
+                uiState.offlineTrackSizes,
+                offlineArtistOrigin,
+                uiState.sort,
+            ) {
+                val pool = when (offlineArtistOrigin) {
+                    OfflineArtistOriginFilter.ALL -> (uiState.offlineTracks + sortedTracks).distinctBy { it.id }
+                    OfflineArtistOriginFilter.DOWNLOADS -> uiState.offlineTracks
+                    OfflineArtistOriginFilter.FOLDERS -> sortedTracks.filter { it.sourceType == AudioSourceType.LOCAL }
+                }
+                OfflineArtistGrouping.groupArtists(
+                    tracks = pool,
+                    downloadedTrackIds = uiState.offlineTrackIds,
+                    offlineLyricsTrackIds = uiState.offlineLyricsTrackIds,
+                    trackSizes = uiState.offlineTrackSizes,
+                    sortAlphabetical = uiState.sort == LibrarySort.TITLE_ASC || uiState.sort == LibrarySort.ARTIST,
+                )
+            }
             val albumGroups = remember(sortedTracks, uiState.sort) {
                 val rawAlbums = sortedTracks
                     .filter { !it.albumTitle.isNullOrBlank() }
@@ -1043,23 +1125,35 @@ fun LibraryScreen(
                 val recentCovers = recentPool.mapNotNull { it.artworkUrl }.distinct()
 
                 // 1. Chip filter cepat (tersimpan lintas tab bawah — tidak pernah balik ke Semua!)
+                val showFoldersChip = uiState.activeSource == AudioSourceType.LOCAL ||
+                    uiState.connectedFolders.isNotEmpty() ||
+                    uiState.localTracksByFolder.isNotEmpty()
+                val visibleChips = if (showFoldersChip) {
+                    LibraryFilterChip.entries
+                } else {
+                    LibraryFilterChip.entries.filterNot { it == LibraryFilterChip.FOLDERS }
+                }
+                val effectiveActiveFilter = if (activeFilter in visibleChips) activeFilter else LibraryFilterChip.ALL
                 item(key = "lib_filter_chips") {
-                    val chipLabels = LibraryFilterChip.entries.map { chip ->
+                    val folderCount = uiState.connectedFolders.size +
+                        if (uiState.localTracksByFolder[OfflineArtistGrouping.SINGLE_IMPORTS_FOLDER_KEY]?.isNotEmpty() == true) 1 else 0
+                    val chipLabels = visibleChips.map { chip ->
                         when (chip) {
                             LibraryFilterChip.DOWNLOADS -> when {
                                 uiState.activeDownloads.isNotEmpty() -> "Unduhan · ↓${uiState.activeDownloads.size}"
                                 uiState.offlineTracks.isNotEmpty() -> "Unduhan (${uiState.offlineTracks.size})"
                                 else -> chip.label
                             }
+                            LibraryFilterChip.FOLDERS -> if (folderCount > 0) "Folder ($folderCount)" else chip.label
                             else -> chip.label
                         }
                     }
                     MupaChipRow {
                         MupaSegmentedTabs(
                             items = chipLabels,
-                            selectedIndex = LibraryFilterChip.entries.indexOf(activeFilter).coerceAtLeast(0),
+                            selectedIndex = visibleChips.indexOf(effectiveActiveFilter).coerceAtLeast(0),
                             onSelect = { idx ->
-                                LibraryFilterChip.entries.getOrNull(idx)?.let(onSelectFilterChip)
+                                visibleChips.getOrNull(idx)?.let(onSelectFilterChip)
                             },
                             minimal = true,
                         )
@@ -1272,6 +1366,7 @@ fun LibraryScreen(
                                 text = when (activeFilter) {
                                     LibraryFilterChip.ALL -> "Koleksimu"
                                     LibraryFilterChip.DOWNLOADS -> "Unduhan Offline (${uiState.offlineTracks.size})"
+                                    LibraryFilterChip.FOLDERS -> "Folder Perangkat (${uiState.connectedFolders.size})"
                                     LibraryFilterChip.PLAYLISTS -> "Playlist (${uiState.userPlaylists.size + uiState.savedPublicPlaylists.size})"
                                     LibraryFilterChip.ARTISTS -> "Artis (${artistGroups.size})"
                                     LibraryFilterChip.ALBUMS -> "Album (${albumGroups.size + uiState.savedAlbums.size})"
@@ -1313,11 +1408,13 @@ fun LibraryScreen(
                     }
                 }
 
-                // 3B. Pusat Unduhan Offline Upgraded (Hero Summary + Progres Live + Retry Gagal + Cari Offline + Ukuran File)
+                // 3B. Pusat Unduhan Offline Pro (v5.0.0: Switch Lagu | Artis + Auto-Lirik Sinkron + Backfill Lirik)
                 if (activeFilter == LibraryFilterChip.DOWNLOADS) {
                     val mbText = String.format(java.util.Locale.US, "%.1f MB", uiState.offlineTotalBytes / (1024.0 * 1024.0))
                     val totalDurMs = uiState.offlineTracks.sumOf { it.durationMs.coerceAtLeast(0L) }
                     val totalDurMins = (totalDurMs / 60_000L).toInt()
+                    val downloadedLyricsCount = uiState.offlineTracks.count { it.id in uiState.offlineLyricsTrackIds }
+                    val missingLyricsCount = (uiState.offlineTracks.size - downloadedLyricsCount).coerceAtLeast(0)
                     val filteredOffline = run {
                         val q = offlineSearchQuery.trim().lowercase()
                         val matched = uiState.offlineTracks.filter { tr ->
@@ -1398,7 +1495,11 @@ fun LibraryScreen(
                                             color = MaterialTheme.colorScheme.onSurface,
                                         )
                                         Text(
-                                            text = if (totalDurMins > 0) "$mbText terpakai · $totalDurMins menit audio" else "$mbText terpakai di perangkat",
+                                            text = buildString {
+                                                append("$mbText terpakai")
+                                                if (downloadedLyricsCount > 0) append(" · $downloadedLyricsCount berlirik")
+                                                if (totalDurMins > 0) append(" · $totalDurMins mnt")
+                                            },
                                             style = MaterialTheme.typography.bodySmall.copy(
                                                 fontFeatureSettings = TABULAR_NUMS_FEATURE,
                                             ),
@@ -1451,6 +1552,34 @@ fun LibraryScreen(
                                     onClick = { showMultiDownloadSheet = true },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
+
+                                // v5.0.0: Tombol 1-ketuk lengkapi lirik offline untuk lagu unduhan lama yang belum punya lirik
+                                val backfill = uiState.lyricsBackfillProgress
+                                if (backfill != null) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        Text(
+                                            text = "Mengunduh lirik offline ${backfill.first}/${backfill.second}...",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                } else if (missingLyricsCount > 0) {
+                                    MupaSecondaryButton(
+                                        text = "Lengkapi Lirik Offline ($missingLyricsCount lagu)",
+                                        icon = Icons.Rounded.Lyrics,
+                                        onClick = { onDownloadMissingOfflineLyrics(uiState.offlineTracks) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
                             }
                         }
 
@@ -1593,26 +1722,183 @@ fun LibraryScreen(
                             }
                         }
 
-                        itemsIndexed(
-                            items = filteredOffline,
-                            key = { _, tr -> "off_${tr.id}" },
-                        ) { idx, tr ->
-                            val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
-                            val sizeBytes = uiState.offlineTrackSizes[tr.id] ?: 0L
-                            val sizeLabel = if (sizeBytes > 0L) {
-                                String.format(java.util.Locale.US, "%.1f MB · ", sizeBytes / (1024.0 * 1024.0))
-                            } else {
-                                ""
+                        // v5.0.0: Pemilih tampilan ringkas Lagu | Artis di dalam Unduhan Offline
+                        if (uiState.offlineTracks.isNotEmpty()) {
+                            item(key = "lib_downloads_subtabs") {
+                                MupaSegmentedTabs(
+                                    items = listOf(
+                                        "Lagu (${filteredOffline.size})",
+                                        "Artis (${downloadArtistBuckets.size})",
+                                    ),
+                                    selectedIndex = downloadsSubTab.coerceIn(0, 1),
+                                    onSelect = { downloadsSubTab = it },
+                                    minimal = true,
+                                )
                             }
-                            MupaTrackRow(
-                                title = disp.title,
-                                subtitle = "${sizeLabel}Offline · ${disp.subtitle}",
-                                durationText = disp.durationText,
-                                artworkUrl = tr.artworkUrl,
-                                isPlaying = tr.id == currentPlayingTrackId,
-                                onClick = { onPlayTrack(filteredOffline, idx) },
-                                onMoreClick = { contextTrack = tr },
+                        }
+
+                        if (downloadsSubTab == 1) {
+                            if (downloadArtistBuckets.isEmpty()) {
+                                item(key = "lib_downloads_artists_empty") {
+                                    MupaEmptyState(
+                                        icon = Icons.Rounded.Person,
+                                        title = "Belum ada artis unduhan",
+                                        subtitle = "Unduh lagu agar daftar artis unduhan tampil di sini.",
+                                    )
+                                }
+                            } else {
+                                items(
+                                    items = downloadArtistBuckets,
+                                    key = { "dl_art_${it.artist.id}" },
+                                ) { bucket ->
+                                    val artMb = String.format(java.util.Locale.US, "%.1f MB", bucket.totalBytes / (1024.0 * 1024.0))
+                                    OfflineArtistRowItem(
+                                        bucket = bucket,
+                                        subtitle = buildString {
+                                            append("${bucket.tracks.size} lagu unduhan")
+                                            if (bucket.lyricsCount > 0) append(" · ${bucket.lyricsCount} berlirik")
+                                            if (bucket.totalBytes > 0L) append(" · $artMb")
+                                        },
+                                        onClick = { openOfflineArtist = bucket.artist to bucket.tracks },
+                                    )
+                                }
+                            }
+                        } else {
+                            itemsIndexed(
+                                items = filteredOffline,
+                                key = { _, tr -> "off_${tr.id}" },
+                            ) { idx, tr ->
+                                val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
+                                val sizeBytes = uiState.offlineTrackSizes[tr.id] ?: 0L
+                                val sizeLabel = if (sizeBytes > 0L) {
+                                    String.format(java.util.Locale.US, "%.1f MB · ", sizeBytes / (1024.0 * 1024.0))
+                                } else {
+                                    ""
+                                }
+                                val lyrLabel = if (tr.id in uiState.offlineLyricsTrackIds) "Lirik · " else ""
+                                MupaTrackRow(
+                                    title = disp.title,
+                                    subtitle = "${sizeLabel}${lyrLabel}Offline · ${disp.subtitle}",
+                                    durationText = disp.durationText,
+                                    artworkUrl = tr.artworkUrl,
+                                    isPlaying = tr.id == currentPlayingTrackId,
+                                    onClick = { onPlayTrack(filteredOffline, idx) },
+                                    onMoreClick = { contextTrack = tr },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3B2. Jelajah Folder Lokal dengan Daftar Artis di Dalam Tiap Folder (Mupa v5.0.0)
+                if (activeFilter == LibraryFilterChip.FOLDERS) {
+                    val folderEntries = buildList {
+                        uiState.connectedFolders.forEach { folder ->
+                            val trks = uiState.localTracksByFolder[folder.treeUriString].orEmpty()
+                            add(Triple(folder.treeUriString, folder.displayName, trks))
+                        }
+                        val singleTracks = uiState.localTracksByFolder[OfflineArtistGrouping.SINGLE_IMPORTS_FOLDER_KEY].orEmpty()
+                        if (singleTracks.isNotEmpty()) {
+                            add(Triple(OfflineArtistGrouping.SINGLE_IMPORTS_FOLDER_KEY, "Impor Satuan", singleTracks))
+                        }
+                    }
+
+                    item(key = "lib_folders_actions") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            MupaPrimaryButton(
+                                text = "Impor Folder",
+                                icon = Icons.Rounded.CreateNewFolder,
+                                onClick = onImportLocalFolder,
+                                modifier = Modifier.weight(1f),
                             )
+                            MupaSecondaryButton(
+                                text = "Pindai Ulang",
+                                icon = Icons.Rounded.Refresh,
+                                onClick = onRescanFolders,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    if (folderEntries.isEmpty()) {
+                        item(key = "lib_folders_empty") {
+                            MupaEmptyState(
+                                icon = Icons.Rounded.Folder,
+                                title = "Belum ada folder lokal",
+                                subtitle = "Pilih folder musik di perangkatmu untuk langsung melihat daftar lagu & artis di dalamnya.",
+                                actionLabel = "Impor Folder",
+                                onAction = onImportLocalFolder,
+                            )
+                        }
+                    } else {
+                        items(
+                            items = folderEntries,
+                            key = { "lib_folder_${it.first}" },
+                        ) { (_, folderName, folderTracks) ->
+                            val folderArtists = remember(folderTracks) {
+                                OfflineArtistGrouping.groupArtists(folderTracks)
+                            }
+                            val folderLyricsCount = folderTracks.count { it.id in uiState.offlineLyricsTrackIds }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MupaRadii.ArtworkMedium)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), MupaRadii.ArtworkMedium)
+                                    .clickable { openFolderDetail = folderName to folderTracks }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(MupaRadii.ArtworkSmall)
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Folder,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = folderName,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append("${folderTracks.size} lagu · ${folderArtists.size} artis")
+                                            if (folderLyricsCount > 0) append(" · $folderLyricsCount berlirik")
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (folderTracks.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { onPlayTrack(folderTracks, 0) },
+                                        modifier = Modifier.size(36.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = "Putar folder",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1827,9 +2113,96 @@ fun LibraryScreen(
                     }
                 }
 
-                // 5. Artis di Koleksi
+                // 5. Artis di Koleksi (di Mode Offline: filter Semua | Unduhan | Folder + badge sumber!)
                 if (activeFilter == LibraryFilterChip.ARTISTS) {
-                    if (artistGroups.isEmpty()) {
+                    if (uiState.activeSource == AudioSourceType.LOCAL) {
+                        val originBuckets = offlineOriginArtistBuckets
+
+                        item(key = "lib_offline_artist_origin_filter") {
+                            MupaSegmentedTabs(
+                                items = OfflineArtistOriginFilter.entries.map { it.label },
+                                selectedIndex = offlineArtistOrigin.ordinal,
+                                onSelect = { idx ->
+                                    OfflineArtistOriginFilter.entries.getOrNull(idx)?.let { offlineArtistOrigin = it }
+                                },
+                                minimal = true,
+                            )
+                        }
+
+                        if (originBuckets.isEmpty()) {
+                            item(key = "lib_offline_artists_empty") {
+                                MupaEmptyState(
+                                    icon = Icons.Rounded.Person,
+                                    title = "Belum ada artis di kategori ini",
+                                    subtitle = when (offlineArtistOrigin) {
+                                        OfflineArtistOriginFilter.DOWNLOADS -> "Unduh lagu terlebih dahulu untuk melihat daftar artis unduhan."
+                                        OfflineArtistOriginFilter.FOLDERS -> "Impor folder atau file audio lokal untuk melihat daftar artis folder."
+                                        OfflineArtistOriginFilter.ALL -> "Artis dari unduhan & folder lokalmu akan tampil di sini."
+                                    },
+                                )
+                            }
+                        } else if (isGridView) {
+                            items(
+                                items = originBuckets.chunked(3),
+                                key = { row -> "off_art_grid_${row.first().artist.id}" },
+                            ) { row ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    row.forEach { bucket ->
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(MupaRadii.ArtworkMedium)
+                                                .clickable { openOfflineArtist = bucket.artist to bucket.tracks }
+                                                .padding(vertical = 6.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            MupaArtworkBox(
+                                                artworkUrl = bucket.artist.artworkUrl,
+                                                contentDescription = bucket.artist.name,
+                                                size = 82.dp,
+                                                shape = CircleShape,
+                                                iconSize = 26.dp,
+                                            )
+                                            Text(
+                                                text = bucket.artist.name,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center,
+                                            )
+                                            Text(
+                                                text = "${bucket.tracks.size} lagu · ${bucket.sourceBadge}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    repeat(3 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+                                }
+                            }
+                        } else {
+                            items(
+                                items = originBuckets,
+                                key = { "off_art_row_${it.artist.id}" },
+                            ) { bucket ->
+                                OfflineArtistRowItem(
+                                    bucket = bucket,
+                                    subtitle = buildString {
+                                        append("${bucket.tracks.size} lagu · ${bucket.sourceBadge}")
+                                        if (bucket.lyricsCount > 0) append(" · ${bucket.lyricsCount} berlirik")
+                                    },
+                                    onClick = { openOfflineArtist = bucket.artist to bucket.tracks },
+                                )
+                            }
+                        }
+                    } else if (artistGroups.isEmpty()) {
                         item(key = "lib_artists_empty") {
                             MupaEmptyState(
                                 icon = Icons.Rounded.Person,

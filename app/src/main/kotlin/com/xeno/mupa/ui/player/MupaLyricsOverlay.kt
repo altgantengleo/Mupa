@@ -646,40 +646,6 @@ fun MupaSyncedLyricsList(
     } else {
         LyricsSyncCalculator.ensureReadableWipeColor(udPalette.onAccent)
     }
-    val canUseSoftlightBlend = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-        !appearance.isOledMode &&
-        appearance.shouldRenderUltraDynamic &&
-        !appearance.isPerformanceMode &&
-        !isThermalSaver &&
-        (udPalette.bgDeep.luminance() > 0.03f || udPalette.glow1.luminance() * udPalette.glowIntensity > 0.14f)
-    val softlightPaint = remember { Paint().apply { blendMode = BlendMode.Softlight } }
-
-    // Closed-form critically-damped LyricsStagger (v4.9.0): berjalan hanya ~480ms saat ganti baris aktif (0% CPU saat diam!)
-    var prevActiveIdx by remember(lines) { mutableIntStateOf(-1) }
-    var staggerDirection by remember(lines) { mutableFloatStateOf(1f) }
-    var staggerElapsedMs by remember(lines) { mutableFloatStateOf(999f) }
-    LaunchedEffect(activeIndex, isPlain, userScrolledAway, isThermalSaver) {
-        if (isPlain || activeIndex < 0 || userScrolledAway || isThermalSaver) {
-            prevActiveIdx = activeIndex
-            staggerElapsedMs = 999f
-            return@LaunchedEffect
-        }
-        val prev = prevActiveIdx
-        prevActiveIdx = activeIndex
-        if (prev < 0 || prev == activeIndex) return@LaunchedEffect
-        staggerDirection = if (activeIndex > prev) 1f else -1f
-        val startNs = withFrameNanos { it }
-        staggerElapsedMs = 0f
-        while (true) {
-            val nowNs = withFrameNanos { it }
-            val dtMs = ((nowNs - startNs) / 1_000_000f).coerceAtLeast(0f)
-            staggerElapsedMs = dtMs
-            if (dtMs >= 520f) {
-                staggerElapsedMs = 999f
-                break
-            }
-        }
-    }
     val textSize = when {
         isCinemaScale -> 28.sp
         isLandscapeMode -> 24.5.sp
@@ -734,7 +700,37 @@ fun MupaSyncedLyricsList(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .onSizeChanged { viewportHeightPx = it.height },
+                .onSizeChanged { viewportHeightPx = it.height }
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    val topFade = if (isLandscapeMode && !isCinemaScale) {
+                        (size.height * 0.04f).coerceIn(8f, 20f)
+                    } else {
+                        (size.height * 0.11f).coerceIn(24f, 88f)
+                    }
+                    val bottomFade = if (isLandscapeMode && !isCinemaScale) {
+                        (size.height * 0.15f).coerceIn(32f, 84f)
+                    } else {
+                        (size.height * 0.11f).coerceIn(24f, 88f)
+                    }
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black),
+                            startY = 0f,
+                            endY = topFade,
+                        ),
+                        blendMode = BlendMode.DstIn,
+                    )
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color.Black, Color.Transparent),
+                            startY = size.height - bottomFade,
+                            endY = size.height,
+                        ),
+                        blendMode = BlendMode.DstIn,
+                    )
+                },
             contentPadding = if (isLandscapeMode && !isCinemaScale) {
                 PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 140.dp)
             } else {
@@ -826,19 +822,10 @@ fun MupaSyncedLyricsList(
                     label = "lyrBlur_$index",
                 )
                 val baseInactiveColor by animateColorAsState(
-                    targetValue = Color.White.copy(
-                        alpha = if (canUseSoftlightBlend && !isActive && !isPlain) {
-                            (animAlpha * 1.25f).coerceIn(0.28f, 0.92f)
-                        } else {
-                            animAlpha
-                        },
-                    ),
+                    targetValue = Color.White.copy(alpha = animAlpha),
                     animationSpec = MupaMotion.standardTween(220),
                     label = "lyrColor_$index",
                 )
-
-                val useRowSoftlight = canUseSoftlightBlend && !isActive && !isPlain && !userScrolledAway
-                val rowIdxOffset = if (isIntroInstrumental) index + 1 else index
 
                 // v3.8.0 Fix: Titik 3 interlude HANYA muncul saat jeda instrumental BENAR-BENAR nyata (tidak pernah saat vokal masih menyanyi!)
                 val nextLineTs = lines.getOrNull(index + 1)?.timestampMs
@@ -897,47 +884,9 @@ fun MupaSyncedLyricsList(
                             .graphicsLayer {
                                 scaleX = animScale
                                 scaleY = animScale
-                                // Closed-form critically-damped LyricsStagger (0 overshoot, dibaca murni di draw phase!)
-                                val staggerPx = if (!isPlain && !userScrolledAway && activeIndex >= 0 && lineDistance in 1..7 && staggerElapsedMs < 520f) {
-                                    val tSec = staggerElapsedMs / 1000f
-                                    val omega = 1000f / (55f * (1f + lineDistance * 0.42f))
-                                    val u = omega * tSec
-                                    val decay = (1f + u) * exp(-u)
-                                    staggerDirection * (lineDistance * 8.5f) * decay
-                                } else {
-                                    0f
-                                }
-                                translationY = staggerPx
-
-                                // Per-row edge fade tanpa full-screen LazyColumn Offscreen FBO (hemat VRAM & mendukung Softlight!)
-                                val vh = viewportHeightPx.toFloat()
-                                if (vh > 1f) {
-                                    val itemInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == rowIdxOffset }
-                                    if (itemInfo != null) {
-                                        val topFade = if (isLandscapeMode && !isCinemaScale) (vh * 0.04f).coerceIn(8f, 22f) else (vh * 0.13f).coerceIn(28f, 108f)
-                                        val bottomFade = if (isLandscapeMode && !isCinemaScale) (vh * 0.15f).coerceIn(32f, 88f) else (vh * 0.13f).coerceIn(28f, 108f)
-                                        val itemCenterY = itemInfo.offset + itemInfo.size * 0.5f
-                                        val topFactor = (itemCenterY / topFade.coerceAtLeast(1f)).coerceIn(0.08f, 1f)
-                                        val bottomFactor = ((vh - itemCenterY) / bottomFade.coerceAtLeast(1f)).coerceIn(0.08f, 1f)
-                                        alpha = min(topFactor, bottomFactor)
-                                    }
-                                }
                                 clip = false
                                 transformOrigin = if (isCinemaScale) TransformOrigin.Center else TransformOrigin(0f, 0.5f)
                             }
-                            .then(
-                                if (useRowSoftlight) {
-                                    Modifier.drawWithContent {
-                                        drawIntoCanvas { canvas ->
-                                            canvas.saveLayer(Rect(0f, 0f, size.width, size.height), softlightPaint)
-                                            this@drawWithContent.drawContent()
-                                            canvas.restore()
-                                        }
-                                    }
-                                } else {
-                                    Modifier
-                                },
-                            )
                             .then(
                                 if (animBlurDp > 0.1.dp) {
                                     Modifier.blur(radius = animBlurDp, edgeTreatment = BlurredEdgeTreatment.Unbounded)

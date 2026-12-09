@@ -56,11 +56,13 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FlightTakeoff
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -94,6 +96,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -141,6 +144,8 @@ import com.xeno.mupa.data.local.LocalLibraryRepository
 import com.xeno.mupa.data.local.db.LocalFolderEntity
 import com.xeno.mupa.data.local.db.UserPlaylistEntity
 import com.xeno.mupa.data.offline.ActiveDownloadItem
+import com.xeno.mupa.data.offline.OfflineArtistBucket
+import com.xeno.mupa.data.offline.OfflineArtistGrouping
 import com.xeno.mupa.data.offline.OfflineDownloadRepository
 import com.xeno.mupa.data.playlists.MupaSavedCollection
 import com.xeno.mupa.data.playlists.MupaUserPlaylist
@@ -732,6 +737,232 @@ internal fun LibraryPlaylistDetailView(
                                 modifier = Modifier.size(18.dp),
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun OfflineArtistRowItem(
+    bucket: OfflineArtistBucket,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MupaRadii.ArtworkMedium)
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        MupaArtworkBox(
+            artworkUrl = bucket.artist.artworkUrl,
+            contentDescription = bucket.artist.name,
+            size = 52.dp,
+            shape = CircleShape,
+            iconSize = 24.dp,
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = bucket.artist.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Sheet Detail Folder Lokal (Mupa v5.0.0):
+ * Menampilkan daftar Lagu & daftar Artis yang berada di dalam folder perangkat terpilih,
+ * plus tombol Putar, Acak, dan Lengkapi Lirik Offline untuk lagu dalam folder tersebut.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LibraryFolderDetailSheet(
+    folderTitle: String,
+    tracks: List<Track>,
+    offlineLyricsTrackIds: Set<String>,
+    lyricsBackfillProgress: Pair<Int, Int>?,
+    stripArtistName: Boolean,
+    currentPlayingTrackId: String?,
+    onPlayTrack: (List<Track>, Int) -> Unit,
+    onPlayShuffled: (List<Track>) -> Unit,
+    onOpenArtist: (Artist, List<Track>) -> Unit,
+    onDownloadMissingLyrics: () -> Unit,
+    onTrackMore: (Track) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var folderSubTab by remember { mutableIntStateOf(0) }
+    val folderArtists = remember(tracks, offlineLyricsTrackIds) {
+        OfflineArtistGrouping.groupArtists(
+            tracks = tracks,
+            offlineLyricsTrackIds = offlineLyricsTrackIds,
+        )
+    }
+    val lyricsCount = tracks.count { it.id in offlineLyricsTrackIds }
+    val missingLyrics = (tracks.size - lyricsCount).coerceAtLeast(0)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(MupaRadii.ArtworkMedium)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Folder,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = folderTitle,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = buildString {
+                            append("${tracks.size} lagu · ${folderArtists.size} artis")
+                            if (lyricsCount > 0) append(" · $lyricsCount berlirik")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (tracks.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MupaPrimaryButton(
+                        text = "Putar",
+                        icon = Icons.Rounded.PlayArrow,
+                        onClick = { onPlayTrack(tracks, 0) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    MupaSecondaryButton(
+                        text = "Acak",
+                        icon = Icons.Rounded.Shuffle,
+                        onClick = { onPlayShuffled(tracks) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (lyricsBackfillProgress != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = "Mengunduh lirik ${lyricsBackfillProgress.first}/${lyricsBackfillProgress.second}...",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                } else if (missingLyrics > 0) {
+                    MupaSecondaryButton(
+                        text = "Lengkapi Lirik Folder ($missingLyrics lagu)",
+                        icon = Icons.Rounded.Lyrics,
+                        onClick = onDownloadMissingLyrics,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            MupaSegmentedTabs(
+                items = listOf("Lagu (${tracks.size})", "Artis (${folderArtists.size})"),
+                selectedIndex = folderSubTab.coerceIn(0, 1),
+                onSelect = { folderSubTab = it },
+                minimal = true,
+            )
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (folderSubTab == 1) {
+                    if (folderArtists.isEmpty()) {
+                        item(key = "folder_artists_empty") {
+                            MupaEmptyState(
+                                icon = Icons.Rounded.Person,
+                                title = "Tidak ada tag artis di folder ini",
+                                subtitle = "Lagu di folder ini belum memiliki metadata nama artis.",
+                            )
+                        }
+                    } else {
+                        items(
+                            items = folderArtists,
+                            key = { "fld_art_${it.artist.id}" },
+                        ) { bucket ->
+                            OfflineArtistRowItem(
+                                bucket = bucket,
+                                subtitle = buildString {
+                                    append("${bucket.tracks.size} lagu di $folderTitle")
+                                    if (bucket.lyricsCount > 0) append(" · ${bucket.lyricsCount} berlirik")
+                                },
+                                onClick = { onOpenArtist(bucket.artist, bucket.tracks) },
+                            )
+                        }
+                    }
+                } else {
+                    itemsIndexed(
+                        items = tracks,
+                        key = { _, tr -> "fld_tr_${tr.id}" },
+                    ) { idx, tr ->
+                        val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
+                        val lyrPrefix = if (tr.id in offlineLyricsTrackIds) "Lirik · " else ""
+                        MupaTrackRow(
+                            title = disp.title,
+                            subtitle = "${lyrPrefix}${disp.subtitle}",
+                            durationText = disp.durationText,
+                            artworkUrl = tr.artworkUrl,
+                            isPlaying = tr.id == currentPlayingTrackId,
+                            onClick = { onPlayTrack(tracks, idx) },
+                            onMoreClick = { onTrackMore(tr) },
+                        )
                     }
                 }
             }

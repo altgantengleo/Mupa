@@ -200,7 +200,7 @@ fun MiniPlayerBar(
         shape = MupaRadii.MiniPlayer,
         cornerRadiusDp = 22.dp,
         interactive = true,
-        pressedScale = 1.016f,
+        pressedScale = 1.0f,
         modifier = modifier
             .testTag("mupa_mini_player")
             .semantics { contentDescription = "Mini player: ${disp.title}, ${disp.subtitle}. Ketuk untuk membuka pemutar penuh" }

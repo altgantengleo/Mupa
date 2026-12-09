@@ -339,7 +339,7 @@ fun Modifier.mupaOpticalLiquidGlass(
     accentColorProvider: () -> Color,
     isOled: Boolean,
     interaction: MupaGlassInteraction?,
-    pressedScale: Float = 1.02f,
+    pressedScale: Float = 1.0f,
 ): Modifier = composed {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !LocalView.current.isHardwareAccelerated) {
         return@composed this

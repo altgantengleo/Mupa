@@ -179,6 +179,7 @@ enum class LibrarySort(val label: String) {
 enum class LibraryFilterChip(val label: String) {
     ALL("Semua"),
     DOWNLOADS("Unduhan"),
+    FOLDERS("Folder"),
     PLAYLISTS("Playlist"),
     ARTISTS("Artis"),
     ALBUMS("Album"),
@@ -219,6 +220,9 @@ data class LibraryUiState(
     val failedDownloads: List<Track> = emptyList(),
     val offlineTrackSizes: Map<String, Long> = emptyMap(),
     val offlineTotalBytes: Long = 0L,
+    val offlineLyricsTrackIds: Set<String> = emptySet(),
+    val lyricsBackfillProgress: Pair<Int, Int>? = null,
+    val localTracksByFolder: Map<String, List<Track>> = emptyMap(),
     val batchArtistQuery: String = "",
     val batchArtists: List<Artist> = emptyList(),
     val batchSelectedArtist: Artist? = null,
@@ -367,6 +371,23 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             offlineDownloadRepository.localImportTrackKeys.collect { localKeys ->
                 _uiState.update { it.copy(localImportTrackKeys = localKeys) }
+            }
+        }
+        viewModelScope.launch {
+            combine(
+                offlineDownloadRepository.offlineLyricsTrackIds,
+                offlineDownloadRepository.lyricsBackfillProgress,
+                localLibraryRepository.localTracksByFolderFlow,
+            ) { lyrIds, backfill, folderMap ->
+                Triple(lyrIds, backfill, folderMap)
+            }.collect { (lyrIds, backfill, folderMap) ->
+                _uiState.update {
+                    it.copy(
+                        offlineLyricsTrackIds = lyrIds,
+                        lyricsBackfillProgress = backfill,
+                        localTracksByFolder = folderMap,
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -829,6 +850,10 @@ class LibraryViewModel @Inject constructor(
 
     fun downloadTracks(tracks: List<Track>) {
         offlineDownloadRepository.downloadTracks(tracks)
+    }
+
+    fun downloadMissingOfflineLyrics(tracks: List<Track>) {
+        offlineDownloadRepository.downloadMissingOfflineLyrics(tracks)
     }
 
     fun clearAllDownloads() {

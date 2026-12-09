@@ -377,6 +377,7 @@ fun MupaNavHost(
                 onClearPlaylistImportFeedback = vm::clearPlaylistImportFeedback,
                 onToggleDownloadTrack = vm::toggleDownloadTrack,
                 onDownloadTracks = vm::downloadTracks,
+                onDownloadMissingOfflineLyrics = vm::downloadMissingOfflineLyrics,
                 onClearAllDownloads = vm::clearAllDownloads,
                 onCancelDownload = vm::cancelDownload,
                 onRetryFailedDownloads = vm::retryFailedDownloads,

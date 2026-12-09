@@ -1116,31 +1116,62 @@ fun HomeScreen(
                             }
                         }
 
-                        // Strip Cerdas "Semua Artis Offline" (gabungan artis dari lagu impor & unduhan!)
+                        // Strip Cerdas "Semua Artis Offline" (v5.0.0: filter cepat Semua · Unduhan · Folder!)
                         if (uiState.offlineArtists.isNotEmpty()) {
                             item(key = "home_offline_artists") {
-                                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                var homeOfflineOrigin by remember { mutableStateOf(com.xeno.mupa.data.offline.OfflineArtistOriginFilter.ALL) }
+                                val filteredHomeArtists = remember(uiState.offlineArtists, homeOfflineOrigin) {
+                                    when (homeOfflineOrigin) {
+                                        com.xeno.mupa.data.offline.OfflineArtistOriginFilter.ALL -> uiState.offlineArtists
+                                        com.xeno.mupa.data.offline.OfflineArtistOriginFilter.DOWNLOADS -> uiState.offlineArtists.mapNotNull { grp ->
+                                            val dlOnly = grp.tracks.filter { it.sourceType == AudioSourceType.STREAMING }
+                                            if (dlOnly.isEmpty()) null else grp.copy(tracks = dlOnly)
+                                        }
+                                        com.xeno.mupa.data.offline.OfflineArtistOriginFilter.FOLDERS -> uiState.offlineArtists.mapNotNull { grp ->
+                                            val localOnly = grp.tracks.filter { it.sourceType == AudioSourceType.LOCAL }
+                                            if (localOnly.isEmpty()) null else grp.copy(tracks = localOnly)
+                                        }
+                                    }
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     MupaSectionHeader(
                                         title = "Artis di Perangkatmu",
-                                        subtitle = "${uiState.offlineArtists.size} artis dari lagu impor & unduhan · Ketuk untuk lihat lagunya",
+                                        subtitle = "${filteredHomeArtists.size} artis siap offline · Ketuk untuk lihat lagunya",
                                         modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                     )
+                                    Box(modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal)) {
+                                        MupaSegmentedTabs(
+                                            items = com.xeno.mupa.data.offline.OfflineArtistOriginFilter.entries.map { it.label },
+                                            selectedIndex = homeOfflineOrigin.ordinal,
+                                            onSelect = { idx ->
+                                                com.xeno.mupa.data.offline.OfflineArtistOriginFilter.entries.getOrNull(idx)?.let { homeOfflineOrigin = it }
+                                            },
+                                            minimal = true,
+                                        )
+                                    }
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
                                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                                     ) {
                                         items(
-                                            items = uiState.offlineArtists,
-                                            key = { "home_off_art_${it.artist.id}" },
+                                            items = filteredHomeArtists,
+                                            key = { "home_off_art_${homeOfflineOrigin.name}_${it.artist.id}" },
                                         ) { group ->
+                                            val hasDl = group.tracks.any { it.sourceType == AudioSourceType.STREAMING }
+                                            val hasLocal = group.tracks.any { it.sourceType == AudioSourceType.LOCAL }
+                                            val originTag = when {
+                                                hasDl && hasLocal -> "Unduhan · Folder"
+                                                hasDl -> "Unduhan"
+                                                else -> "Folder"
+                                            }
                                             Column(
                                                 modifier = Modifier
-                                                    .width(88.dp)
+                                                    .width(92.dp)
                                                     .clip(MupaRadii.ArtworkSmall)
                                                     .clickable { openOfflineArtist = group }
                                                     .padding(vertical = 4.dp),
                                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(5.dp),
                                             ) {
                                                 MupaArtworkBox(
                                                     artworkUrl = group.artist.artworkUrl,
@@ -1159,10 +1190,11 @@ fun HomeScreen(
                                                     modifier = Modifier.fillMaxWidth(),
                                                 )
                                                 Text(
-                                                    text = "${group.tracks.size} lagu",
+                                                    text = "${group.tracks.size} · $originTag",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
                                                 )
                                             }
                                         }

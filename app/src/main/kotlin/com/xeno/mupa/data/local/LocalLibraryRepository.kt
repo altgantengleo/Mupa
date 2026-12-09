@@ -73,6 +73,18 @@ class LocalLibraryRepository @Inject constructor(
     val localTracksFlow: Flow<List<Track>> = trackDao.observeAvailableTracks()
         .map { entities -> entities.map { it.toDomainTrack() } }
 
+    /** Pemetaan folderTreeUri -> daftar lagu lokal di dalam folder tsb (Mupa v5.0.0 — zero migrasi DB!). */
+    val localTracksByFolderFlow: Flow<Map<String, List<Track>>> = trackDao.observeAvailableTracks()
+        .map { entities ->
+            val grouped = LinkedHashMap<String, MutableList<Track>>()
+            entities.forEach { entity ->
+                val key = entity.folderTreeUri?.takeIf { it.isNotBlank() }
+                    ?: com.xeno.mupa.data.offline.OfflineArtistGrouping.SINGLE_IMPORTS_FOLDER_KEY
+                grouped.getOrPut(key) { mutableListOf() }.add(entity.toDomainTrack())
+            }
+            grouped
+        }
+
     val localFoldersFlow: Flow<List<LocalFolderEntity>> = folderDao.observeFolders()
 
     fun observePlaylists(source: AudioSourceType): Flow<List<UserPlaylistEntity>> =

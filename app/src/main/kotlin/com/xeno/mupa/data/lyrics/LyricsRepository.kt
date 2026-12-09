@@ -3,6 +3,7 @@ package com.xeno.mupa.data.lyrics
 import android.content.Context
 import android.net.Uri
 import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.data.local.LocalLibraryRepository
 import com.xeno.mupa.data.local.db.LyricsCacheDao
 import com.xeno.mupa.data.local.db.LyricsCacheEntity
@@ -10,6 +11,7 @@ import com.xeno.mupa.streaming.api.StreamingError
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -18,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -105,6 +108,7 @@ class LyricsRepository internal constructor(
     private val cacheDao: LyricsCacheDao,
     private val localProvider: LyricsProvider,
     private val externalProviders: List<LyricsProvider>,
+    private val offlineLyricsStore: OfflineLyricsStore? = null,
     internal var clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     /** Konstruktor kompatibilitas untuk pengujian unit R4 (1 provider eksternal). */
@@ -117,6 +121,7 @@ class LyricsRepository internal constructor(
         cacheDao = cacheDao,
         localProvider = localProvider,
         externalProviders = listOf(externalProvider),
+        offlineLyricsStore = null,
         clockMs = clockMs,
     )
 
@@ -130,10 +135,12 @@ class LyricsRepository internal constructor(
         kugouJp: KugouAndJapanLyricsProvider,
         lrcLib: LrcLibLyricsProvider,
         ytMusic: YouTubeMusicLyricsProvider,
+        offlineLyricsStore: OfflineLyricsStore,
     ) : this(
         cacheDao = cacheDao,
         localProvider = localProvider as LyricsProvider,
         externalProviders = listOf(youLyPlus, lrcRed, netEase, kugouJp, lrcLib, ytMusic).sortedBy { it.priority },
+        offlineLyricsStore = offlineLyricsStore,
     )
 
     suspend fun getLyrics(
@@ -163,6 +170,11 @@ class LyricsRepository internal constructor(
         }
 
         if (!forceRefresh) {
+            // v5.0.0 Prioritas #1: Lirik Offline permanen (0 ms internet, bebas TTL 30 hari, jalan di Mode Pesawat!)
+            val offlineDoc = runCatching { offlineLyricsStore?.read(request.trackId) }.getOrNull()
+            if (offlineDoc != null && offlineDoc.lines.isNotEmpty()) {
+                return@withContext Result.success(offlineDoc)
+            }
             val cached = runCatching { cacheDao.getByKey(key) }.getOrNull()
             if (cached != null) {
                 val ageMs = now - cached.cachedAtEpochMs
@@ -277,6 +289,33 @@ class LyricsRepository internal constructor(
             return@channelFlow
         }
         var bestEntry: Pair<LyricsProvider?, LyricsDocument>? = null
+
+        // v5.0.0 Prioritas #1: Lirik Offline permanen (< 5 ms, jalan 100% di Mode Pesawat!)
+        if (!forceRefresh) {
+            val offlineDoc = runCatching { offlineLyricsStore?.read(request.trackId) }.getOrNull()
+            if (offlineDoc != null && offlineDoc.lines.isNotEmpty()) {
+                val quality = offlineDoc.syncQuality()
+                val baseAttempts = externalProviders.map { p ->
+                    val matched = p.providerId == offlineDoc.providerId
+                    LyricsProviderAttempt(
+                        providerId = p.providerId,
+                        providerLabel = p.providerLabel,
+                        isSearching = false,
+                        isFound = matched,
+                        syncQuality = if (matched) quality else null,
+                        document = if (matched) offlineDoc else null,
+                    )
+                }
+                send(
+                    LyricsResolutionUpdate(
+                        bestDocument = offlineDoc,
+                        attempts = baseAttempts,
+                        isSearching = false,
+                    ),
+                )
+                return@channelFlow
+            }
+        }
 
         val cached = if (!forceRefresh) runCatching { cacheDao.getByKey(key) }.getOrNull() else null
         val cachedDoc: LyricsDocument? = if (
@@ -459,9 +498,90 @@ class LyricsRepository internal constructor(
         }
     }.flowOn(Dispatchers.IO)
 
+    /**
+     * Mengunduh lirik terbaik (prioritas Word-Sync > Line-Sync > Plain) untuk disimpan permanen ke [OfflineLyricsStore]
+     * bersamaan dengan proses unduh lagu offline atau backfill lirik (Mupa v5.0.0).
+     */
+    suspend fun fetchBestLyricsForOffline(
+        track: Track,
+        timeoutMs: Long = 6_500L,
+    ): LyricsDocument? = withContext(Dispatchers.IO) {
+        if (track.id.isBlank() || isInstrumentalTrack(track.title)) return@withContext null
+        offlineLyricsStore?.read(track.id)?.let { return@withContext it }
+
+        val req = LyricsRequest(
+            trackId = track.id,
+            title = track.title,
+            artistName = track.artistName,
+            albumTitle = track.albumTitle,
+            durationMs = track.durationMs,
+            sourceType = track.sourceType,
+        )
+        val key = buildCacheKey(req)
+        val now = clockMs()
+
+        // 1. Cek sidecar/embedded lokal dulu untuk trek LOCAL
+        if (track.sourceType == AudioSourceType.LOCAL) {
+            localProvider.fetch(req).getOrNull()?.let { doc ->
+                offlineLyricsStore?.save(track.id, doc)
+                persistPositiveCache(key, doc, now)
+                return@withContext doc
+            }
+        }
+
+        // 2. Cek apakah sudah ada Word-Sync di Room cache
+        val cached = runCatching { cacheDao.getByKey(key) }.getOrNull()
+        if (cached != null && !cached.isNegative && !cached.rawLrc.isNullOrBlank()) {
+            val parsed = LrcParser.parseDetailed(cached.rawLrc)
+            if (parsed.lines.isNotEmpty()) {
+                val doc = LyricsDocument(
+                    lines = parsed.lines,
+                    rawText = cached.rawLrc,
+                    isSynced = cached.isSynced && parsed.isSynced,
+                    providerId = cached.providerId,
+                    providerLabel = providerDisplayLabel(cached.providerId),
+                )
+                if (doc.syncQuality() == LyricsSyncQuality.WORD_SYNCED) {
+                    offlineLyricsStore?.save(track.id, doc)
+                    return@withContext doc
+                }
+            }
+        }
+
+        // 3. Kueri paralel seluruh provider eksternal dengan timeout aman agar unduhan audio tidak terhambat
+        var bestPair: Pair<LyricsProvider, LyricsDocument>? = null
+        val mutex = Mutex()
+        withTimeoutOrNull(timeoutMs) {
+            coroutineScope {
+                externalProviders.map { provider ->
+                    async(Dispatchers.IO) {
+                        val doc = runCatching { provider.fetch(req).getOrNull() }.getOrNull() ?: return@async
+                        if (doc.lines.isEmpty()) return@async
+                        mutex.withLock {
+                            val cur = bestPair
+                            val newScore = scoreDocument(doc, provider)
+                            val curScore = cur?.let { scoreDocument(it.second, it.first) } ?: Int.MIN_VALUE
+                            if (newScore > curScore) {
+                                bestPair = provider to doc
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+
+        val winner = bestPair?.second ?: return@withContext null
+        offlineLyricsStore?.save(track.id, winner)
+        persistPositiveCache(key, winner, now)
+        winner
+    }
+
     /** Menyimpan lirik pilihan manual user ke cache agar otomatis dipakai saat lagu diputar lagi. */
     suspend fun pinSelectedDocument(request: LyricsRequest, doc: LyricsDocument) = withContext(Dispatchers.IO) {
         persistPositiveCache(buildCacheKey(request), doc, clockMs())
+        if (offlineLyricsStore?.hasLyrics(request.trackId) == true) {
+            offlineLyricsStore.save(request.trackId, doc)
+        }
     }
 
     /** Mengimpor file `.lrc`, `.ttml`, atau `.txt` langsung untuk lagu yang sedang diputar. */

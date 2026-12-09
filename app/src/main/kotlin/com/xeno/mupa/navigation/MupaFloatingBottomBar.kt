@@ -145,7 +145,7 @@ fun MupaFloatingBottomBar(
         shape = MupaRadii.FloatingNavBar,
         cornerRadiusDp = 32.dp,
         interactive = true,
-        pressedScale = 1.014f,
+        pressedScale = 1.0f,
         modifier = modifier
             .widthIn(max = 420.dp)
             .fillMaxWidth()
