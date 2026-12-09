@@ -54,9 +54,8 @@ object MupaLiveIslandLyricsManager {
 
     fun isEnabled(context: Context): Boolean {
         cachedEnabled?.let { return it }
-        val defaultOn = Build.VERSION.SDK_INT >= 36
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val value = prefs.getBoolean(KEY_ENABLED, defaultOn)
+        val value = prefs.getBoolean(KEY_ENABLED, false)
         cachedEnabled = value
         return value
     }
@@ -73,14 +72,7 @@ object MupaLiveIslandLyricsManager {
         }
     }
 
-    fun shouldAutoRequestNotificationPermission(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
-        if (!isEnabled(context) || hasNotificationPermission(context)) return false
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_ASKED_NOTIF_PERM, false)) return false
-        prefs.edit().putBoolean(KEY_ASKED_NOTIF_PERM, true).apply()
-        return true
-    }
+    fun shouldAutoRequestNotificationPermission(context: Context): Boolean = false
 
     fun hasNotificationPermission(context: Context): Boolean {
         val appCtx = context.applicationContext

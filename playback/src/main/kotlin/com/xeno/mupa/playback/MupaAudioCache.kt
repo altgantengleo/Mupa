@@ -76,7 +76,23 @@ class MupaAudioCache(
         if (alreadyCached >= 65_536L) return false
 
         return runCatching {
-            val upstreamFactory = OkHttpDataSource.Factory(httpClient)
+            val safeClient = httpClient.newBuilder()
+                .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+                .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+                .addInterceptor { chain ->
+                    val resp = chain.proceed(chain.request())
+                    if (resp.isSuccessful) {
+                        val ct = resp.header("Content-Type")?.lowercase().orEmpty()
+                        if (ct.startsWith("text/") || ct.contains("json")) {
+                            resp.close()
+                            throw java.io.IOException("warmAudioHead menolak respons non-audio ($ct)")
+                        }
+                    }
+                    resp
+                }
+                .build()
+            val upstreamFactory = OkHttpDataSource.Factory(safeClient)
             val cacheDataSource = CacheDataSource.Factory()
                 .setCache(simpleCache)
                 .setUpstreamDataSourceFactory(upstreamFactory)

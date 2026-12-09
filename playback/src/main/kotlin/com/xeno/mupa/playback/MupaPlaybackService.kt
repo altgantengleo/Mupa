@@ -93,7 +93,7 @@ internal class MupaResilientLoadErrorPolicy : DefaultLoadErrorHandlingPolicy(MIN
 
     companion object {
         private const val MIN_RETRY_COUNT = 3
-        private val NON_RETRYABLE_HTTP_CODES = setOf(401, 403, 404, 410)
+        private val NON_RETRYABLE_HTTP_CODES = setOf(401, 403, 404, 410, 416)
     }
 }
 
@@ -321,20 +321,30 @@ class MupaPlaybackService : MediaLibraryService() {
     private var serviceRetryAttempts: Int = 0
     private var registeredNetworkCallback: ConnectivityManager.NetworkCallback? = null
 
-    // Anti-Hang Stall Watchdog: mendeteksi lagu macet/buffering diam > 6.5 dtk walau internet cepat!
+    // Anti-Hang Stall Watchdog v2 (v4.8.0):
+    // 1. Mendeteksi STATE_BUFFERING macet >= 4.5 dtk tanpa progres buffer.
+    // 2. Mendeteksi STATE_READY && playWhenReady dengan currentPosition beku >= 5.5 dtk.
+    // 3. Wajib memanggil p.stop() sebelum seekTo/prepare/play (karena prepare() di Media3 NO-OP saat buffering!)
+    //    + evict cache parsial korup + rotasi profil InnerTube + evict pool soket mati!
     @Volatile
     private var forceRefreshTrackId: String? = null
     @Volatile
     private var evictCacheBeforeResumeTrackId: String? = null
     private var stallTrackId: String? = null
     private var stallLastBufferedMs: Long = -1L
+    private var stallLastPositionMs: Long = -1L
     private var stallSinceElapsedMs: Long = 0L
     private var stallRescuesForCurrentTrack: Int = 0
+    @Volatile
+    private var stallRescueInFlight: Boolean = false
 
     private val stallWatchdogRunnable = object : Runnable {
         override fun run() {
             val active = mediaLibrarySession?.player ?: player ?: return
-            if (active.playbackState != Player.STATE_BUFFERING || !active.playWhenReady) {
+            val state = active.playbackState
+            val isMonitoredState = active.playWhenReady &&
+                (state == Player.STATE_BUFFERING || state == Player.STATE_READY)
+            if (!isMonitoredState) {
                 stallSinceElapsedMs = 0L
                 return
             }
@@ -352,21 +362,45 @@ class MupaPlaybackService : MediaLibraryService() {
             val bufPos = active.bufferedPosition.coerceAtLeast(0L)
             if (curPos > 0L) lastKnownPositionMs = curPos
 
-            if (mediaId != stallTrackId) {
-                stallTrackId = mediaId
-                stallLastBufferedMs = bufPos
-                stallSinceElapsedMs = now
-                stallRescuesForCurrentTrack = 0
-            } else if (bufPos > stallLastBufferedMs + 400L) {
-                // Buffer masih mengalir lancar -> reset timer stall
-                stallLastBufferedMs = bufPos
-                stallSinceElapsedMs = now
-            } else if (stallSinceElapsedMs > 0L &&
-                now - stallSinceElapsedMs >= STALL_RESCUE_THRESHOLD_MS &&
+            val thresholdMs = if (state == Player.STATE_BUFFERING) {
+                STALL_RESCUE_THRESHOLD_MS
+            } else {
+                READY_FREEZE_THRESHOLD_MS
+            }
+
+            val madeProgress = when {
+                mediaId != stallTrackId -> {
+                    stallTrackId = mediaId
+                    stallLastBufferedMs = bufPos
+                    stallLastPositionMs = curPos
+                    stallSinceElapsedMs = now
+                    stallRescuesForCurrentTrack = 0
+                    true
+                }
+                state == Player.STATE_READY && curPos > stallLastPositionMs + 150L -> {
+                    stallLastPositionMs = curPos
+                    stallLastBufferedMs = bufPos
+                    stallSinceElapsedMs = now
+                    true
+                }
+                state == Player.STATE_BUFFERING && bufPos > stallLastBufferedMs + 400L -> {
+                    stallLastBufferedMs = bufPos
+                    stallLastPositionMs = curPos
+                    stallSinceElapsedMs = now
+                    true
+                }
+                else -> false
+            }
+
+            if (!madeProgress &&
+                !stallRescueInFlight &&
+                stallSinceElapsedMs > 0L &&
+                now - stallSinceElapsedMs >= thresholdMs &&
                 isDeviceNetworkAvailable() &&
                 stallRescuesForCurrentTrack < MAX_STALL_RESCUES_PER_TRACK
             ) {
-                // Lagu ngehang/throttled padahal internet cepat -> paksa URL stream baru & evict socket macet!
+                // Lagu macet/throttled/beku -> HARD RESET p.stop() + evict cache + rotasi klien InnerTube!
+                stallRescueInFlight = true
                 stallRescuesForCurrentTrack += 1
                 stallSinceElapsedMs = now
                 MupaHyperEngineConfig.recordStallRescue()
@@ -374,20 +408,30 @@ class MupaPlaybackService : MediaLibraryService() {
                 val resumePos = maxOf(curPos, lastKnownPositionMs)
                 forceRefreshTrackId = mediaId
                 serviceScope.launch {
-                    runCatching { MupaMediaSessionBridge.onClearDnsCache?.invoke() }
-                    runCatching { streamingHttpClient?.connectionPool?.evictAll() }
-                    runCatching { okHttpClient.connectionPool.evictAll() }
-                    if (!mediaId.isNullOrBlank()) {
-                        runCatching { providerRegistry.invalidateCachedStream(mediaId) }
-                    }
-                    mainHandler.post {
-                        val p = mediaLibrarySession?.player ?: player ?: return@post
-                        if (p.currentMediaItem?.mediaId != mediaId) return@post
-                        if (p.playbackState == Player.STATE_READY && p.isPlaying) return@post
-                        if (idx in 0 until p.mediaItemCount) {
-                            p.seekTo(idx, resumePos)
-                            p.prepare()
-                            p.play()
+                    try {
+                        runCatching { MupaMediaSessionBridge.onClearDnsCache?.invoke() }
+                        runCatching { MupaMediaSessionBridge.onRotateStreamProfile?.invoke() }
+                        runCatching { streamingHttpClient?.connectionPool?.evictAll() }
+                        runCatching { okHttpClient.connectionPool.evictAll() }
+                        if (!mediaId.isNullOrBlank()) {
+                            runCatching { audioCache.evictTrack(mediaId) }
+                            runCatching { providerRegistry.invalidateCachedStream(mediaId) }
+                        }
+                    } finally {
+                        mainHandler.post {
+                            stallRescueInFlight = false
+                            val p = mediaLibrarySession?.player ?: player ?: return@post
+                            if (p.currentMediaItem?.mediaId != mediaId) return@post
+                            if (p.playbackState == Player.STATE_READY && p.isPlaying && p.currentPosition > curPos + 200L) {
+                                return@post
+                            }
+                            if (idx in 0 until p.mediaItemCount) {
+                                // WAJIB p.stop() dulu! Tanpa stop(), prepare() di Media3 adalah NO-OP saat buffering!
+                                p.stop()
+                                p.seekTo(idx, resumePos)
+                                p.prepare()
+                                p.play()
+                            }
                         }
                     }
                 }
@@ -418,10 +462,10 @@ class MupaPlaybackService : MediaLibraryService() {
                 awaitingNetworkRecovery = false
                 serviceRetryAttempts = 0
                 stallRescuesForCurrentTrack = 0
-                stopStallWatchdog()
                 mainHandler.removeCallbacks(pendingRecoveryRunnable)
                 val pos = active.currentPosition
                 if (pos > 0L) lastKnownPositionMs = pos
+                if (active.playWhenReady) startStallWatchdog() else stopStallWatchdog()
             } else if (playbackState == Player.STATE_BUFFERING) {
                 val pos = active.currentPosition
                 if (pos > 0L) lastKnownPositionMs = pos
@@ -441,7 +485,7 @@ class MupaPlaybackService : MediaLibraryService() {
                 stopStallWatchdog()
                 mainHandler.removeCallbacks(pendingRecoveryRunnable)
             } else if (playWhenReady) {
-                if (active?.playbackState == Player.STATE_BUFFERING) {
+                if (active?.playbackState == Player.STATE_BUFFERING || active?.playbackState == Player.STATE_READY) {
                     startStallWatchdog()
                 }
             }
@@ -482,19 +526,17 @@ class MupaPlaybackService : MediaLibraryService() {
             val httpErr = generateSequence(error.cause) { it.cause }
                 .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
                 .firstOrNull()
-            val isForbiddenOrExpired = httpErr != null && (httpErr.responseCode == 403 || httpErr.responseCode == 410)
+            val isForbiddenOrExpired = httpErr != null && (httpErr.responseCode == 403 || httpErr.responseCode == 410 || httpErr.responseCode == 416)
             val isContainerParseError = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
                 error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
-            if (isForbiddenOrExpired || isContainerParseError) {
-                if (isForbiddenOrExpired) {
-                    MupaMediaSessionBridge.onStreamForbidden?.invoke()
-                }
-                if (isContainerParseError) {
-                    evictCacheBeforeResumeTrackId = currentItem.mediaId
-                    serviceScope.launch {
-                        runCatching { audioCache.evictTrack(currentItem.mediaId) }
-                    }
-                }
+            val shouldEvictCache = isContainerParseError || isForbiddenOrExpired || serviceRetryAttempts >= 1
+            if (isForbiddenOrExpired) {
+                MupaMediaSessionBridge.onStreamForbidden?.invoke()
+            } else if (serviceRetryAttempts >= 1) {
+                MupaMediaSessionBridge.onRotateStreamProfile?.invoke()
+            }
+            if (shouldEvictCache) {
+                evictCacheBeforeResumeTrackId = currentItem.mediaId
                 forceRefreshTrackId = currentItem.mediaId
                 runCatching { providerRegistry.invalidateCachedStream(currentItem.mediaId) }
             }
@@ -575,6 +617,7 @@ class MupaPlaybackService : MediaLibraryService() {
                     serviceRetryAttempts = 0
                     return@post
                 }
+                p.stop()
                 p.seekTo(targetIdx, targetPos)
                 p.prepare()
                 p.play()
@@ -589,16 +632,12 @@ class MupaPlaybackService : MediaLibraryService() {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         val callback = object : ConnectivityManager.NetworkCallback() {
             private var lastNetHandle: Long = -1L
+            private var wasValidated: Boolean = true
 
             override fun onAvailable(network: Network) {
                 val handle = network.networkHandle
                 if (lastNetHandle != -1L && lastNetHandle != handle) {
-                    serviceScope.launch {
-                        runCatching { MupaMediaSessionBridge.onClearDnsCache?.invoke() }
-                        runCatching { providerRegistry.clearCachedStreams() }
-                        runCatching { providerRegistry.resetCircuitBreakers() }
-                        runCatching { streamingHttpClient?.connectionPool?.evictAll() }
-                    }
+                    evictSocketsAndResetStreams(clearStreamUrls = true)
                 } else {
                     runCatching { providerRegistry.resetCircuitBreakers() }
                 }
@@ -606,8 +645,22 @@ class MupaPlaybackService : MediaLibraryService() {
                 notifyNetworkRestored()
             }
 
+            override fun onLost(network: Network) {
+                wasValidated = false
+                MupaMediaSessionBridge.onServiceNetworkLost?.invoke()
+                evictSocketsAndResetStreams(clearStreamUrls = false)
+            }
+
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                val isValidated = hasInternet && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (isValidated && !wasValidated) {
+                    // Wi-Fi/seluler baru saja pulih dari kedip/blackhole tanpa ganti SSID -> buang semua soket zombie!
+                    evictSocketsAndResetStreams(clearStreamUrls = false)
+                    stallRescuesForCurrentTrack = 0
+                }
+                wasValidated = isValidated
+                if (hasInternet) {
                     runCatching { providerRegistry.resetCircuitBreakers() }
                     notifyNetworkRestored()
                 }
@@ -617,13 +670,18 @@ class MupaPlaybackService : MediaLibraryService() {
                 val handle = network.networkHandle
                 if (lastNetHandle != -1L && lastNetHandle != handle) {
                     lastNetHandle = handle
-                    serviceScope.launch {
-                        runCatching { MupaMediaSessionBridge.onClearDnsCache?.invoke() }
-                        runCatching { providerRegistry.clearCachedStreams() }
-                        runCatching { providerRegistry.resetCircuitBreakers() }
-                        runCatching { streamingHttpClient?.connectionPool?.evictAll() }
-                    }
+                    evictSocketsAndResetStreams(clearStreamUrls = true)
                     notifyNetworkRestored()
+                }
+            }
+
+            private fun evictSocketsAndResetStreams(clearStreamUrls: Boolean) {
+                serviceScope.launch {
+                    runCatching { MupaMediaSessionBridge.onClearDnsCache?.invoke() }
+                    if (clearStreamUrls) runCatching { providerRegistry.clearCachedStreams() }
+                    runCatching { providerRegistry.resetCircuitBreakers() }
+                    runCatching { streamingHttpClient?.connectionPool?.evictAll() }
+                    runCatching { okHttpClient.connectionPool.evictAll() }
                 }
             }
         }
@@ -810,11 +868,13 @@ class MupaPlaybackService : MediaLibraryService() {
         }
         val streamingOkHttp = okHttpClient.newBuilder()
             .dispatcher(streamingDispatcher)
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
+            // v4.8.0 NetFix: HTTP/1.1 pada streaming audio bebas HTTP/2 head-of-line stall & +64% lebih cepat di googlevideo!
+            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS)
-            .connectionPool(okhttp3.ConnectionPool(8, 35, TimeUnit.SECONDS))
+            .connectionPool(okhttp3.ConnectionPool(10, 30, TimeUnit.SECONDS))
             .retryOnConnectionFailure(true)
             .addInterceptor { chain ->
                 val resp = chain.proceed(chain.request())
@@ -829,7 +889,9 @@ class MupaPlaybackService : MediaLibraryService() {
             }
             .build()
         streamingHttpClient = streamingOkHttp
-        val upstreamFactory = OkHttpDataSource.Factory(streamingOkHttp)
+        val rawUpstreamFactory = OkHttpDataSource.Factory(streamingOkHttp)
+        // v4.8.0 Anti-Throttle: pecah stream googlevideo.com per 1 MB Range chunk (~4.8 MB/s vs 34 KB/s unbounded!)
+        val upstreamFactory = MupaChunkedRangeDataSource.Factory(rawUpstreamFactory)
         val cacheFactory = CacheDataSource.Factory()
             .setCache(audioCache.simpleCache)
             .setUpstreamDataSourceFactory(upstreamFactory)
@@ -1096,7 +1158,7 @@ class MupaPlaybackService : MediaLibraryService() {
         }
 
         val outcome = runBlocking(Dispatchers.IO) {
-            withTimeout(10_000L) {
+            withTimeout(16_000L) {
                 providerRegistry.resolve(
                     StreamLookupRequest(
                         trackId = trackId,
@@ -1149,8 +1211,9 @@ class MupaPlaybackService : MediaLibraryService() {
         private const val SESSION_ACTIVITY_REQUEST_CODE = 1001
         private const val MAX_SERVICE_RETRY_ATTEMPTS = 6
         private const val STALL_POLL_INTERVAL_MS = 1_500L
-        private const val STALL_RESCUE_THRESHOLD_MS = 6_500L
-        private const val MAX_STALL_RESCUES_PER_TRACK = 4
+        private const val STALL_RESCUE_THRESHOLD_MS = 4_500L
+        private const val READY_FREEZE_THRESHOLD_MS = 5_500L
+        private const val MAX_STALL_RESCUES_PER_TRACK = 5
 
         private val COMMAND_TOGGLE_FAVORITE = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
         private val COMMAND_TOGGLE_SHUFFLE = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)

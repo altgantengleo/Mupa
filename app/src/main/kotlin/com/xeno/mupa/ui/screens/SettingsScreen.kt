@@ -1742,6 +1742,42 @@ fun SettingsScreen(
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                            run {
+                                val diagScope = rememberCoroutineScope()
+                                var diagResult by remember { mutableStateOf<String?>(null) }
+                                var isDiagRunning by remember { mutableStateOf(false) }
+                                SettingsActionRow(
+                                    icon = Icons.Rounded.Speed,
+                                    title = "Uji & Segarkan Jaringan",
+                                    subtitle = diagResult ?: "Bersihkan soket macet/DNS & ukur kecepatan stream CDN nyata",
+                                    onClick = {
+                                        if (isDiagRunning) return@SettingsActionRow
+                                        isDiagRunning = true
+                                        diagResult = "Menyegarkan soket & menguji CDN…"
+                                        diagScope.launch {
+                                            diagResult = com.xeno.mupa.performance.MupaNetworkDiagnosticsRunner.resetAndDiagnose()
+                                            isDiagRunning = false
+                                        }
+                                    },
+                                    trailing = {
+                                        MupaTextButton(
+                                            text = if (isDiagRunning) "Uji…" else "Uji",
+                                            accent = true,
+                                            onClick = {
+                                                if (isDiagRunning) return@MupaTextButton
+                                                isDiagRunning = true
+                                                diagResult = "Menyegarkan soket & menguji CDN…"
+                                                diagScope.launch {
+                                                    diagResult = com.xeno.mupa.performance.MupaNetworkDiagnosticsRunner.resetAndDiagnose()
+                                                    isDiagRunning = false
+                                                }
+                                            },
+                                        )
+                                    },
+                                )
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                             SettingsActionRow(
                                 icon = Icons.Rounded.DeleteSweep,
                                 title = "Cache audio",

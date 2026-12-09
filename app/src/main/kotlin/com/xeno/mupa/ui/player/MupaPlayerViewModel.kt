@@ -370,6 +370,7 @@ class MupaPlayerViewModel @Inject constructor(
         MupaMediaSessionBridge.onSkipPreviousCommand = { skipPrevious() }
         MupaMediaSessionBridge.onCycleRepeatCommand = { cycleRepeatMode() }
         MupaMediaSessionBridge.onStreamForbidden = { innerTubeProvider.clearPreferredProfile() }
+        MupaMediaSessionBridge.onRotateStreamProfile = { innerTubeProvider.rotateStreamProfile() }
         viewModelScope.launch {
             _uiState
                 .map { st ->

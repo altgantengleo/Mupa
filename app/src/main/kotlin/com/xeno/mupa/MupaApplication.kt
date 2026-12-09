@@ -73,6 +73,22 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
         com.xeno.mupa.playback.MupaMediaSessionBridge.onClearDnsCache = {
             com.xeno.mupa.performance.SmartCachedIpv4Dns.clearAll()
         }
+        com.xeno.mupa.playback.MupaMediaSessionBridge.onServiceNetworkLost = {
+            com.xeno.mupa.performance.MupaDualNetworkEngine.triggerTemporaryCellularFailover(6_000L)
+        }
+        if (::innerTubeProvider.isInitialized) {
+            com.xeno.mupa.playback.MupaMediaSessionBridge.onStreamForbidden = {
+                innerTubeProvider.clearPreferredProfile()
+            }
+            com.xeno.mupa.playback.MupaMediaSessionBridge.onRotateStreamProfile = {
+                innerTubeProvider.rotateStreamProfile()
+            }
+        }
+        com.xeno.mupa.performance.MupaNetworkDiagnosticsRunner.attach(
+            client = if (::okHttpClient.isInitialized) okHttpClient else null,
+            registry = if (::providerRegistry.isInitialized) providerRegistry else null,
+            innerTube = if (::innerTubeProvider.isInitialized) innerTubeProvider else null,
+        )
         // v4.5.0 Cold Start Diet: pindahkan registrasi BroadcastReceiver & ConnectivityManager keluar Main Thread
         appScope.launch {
             runCatching { com.xeno.mupa.performance.MupaThermalGovernor.initialize(this@MupaApplication) }

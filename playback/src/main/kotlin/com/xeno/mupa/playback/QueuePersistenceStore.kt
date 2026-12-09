@@ -81,6 +81,14 @@ object MupaMediaSessionBridge {
     @Volatile
     var onStreamForbidden: (() -> Unit)? = null
 
+    /** Callback saat stream stall/macet agar InnerTube merotasi profil klien ke edge CDN baru (v4.8.0). */
+    @Volatile
+    var onRotateStreamProfile: (() -> Unit)? = null
+
+    /** Callback saat jaringan putus agar DualNetworkEngine segera memindahkan soket ke seluler bila aktif. */
+    @Volatile
+    var onServiceNetworkLost: (() -> Unit)? = null
+
     @Volatile
     private var onSessionLayoutRefresh: (() -> Unit)? = null
 

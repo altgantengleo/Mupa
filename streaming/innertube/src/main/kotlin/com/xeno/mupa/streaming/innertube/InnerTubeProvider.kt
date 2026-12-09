@@ -58,6 +58,28 @@ class InnerTubeProvider(
     @Volatile
     private var preferredStreamProfileId: String? = null
 
+    // Cooldown sementara untuk profil yang baru saja stall/403 agar retry langsung berpindah ke klien/edge CDN lain
+    private val demotedProfilesUntilMs = ConcurrentHashMap<String, Long>()
+
+    private val playerFastClient: OkHttpClient by lazy {
+        httpClient.newBuilder()
+            .connectTimeout(3_500L, TimeUnit.MILLISECONDS)
+            .readTimeout(4_500L, TimeUnit.MILLISECONDS)
+            .writeTimeout(4_000L, TimeUnit.MILLISECONDS)
+            .callTimeout(5_500L, TimeUnit.MILLISECONDS)
+            .build()
+    }
+
+    private val probeFastClient: OkHttpClient by lazy {
+        httpClient.newBuilder()
+            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+            .connectTimeout(2_500L, TimeUnit.MILLISECONDS)
+            .readTimeout(3_000L, TimeUnit.MILLISECONDS)
+            .callTimeout(3_500L, TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+
     override suspend fun getTrendingArtists(limit: Int): Result<List<Artist>> =
         withContext(Dispatchers.IO) {
             val bodyJson = buildJsonObject {
@@ -423,8 +445,40 @@ class InnerTubeProvider(
 
     /** Dipanggil bila ExoPlayer menemui HTTP 403/410 agar resolusi berikutnya memverifikasi ulang profil klien. */
     fun clearPreferredProfile() {
+        val prev = preferredStreamProfileId
         preferredStreamProfileId = null
+        if (!prev.isNullOrBlank()) {
+            demotedProfilesUntilMs[prev] = System.currentTimeMillis() + PROFILE_DEMOTE_COOLDOWN_MS
+        }
         visitorCache.clear()
+    }
+
+    /**
+     * Dipanggil oleh Stall Watchdog v2 (v4.8.0) saat stream macet di tengah lagu:
+     * menurunkan sementara profil aktif saat ini (mis. VISIONOS -> IPADOS -> IOS) agar
+     * retry segera mendapat edge CDN & sesi baru tanpa berputar di profil macet yang sama.
+     */
+    fun rotateStreamProfile() {
+        val current = preferredStreamProfileId ?: InnerTubeProfiles.STREAM_WALK_ORDER.firstOrNull()?.id
+        preferredStreamProfileId = null
+        if (!current.isNullOrBlank()) {
+            demotedProfilesUntilMs[current] = System.currentTimeMillis() + PROFILE_DEMOTE_COOLDOWN_MS
+            visitorCache.remove(current)
+        }
+    }
+
+    internal fun buildProfileWalkOrder(nowMs: Long = System.currentTimeMillis()): List<InnerTubeClientProfile> {
+        val preferredId = preferredStreamProfileId
+        return InnerTubeProfiles.STREAM_WALK_ORDER.sortedWith(
+            compareBy<InnerTubeClientProfile> { profile ->
+                val demotedUntil = demotedProfilesUntilMs[profile.id] ?: 0L
+                when {
+                    demotedUntil > nowMs -> 2 // Profil bermasalah dipindah ke belakang sementara
+                    preferredId != null && profile.id == preferredId -> 0
+                    else -> 1
+                }
+            },
+        )
     }
 
     /** Pra-hangatkan visitorData VISIONOS di latar belakang saat aplikasi dibuka agar lagu pertama 0ms delay & bebas 403 mid-song. */
@@ -612,11 +666,7 @@ class InnerTubeProvider(
     ): Result<ResolvedStream> {
         var lastError: Throwable = StreamingError.Unavailable("Video tidak tersedia")
         val preferredId = preferredStreamProfileId
-        val walkOrder = if (preferredId != null) {
-            InnerTubeProfiles.STREAM_WALK_ORDER.sortedByDescending { it.id == preferredId }
-        } else {
-            InnerTubeProfiles.STREAM_WALK_ORDER
-        }
+        val walkOrder = buildProfileWalkOrder()
 
         val effectiveQuality = if (MupaHyperEngineConfig.effectiveDataSaverEnabled) {
             com.xeno.mupa.streaming.api.AudioQualityPreference.LOW
@@ -716,7 +766,7 @@ class InnerTubeProvider(
                 .header("Range", "bytes=0-1023")
                 .get()
             stream.headers.forEach { (k, v) -> builder.header(k, v) }
-            httpClient.newCall(builder.build()).execute().use { resp ->
+            probeFastClient.newCall(builder.build()).execute().use { resp ->
                 resp.code == 200 || resp.code == 206
             }
         }.getOrDefault(false)
@@ -793,7 +843,8 @@ class InnerTubeProvider(
         }
 
         return try {
-            httpClient.newCall(reqBuilder.build()).execute().use { response ->
+            val activeClient = if (endpoint == "player" || endpoint == "visitor_id") playerFastClient else httpClient
+            activeClient.newCall(reqBuilder.build()).execute().use { response ->
                 val text = response.body?.string().orEmpty()
                 when (response.code) {
                     in 200..299 -> Result.success(text)
@@ -817,6 +868,7 @@ class InnerTubeProvider(
         private const val ARTISTS_FILTER_PARAMS = "EgWKAQIgAWoKEAkQBRAKEAMQBA=="
         private const val ALBUMS_FILTER_PARAMS = "EgWKAQIYAWoKEAkQBRAKEAMQBA=="
         private const val COMMUNITY_PLAYLISTS_FILTER_PARAMS = "EgeKAQQoAEABagoQAxAEEAkQBRAK"
+        private const val PROFILE_DEMOTE_COOLDOWN_MS = 180_000L
         private val newPipeReady = AtomicBoolean(false)
 
         fun isLikelyYouTubeVideoId(id: String): Boolean =

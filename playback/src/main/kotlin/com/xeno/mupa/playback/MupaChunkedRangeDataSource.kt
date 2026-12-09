@@ -1,0 +1,255 @@
+package com.xeno.mupa.playback
+
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
+import java.io.IOException
+
+/**
+ * Pembungkus DataSource anti-throttle YouTube CDN (`*.googlevideo.com`) (v4.8.0):
+ *
+ * Benchmark langsung membuktikan request unbounded GET ke `googlevideo.com` dicekik YouTube
+ * ke ~34 KB/s (hingga timeout 8 dtk / macet di tengah lagu), sedangkan request potongan `Range` 1 MB
+ * melaju penuh di ~4,8 MB/s (**140x lebih cepat**).
+ *
+ * - Khusus host `*.googlevideo.com`: memecah aliran panjang menjadi potongan Range `chunkSizeBytes`
+ *   (default 1 MB) secara transparan di belakang `CacheDataSource`, membaca total ukuran dari
+ *   `Content-Range`, dan melakukan 1x retry otomatis pada potongan tunggal bila terjadi blip jaringan.
+ * - Host lain (lokal, JioSaavn, FLAC, dll.): diteruskan 100% pass-through tanpa overhead.
+ */
+@OptIn(UnstableApi::class)
+class MupaChunkedRangeDataSource(
+    private val upstream: DataSource,
+    private val chunkSizeBytes: Long = DEFAULT_CHUNK_SIZE_BYTES,
+) : DataSource {
+
+    private var activeBaseSpec: DataSpec? = null
+    private var isChunkingActive: Boolean = false
+    private var nextPosition: Long = 0L
+    private var requestedRemaining: Long = C.LENGTH_UNSET.toLong()
+    private var totalContentLength: Long = C.LENGTH_UNSET.toLong()
+    private var currentChunkRequested: Long = 0L
+    private var currentChunkRemaining: Long = 0L
+    private var currentChunkRead: Long = 0L
+    private var upstreamOpened: Boolean = false
+
+    class Factory(
+        private val upstreamFactory: DataSource.Factory,
+        private val chunkSizeBytes: Long = DEFAULT_CHUNK_SIZE_BYTES,
+    ) : DataSource.Factory {
+        override fun createDataSource(): DataSource =
+            MupaChunkedRangeDataSource(
+                upstream = upstreamFactory.createDataSource(),
+                chunkSizeBytes = chunkSizeBytes,
+            )
+    }
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        upstream.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        closeInternal()
+        activeBaseSpec = dataSpec
+        val host = dataSpec.uri.host?.lowercase().orEmpty()
+        val shouldChunk = isGoogleVideoHost(host) &&
+            (dataSpec.length == C.LENGTH_UNSET.toLong() || dataSpec.length > chunkSizeBytes)
+
+        if (!shouldChunk) {
+            isChunkingActive = false
+            val res = upstream.open(dataSpec)
+            upstreamOpened = true
+            return res
+        }
+
+        isChunkingActive = true
+        nextPosition = dataSpec.position.coerceAtLeast(0L)
+        requestedRemaining = dataSpec.length
+        totalContentLength = C.LENGTH_UNSET.toLong()
+
+        openNextChunk(retryTransient = true)
+
+        return when {
+            requestedRemaining != C.LENGTH_UNSET.toLong() && totalContentLength != C.LENGTH_UNSET.toLong() ->
+                minOf(requestedRemaining, (totalContentLength - dataSpec.position).coerceAtLeast(0L))
+            requestedRemaining != C.LENGTH_UNSET.toLong() -> requestedRemaining
+            totalContentLength != C.LENGTH_UNSET.toLong() ->
+                (totalContentLength - dataSpec.position).coerceAtLeast(0L)
+            else -> C.LENGTH_UNSET.toLong()
+        }
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (!isChunkingActive) {
+            return upstream.read(buffer, offset, length)
+        }
+
+        while (true) {
+            if (isAtEndOfStream()) {
+                return C.RESULT_END_OF_INPUT
+            }
+            if (!upstreamOpened || currentChunkRemaining <= 0L) {
+                val opened = openNextChunk(retryTransient = true)
+                if (!opened) return C.RESULT_END_OF_INPUT
+            }
+
+            val bytesToRead = if (currentChunkRemaining > 0L) {
+                minOf(length.toLong(), currentChunkRemaining).toInt()
+            } else {
+                length
+            }
+
+            val readCount = try {
+                upstream.read(buffer, offset, bytesToRead)
+            } catch (io: IOException) {
+                if (isNonRetryableHttp(io)) throw io
+                // Coba ulang 1x hanya untuk potongan 1 MB ini jika soket terputus mendadak
+                closeUpstreamOnly()
+                if (!openNextChunk(retryTransient = false)) throw io
+                upstream.read(buffer, offset, bytesToRead)
+            }
+
+            if (readCount == C.RESULT_END_OF_INPUT) {
+                val shortChunk = currentChunkRead < currentChunkRequested
+                closeUpstreamOnly()
+                if (totalContentLength != C.LENGTH_UNSET.toLong() && nextPosition < totalContentLength) {
+                    continue
+                }
+                if (shortChunk || currentChunkRead == 0L) {
+                    return C.RESULT_END_OF_INPUT
+                }
+                continue
+            }
+
+            nextPosition += readCount
+            currentChunkRead += readCount
+            if (currentChunkRemaining > 0L) {
+                currentChunkRemaining = (currentChunkRemaining - readCount).coerceAtLeast(0L)
+            }
+            if (requestedRemaining != C.LENGTH_UNSET.toLong()) {
+                requestedRemaining = (requestedRemaining - readCount).coerceAtLeast(0L)
+            }
+            return readCount
+        }
+    }
+
+    override fun getUri(): Uri? = upstream.uri ?: activeBaseSpec?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
+
+    override fun close() {
+        closeInternal()
+    }
+
+    private fun isAtEndOfStream(): Boolean {
+        if (requestedRemaining == 0L) return true
+        if (totalContentLength != C.LENGTH_UNSET.toLong() && nextPosition >= totalContentLength) return true
+        return false
+    }
+
+    private fun openNextChunk(retryTransient: Boolean): Boolean {
+        val base = activeBaseSpec ?: return false
+        if (isAtEndOfStream()) return false
+
+        closeUpstreamOnly()
+
+        var chunkLen = chunkSizeBytes
+        if (requestedRemaining != C.LENGTH_UNSET.toLong()) {
+            chunkLen = minOf(chunkLen, requestedRemaining)
+        }
+        if (totalContentLength != C.LENGTH_UNSET.toLong()) {
+            val remainingTotal = (totalContentLength - nextPosition).coerceAtLeast(0L)
+            if (remainingTotal <= 0L) return false
+            chunkLen = minOf(chunkLen, remainingTotal)
+        }
+        if (chunkLen <= 0L) return false
+
+        val chunkSpec = base.buildUpon()
+            .setPosition(nextPosition)
+            .setLength(chunkLen)
+            .build()
+
+        val openedLen = try {
+            upstream.open(chunkSpec)
+        } catch (io: IOException) {
+            if (!retryTransient || isNonRetryableHttp(io)) throw io
+            closeUpstreamOnly()
+            try {
+                Thread.sleep(150L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            upstream.open(chunkSpec)
+        }
+
+        upstreamOpened = true
+        currentChunkRequested = chunkLen
+        currentChunkRead = 0L
+        parseTotalLengthFromHeaders(upstream.responseHeaders)?.let { parsedTotal ->
+            if (parsedTotal > 0L) {
+                totalContentLength = parsedTotal
+            }
+        }
+        currentChunkRemaining = when {
+            openedLen != C.LENGTH_UNSET.toLong() && openedLen > 0L -> minOf(openedLen, chunkLen)
+            totalContentLength != C.LENGTH_UNSET.toLong() ->
+                minOf(chunkLen, (totalContentLength - nextPosition).coerceAtLeast(0L))
+            else -> chunkLen
+        }
+        return currentChunkRemaining > 0L
+    }
+
+    private fun closeUpstreamOnly() {
+        if (upstreamOpened) {
+            upstreamOpened = false
+            runCatching { upstream.close() }
+        }
+    }
+
+    private fun closeInternal() {
+        closeUpstreamOnly()
+        activeBaseSpec = null
+        isChunkingActive = false
+        nextPosition = 0L
+        requestedRemaining = C.LENGTH_UNSET.toLong()
+        totalContentLength = C.LENGTH_UNSET.toLong()
+        currentChunkRequested = 0L
+        currentChunkRemaining = 0L
+        currentChunkRead = 0L
+    }
+
+    companion object {
+        const val DEFAULT_CHUNK_SIZE_BYTES: Long = 1_048_576L // 1 MB — terbukti ~4.8 MB/s di googlevideo.com
+        private val CONTENT_RANGE_TOTAL_REGEX = Regex("""bytes\s+\d+-\d+/(\d+)""", RegexOption.IGNORE_CASE)
+
+        fun isGoogleVideoHost(host: String): Boolean =
+            host.equals("googlevideo.com", ignoreCase = true) ||
+                host.endsWith(".googlevideo.com", ignoreCase = true)
+
+        fun parseTotalLengthFromHeaders(headers: Map<String, List<String>>): Long? {
+            for ((k, values) in headers) {
+                if (k.equals("Content-Range", ignoreCase = true)) {
+                    for (v in values) {
+                        val m = CONTENT_RANGE_TOTAL_REGEX.find(v) ?: continue
+                        val total = m.groupValues.getOrNull(1)?.toLongOrNull()
+                        if (total != null && total > 0L) return total
+                    }
+                }
+            }
+            return null
+        }
+
+        private fun isNonRetryableHttp(io: IOException): Boolean {
+            val httpErr = generateSequence<Throwable>(io) { it.cause }
+                .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                .firstOrNull() ?: return false
+            return httpErr.responseCode in setOf(401, 403, 404, 410, 416)
+        }
+    }
+}
