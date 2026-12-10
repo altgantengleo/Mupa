@@ -275,7 +275,6 @@ fun MupaCoverCard(
         modifier = modifier
             .width(size)
             .mupaTactilePress(cardInteraction, pressedScale = 0.965f)
-            .clip(MupaRadii.ArtworkMedium)
             .combinedClickable(
                 interactionSource = cardInteraction,
                 indication = null,
