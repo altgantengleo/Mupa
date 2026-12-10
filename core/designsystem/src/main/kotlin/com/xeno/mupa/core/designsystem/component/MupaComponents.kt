@@ -10,9 +10,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyListState
@@ -256,6 +258,7 @@ fun MupaSectionHeader(
  * - Clip HANYA pada kotak cover 16dp, TIDAK pada teks judul/subjudul.
  * - Lebar teks = lebar kartu (148dp), 1 baris Ellipsis.End tanpa fade/mask horizontal.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MupaCoverCard(
     title: String,
@@ -264,11 +267,26 @@ fun MupaCoverCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = 148.dp,
+    onLongClick: (() -> Unit)? = null,
 ) {
+    val cardInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val haptics = com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics.current
     Column(
         modifier = modifier
             .width(size)
-            .clickable(onClick = onClick),
+            .mupaTactilePress(cardInteraction, pressedScale = 0.965f)
+            .clip(MupaRadii.ArtworkMedium)
+            .combinedClickable(
+                interactionSource = cardInteraction,
+                indication = null,
+                onClick = onClick,
+                onLongClick = onLongClick?.let { cb ->
+                    {
+                        haptics.confirm()
+                        cb()
+                    }
+                },
+            ),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         MupaArtworkBox(

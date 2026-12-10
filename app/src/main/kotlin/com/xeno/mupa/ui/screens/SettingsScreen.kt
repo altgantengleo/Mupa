@@ -1992,8 +1992,11 @@ fun SettingsScreen(
                             // v5.1.0: Login YouTube Music (Premium 256 kbps itag 141/774) + Anti-AutoDub xtags
                             run {
                                 val ytCtx = LocalContext.current
+                                val ytScope = rememberCoroutineScope()
                                 val ytState by com.xeno.mupa.data.auth.MupaYouTubeAuthStore.state.collectAsStateWithLifecycle()
                                 var showYtLogin by remember { mutableStateOf(false) }
+                                var isSyncingYtm by remember { mutableStateOf(false) }
+                                var ytmSyncNote by remember { mutableStateOf<String?>(null) }
 
                                 if (showYtLogin) {
                                     MupaYouTubeLoginDialog(
@@ -2039,6 +2042,47 @@ fun SettingsScreen(
                                         com.xeno.mupa.data.auth.MupaYouTubeAuthStore.setAntiAutoDubEnabled(ytCtx, enabled)
                                     },
                                 )
+                                if (ytState.isSignedIn) {
+                                    SettingsActionRow(
+                                        icon = Icons.Rounded.CloudSync,
+                                        title = "Sinkronkan Playlist & Favorit YTM",
+                                        subtitle = ytmSyncNote ?: "Gabungkan Lagu Disukai & Playlist YouTube Music ke Pustaka Mupa",
+                                        onClick = {
+                                            if (isSyncingYtm) return@SettingsActionRow
+                                            val repo = com.xeno.mupa.data.auth.MupaYouTubeSyncRepository.activeInstance ?: return@SettingsActionRow
+                                            isSyncingYtm = true
+                                            ytmSyncNote = "Menyinkronkan dari YouTube Music…"
+                                            ytScope.launch {
+                                                val res = repo.syncLibraryFromYouTubeMusic()
+                                                ytmSyncNote = res.fold(
+                                                    onSuccess = { "Selesai · ${it.formatLabel()}" },
+                                                    onFailure = { "Gagal: ${it.message ?: "Cek koneksi"}" },
+                                                )
+                                                isSyncingYtm = false
+                                            }
+                                        },
+                                        trailing = {
+                                            MupaTextButton(
+                                                text = if (isSyncingYtm) "Sync…" else "Sync",
+                                                accent = true,
+                                                onClick = {
+                                                    if (isSyncingYtm) return@MupaTextButton
+                                                    val repo = com.xeno.mupa.data.auth.MupaYouTubeSyncRepository.activeInstance ?: return@MupaTextButton
+                                                    isSyncingYtm = true
+                                                    ytmSyncNote = "Menyinkronkan dari YouTube Music…"
+                                                    ytScope.launch {
+                                                        val res = repo.syncLibraryFromYouTubeMusic()
+                                                        ytmSyncNote = res.fold(
+                                                            onSuccess = { "Selesai · ${it.formatLabel()}" },
+                                                            onFailure = { "Gagal: ${it.message ?: "Cek koneksi"}" },
+                                                        )
+                                                        isSyncingYtm = false
+                                                    }
+                                                },
+                                            )
+                                        },
+                                    )
+                                }
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             }
                             SettingsActionRow(

@@ -228,6 +228,44 @@ class InnerTubeProvider(
                 )
         }
 
+    /**
+     * v5.3.0: Mengambil Lagu Disukai (`FEmusic_liked_videos`) milik akun YouTube Music yang sedang login.
+     */
+    suspend fun fetchAuthenticatedLikedSongs(limit: Int = 80): Result<List<Track>> =
+        withContext(Dispatchers.IO) {
+            if (!InnerTubeAuthConfig.hasValidAuth()) {
+                return@withContext Result.failure(StreamingError.Unavailable("Belum masuk ke akun YouTube Music"))
+            }
+            val body = buildJsonObject {
+                put("context", InnerTubeProfiles.WEB_REMIX.buildContextJson(visitorData = InnerTubeAuthConfig.visitorData))
+                put("browseId", "FEmusic_liked_videos")
+            }
+            postInnerTube(InnerTubeProfiles.WEB_REMIX, "browse", body.toString(), visitorData = InnerTubeAuthConfig.visitorData)
+                .fold(
+                    onSuccess = { InnerTubeParser.parseSearchTracks(it, limit = limit) },
+                    onFailure = { Result.failure(it) },
+                )
+        }
+
+    /**
+     * v5.3.0: Mengambil daftar Playlist pribadi (`FEmusic_liked_playlists`) milik akun YouTube Music yang sedang login.
+     */
+    suspend fun fetchAuthenticatedPlaylists(limit: Int = 25): Result<List<RemotePublicPlaylistItem>> =
+        withContext(Dispatchers.IO) {
+            if (!InnerTubeAuthConfig.hasValidAuth()) {
+                return@withContext Result.failure(StreamingError.Unavailable("Belum masuk ke akun YouTube Music"))
+            }
+            val body = buildJsonObject {
+                put("context", InnerTubeProfiles.WEB_REMIX.buildContextJson(visitorData = InnerTubeAuthConfig.visitorData))
+                put("browseId", "FEmusic_liked_playlists")
+            }
+            postInnerTube(InnerTubeProfiles.WEB_REMIX, "browse", body.toString(), visitorData = InnerTubeAuthConfig.visitorData)
+                .fold(
+                    onSuccess = { InnerTubeParser.parseSearchPlaylists(it, limit = limit) },
+                    onFailure = { Result.failure(it) },
+                )
+        }
+
     override suspend fun searchArtists(query: String, limit: Int): Result<List<Artist>> =
         withContext(Dispatchers.IO) {
             val withFilter = buildJsonObject {

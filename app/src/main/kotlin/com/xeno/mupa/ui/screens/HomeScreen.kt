@@ -205,6 +205,9 @@ data class HomeUiState(
     val errorMessage: String? = null,
     val mixSeed: Int = 0,
     val refreshNonce: Int = 0,
+    val favoriteTrackIds: Set<String> = emptySet(),
+    val offlineTrackIds: Set<String> = emptySet(),
+    val userPlaylists: List<com.xeno.mupa.data.playlists.MupaUserPlaylist> = emptyList(),
 )
 
 @HiltViewModel
@@ -216,6 +219,8 @@ class HomeViewModel @Inject constructor(
     private val offlineDownloadRepository: OfflineDownloadRepository,
     private val listeningStatsRepository: ListeningStatsRepository,
     private val networkMonitor: NetworkConnectivityMonitor,
+    private val favoritesRepository: com.xeno.mupa.data.favorites.FavoritesRepository,
+    private val userPlaylistStore: com.xeno.mupa.data.playlists.UserPlaylistStore,
 ) : ViewModel() {
 
     private val initialSlot = Calendar.getInstance().get(Calendar.HOUR_OF_DAY) / 3
@@ -234,6 +239,21 @@ class HomeViewModel @Inject constructor(
     private var loadJob: Job? = null
 
     init {
+        viewModelScope.launch {
+            combine(
+                favoritesRepository.favoriteIds,
+                offlineDownloadRepository.offlineTrackIds,
+                userPlaylistStore.playlists,
+            ) { favs, offIds, pls -> Triple(favs, offIds, pls) }.collect { (favs, offIds, pls) ->
+                _uiState.update {
+                    it.copy(
+                        favoriteTrackIds = favs,
+                        offlineTrackIds = offIds,
+                        userPlaylists = pls,
+                    )
+                }
+            }
+        }
         viewModelScope.launch {
             networkMonitor.isOnline.collect { online ->
                 val wasOffline = _uiState.value.isOffline
@@ -537,6 +557,29 @@ class HomeViewModel @Inject constructor(
         )
     }
 
+    fun toggleFavoriteTrack(track: Track) {
+        favoritesRepository.toggleFavorite(track)
+    }
+
+    fun toggleDownloadTrack(track: Track) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (track.id in _uiState.value.offlineTrackIds) {
+                offlineDownloadRepository.deleteDownload(track.id)
+            } else {
+                offlineDownloadRepository.downloadTrack(track)
+            }
+        }
+    }
+
+    fun addTrackToPlaylist(playlistId: String, track: Track) {
+        userPlaylistStore.addTrackToPlaylist(playlistId, track)
+    }
+
+    fun createPlaylistWithTrack(name: String, track: Track) {
+        val created = userPlaylistStore.createPlaylist(name, track.sourceType) ?: return
+        userPlaylistStore.addTrackToPlaylist(created.id, track)
+    }
+
     private fun loadShelves(
         seedIds: Set<String>,
         source: AudioSourceType,
@@ -719,6 +762,12 @@ fun HomeScreen(
     onImportLocalFolder: () -> Unit = {},
     onToggleSource: ((AudioSourceType) -> Unit)? = null,
     onPlaySingleRadio: ((Track) -> Unit)? = null,
+    onToggleFavoriteTrack: (Track) -> Unit = {},
+    onToggleDownloadTrack: (Track) -> Unit = {},
+    onAddTrackToPlaylist: (String, Track) -> Unit = { _, _ -> },
+    onCreatePlaylistWithTrack: (String, Track) -> Unit = { _, _ -> },
+    onPlayNext: (Track) -> Unit = {},
+    onAddToQueue: (Track) -> Unit = {},
     continueTrack: Track? = null,
     continueQueue: List<Track> = emptyList(),
     continueIndex: Int = 0,
@@ -733,6 +782,52 @@ fun HomeScreen(
     val bottomInset = contentPadding.calculateBottomPadding()
     val listState = rememberLazyListState()
     var openOfflineArtist by remember { mutableStateOf<OfflineArtistGroup?>(null) }
+    var contextTrack by remember { mutableStateOf<Track?>(null) }
+    var trackForPlaylistSheet by remember { mutableStateOf<Track?>(null) }
+
+    // v5.3.0: Menu aksi lagu saat menahan (long-press) sampul lagu di Beranda (Favorit, Putar Berikutnya, Antrean, Playlist, Unduh)
+    contextTrack?.let { tr ->
+        val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
+        val isFav = tr.isFavorite || tr.id in uiState.favoriteTrackIds
+        com.xeno.mupa.core.designsystem.component.MupaTrackContextSheet(
+            visible = true,
+            title = disp.title,
+            subtitle = disp.subtitle,
+            artworkUrl = tr.artworkUrl,
+            isFavorite = isFav,
+            onDismiss = { contextTrack = null },
+            onToggleFavorite = { onToggleFavoriteTrack(tr) },
+            onAddToPlaylist = { trackForPlaylistSheet = tr },
+            isDownloaded = tr.id in uiState.offlineTrackIds,
+            onToggleDownload = if (tr.sourceType == AudioSourceType.STREAMING) {
+                { onToggleDownloadTrack(tr) }
+            } else {
+                null
+            },
+            onPlayNext = { onPlayNext(tr) },
+            onAddToQueue = { onAddToQueue(tr) },
+            onOpenArtist = {
+                onOpenArtist(
+                    Artist(
+                        id = "home_art_${tr.artistName.lowercase().hashCode()}",
+                        name = tr.artistName,
+                        artworkUrl = tr.artworkUrl,
+                        sourceType = tr.sourceType,
+                    ),
+                )
+            },
+        )
+    }
+    com.xeno.mupa.ui.components.MupaAddToPlaylistSheet(
+        track = trackForPlaylistSheet,
+        playlists = uiState.userPlaylists.filter {
+            val targetSrc = trackForPlaylistSheet?.sourceType ?: uiState.activeSource
+            it.sourceType == targetSrc
+        },
+        onDismiss = { trackForPlaylistSheet = null },
+        onSelectPlaylist = onAddTrackToPlaylist,
+        onCreatePlaylistWithTrack = onCreatePlaylistWithTrack,
+    )
 
     // Sheet detail "Artis di Perangkatmu" — hanya menampilkan lagu milik artis tsb yang tersimpan di perangkat (bukan katalog resmi online)
     openOfflineArtist?.let { group ->
@@ -1295,6 +1390,7 @@ fun HomeScreen(
                                                     onPlayTrack(uiState.recentlyPlayedTracks, index)
                                                 }
                                             },
+                                            onLongClick = { contextTrack = track },
                                         )
                                     }
                                 }
@@ -1331,6 +1427,7 @@ fun HomeScreen(
                                                     onPlayTrack(uiState.onRepeatTracks, index)
                                                 }
                                             },
+                                            onLongClick = { contextTrack = track },
                                         )
                                     }
                                 }
@@ -1374,6 +1471,7 @@ fun HomeScreen(
                                             subtitle = display.subtitle,
                                             artworkUrl = track.artworkUrl,
                                             onClick = { onPlayTrack(shelf.tracks, index) },
+                                            onLongClick = { contextTrack = track },
                                         )
                                     }
                                 }

@@ -50,6 +50,9 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
     @Inject
     lateinit var innerTubeProvider: com.xeno.mupa.streaming.innertube.InnerTubeProvider
 
+    @Inject
+    lateinit var youTubeSyncRepository: com.xeno.mupa.data.auth.MupaYouTubeSyncRepository
+
     val isLowRamDevice: Boolean
         get() {
             val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager

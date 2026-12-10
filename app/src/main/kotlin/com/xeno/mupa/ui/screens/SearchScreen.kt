@@ -524,6 +524,20 @@ private fun SearchMainResultsView(
             listState.mupaSmoothScrollToTop()
         }
     }
+    // v5.3.0 Fix: selalu kembalikan scroll ke puncak saat query dihapus / ganti sumber / lagu baru masuk puncak riwayat
+    // agar bagian "Pencarian terakhir" (riwayat lagu) tidak pernah tertinggal di bawah layar akibat jangkar key LazyColumn!
+    val isIdleHistoryView = uiState.query.isBlank()
+    val topRecentTrackId = uiState.recentTracks.firstOrNull()?.id
+    LaunchedEffect(isIdleHistoryView, uiState.source) {
+        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+            listState.scrollToItem(0)
+        }
+    }
+    LaunchedEffect(topRecentTrackId, isIdleHistoryView) {
+        if (isIdleHistoryView && topRecentTrackId != null) {
+            listState.scrollToItem(0)
+        }
+    }
     val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
     Column(
         modifier = Modifier.fillMaxSize(),
