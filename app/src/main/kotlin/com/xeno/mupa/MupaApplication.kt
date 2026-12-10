@@ -211,7 +211,20 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
             .components {
                 add(MupaOfflineSafeImageInterceptor())
                 if (::okHttpClient.isInitialized) {
-                    add(OkHttpNetworkFetcherFactory(callFactory = { okHttpClient }))
+                    // v5.2.1 Fast-Lane Coil Pool: terisolasi penuh dari antrean InnerTube/Lirik/Apple/SponsorBlock
+                    // agar sampul album & antrian (Queue) langsung tampil instan!
+                    val imageDispatcher = okhttp3.Dispatcher().apply {
+                        maxRequests = if (MupaHyperEngineConfig.isOverdriveRenderOn) 64 else 48
+                        maxRequestsPerHost = if (MupaHyperEngineConfig.isOverdriveRenderOn) 24 else 18
+                    }
+                    val coilHttpClient = okHttpClient.newBuilder()
+                        .dispatcher(imageDispatcher)
+                        .connectionPool(okhttp3.ConnectionPool(20, 60, java.util.concurrent.TimeUnit.SECONDS))
+                        .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+                        .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+                        .callTimeout(9, java.util.concurrent.TimeUnit.SECONDS)
+                        .build()
+                    add(OkHttpNetworkFetcherFactory(callFactory = { coilHttpClient }))
                 }
             }
             .memoryCache {
@@ -240,11 +253,13 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                 }
             }
         }
-        // v4.5.0 + v4.9.0 VRAM Diet: bersihkan RAM cache Coil & RenderEffect Blur Cache saat UI hidden
-        // (Disk Cache 384MB-1GB tetap utuh!).
+        // v4.5.0 + v5.2.1 VRAM Diet: di mode Flagship/Overdrive, jangan hapus RAM cache sampul saat hanya pindah app singkat
+        // (bersihkan saat RAM rendah / bukan Flagship) agar sampul album & antrian tetap instan 0ms saat kembali!
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-            runCatching {
-                SingletonImageLoader.get(this).memoryCache?.clear()
+            if (!MupaHyperEngineConfig.isOverdriveRenderOn || level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+                runCatching {
+                    SingletonImageLoader.get(this).memoryCache?.clear()
+                }
             }
             runCatching {
                 com.xeno.mupa.core.designsystem.component.MupaBlurEffectCache.clear()

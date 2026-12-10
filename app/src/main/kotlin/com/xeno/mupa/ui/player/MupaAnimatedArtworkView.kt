@@ -43,7 +43,7 @@ fun MupaAnimatedArtworkOverlay(
 
     val exoPlayer = remember(context) {
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(1_500, 5_000, 600, 1_000)
+            .setBufferDurationsMs(1_200, 3_200, 500, 900)
             .build()
         ExoPlayer.Builder(context)
             .setLoadControl(loadControl)
@@ -54,7 +54,9 @@ fun MupaAnimatedArtworkOverlay(
                 videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
                 trackSelectionParameters = trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
-                    .setMaxVideoSize(1080, 1080)
+                    // v5.2.1: Batasi 480x480 & <= 850 kbps (tajam di kartu sampul, 5x lebih hemat bandwidth & RAM!)
+                    .setMaxVideoSize(480, 480)
+                    .setMaxVideoBitrate(850_000)
                     .build()
             }
     }

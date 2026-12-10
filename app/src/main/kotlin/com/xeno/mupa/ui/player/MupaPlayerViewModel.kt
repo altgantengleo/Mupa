@@ -460,9 +460,11 @@ class MupaPlayerViewModel @Inject constructor(
                 }
                 if (track == null) return@collect
 
-                // v5.1.0: Ambil segmen SponsorBlock di IO untuk stream YouTube
+                // v5.2.1 Active-Track-First Gate: tahan SponsorBlock & Animated Artwork sampai audio lagu aktif
+                // benar-benar berbunyi & aman di buffer agar 0 byte bandwidth tercuri saat mulai memutar!
                 if (track.sourceType == AudioSourceType.STREAMING && com.xeno.mupa.data.playback.SponsorBlockConfig.isEnabled) {
                     launch(Dispatchers.IO) {
+                        if (!awaitActiveTrackReady(track.id, minBufferedMs = 3_000L, maxWaitMs = 7_000L)) return@launch
                         val videoId = when {
                             InnerTubeProvider.isLikelyYouTubeVideoId(track.id) -> track.id
                             else -> com.xeno.mupa.streaming.api.VerifiedStreamIdStore.get(track.id)
@@ -476,9 +478,12 @@ class MupaPlayerViewModel @Inject constructor(
                     }
                 }
 
-                // v5.1.0: Ambil Apple Music Animated Artwork di IO (tanpa login, hemat kuota & LRU cached)
+                // v5.2.1: Tunggu buffer audio stabil + jeda 700ms sebelum memuat HLS Apple Music Animated Artwork
                 if (com.xeno.mupa.data.artwork.AnimatedArtworkConfig.isEnabled) {
                     launch(Dispatchers.IO) {
+                        if (!awaitActiveTrackReady(track.id, minBufferedMs = 5_000L, maxWaitMs = 9_000L)) return@launch
+                        delay(700L)
+                        if (_uiState.value.currentTrack?.id != track.id || _uiState.value.isBuffering) return@launch
                         val urls = animatedArtworkRepository.resolveAnimatedArtwork(
                             title = track.title,
                             artistName = track.artistName,
@@ -1022,9 +1027,30 @@ class MupaPlayerViewModel @Inject constructor(
         preResolveJob?.cancel()
         preResolveJob = viewModelScope.launch(Dispatchers.IO) {
             // Prioritas penuh untuk lagu aktif dulu sampai bunyi & aman di buffer!
-            val readyBufMs = if (MupaHyperEngineConfig.isUnliActive) 2_500L else 3_500L
+            val readyBufMs = if (MupaHyperEngineConfig.isUnliActive || MupaHyperEngineConfig.isOverdriveAudioOn) 2_500L else 3_500L
             if (!awaitActiveTrackReady(activeTrackId, minBufferedMs = readyBufMs, maxWaitMs = 7_000L)) {
                 return@launch
+            }
+            // v5.2.1 Queue Artwork Fast-Lane Pre-Warm: pra-muat thumbnail sampul 12-16 lagu antrian berikutnya ke Coil
+            // agar saat membuka Antrian / Album langsung tampil 0ms!
+            val artWarmCount = if (MupaHyperEngineConfig.isOverdriveRenderOn) 16 else 10
+            val queueArts = _uiState.value.queue
+                .drop(_uiState.value.currentIndex + 1)
+                .take(artWarmCount)
+                .mapNotNull { it.artworkUrl?.takeIf { u -> u.startsWith("http") } }
+                .distinct()
+            if (queueArts.isNotEmpty()) {
+                runCatching {
+                    val loader = coil3.SingletonImageLoader.get(appContext)
+                    queueArts.forEach { artUrl ->
+                        loader.enqueue(
+                            coil3.request.ImageRequest.Builder(appContext)
+                                .data(artUrl)
+                                .size(192)
+                                .build(),
+                        )
+                    }
+                }
             }
             for ((idx, nextTrack) in upcoming.withIndex()) {
                 if (_uiState.value.currentTrack?.id != activeTrackId) return@launch

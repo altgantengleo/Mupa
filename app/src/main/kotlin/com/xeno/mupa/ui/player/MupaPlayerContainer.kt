@@ -1160,6 +1160,7 @@ fun MupaPlayerOverlayHost(
                             com.xeno.mupa.data.artwork.AnimatedArtworkConfig.isEnabled &&
                             isExpandedNow &&
                             playerState.isPlaying &&
+                            !playerState.isBuffering &&
                             !showInlineLyrics &&
                             !appearance.isPerformanceMode &&
                             !isThermalSaver &&

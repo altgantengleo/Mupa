@@ -736,6 +736,11 @@ class InnerTubeProvider(
                     continue
                 }
             }
+            if (parsedOk?.hasCipheredAudioOnly == true) {
+                // v5.2.1: Jika WEB_REMIX/profil hanya mengembalikan signatureCipher, demote sementara 3 menit
+                // agar lagu berikutnya langsung meloncat ke VISIONOS/IPADOS dalam 0ms!
+                demotedProfilesUntilMs[profile.id] = System.currentTimeMillis() + PROFILE_DEMOTE_COOLDOWN_MS
+            }
             val err = parsed.exceptionOrNull()
             if (err is StreamingError.BotCheck && profile.ownVisitorId) {
                 visitorCache.remove(profile.id)

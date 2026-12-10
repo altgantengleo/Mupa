@@ -154,15 +154,19 @@ object MupaHyperEngineConfig {
     val audioHeadWarmCount: Int
         get() = when {
             effectiveDataSaverEnabled -> 0
-            isUnliActive -> 2
-            isOverdriveAudioOn -> 1
+            isUnliActive -> 3
+            isOverdriveAudioOn -> 2
             isEnabled -> 1
             else -> 0
         }
 
-    /** Ukuran pra-panas disk per lagu berikutnya: 512 KB (UNLI ≈ 30 dtk) / 192 KB (Flagship ≈ 11 dtk). */
+    /** Ukuran pra-panas disk per lagu berikutnya: 640 KB (UNLI ≈ 40 dtk) / 384 KB (Overdrive ≈ 24 dtk) / 256 KB (Flagship). */
     val audioHeadWarmBytes: Long
-        get() = if (isUnliActive) 524_288L else 196_608L
+        get() = when {
+            isUnliActive -> 655_360L
+            isOverdriveAudioOn -> 393_216L
+            else -> 262_144L
+        }
 
     /** Jumlah sampul + palet Ultra Dynamic yang dipra-dekode ke RAM (0 saat Hemat Kuota!). */
     val coverPrewarmCount: Int
@@ -275,33 +279,33 @@ object MupaHyperEngineConfig {
     val exoMinBufferMs: Int
         get() = when {
             effectiveDataSaverEnabled -> 8_000
-            isUnliActive -> 60_000
-            isOverdriveAudioOn -> 45_000
-            isEnabled -> 35_000
+            isUnliActive -> 90_000
+            isOverdriveAudioOn -> 60_000
+            isEnabled -> 40_000
             else -> 20_000
         }
     val exoMaxBufferMs: Int
         get() = when {
             effectiveDataSaverEnabled -> 18_000
-            isUnliActive -> 240_000
-            isOverdriveAudioOn -> 180_000
-            isEnabled -> 150_000
+            isUnliActive -> 300_000
+            isOverdriveAudioOn -> 240_000
+            isEnabled -> 180_000
             else -> 60_000
         }
     val exoPlaybackBufferMs: Int
         get() = when {
             effectiveDataSaverEnabled -> 650
-            isUnliActive -> 250
-            isOverdriveAudioOn -> 350
-            isEnabled -> 450
+            isUnliActive -> 200
+            isOverdriveAudioOn -> 250
+            isEnabled -> 400
             else -> 650
         }
     val exoRebufferMs: Int
         get() = when {
             effectiveDataSaverEnabled -> 1_500
-            isUnliActive -> 750
-            isOverdriveAudioOn -> 1_000
-            isEnabled -> 1_200
+            isUnliActive -> 500
+            isOverdriveAudioOn -> 650
+            isEnabled -> 1_000
             else -> 1_500
         }
     val exoTargetBufferBytes: Int
