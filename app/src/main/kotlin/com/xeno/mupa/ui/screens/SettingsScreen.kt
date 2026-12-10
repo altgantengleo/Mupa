@@ -1344,6 +1344,24 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            // v5.1.0: Apple Music Animated Artwork toggle
+                            run {
+                                val animArtCtx = LocalContext.current
+                                var animArtEnabled by remember {
+                                    mutableStateOf(com.xeno.mupa.data.artwork.AnimatedArtworkConfig.isEnabled)
+                                }
+                                MupaSettingRow(
+                                    title = "Animasi Sampul Apple Music",
+                                    subtitle = "Putar sampul album bergerak (HLS tanpa login) di layar Now Playing Full Bleed & Aura. Otomatis jeda saat Hemat Data/Thermal.",
+                                    checked = animArtEnabled,
+                                    onCheckedChange = { enabled ->
+                                        animArtEnabled = enabled
+                                        com.xeno.mupa.data.artwork.AnimatedArtworkConfig.setEnabled(animArtCtx, enabled)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -1596,6 +1614,24 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            // v5.1.0: SponsorBlock auto-skip non-musik MV YouTube
+                            run {
+                                val sbCtx = LocalContext.current
+                                var sbEnabled by remember {
+                                    mutableStateOf(com.xeno.mupa.data.playback.SponsorBlockConfig.isEnabled)
+                                }
+                                MupaSettingRow(
+                                    title = "SponsorBlock (Lewati Non-Musik MV)",
+                                    subtitle = "Otomatis melewati bagian intro panjang, outro, sponsor, & dialog non-musik pada video musik YouTube",
+                                    checked = sbEnabled,
+                                    onCheckedChange = { enabled ->
+                                        sbEnabled = enabled
+                                        com.xeno.mupa.data.playback.SponsorBlockConfig.setEnabled(sbCtx, enabled)
+                                    },
+                                )
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -1953,6 +1989,58 @@ fun SettingsScreen(
                 if (currentCategory == SettingsCategory.LIBRARY) {
                     item(key = "group_library") {
                         SettingsGroupCard(title = "Pustaka & Pencarian") {
+                            // v5.1.0: Login YouTube Music (Premium 256 kbps itag 141/774) + Anti-AutoDub xtags
+                            run {
+                                val ytCtx = LocalContext.current
+                                val ytState by com.xeno.mupa.data.auth.MupaYouTubeAuthStore.state.collectAsStateWithLifecycle()
+                                var showYtLogin by remember { mutableStateOf(false) }
+
+                                if (showYtLogin) {
+                                    MupaYouTubeLoginDialog(
+                                        onDismiss = { showYtLogin = false },
+                                        onSignedIn = { showYtLogin = false },
+                                    )
+                                }
+
+                                SettingsActionRow(
+                                    icon = Icons.Rounded.CloudSync,
+                                    title = "Akun YouTube Music (Premium 256k)",
+                                    subtitle = if (ytState.isSignedIn) {
+                                        "${ytState.accountLabel} · Enkripsi Keystore AES-GCM aktif"
+                                    } else {
+                                        "Masuk untuk membuka audio 256 kbps (itag 141/774) bagi akun YouTube Premium"
+                                    },
+                                    onClick = {
+                                        if (ytState.isSignedIn) {
+                                            com.xeno.mupa.data.auth.MupaYouTubeAuthStore.signOut(ytCtx)
+                                        } else {
+                                            showYtLogin = true
+                                        }
+                                    },
+                                    trailing = {
+                                        MupaTextButton(
+                                            text = if (ytState.isSignedIn) "Keluar" else "Masuk",
+                                            accent = !ytState.isSignedIn,
+                                            onClick = {
+                                                if (ytState.isSignedIn) {
+                                                    com.xeno.mupa.data.auth.MupaYouTubeAuthStore.signOut(ytCtx)
+                                                } else {
+                                                    showYtLogin = true
+                                                }
+                                            },
+                                        )
+                                    },
+                                )
+                                MupaSettingRow(
+                                    title = "Anti-AutoDub Audio Asli (xtags)",
+                                    subtitle = "Paksa memilih trek audio asli (acont=original) & blokir dubbing AI otomatis YouTube",
+                                    checked = ytState.antiAutoDubEnabled,
+                                    onCheckedChange = { enabled ->
+                                        com.xeno.mupa.data.auth.MupaYouTubeAuthStore.setAntiAutoDubEnabled(ytCtx, enabled)
+                                    },
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
                             SettingsActionRow(
                                 icon = Icons.Rounded.CloudSync,
                                 title = "Hubungkan Spotify",

@@ -469,13 +469,15 @@ class InnerTubeProvider(
 
     internal fun buildProfileWalkOrder(nowMs: Long = System.currentTimeMillis()): List<InnerTubeClientProfile> {
         val preferredId = preferredStreamProfileId
+        val usePremiumWebRemixFirst = InnerTubeAuthConfig.hasValidAuth() && InnerTubeAuthConfig.preferPremium256k
         return InnerTubeProfiles.STREAM_WALK_ORDER.sortedWith(
             compareBy<InnerTubeClientProfile> { profile ->
                 val demotedUntil = demotedProfilesUntilMs[profile.id] ?: 0L
                 when {
-                    demotedUntil > nowMs -> 2 // Profil bermasalah dipindah ke belakang sementara
-                    preferredId != null && profile.id == preferredId -> 0
-                    else -> 1
+                    demotedUntil > nowMs -> 3 // Profil bermasalah dipindah ke belakang sementara
+                    usePremiumWebRemixFirst && profile.id == InnerTubeProfiles.WEB_REMIX.id -> 0
+                    preferredId != null && profile.id == preferredId -> 1
+                    else -> 2
                 }
             },
         )
@@ -678,12 +680,25 @@ class InnerTubeProvider(
         for (profile in walkOrder) {
             // Selalu kirim visitorData untuk klien native (termasuk VISIONOS) agar stream tidak diputus HTTP 403 di tengah lagu!
             // Sudah dipra-hangatkan di MupaApplication.onCreate() sehingga 0ms saat putar lagu.
-            val visitorData = if (profile.ownVisitorId) getOrFetchVisitorData(profile) else null
+            val visitorData = if (!profile.isNativeApp && !InnerTubeAuthConfig.visitorData.isNullOrBlank()) {
+                InnerTubeAuthConfig.visitorData
+            } else if (profile.ownVisitorId) {
+                getOrFetchVisitorData(profile)
+            } else {
+                null
+            }
+            val poToken = if (!profile.isNativeApp) InnerTubeAuthConfig.activePoToken() else null
             val payload = buildJsonObject {
                 put("context", profile.buildContextJson(visitorData = visitorData))
                 put("videoId", videoId)
                 put("contentCheckOk", true)
                 put("racyCheckOk", true)
+                if (!poToken.isNullOrBlank()) {
+                    put(
+                        "serviceIntegrityDimensions",
+                        buildJsonObject { put("poToken", poToken) },
+                    )
+                }
             }
             val streamHeaders = profile.buildStreamHeaders()
             val raw = postInnerTube(profile, "player", payload.toString(), visitorData = visitorData)
@@ -835,6 +850,20 @@ class InnerTubeProvider(
         if (!profile.isNativeApp) {
             reqBuilder.header("Origin", profile.apiOrigin)
             reqBuilder.header("Referer", "${profile.apiOrigin}/")
+            // v5.1.0: Lampirkan autentikasi YouTube Music (`SAPISIDHASH` + Cookie) pada klien WEB_REMIX bila login aktif
+            if (InnerTubeAuthConfig.hasValidAuth()) {
+                val cookie = InnerTubeAuthConfig.cookie
+                val sapisid = InnerTubeAuthConfig.sapisid
+                if (!cookie.isNullOrBlank() && !sapisid.isNullOrBlank()) {
+                    reqBuilder.header("Cookie", cookie)
+                    reqBuilder.header("Authorization", InnerTubeAuthConfig.computeSapisidHash(sapisid, profile.apiOrigin))
+                    reqBuilder.header("X-Origin", profile.apiOrigin)
+                    reqBuilder.header("X-Goog-AuthUser", "0")
+                    InnerTubeAuthConfig.dataSyncId?.takeIf { it.isNotBlank() }?.let { syncId ->
+                        reqBuilder.header("X-Goog-PageId", syncId.substringBefore("||"))
+                    }
+                }
+            }
         }
 
         profile.apiFormatVersion?.let { reqBuilder.header("X-YouTube-Api-Format-Version", it) }

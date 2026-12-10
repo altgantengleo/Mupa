@@ -322,6 +322,7 @@ fun MupaPlayerOverlayHost(
         var measuredFullX by remember(isLandscapeLayout, containerMaxWidth, containerMaxHeight, fullPlayerStyle) { mutableFloatStateOf(Float.NaN) }
         var measuredFullY by remember(isLandscapeLayout, containerMaxWidth, containerMaxHeight, fullPlayerStyle) { mutableFloatStateOf(Float.NaN) }
         val isThermalSaver by com.xeno.mupa.performance.MupaThermalGovernor.isThermalSaverActive.collectAsStateWithLifecycle()
+        val isAppForeground by com.xeno.mupa.performance.MupaAppLifecycle.isForeground.collectAsStateWithLifecycle()
 
         var miniSwipeDragPx by remember { mutableFloatStateOf(0f) }
         val animatedMiniSwipePx by animateFloatAsState(
@@ -1147,6 +1148,27 @@ fun MupaPlayerOverlayHost(
                                             scaleY = s
                                         }
                                     },
+                            )
+                        }
+                        // v5.1.0: Apple Music Animated Artwork (HLS muted TextureView di atas cover statis)
+                        val animArtworkUrl = if (isBleedMorphActive && !isLandscapeLayout) {
+                            playerState.animatedArtworkTallUrl ?: playerState.animatedArtworkSquareUrl
+                        } else {
+                            playerState.animatedArtworkSquareUrl ?: playerState.animatedArtworkTallUrl
+                        }
+                        val canPlayAnimArt = !animArtworkUrl.isNullOrBlank() &&
+                            com.xeno.mupa.data.artwork.AnimatedArtworkConfig.isEnabled &&
+                            isExpandedNow &&
+                            playerState.isPlaying &&
+                            !showInlineLyrics &&
+                            !appearance.isPerformanceMode &&
+                            !isThermalSaver &&
+                            isAppForeground
+                        if (canPlayAnimArt) {
+                            MupaAnimatedArtworkOverlay(
+                                hlsUrl = animArtworkUrl,
+                                shouldPlay = true,
+                                modifier = Modifier.fillMaxSize(),
                             )
                         }
                     }

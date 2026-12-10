@@ -69,6 +69,9 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
             MupaHyperEngineConfig.losslessServerUrl = audioPrefs.getString("lossless_server_url", "").orEmpty()
             MupaHyperEngineConfig.losslessBearerToken = audioPrefs.getString("lossless_bearer_token", "").orEmpty()
         }
+        runCatching { com.xeno.mupa.data.playback.SponsorBlockConfig.init(base) }
+        runCatching { com.xeno.mupa.data.artwork.AnimatedArtworkConfig.init(base) }
+        runCatching { com.xeno.mupa.data.auth.MupaYouTubeAuthStore.init(base) }
     }
 
     override fun onCreate() {
@@ -245,6 +248,9 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
             }
             runCatching {
                 com.xeno.mupa.core.designsystem.component.MupaBlurEffectCache.clear()
+            }
+            runCatching {
+                com.xeno.mupa.data.auth.MupaPoTokenManager.onAppBackgrounded()
             }
         }
     }

@@ -112,6 +112,9 @@ data class MupaPlayerUiState(
     val isOptimizingQueueBpm: Boolean = false,
     val errorMessage: String? = null,
     val ultraDynamicPalette: UltraDynamicPalette = UltraDynamicPalette.BrandNoCover,
+    val animatedArtworkSquareUrl: String? = null,
+    val animatedArtworkTallUrl: String? = null,
+    val sponsorSkipBanner: String? = null,
 ) {
     val progressFraction: Float
         get() = if (durationMs > 0L) {

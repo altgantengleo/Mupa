@@ -104,11 +104,38 @@ object InnerTubeParser {
         val audioObjects = adaptiveFormats.mapNotNull { it.asObjectOrNull() }
             .filter { fmt -> fmt["mimeType"]?.asStringOrNull()?.startsWith("audio/") == true }
 
+        data class AudioFormatCandidate(
+            val url: String,
+            val mime: String,
+            val bitrate: Int,
+            val itag: Int,
+            val isOriginalAudioTrack: Boolean,
+            val isDefaultAudioTrack: Boolean,
+            val isAutoDubbed: Boolean,
+        )
+
         val directCandidates = audioObjects.mapNotNull { fmt ->
             val url = fmt["url"]?.asStringOrNull()?.takeIf { it.startsWith("http") } ?: return@mapNotNull null
             val mime = fmt["mimeType"]?.asStringOrNull()?.substringBefore(';').orEmpty().ifEmpty { "audio/mp4" }
             val bitrate = fmt["bitrate"]?.asIntOrNull() ?: 0
-            Triple(url, mime, bitrate)
+            val itag = fmt["itag"]?.asIntOrNull() ?: 0
+            val xtags = fmt["xtags"]?.asStringOrNull().orEmpty()
+            val audioTrackObj = fmt["audioTrack"]?.asObjectOrNull()
+            val isDefaultTrack = audioTrackObj?.get("audioIsDefault")?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false
+            val displayName = audioTrackObj?.get("displayName")?.asStringOrNull().orEmpty()
+            val isOriginal = xtags.contains("acont=original", ignoreCase = true) ||
+                displayName.contains("original", ignoreCase = true)
+            val isAutoDubbed = xtags.contains("acont=dubbed-auto", ignoreCase = true) ||
+                displayName.contains("auto-dubbed", ignoreCase = true)
+            AudioFormatCandidate(
+                url = url,
+                mime = mime,
+                bitrate = bitrate,
+                itag = itag,
+                isOriginalAudioTrack = isOriginal,
+                isDefaultAudioTrack = isDefaultTrack,
+                isAutoDubbed = isAutoDubbed,
+            )
         }
 
         if (directCandidates.isEmpty()) {
@@ -132,18 +159,29 @@ object InnerTubeParser {
             AudioQualityPreference.HIGH -> Int.MAX_VALUE
         }
 
+        val antiAutoDub = InnerTubeAuthConfig.antiAutoDubEnabled
         val picked = directCandidates
-            .filter { it.third <= targetMaxBps }
-            .maxByOrNull { scoreFormat(it.second, it.third) }
-            ?: directCandidates.minByOrNull { it.third }
+            .filter { it.bitrate <= targetMaxBps }
+            .maxByOrNull { cand ->
+                scoreFormat(
+                    mime = cand.mime,
+                    bitrate = cand.bitrate,
+                    itag = cand.itag,
+                    isOriginal = cand.isOriginalAudioTrack,
+                    isDefaultTrack = cand.isDefaultAudioTrack,
+                    isAutoDubbed = cand.isAutoDubbed,
+                    antiAutoDub = antiAutoDub,
+                )
+            }
+            ?: directCandidates.minByOrNull { it.bitrate }
             ?: return Result.failure(StreamingError.Unavailable("Tidak ada format audio"))
 
         return Result.success(
             ParsedPlayerStream(
                 stream = ResolvedStream(
-                    url = picked.first,
-                    mimeType = picked.second,
-                    bitrateKbps = picked.third / 1000,
+                    url = picked.url,
+                    mimeType = picked.mime,
+                    bitrateKbps = picked.bitrate / 1000,
                     expiresAtEpochMs = nowEpochMs + (expiresSec * 1_000L),
                     headers = requestHeaders,
                 ),
@@ -303,17 +341,41 @@ object InnerTubeParser {
         }
     }
 
-    private fun scoreFormat(mime: String, bitrate: Int): Long {
-        // Prioritaskan audio/mp4 (AAC-LC / itag 140) di atas webm/opus:
-        // 1) Native & bebas 403 mid-stream di klien VISIONOS/IPADOS,
-        // 2) Menghindari bug crash SIGABRT ubsan sub-overflow di c2.android.opus.decoder Android 16 (HyperOS 3)!
+    fun scoreFormat(
+        mime: String,
+        bitrate: Int,
+        itag: Int = 0,
+        isOriginal: Boolean = false,
+        isDefaultTrack: Boolean = false,
+        isAutoDubbed: Boolean = false,
+        antiAutoDub: Boolean = true,
+    ): Long {
+        // v5.1.0:
+        // 1) YouTube Premium 256 kbps twin priority: itag 141 (256k AAC-LC MP4) > itag 774 (256k Opus).
+        // 2) Standar: prioritaskan audio/mp4 (AAC-LC / itag 140) di atas webm/opus (bebas bug c2.android.opus Android 16).
+        // 3) Anti-AutoDub (`xtags`): penalti berat untuk `acont=dubbed-auto` & bonus untuk `acont=original`.
+        val premiumBonus = when (itag) {
+            141 -> 120_000L
+            774 -> 105_000L
+            else -> 0L
+        }
         val codecBonus = when {
             mime.contains("mp4", ignoreCase = true) && bitrate >= 90_000 -> 55_000L
             mime.contains("mp4", ignoreCase = true) -> 25_000L
             mime.contains("webm", ignoreCase = true) || mime.contains("opus", ignoreCase = true) -> 5_000L
             else -> 0L
         }
-        return bitrate.toLong() + codecBonus
+        val dubScore = if (antiAutoDub) {
+            when {
+                isAutoDubbed -> -500_000L
+                isOriginal -> 90_000L
+                isDefaultTrack -> 30_000L
+                else -> 0L
+            }
+        } else {
+            0L
+        }
+        return bitrate.toLong() + premiumBonus + codecBonus + dubScore
     }
 
     private fun collectTrackItems(node: JsonElement, out: MutableList<Track>, limit: Int) {

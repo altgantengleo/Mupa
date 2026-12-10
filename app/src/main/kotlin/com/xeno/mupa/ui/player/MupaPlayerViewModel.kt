@@ -92,6 +92,8 @@ class MupaPlayerViewModel @Inject constructor(
     private val autoEqRepository: com.xeno.mupa.data.audio.AutoEqRepository,
     private val songTuningStore: com.xeno.mupa.data.audio.MupaSongTuningStore,
     private val listenBrainzClient: com.xeno.mupa.data.streaming.ListenBrainzClient,
+    private val sponsorBlockRepository: com.xeno.mupa.data.playback.MupaSponsorBlockRepository,
+    private val animatedArtworkRepository: com.xeno.mupa.data.artwork.AppleMusicAnimatedArtworkRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MupaPlayerUiState())
@@ -141,6 +143,12 @@ class MupaPlayerViewModel @Inject constructor(
     private var activeListenAccumulatedSec: Int = 0
     private var activeListenScrobbled: Boolean = false
     private var activeListenStartedEpochSec: Long = 0L
+    private var activeSponsorTrackId: String? = null
+    @Volatile
+    private var activeSponsorSegments: List<com.xeno.mupa.data.playback.SponsorSegment> = emptyList()
+    private val skippedSponsorUuids = java.util.Collections.synchronizedSet(HashSet<String>())
+    private var lastSponsorSkipElapsedMs: Long = 0L
+    private var sponsorBannerClearJob: Job? = null
 
     private fun resetListenBrainzSession(track: Track) {
         activeListenTrackId = track.id
@@ -435,6 +443,56 @@ class MupaPlayerViewModel @Inject constructor(
                         isCurrentTrackInLocalImports = inLocal,
                         currentTrackDownloadProgress = prog,
                     )
+                }
+            }
+        }
+        viewModelScope.launch {
+            _uiState.map { it.currentTrack }.distinctUntilChanged { a, b -> a?.id == b?.id }.collect { track ->
+                activeSponsorTrackId = track?.id
+                activeSponsorSegments = emptyList()
+                skippedSponsorUuids.clear()
+                _uiState.update {
+                    it.copy(
+                        animatedArtworkSquareUrl = null,
+                        animatedArtworkTallUrl = null,
+                        sponsorSkipBanner = null,
+                    )
+                }
+                if (track == null) return@collect
+
+                // v5.1.0: Ambil segmen SponsorBlock di IO untuk stream YouTube
+                if (track.sourceType == AudioSourceType.STREAMING && com.xeno.mupa.data.playback.SponsorBlockConfig.isEnabled) {
+                    launch(Dispatchers.IO) {
+                        val videoId = when {
+                            InnerTubeProvider.isLikelyYouTubeVideoId(track.id) -> track.id
+                            else -> com.xeno.mupa.streaming.api.VerifiedStreamIdStore.get(track.id)
+                        }
+                        if (!videoId.isNullOrBlank()) {
+                            val segs = sponsorBlockRepository.fetchSegments(videoId)
+                            if (activeSponsorTrackId == track.id) {
+                                activeSponsorSegments = segs
+                            }
+                        }
+                    }
+                }
+
+                // v5.1.0: Ambil Apple Music Animated Artwork di IO (tanpa login, hemat kuota & LRU cached)
+                if (com.xeno.mupa.data.artwork.AnimatedArtworkConfig.isEnabled) {
+                    launch(Dispatchers.IO) {
+                        val urls = animatedArtworkRepository.resolveAnimatedArtwork(
+                            title = track.title,
+                            artistName = track.artistName,
+                            albumTitle = track.albumTitle,
+                        )
+                        if (urls != null && _uiState.value.currentTrack?.id == track.id) {
+                            _uiState.update {
+                                it.copy(
+                                    animatedArtworkSquareUrl = urls.squareHlsUrl,
+                                    animatedArtworkTallUrl = urls.tallHlsUrl,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2302,6 +2360,29 @@ class MupaPlayerViewModel @Inject constructor(
                     flushPendingListenedSeconds()
                 }
                 val pos = ctrl.currentPosition.coerceAtLeast(0L)
+                // v5.1.0: Auto-skip SponsorBlock ringan dengan cooldown 2,5 detik & anti-loop per UUID
+                if (com.xeno.mupa.data.playback.SponsorBlockConfig.isEnabled && activeSponsorSegments.isNotEmpty()) {
+                    val elapsedNow = android.os.SystemClock.elapsedRealtime()
+                    if (elapsedNow - lastSponsorSkipElapsedMs >= 2_500L) {
+                        val hit = com.xeno.mupa.data.playback.MupaSponsorBlockRepository.findActiveSkipSegment(
+                            segments = activeSponsorSegments,
+                            positionMs = pos,
+                            alreadySkippedUuids = skippedSponsorUuids,
+                        )
+                        if (hit != null) {
+                            skippedSponsorUuids.add(hit.uuid)
+                            lastSponsorSkipElapsedMs = elapsedNow
+                            val targetPos = hit.endMs.coerceAtMost((ctrl.duration.takeIf { it > 0L } ?: hit.endMs) - 200L).coerceAtLeast(0L)
+                            ctrl.seekTo(targetPos)
+                            _uiState.update { it.copy(sponsorSkipBanner = "Melewati ${hit.labelId} · SponsorBlock") }
+                            sponsorBannerClearJob?.cancel()
+                            sponsorBannerClearJob = viewModelScope.launch {
+                                delay(2_400L)
+                                _uiState.update { it.copy(sponsorSkipBanner = null) }
+                            }
+                        }
+                    }
+                }
                 val dur = ctrl.duration.takeIf { it > 0L }
                 val effectiveDur = dur ?: _uiState.value.durationMs
                 if (isForeground) {
