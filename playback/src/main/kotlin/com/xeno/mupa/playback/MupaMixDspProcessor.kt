@@ -25,6 +25,63 @@ enum class MixDeckRole {
 }
 
 /**
+ * Joint Peak Limiter lintas-dek real-time (v5.2.0 — terinspirasi audit Mochy `JointLevel`):
+ * - Kedua dek mempublikasikan peak amplitudo blok PCM ke objek `@Volatile` bersama (timeout 300ms).
+ * - Saat 2 lagu keras bertumpuk, keduanya menghitung `sqrt(own² + partner²)` dan men-duck serentak
+ *   di bawah ceiling `0.85f` (-1.4 dBFS) SEBELUM Android AudioFlinger menjumlahkannya -> 0% clipping!
+ */
+object MupaJointDeckLevel {
+    const val CEILING = 0.85f
+    private const val STALE_TIMEOUT_MS = 300L
+
+    @Volatile
+    private var outgoingPeak: Float = 0f
+
+    @Volatile
+    private var outgoingUpdatedMs: Long = 0L
+
+    @Volatile
+    private var incomingPeak: Float = 0f
+
+    @Volatile
+    private var incomingUpdatedMs: Long = 0L
+
+    fun publishAndComputeDuckGain(
+        role: MixDeckRole,
+        blockPeak: Float,
+        nowMs: Long = SystemClock.elapsedRealtime(),
+    ): Float {
+        val safePeak = blockPeak.coerceIn(0f, 4f)
+        val partnerPeak = when (role) {
+            MixDeckRole.OUTGOING -> {
+                outgoingPeak = safePeak
+                outgoingUpdatedMs = nowMs
+                if (nowMs - incomingUpdatedMs <= STALE_TIMEOUT_MS) incomingPeak else 0f
+            }
+            MixDeckRole.INCOMING -> {
+                incomingPeak = safePeak
+                incomingUpdatedMs = nowMs
+                if (nowMs - outgoingUpdatedMs <= STALE_TIMEOUT_MS) outgoingPeak else 0f
+            }
+            MixDeckRole.PASS_THROUGH -> return 1f
+        }
+        val combined = sqrt((safePeak * safePeak + partnerPeak * partnerPeak).toDouble()).toFloat()
+        return if (combined > CEILING && combined > 0.0001f) {
+            (CEILING / combined).coerceIn(0.45f, 1f)
+        } else {
+            1f
+        }
+    }
+
+    fun reset() {
+        outgoingPeak = 0f
+        outgoingUpdatedMs = 0L
+        incomingPeak = 0f
+        incomingUpdatedMs = 0L
+    }
+}
+
+/**
  * DSP DJ Mixing nyata per-dek untuk Mupa Super Crossfade:
  * - Mendukung PCM 16-bit maupun PCM Float (agar tak pernah bypass diam-diam di Android 14/15).
  * - Selama Super Crossfade:
@@ -76,6 +133,8 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
 
     // State DSP audio-thread
     private var smoothedGain: Float = 1f
+    private var smoothedJointDuck: Float = 1f
+    private var targetJointDuck: Float = 1f
     private var smoothedFilterWet: Float = 0f
     private var smoothedBassCutWet: Float = 0f
     private var lastFilterRole: MixDeckRole = MixDeckRole.PASS_THROUGH
@@ -252,11 +311,13 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
         val out = replaceOutputBuffer(remaining)
 
         var frameEnergyAccum = 0.0
+        var blockPeak = 0f
         for (frame in 0 until totalFrames) {
             smoothedGain += (finalTargetGain - smoothedGain) * 0.0025f
+            smoothedJointDuck += (targetJointDuck - smoothedJointDuck) * 0.008f
             smoothedFilterWet += (targetWet - smoothedFilterWet) * 0.0020f
             smoothedBassCutWet += (targetBassCutWet - smoothedBassCutWet) * 0.0022f
-            val g = smoothedGain.toDouble()
+            val g = (smoothedGain * smoothedJointDuck).toDouble()
             val wet = smoothedFilterWet.toDouble()
             val dry = 1.0 - wet
             val bassCut = smoothedBassCutWet.toDouble()
@@ -281,6 +342,9 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
                     shaped = shaped * (1.0 - bassCut) + bassCutSample * bassCut
                 }
 
+                val preDuckPeak = abs(shaped * smoothedGain.toDouble()).toFloat()
+                if (preDuckPeak > blockPeak) blockPeak = preDuckPeak
+
                 val mixed = shaped * g
                 // Soft-clip limiter halus di atas 0.85 agar puncak gabungan 2 lagu tidak pernah pecah/distorsi
                 val clamped = softLimitSample(mixed)
@@ -295,6 +359,7 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
         out.flip()
 
         if (totalFrames > 0) {
+            targetJointDuck = MupaJointDeckLevel.publishAndComputeDuckGain(activeRole, blockPeak)
             val blockRms = sqrt(frameEnergyAccum / totalFrames).toFloat()
             liveRms = blockRms
             if (blockRms > 0.014f) {

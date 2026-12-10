@@ -306,12 +306,41 @@ object MupaCrossfadeConfig {
     fun computeUnityCappedGains(progress: Float): Pair<Float, Float> {
         val (rawOut, rawIn) = computeEqualPowerGains(progress)
         val sum = rawOut + rawIn
-        return if (sum > 1f) {
+        val cappedOut: Float
+        val cappedIn: Float
+        if (sum > 1f) {
             val inv = 1f / sum
-            (rawOut * inv).coerceIn(0f, 1f) to (rawIn * inv).coerceIn(0f, 1f)
+            cappedOut = (rawOut * inv).coerceIn(0f, 1f)
+            cappedIn = (rawIn * inv).coerceIn(0f, 1f)
         } else {
-            rawOut to rawIn
+            cappedOut = rawOut
+            cappedIn = rawIn
         }
+        // v5.2.0 Analytical Headroom: jaga energi RMS gabungan (a² + b² <= 1.0)
+        val energySq = cappedOut * cappedOut + cappedIn * cappedIn
+        return if (energySq > 1f) {
+            val scale = 1f / kotlin.math.sqrt(energySq.toDouble()).toFloat()
+            (cappedOut * scale).coerceIn(0f, 1f) to (cappedIn * scale).coerceIn(0f, 1f)
+        } else {
+            cappedOut to cappedIn
+        }
+    }
+
+    /**
+     * Gapless Album Guard (v5.2.0):
+     * Jika 2 lagu berurutan berasal dari album yang sama dan tidak memiliki jeda hening di batas outro/intro,
+     * pertahankan transisi gapless asli album (jangan dipotong crossfade).
+     */
+    fun isGaplessSameAlbumTransition(
+        currentAlbum: String?,
+        nextAlbum: String?,
+        isOutroQuiet: Boolean,
+        nextIntroSilenceMs: Long,
+    ): Boolean {
+        val a = currentAlbum?.trim()?.takeIf { it.length >= 2 } ?: return false
+        val b = nextAlbum?.trim()?.takeIf { it.length >= 2 } ?: return false
+        if (!a.equals(b, ignoreCase = true)) return false
+        return !isOutroQuiet && nextIntroSilenceMs < 350L
     }
 }
 
@@ -350,7 +379,9 @@ class MupaCrossfadeEngine(
     private var isStandbyReady: Boolean = false
 
     private var isCrossfading: Boolean = false
-    private var crossfadeStartElapsedMs: Long = 0L
+    private var isCrossfadePaused: Boolean = false
+    private var crossfadeHeardMs: Double = 0.0
+    private var lastCrossfadeTrackPosMs: Long = -1L
     private var activeCrossfadeDurationMs: Long = 0L
     private var activeFadePlan: SuperCrossfadePlan = SuperCrossfadePlan(durationMs = 5_000L)
     private var handoffTargetIndex: Int = C.INDEX_UNSET
@@ -382,10 +413,23 @@ class MupaCrossfadeEngine(
     }
 
     private val activeListener = object : Player.Listener {
-        override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (!isPlaying && isCrossfading && !isPerformingSwap) {
-                cancelCrossfade(resetActiveVolume = true)
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // v5.2.0 Paired Pause/Resume: jeda di tengah crossfade menjeda KEDUA dek & melanjutkan mulus dari titik yang sama!
+            if (isCrossfading && !isPerformingSwap) {
+                if (!playWhenReady) {
+                    isCrossfadePaused = true
+                    standbyPlayer?.playWhenReady = false
+                    handler.removeCallbacks(pollRunnable)
+                } else if (isCrossfadePaused) {
+                    isCrossfadePaused = false
+                    lastCrossfadeTrackPosMs = activePlayer.currentPosition.coerceAtLeast(0L)
+                    standbyPlayer?.playWhenReady = true
+                    schedulePollIfNeeded()
+                }
             }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
                 handler.removeCallbacks(idleStandbyCleanupRunnable)
             } else if (!isCrossfading) {
@@ -573,6 +617,8 @@ class MupaCrossfadeEngine(
             .build()
             .also { created ->
                 created.volume = 1f
+                // v5.2.0: cegah dek standby/fading meluncur sendiri ke lagu lain saat selesai
+                created.pauseAtEndOfMediaItems = true
                 created.addListener(standbyListener)
                 standbyPlayer = created
             }
@@ -622,6 +668,31 @@ class MupaCrossfadeEngine(
 
         val currentFeat = MupaCrossfadeConfig.getTrackFeatures(currentMediaId)
         val nextFeat = MupaCrossfadeConfig.getTrackFeatures(nextItem.mediaId)
+
+        // v5.2.0 Gapless Album Guard: pertahankan transisi asli album kontinu tanpa memotong lagu dengan crossfade
+        val currentAlbum = activePlayer.currentMediaItem?.mediaMetadata?.albumTitle?.toString()
+        val nextAlbum = nextItem.mediaMetadata.albumTitle?.toString()
+        val isGaplessAlbum = MupaCrossfadeConfig.isGaplessSameAlbumTransition(
+            currentAlbum = currentAlbum,
+            nextAlbum = nextAlbum,
+            isOutroQuiet = activeMixDsp?.isOutroQuiet == true,
+            nextIntroSilenceMs = nextFeat?.introSilenceMs ?: 0L,
+        )
+        if (isGaplessAlbum && !activePlayer.shuffleModeEnabled) {
+            if (stagedMediaId != null) clearStandbyDeck()
+            if (superEnabled) {
+                MupaCrossfadeConfig.updateTelemetry(
+                    SuperCrossfadeTelemetry(
+                        activeTrackId = currentMediaId,
+                        activeBpm = currentFeat?.bpm,
+                        nextBpm = nextFeat?.bpm,
+                        compatibilityLabel = "Gapless Album",
+                        isTransitioning = false,
+                    ),
+                )
+            }
+            return
+        }
         val plan = MupaCrossfadeConfig.computeSmartFadePlan(
             currentFeatures = currentFeat,
             nextFeatures = nextFeat,
@@ -707,12 +778,15 @@ class MupaCrossfadeEngine(
     private fun startCrossfade(targetIndex: Int, fadeDurationMs: Long, plan: SuperCrossfadePlan) {
         val standby = standbyPlayer ?: return
         stopTempoRecovery()
+        MupaJointDeckLevel.reset()
         isCrossfading = true
+        isCrossfadePaused = false
         incomingSilenceNudged = false
         handoffTargetIndex = targetIndex
         activeFadePlan = plan
         activeCrossfadeDurationMs = fadeDurationMs.coerceAtLeast(1_500L)
-        crossfadeStartElapsedMs = SystemClock.elapsedRealtime()
+        crossfadeHeardMs = 0.0
+        lastCrossfadeTrackPosMs = activePlayer.currentPosition.coerceAtLeast(0L)
 
         // Kunci tempo dek masuk SEKALI sebelum play() -> nol stutter Sonic, beat menyatu mulus!
         val lockSpeed = plan.incomingLockedSpeed.coerceIn(0.92f, 1.08f)
@@ -751,14 +825,25 @@ class MupaCrossfadeEngine(
 
     private fun stepActiveCrossfade() {
         val standby = standbyPlayer
-        if (standby == null || !activePlayer.isPlaying) {
+        if (standby == null) {
             cancelCrossfade(resetActiveVolume = true)
             return
         }
+        // v5.2.0 Paired Pause & Buffering Guard: saat dijeda/buffering, tahan progres fade tanpa membatalkan transisi!
+        if (isCrossfadePaused || !activePlayer.playWhenReady) {
+            return
+        }
 
-        val elapsed = (SystemClock.elapsedRealtime() - crossfadeStartElapsedMs).coerceAtLeast(0L)
+        val curPos = activePlayer.currentPosition.coerceAtLeast(0L)
+        val speed = activePlayer.playbackParameters.speed.coerceIn(0.5f, 2f).toDouble()
+        if (lastCrossfadeTrackPosMs >= 0L && curPos >= lastCrossfadeTrackPosMs) {
+            val deltaPos = (curPos - lastCrossfadeTrackPosMs).coerceIn(0L, 400L)
+            crossfadeHeardMs += deltaPos.toDouble() / speed
+        }
+        lastCrossfadeTrackPosMs = curPos
+        val elapsed = crossfadeHeardMs.toLong()
         val durationMs = activePlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: Long.MAX_VALUE
-        val activeRemaining = (durationMs - activePlayer.currentPosition).coerceAtLeast(0L)
+        val activeRemaining = (durationMs - curPos).coerceAtLeast(0L)
 
         // Jika dek masuk masih hening total setelah 550ms (intro kosong lagu streaming), lompat cepat +1.8 detik!
         val plan = activeFadePlan
@@ -809,13 +894,17 @@ class MupaCrossfadeEngine(
 
         isPerformingSwap = true
         isCrossfading = false
+        isCrossfadePaused = false
+        MupaJointDeckLevel.reset()
 
         val lockedSpeedAtSwap = incomingDeck.playbackParameters.speed
 
         outgoingDeck.volume = 0f
+        outgoingDeck.pauseAtEndOfMediaItems = true
         outgoingDeck.playbackParameters = PlaybackParameters.DEFAULT
         outgoingDsp?.setPassThrough()
         incomingDeck.volume = MupaCrossfadeConfig.getSleepTimerMasterGain()
+        incomingDeck.pauseAtEndOfMediaItems = false
         incomingDsp?.setPassThrough()
 
         val beforeItems = if (targetIdx > 0) {
@@ -887,7 +976,11 @@ class MupaCrossfadeEngine(
 
     private fun cancelCrossfade(resetActiveVolume: Boolean) {
         isCrossfading = false
+        isCrossfadePaused = false
+        crossfadeHeardMs = 0.0
+        lastCrossfadeTrackPosMs = -1L
         handoffTargetIndex = C.INDEX_UNSET
+        MupaJointDeckLevel.reset()
         activeMixDsp?.setPassThrough()
         standbyMixDsp?.setPassThrough()
         if (resetActiveVolume) {
