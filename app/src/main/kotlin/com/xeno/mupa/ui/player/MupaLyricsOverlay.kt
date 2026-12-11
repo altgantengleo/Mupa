@@ -663,6 +663,27 @@ fun MupaSyncedLyricsList(
         else -> 32.sp
     }
     val textAlign = if (isCinemaScale) TextAlign.Center else TextAlign.Start
+    // v5.6.0 Big Optimize: hoist TextStyle & Shadow keluar dari loop itemsIndexed -> 0 alokasi per baris di 120 Hz!
+    val baseTitleLarge = MaterialTheme.typography.titleLarge
+    val activeMainTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
+        baseTitleLarge.copy(fontSize = textSize, lineHeight = lineHeight, fontWeight = FontWeight.ExtraBold)
+    }
+    val inactiveMainTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
+        baseTitleLarge.copy(fontSize = textSize, lineHeight = lineHeight, fontWeight = FontWeight.SemiBold)
+    }
+    val activeBgTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
+        baseTitleLarge.copy(fontSize = textSize * 0.80f, lineHeight = lineHeight * 0.84f, fontWeight = FontWeight.ExtraBold)
+    }
+    val inactiveBgTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
+        baseTitleLarge.copy(fontSize = textSize * 0.80f, lineHeight = lineHeight * 0.84f, fontWeight = FontWeight.SemiBold)
+    }
+    val activeGlowShadow = remember(activeAccentColor, isLandscapeMode, isCinemaScale) {
+        Shadow(
+            color = activeAccentColor.copy(alpha = if (isLandscapeMode && !isCinemaScale) 0.48f else 0.42f),
+            offset = Offset(0f, 2f),
+            blurRadius = if (isLandscapeMode && !isCinemaScale) 22f else 18f,
+        )
+    }
 
     // Deteksi jeda instrumental intro yang benar-benar panjang (>= 6 detik sebelum vokal pertama)
     val firstLineTs = lines.firstOrNull()?.timestampMs ?: 0L
@@ -875,8 +896,8 @@ fun MupaSyncedLyricsList(
                         line.isSecondaryVoice -> TextAlign.End
                         else -> textAlign
                     }
-                    val effectiveTextSize = if (line.isBackgroundVocal) textSize * 0.80f else textSize
-                    val effectiveLineHeight = if (line.isBackgroundVocal) lineHeight * 0.84f else lineHeight
+                    val rowActiveTextStyle = if (line.isBackgroundVocal) activeBgTextStyle else activeMainTextStyle
+                    val rowInactiveTextStyle = if (line.isBackgroundVocal) inactiveBgTextStyle else inactiveMainTextStyle
 
                     // Mupa v3.7.0 + v5.5.0: Duet right-align (`v2`) + vokal latar (`x-bg`) + Reflow-Free Bold Bounds!
                     Column(
@@ -932,16 +953,8 @@ fun MupaSyncedLyricsList(
                                 isThermalSaver = isThermalSaver,
                                 litColor = if (line.isBackgroundVocal) activeAccentColor.copy(alpha = 0.82f) else activeAccentColor,
                                 unlitColor = Color.White.copy(alpha = if (line.isBackgroundVocal) 0.30f else 0.40f),
-                                textStyle = MaterialTheme.typography.titleLarge.copy(
-                                    fontSize = effectiveTextSize,
-                                    lineHeight = effectiveLineHeight,
-                                    fontWeight = FontWeight.ExtraBold,
-                                ),
-                                glowShadow = Shadow(
-                                    color = activeAccentColor.copy(alpha = if (isLandscapeMode && !isCinemaScale) 0.48f else 0.42f),
-                                    offset = Offset(0f, 2f),
-                                    blurRadius = if (isLandscapeMode && !isCinemaScale) 22f else 18f,
-                                ),
+                                textStyle = rowActiveTextStyle,
+                                glowShadow = activeGlowShadow,
                                 textAlign = effectiveLineAlign,
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -951,22 +964,14 @@ fun MupaSyncedLyricsList(
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 Text(
                                     text = line.text,
-                                    style = MaterialTheme.typography.titleLarge.copy(
-                                        fontSize = effectiveTextSize,
-                                        lineHeight = effectiveLineHeight,
-                                        fontWeight = FontWeight.ExtraBold,
-                                    ),
+                                    style = rowActiveTextStyle,
                                     color = Color.Transparent,
                                     textAlign = effectiveLineAlign,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 Text(
                                     text = line.text,
-                                    style = MaterialTheme.typography.titleLarge.copy(
-                                        fontSize = effectiveTextSize,
-                                        lineHeight = effectiveLineHeight,
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
+                                    style = rowInactiveTextStyle,
                                     color = if (line.isBackgroundVocal) baseInactiveColor.copy(alpha = (animAlpha * 0.78f).coerceIn(0.14f, 0.72f)) else baseInactiveColor,
                                     textAlign = effectiveLineAlign,
                                     modifier = Modifier.fillMaxWidth(),

@@ -97,6 +97,10 @@ object MupaMediaSessionBridge {
     @Volatile
     var streamingTransportLabel: String = "OkHttp HTTP/2"
 
+    /** Label ReplayGain 2.0 aktif pada lagu saat ini (v5.6.0) untuk DNA Lagu & diagnostik. */
+    @Volatile
+    var latestReplayGainLabel: String = "Netral (0 dB)"
+
     /** Provider status failover seluler Dual-Network agar Cronet mundur ke OkHttp saat failover aktif. */
     @Volatile
     var isCellularFailoverActiveProvider: (() -> Boolean)? = null

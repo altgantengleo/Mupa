@@ -83,6 +83,21 @@ object MupaGitHubUpdater {
     @Volatile
     private var lastCachedResult: MupaUpdateCheckResult? = null
 
+    @Volatile
+    private var sharedBaseClient: OkHttpClient? = null
+
+    fun attachHttpClient(baseClient: OkHttpClient) {
+        sharedBaseClient = baseClient
+    }
+
+    private fun activeHttpClient(): OkHttpClient =
+        sharedBaseClient?.newBuilder()
+            ?.connectTimeout(12, TimeUnit.SECONDS)
+            ?.readTimeout(45, TimeUnit.SECONDS)
+            ?.followRedirects(true)
+            ?.build()
+            ?: client
+
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
@@ -152,8 +167,20 @@ object MupaGitHubUpdater {
             val manifestRelease = fetchStaticUpdateManifest()
             val githubRelease = when (channel) {
                 MupaUpdateChannel.RELEASE -> {
-                    if (manifestRelease != null) null
-                    else fetchJsonObject(LATEST_API_URL)?.let { parseGitHubRelease(it) }
+                    if (manifestRelease is ManifestFetchOutcome.Disabled) {
+                        null
+                    } else {
+                        // v5.6.0 Fix: SELALU cek /releases/latest meskipun update.json ada di repo,
+                        // agar rilis terbaru di GitHub Releases (mis. v3.2.0) tidak tertutup update.json lama (v2.6.0)!
+                        // Jika GitHub API kena rate-limit 403, tetap aman fallback ke manifestRelease.
+                        val apiRes = runCatching {
+                            fetchJsonObject(LATEST_API_URL)?.let { parseGitHubRelease(it) }
+                        }
+                        if (apiRes.isFailure && manifestRelease == null) {
+                            throw apiRes.exceptionOrNull()!!
+                        }
+                        apiRes.getOrNull()
+                    }
                 }
                 MupaUpdateChannel.BETA -> fetchNewestFromReleasesList()
             }
@@ -189,12 +216,12 @@ object MupaGitHubUpdater {
         result
     }
 
-    private sealed interface ManifestFetchOutcome {
+    internal sealed interface ManifestFetchOutcome {
         data object Disabled : ManifestFetchOutcome
         data class Ready(val info: GitHubReleaseInfo) : ManifestFetchOutcome
     }
 
-    private fun pickBestCandidate(
+    internal fun pickBestCandidate(
         manifest: ManifestFetchOutcome?,
         github: GitHubReleaseInfo?,
         channel: MupaUpdateChannel,
@@ -302,7 +329,7 @@ object MupaGitHubUpdater {
                     .header("User-Agent", "Mupa-Android/${BuildConfig.VERSION_NAME}")
                     .build()
 
-                client.newCall(request).execute().use { response ->
+                activeHttpClient().newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         throw IllegalStateException("Unduhan gagal (HTTP ${response.code})")
                     }
@@ -425,7 +452,7 @@ object MupaGitHubUpdater {
             .header("Accept", "application/json, application/vnd.github+json")
             .header("User-Agent", "Mupa-Android/${BuildConfig.VERSION_NAME}")
             .build()
-        client.newCall(req).execute().use { res ->
+        activeHttpClient().newCall(req).execute().use { res ->
             if (res.code == 404) return null
             if (!res.isSuccessful) {
                 throw IllegalStateException("HTTP ${res.code}")
@@ -441,7 +468,7 @@ object MupaGitHubUpdater {
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "Mupa-Android/${BuildConfig.VERSION_NAME}")
             .build()
-        client.newCall(req).execute().use { res ->
+        activeHttpClient().newCall(req).execute().use { res ->
             if (!res.isSuccessful) {
                 if (res.code == 404) return null
                 throw IllegalStateException("GitHub API HTTP ${res.code}")
@@ -471,9 +498,12 @@ object MupaGitHubUpdater {
         val isPrerelease = obj.optBoolean("prerelease", false)
 
         val assets = obj.optJSONArray("assets")
-        val preferredArm64 = Build.SUPPORTED_ABIS.any { it.contains("arm64", ignoreCase = true) }
+        val primaryAbi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
+        val isDesktopOrX86 = primaryAbi.contains("x86", ignoreCase = true)
+        val preferredArm64 = !isDesktopOrX86 && Build.SUPPORTED_ABIS.any { it.contains("arm64", ignoreCase = true) }
         var bestAsset: JSONObject? = null
         var bestScore = -1
+        var universalFallbackUrl: String? = null
         var iosIpaUrl: String? = null
         if (assets != null) {
             for (i in 0 until assets.length()) {
@@ -484,6 +514,9 @@ object MupaGitHubUpdater {
                     continue
                 }
                 if (!name.endsWith(".apk")) continue
+                if (name.contains("universal") && !name.contains("debug")) {
+                    universalFallbackUrl = asset.optString("browser_download_url").takeIf { it.isNotBlank() }
+                }
                 val score = when {
                     preferredArm64 && name.contains("arm64") && !name.contains("debug") -> 100
                     preferredArm64 && name.contains("arm64") -> 85
@@ -498,13 +531,15 @@ object MupaGitHubUpdater {
             }
         }
 
+        val primaryUrl = bestAsset?.optString("browser_download_url")?.takeIf { it.isNotBlank() }
         return GitHubReleaseInfo(
             tagName = tagName,
             title = title,
             body = body,
             htmlUrl = htmlUrl,
             publishedAt = publishedAt,
-            apkDownloadUrl = bestAsset?.optString("browser_download_url")?.takeIf { it.isNotBlank() },
+            apkDownloadUrl = primaryUrl,
+            fallbackApkDownloadUrl = universalFallbackUrl?.takeIf { it != primaryUrl },
             apkFileName = bestAsset?.optString("name")?.takeIf { it.isNotBlank() },
             apkSizeBytes = bestAsset?.optLong("size", 0L) ?: 0L,
             isPrerelease = isPrerelease,

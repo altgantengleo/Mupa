@@ -619,6 +619,10 @@ fun MupaApp(
                             pendingPlayerArtistToOpen = artist
                             navController.navigateToTopLevel(MupaTopLevelDestination.SEARCH)
                         },
+                        listeningStats = uiState.listeningStats,
+                        onStartSimilarRadio = { seedTrack ->
+                            onPlayFromSearch(seedTrack)
+                        },
                         swipeSensitivity = uiState.preferences.playerSwipeSensitivity,
                         fullPlayerStyle = uiState.preferences.fullPlayerStyle,
                         onToggleFullPlayerStyle = {

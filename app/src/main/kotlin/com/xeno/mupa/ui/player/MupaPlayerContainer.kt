@@ -25,6 +25,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
@@ -232,6 +233,8 @@ fun MupaPlayerOverlayHost(
     onToggleSmartPicker: () -> Unit = {},
     onClearManualQueue: () -> Unit = {},
     onOpenArtist: (com.xeno.mupa.core.model.Artist) -> Unit = {},
+    listeningStats: com.xeno.mupa.data.stats.ListeningStatsSnapshot = com.xeno.mupa.data.stats.ListeningStatsSnapshot(),
+    onStartSimilarRadio: (Track) -> Unit = {},
     swipeSensitivity: Int = 1,
     fullPlayerStyle: FullPlayerStyle = FullPlayerStyle.MUPA_AURA,
     onToggleFullPlayerStyle: () -> Unit = {},
@@ -725,6 +728,7 @@ fun MupaPlayerOverlayHost(
             Brush.horizontalGradient(colorStops = stops)
         }
         var topMenuOpen by remember { mutableStateOf(false) }
+        var showSongDnaSheet by remember { mutableStateOf(false) }
         var showLyricsSourcesSheet by remember { mutableStateOf(false) }
         var showLyricsTranslation by remember(track.id) { mutableStateOf(false) }
         var showLyricsRomaji by remember(track.id) { mutableStateOf(false) }
@@ -1645,6 +1649,17 @@ fun MupaPlayerOverlayHost(
                     )
 
                     FullPlayerMenuActionRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = "DNA Lagu",
+                        badgeText = null,
+                        active = showSongDnaSheet,
+                        onClick = {
+                            topMenuOpen = false
+                            showSongDnaSheet = true
+                        },
+                    )
+
+                    FullPlayerMenuActionRow(
                         icon = Icons.Rounded.Movie,
                         title = "Cinema",
                         badgeText = null,
@@ -1657,7 +1672,17 @@ fun MupaPlayerOverlayHost(
                 }
             }
 
-            // 5. Sheet Antrean & Equalizer (2-frame pre-mount warm-up, Emphasized Decelerate)
+                if (showSongDnaSheet) {
+                    MupaSongDnaSheet(
+                        track = track,
+                        listeningStats = listeningStats,
+                        isDownloadedOffline = playerState.isCurrentTrackDownloaded,
+                        onDismiss = { showSongDnaSheet = false },
+                        onStartSimilarRadio = { onStartSimilarRadio(track) },
+                    )
+                }
+
+                // 5. Sheet Antrean & Equalizer (2-frame pre-mount warm-up, Emphasized Decelerate)
             AnimatedVisibility(
                 visible = sheetOverlayVisible && sheetState.isExpanded,
                 enter = slideInVertically(

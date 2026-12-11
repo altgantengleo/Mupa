@@ -1010,8 +1010,16 @@ class MupaPlaybackService : MediaLibraryService() {
                         val preferAlbum = curAlbum.isNotEmpty() && (curAlbum.equals(prevAlbum, true) || curAlbum.equals(nextAlbum, true))
                         val rgLinear = MupaReplayGainParser.calculateSafeLinearGain(rgTags, preferAlbumMode = preferAlbum)
                         primaryMixDspForRg?.setReplayGainLinear(rgLinear)
+                        val usedDb = if (preferAlbum && rgTags.albumGainDb != null) rgTags.albumGainDb else rgTags.trackGainDb
+                        val modeLabel = if (preferAlbum && rgTags.albumGainDb != null) "Album" else "Track"
+                        MupaMediaSessionBridge.latestReplayGainLabel = if (usedDb != null) {
+                            String.format(java.util.Locale.US, "%+.1f dB · %s", usedDb, modeLabel)
+                        } else {
+                            "Netral (0 dB)"
+                        }
                     } else {
                         primaryMixDspForRg?.setReplayGainLinear(1f)
+                        MupaMediaSessionBridge.latestReplayGainLabel = "Netral (0 dB)"
                     }
                 }
 

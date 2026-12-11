@@ -36,12 +36,19 @@ android {
         applicationId = "com.xeno.mupa"
         minSdk = 26
         targetSdk = 35
-        versionCode = 56
-        versionName = "5.5.0"
+        versionCode = 57
+        versionName = "5.6.0"
         buildConfigField("String", "MUPA_PULSE_BASE_URL", "\"$mupaPulseBaseUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+
+    androidResources {
+        localeFilters += listOf("id", "en")
+    }
+
+    experimentalProperties["android.experimental.art-profile-r8-rewriting"] = true
+    experimentalProperties["android.experimental.r8.dex-startup-optimization"] = true
 
     signingConfigs {
         create("release") {
