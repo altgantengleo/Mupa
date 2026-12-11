@@ -125,28 +125,17 @@ fun MupaQueueOverlay(
     val haptics = LocalMupaHaptics.current
     val density = LocalDensity.current
     val primaryAccent = MaterialTheme.colorScheme.primary
-    val useTranslucentGlass = !appearance.isOledMode &&
+    val useGlassPills = !appearance.isOledMode &&
         appearance.glassStyle != com.xeno.mupa.core.model.GlassStyle.SOLID
     val backgroundColor = when {
         appearance.isOledMode -> MupaPalette.OledBackground
         appearance.shouldRenderUltraDynamic -> appearance.effectiveUltraDynamicPalette.bgDeep
         else -> MaterialTheme.colorScheme.background
     }
-    val sheetGlassBrush = remember(backgroundColor, useTranslucentGlass) {
-        if (useTranslucentGlass) {
-            Brush.verticalGradient(
-                0.0f to backgroundColor.copy(alpha = 0.56f),
-                0.28f to backgroundColor.copy(alpha = 0.74f),
-                1.0f to backgroundColor.copy(alpha = 0.88f),
-            )
-        } else {
-            Brush.verticalGradient(listOf(backgroundColor, backgroundColor))
-        }
-    }
-    val cardGlassFill = if (useTranslucentGlass) Color.White.copy(alpha = 0.09f) else MaterialTheme.colorScheme.surfaceContainer
-    val pillGlassFill = if (useTranslucentGlass) Color.White.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceContainer
-    val pillGlassBorder = if (useTranslucentGlass) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.outlineVariant
-    val dividerGlassColor = if (useTranslucentGlass) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.outlineVariant
+    val cardGlassFill = if (useGlassPills) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceContainer
+    val pillGlassFill = if (useGlassPills) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainer
+    val pillGlassBorder = if (useGlassPills) Color.White.copy(alpha = 0.24f) else MaterialTheme.colorScheme.outlineVariant
+    val dividerGlassColor = MaterialTheme.colorScheme.outlineVariant
     val currentTrack = queue.getOrNull(currentIndex)
     val upcomingStartQueueIdx = (currentIndex + 1).coerceAtLeast(0)
 
@@ -301,48 +290,14 @@ fun MupaQueueOverlay(
     val totalDurationMs = queue.sumOf { it.durationMs.coerceAtLeast(0L) }
     val totalDurationLabel = TrackDisplayRules.formatDuration(totalDurationMs)
 
-    val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     Column(
         modifier = modifier
             .fillMaxSize()
-            .then(
-                if (useTranslucentGlass) {
-                    Modifier
-                        .clip(sheetShape)
-                        .background(sheetGlassBrush)
-                        .border(
-                            width = 1.dp,
-                            brush = Brush.verticalGradient(
-                                0.0f to Color.White.copy(alpha = 0.24f),
-                                0.20f to Color.White.copy(alpha = 0.06f),
-                                1.0f to Color.Transparent,
-                            ),
-                            shape = sheetShape,
-                        )
-                } else {
-                    Modifier.background(backgroundColor)
-                },
-            )
+            .background(backgroundColor)
             .statusBarsPadding()
             .navigationBarsPadding()
             .displayCutoutPadding(),
     ) {
-        if (useTranslucentGlass) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(MupaRadii.Pill)
-                        .background(Color.White.copy(alpha = 0.30f)),
-                )
-            }
-        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -409,7 +364,7 @@ fun MupaQueueOverlay(
                         .background(cardGlassFill)
                         .border(
                             width = 1.dp,
-                            color = if (useTranslucentGlass) primaryAccent.copy(alpha = 0.45f) else primaryAccent.copy(alpha = 0.35f),
+                            color = if (useGlassPills) primaryAccent.copy(alpha = 0.45f) else primaryAccent.copy(alpha = 0.35f),
                             shape = MupaRadii.ArtworkMedium,
                         )
                         .padding(12.dp),

@@ -15,6 +15,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
@@ -364,7 +365,7 @@ object MupaWidgetUpdater {
 
         if (artworkUrl != null && cached == null) {
             ioScope.launch {
-                val loaded = loadArtworkAndFrosted(artworkUrl) ?: return@launch
+                val loaded = loadArtworkAndFrosted(appCtx, artworkUrl) ?: return@launch
                 pushAllWidgets(
                     appCtx = appCtx,
                     mgr = mgr,
@@ -660,7 +661,7 @@ object MupaWidgetUpdater {
         return "%d:%02d".format(m, s)
     }
 
-    private fun loadArtworkAndFrosted(artworkUrl: String?): LoadedArtwork? {
+    private fun loadArtworkAndFrosted(context: Context, artworkUrl: String?): LoadedArtwork? {
         if (artworkUrl.isNullOrBlank()) return null
         if (
             cachedArtworkKey == artworkUrl &&
@@ -677,32 +678,60 @@ object MupaWidgetUpdater {
         }
 
         val raw = runCatching {
-            if (artworkUrl.startsWith("/")) {
-                val f = File(artworkUrl)
-                if (!f.exists()) return@runCatching null
-                BitmapFactory.decodeFile(f.absolutePath)
-            } else if (artworkUrl.startsWith("http")) {
-                val client = sharedHttpClient
-                if (client != null) {
-                    val req = Request.Builder().url(artworkUrl).get().build()
-                    client.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) null
-                        else resp.body?.byteStream()?.use { BitmapFactory.decodeStream(it) }
-                    }
-                } else {
-                    val conn = (URL(artworkUrl).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 4_000
-                        readTimeout = 5_000
-                        instanceFollowRedirects = true
-                    }
-                    try {
-                        conn.inputStream.use { BitmapFactory.decodeStream(it) }
-                    } finally {
-                        conn.disconnect()
+            when {
+                artworkUrl.startsWith("content://") -> {
+                    val uri = Uri.parse(artworkUrl)
+                    val fromStream = runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                    }.getOrNull()
+                    fromStream ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        runCatching {
+                            context.contentResolver.loadThumbnail(uri, android.util.Size(256, 256), null)
+                        }.getOrNull()
+                    } else {
+                        null
                     }
                 }
-            } else {
-                null
+                artworkUrl.startsWith("file://") -> {
+                    val path = Uri.parse(artworkUrl).path
+                    if (path.isNullOrBlank()) null else BitmapFactory.decodeFile(path)
+                }
+                artworkUrl.startsWith("/") -> {
+                    val f = File(artworkUrl)
+                    if (!f.exists()) null else BitmapFactory.decodeFile(f.absolutePath)
+                }
+                artworkUrl.startsWith("http") -> {
+                    val client = sharedHttpClient
+                    val fromOkHttp = if (client != null) {
+                        runCatching {
+                            val req = Request.Builder()
+                                .url(artworkUrl)
+                                .header("User-Agent", "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36")
+                                .get()
+                                .build()
+                            client.newCall(req).execute().use { resp ->
+                                if (!resp.isSuccessful) null
+                                else resp.body?.byteStream()?.use { BitmapFactory.decodeStream(it) }
+                            }
+                        }.getOrNull()
+                    } else {
+                        null
+                    }
+                    fromOkHttp ?: runCatching {
+                        val conn = (URL(artworkUrl).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 4_000
+                            readTimeout = 5_000
+                            instanceFollowRedirects = true
+                            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36")
+                        }
+                        try {
+                            conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                        } finally {
+                            conn.disconnect()
+                        }
+                    }.getOrNull()
+                }
+                else -> null
             }
         }.getOrNull() ?: return null
 
