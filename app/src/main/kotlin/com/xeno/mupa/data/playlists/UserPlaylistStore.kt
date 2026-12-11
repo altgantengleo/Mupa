@@ -111,14 +111,24 @@ class UserPlaylistStore @Inject constructor(
     }
 
     fun createPlaylist(name: String, source: AudioSourceType): MupaUserPlaylist? {
+        return createPlaylistWithTracks(name = name, source = source, tracks = emptyList())
+    }
+
+    /** v5.7.0: Buat playlist sekaligus dengan daftar lagu (1 tulis atomik, bebas duplikat ID). */
+    fun createPlaylistWithTracks(
+        name: String,
+        source: AudioSourceType,
+        tracks: List<Track>,
+    ): MupaUserPlaylist? {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return null
+        val uniqueTracks = tracks.distinctBy { it.id }
         val created = MupaUserPlaylist(
             id = "pl_${UUID.randomUUID().toString().take(8)}",
             name = trimmed,
             sourceType = source,
             createdAtEpochMs = System.currentTimeMillis(),
-            tracks = emptyList(),
+            tracks = uniqueTracks,
         )
         synchronized(lock) {
             val updated = listOf(created) + _playlists.value

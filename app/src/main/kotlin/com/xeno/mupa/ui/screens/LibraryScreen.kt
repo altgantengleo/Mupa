@@ -205,6 +205,7 @@ fun LibraryScreen(
     onAddTrackToPlaylist: (String, Track) -> Unit = { _, _ -> },
     onRemoveTrackFromPlaylist: (String, String) -> Unit = { _, _ -> },
     onCreatePlaylistWithTrack: (String, Track) -> Unit = { _, _ -> },
+    onCreateOfflinePlaylist: (String, List<Track>) -> Unit = { _, _ -> },
     onPlaylistAddQueryChange: (String) -> Unit = {},
     onClearPlaylistAddSearch: () -> Unit = {},
     onImportPlaylistFromLink: (String, (String) -> Unit) -> Unit = { _, _ -> },
@@ -235,6 +236,8 @@ fun LibraryScreen(
     var linkImportInput by remember { mutableStateOf("") }
     var showClearDownloadsDialog by remember { mutableStateOf(false) }
     var showMultiDownloadSheet by remember { mutableStateOf(false) }
+    var showOfflinePlaylistBuilder by remember { mutableStateOf(false) }
+    var offlineBuilderInitialName by remember { mutableStateOf("") }
     var openOfflineArtist by remember { mutableStateOf<Pair<Artist, List<Track>>?>(null) }
     var openFolderDetail by remember { mutableStateOf<Pair<String, List<Track>>?>(null) }
     var downloadsSubTab by remember { mutableIntStateOf(0) }
@@ -277,8 +280,12 @@ fun LibraryScreen(
     if (pickerPlaylist != null) {
         LibraryAddSongsToPlaylistSheet(
             playlist = pickerPlaylist,
-            availableTracks = (uiState.tracks + uiState.recentlyPlayedTracks.filter { it.sourceType == uiState.activeSource })
-                .distinctBy { it.id },
+            availableTracks = if (uiState.activeSource == AudioSourceType.LOCAL) {
+                (uiState.offlineTracks + uiState.tracks).distinctBy { it.id }
+            } else {
+                (uiState.tracks + uiState.recentlyPlayedTracks.filter { it.sourceType == uiState.activeSource })
+                    .distinctBy { it.id }
+            },
             searchQuery = uiState.playlistAddQuery,
             searchResults = uiState.playlistAddResults,
             isSearching = uiState.isSearchingPlaylistAdd,
@@ -580,8 +587,34 @@ fun LibraryScreen(
                 openOfflineArtist = artist to artistTracks
             },
             onDownloadMissingLyrics = { onDownloadMissingOfflineLyrics(folderTracks) },
+            onSaveAsOfflinePlaylist = { title, list ->
+                onCreateOfflinePlaylist(title, list)
+                openFolderDetail = null
+            },
             onTrackMore = { tr -> contextTrack = tr },
             onDismiss = { openFolderDetail = null },
+        )
+    }
+
+    // Sheet Pembuat Playlist Khusus Offline (Unduhan + Folder Lokal dalam 1 tempat) — v5.7.0
+    if (showOfflinePlaylistBuilder) {
+        OfflinePlaylistBuilderSheet(
+            downloadedTracks = uiState.offlineTracks,
+            localFolderTracks = uiState.tracks.filter { it.sourceType == AudioSourceType.LOCAL },
+            stripArtistName = stripArtistName,
+            initialName = offlineBuilderInitialName,
+            onCreateAndSave = { name, selected, playNow ->
+                onCreateOfflinePlaylist(name, selected)
+                showOfflinePlaylistBuilder = false
+                offlineBuilderInitialName = ""
+                if (playNow && selected.isNotEmpty()) {
+                    onPlayTrack(selected, 0)
+                }
+            },
+            onDismiss = {
+                showOfflinePlaylistBuilder = false
+                offlineBuilderInitialName = ""
+            },
         )
     }
 
@@ -802,6 +835,7 @@ fun LibraryScreen(
     if (activePlaylist != null) {
             LibraryPlaylistDetailView(
                 playlist = activePlaylist,
+                offlineTrackIds = uiState.offlineTrackIds,
                 stripArtistName = stripArtistName,
                 currentPlayingTrackId = currentPlayingTrackId,
                 contentPadding = contentPadding,
@@ -1041,7 +1075,14 @@ fun LibraryScreen(
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                            .clickable { showNewPlaylistDialog = true },
+                            .clickable {
+                                if (uiState.activeSource == AudioSourceType.LOCAL) {
+                                    offlineBuilderInitialName = ""
+                                    showOfflinePlaylistBuilder = true
+                                } else {
+                                    showNewPlaylistDialog = true
+                                }
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -1546,12 +1587,26 @@ fun LibraryScreen(
                                     }
                                 }
 
-                                MupaSecondaryButton(
-                                    text = "Unduh Massal (Artis / Favorit / Playlist)",
-                                    icon = Icons.Rounded.DownloadForOffline,
-                                    onClick = { showMultiDownloadSheet = true },
+                                Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                )
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    MupaSecondaryButton(
+                                        text = "Unduh Massal",
+                                        icon = Icons.Rounded.DownloadForOffline,
+                                        onClick = { showMultiDownloadSheet = true },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    MupaSecondaryButton(
+                                        text = "Playlist Offline",
+                                        icon = Icons.Rounded.Add,
+                                        onClick = {
+                                            offlineBuilderInitialName = ""
+                                            showOfflinePlaylistBuilder = true
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
 
                                 // v5.0.0: Tombol 1-ketuk lengkapi lirik offline untuk lagu unduhan lama yang belum punya lirik
                                 val backfill = uiState.lyricsBackfillProgress
@@ -1722,22 +1777,91 @@ fun LibraryScreen(
                             }
                         }
 
-                        // v5.0.0: Pemilih tampilan ringkas Lagu | Artis di dalam Unduhan Offline
+                        // v5.7.0: Pemilih tampilan ringkas Lagu | Artis | Album di dalam Unduhan Offline
+                        val downloadAlbumBuckets = filteredOffline
+                            .groupBy { tr ->
+                                tr.albumTitle?.trim()?.takeIf { it.isNotBlank() } ?: "Single & Lainnya"
+                            }
+                            .entries
+                            .map { (albumTitle, list) -> Triple(albumTitle, list.firstOrNull()?.artistName.orEmpty(), list) }
+                            .sortedByDescending { it.third.size }
                         if (uiState.offlineTracks.isNotEmpty()) {
                             item(key = "lib_downloads_subtabs") {
                                 MupaSegmentedTabs(
                                     items = listOf(
                                         "Lagu (${filteredOffline.size})",
                                         "Artis (${downloadArtistBuckets.size})",
+                                        "Album (${downloadAlbumBuckets.size})",
                                     ),
-                                    selectedIndex = downloadsSubTab.coerceIn(0, 1),
+                                    selectedIndex = downloadsSubTab.coerceIn(0, 2),
                                     onSelect = { downloadsSubTab = it },
                                     minimal = true,
                                 )
                             }
                         }
 
-                        if (downloadsSubTab == 1) {
+                        if (downloadsSubTab == 2) {
+                            if (downloadAlbumBuckets.isEmpty()) {
+                                item(key = "lib_downloads_albums_empty") {
+                                    MupaEmptyState(
+                                        icon = Icons.Rounded.Album,
+                                        title = "Belum ada album unduhan",
+                                        subtitle = "Lagu yang kamu unduh akan dikelompokkan otomatis berdasarkan album di sini.",
+                                    )
+                                }
+                            } else {
+                                items(
+                                    items = downloadAlbumBuckets,
+                                    key = { "dl_alb_${it.first}" },
+                                ) { (albumTitle, albumArtist, albumTracks) ->
+                                    val albumBytes = albumTracks.sumOf { uiState.offlineTrackSizes[it.id] ?: 0L }
+                                    val albumMb = String.format(java.util.Locale.US, "%.1f MB", albumBytes / (1024.0 * 1024.0))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(MupaRadii.ArtworkMedium)
+                                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                                            .clickable { onPlayTrack(albumTracks, 0) }
+                                            .padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        MupaArtworkBox(
+                                            artworkUrl = albumTracks.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl,
+                                            contentDescription = albumTitle,
+                                            size = 50.dp,
+                                            shape = MupaRadii.ArtworkSmall,
+                                        )
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = albumTitle,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = buildString {
+                                                    if (albumArtist.isNotBlank()) append("$albumArtist · ")
+                                                    append("${albumTracks.size} lagu")
+                                                    if (albumBytes > 0L) append(" · $albumMb")
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = "Putar album",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (downloadsSubTab == 1) {
                             if (downloadArtistBuckets.isEmpty()) {
                                 item(key = "lib_downloads_artists_empty") {
                                     MupaEmptyState(
@@ -2005,7 +2129,14 @@ fun LibraryScreen(
                                 title = "Belum ada playlist",
                                 subtitle = "Ketuk tombol + di kanan atas untuk membuat playlist pertamamu, atau simpan Playlist Publik dari Cari.",
                                 actionLabel = "Buat Playlist",
-                                onAction = { showNewPlaylistDialog = true },
+                                onAction = {
+                                    if (uiState.activeSource == AudioSourceType.LOCAL) {
+                                        offlineBuilderInitialName = ""
+                                        showOfflinePlaylistBuilder = true
+                                    } else {
+                                        showNewPlaylistDialog = true
+                                    }
+                                },
                             )
                         }
                     } else {

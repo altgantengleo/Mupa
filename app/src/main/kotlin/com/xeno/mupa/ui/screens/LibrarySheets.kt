@@ -941,3 +941,223 @@ internal fun LibraryMultiDownloadSheet(
         }
     }
 }
+
+/**
+ * Pembuat Playlist Khusus Mode Offline v5.7.0:
+ * - Memilih banyak lagu sekaligus dari gabungan Unduhan + Folder Lokal dengan filter & pencarian instan.
+ * - Otomatis tersimpan di `AudioSourceType.LOCAL` sehingga 100% muncul di Mode Offline & siap putar tanpa internet.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun OfflinePlaylistBuilderSheet(
+    downloadedTracks: List<Track>,
+    localFolderTracks: List<Track>,
+    stripArtistName: Boolean,
+    initialName: String = "",
+    onCreateAndSave: (name: String, tracks: List<Track>, playNow: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var playlistName by remember(initialName) { mutableStateOf(initialName) }
+    var searchQuery by remember { mutableStateOf("") }
+    var sourceFilter by remember { mutableStateOf(0) } // 0 = Semua, 1 = Unduhan, 2 = Folder Lokal
+    var selectedIds by remember { mutableStateOf(emptySet<String>()) }
+
+    val downloadedIdSet = remember(downloadedTracks) { downloadedTracks.mapTo(HashSet()) { it.id } }
+    val allOfflinePool = remember(downloadedTracks, localFolderTracks) {
+        val merged = LinkedHashMap<String, Track>(downloadedTracks.size + localFolderTracks.size)
+        downloadedTracks.forEach { merged[it.id] = it }
+        localFolderTracks.forEach { merged.putIfAbsent(it.id, it) }
+        merged.values.toList()
+    }
+    val filteredPool = remember(allOfflinePool, downloadedTracks, localFolderTracks, sourceFilter, searchQuery) {
+        val base = when (sourceFilter) {
+            1 -> downloadedTracks
+            2 -> localFolderTracks
+            else -> allOfflinePool
+        }
+        val q = searchQuery.trim()
+        if (q.isEmpty()) base
+        else base.filter { tr ->
+            tr.title.contains(q, ignoreCase = true) ||
+                tr.artistName.contains(q, ignoreCase = true) ||
+                (tr.albumTitle?.contains(q, ignoreCase = true) == true)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Buat Playlist Offline",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "Gabungkan lagu Unduhan & Folder Lokal ke playlist khusus offline",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            OutlinedTextField(
+                value = playlistName,
+                onValueChange = { playlistName = it },
+                singleLine = true,
+                placeholder = { Text("Nama playlist (mis. Perjalanan, Santai Offline)") },
+                modifier = Modifier.fillMaxWidth(),
+                shape = MupaRadii.ArtworkMedium,
+            )
+
+            MupaSegmentedTabs(
+                items = listOf(
+                    "Semua (${allOfflinePool.size})",
+                    "Unduhan (${downloadedTracks.size})",
+                    "Folder (${localFolderTracks.size})",
+                ),
+                selectedIndex = sourceFilter,
+                onSelect = { sourceFilter = it },
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    singleLine = true,
+                    placeholder = { Text("Cari judul, artis, atau album...") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                    shape = MupaRadii.Pill,
+                )
+                if (filteredPool.isNotEmpty()) {
+                    val allVisibleSelected = filteredPool.all { it.id in selectedIds }
+                    MupaTextButton(
+                        text = if (allVisibleSelected) "Batal" else "Semua",
+                        accent = true,
+                        onClick = {
+                            selectedIds = if (allVisibleSelected) {
+                                selectedIds - filteredPool.mapTo(HashSet()) { it.id }
+                            } else {
+                                selectedIds + filteredPool.mapTo(HashSet()) { it.id }
+                            }
+                        },
+                    )
+                }
+            }
+
+            if (filteredPool.isEmpty()) {
+                Text(
+                    text = if (allOfflinePool.isEmpty()) {
+                        "Belum ada lagu offline. Unduh lagu atau hubungkan folder lokal terlebih dahulu."
+                    } else {
+                        "Tidak ada lagu offline yang cocok dengan pencarianmu."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 20.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(filteredPool, key = { "off_pl_pick_${it.id}" }) { tr ->
+                        val checked = tr.id in selectedIds
+                        val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
+                        val isDownloaded = tr.id in downloadedIdSet
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MupaRadii.ArtworkSmall)
+                                .clickable {
+                                    selectedIds = if (checked) selectedIds - tr.id else selectedIds + tr.id
+                                }
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { isChecked ->
+                                    selectedIds = if (isChecked) selectedIds + tr.id else selectedIds - tr.id
+                                },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = MaterialTheme.colorScheme.primary,
+                                    checkmarkColor = MupaPalette.LogoCharcoal,
+                                ),
+                            )
+                            MupaArtworkBox(
+                                artworkUrl = tr.artworkUrl,
+                                contentDescription = disp.title,
+                                size = 40.dp,
+                                shape = MupaRadii.ArtworkSmall,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = disp.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${disp.subtitle} · ${if (isDownloaded) "Unduhan" else "Folder"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val pickedTracks = remember(allOfflinePool, selectedIds) {
+                allOfflinePool.filter { it.id in selectedIds }
+            }
+            val canSave = playlistName.trim().isNotEmpty()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MupaSecondaryButton(
+                    text = if (pickedTracks.isEmpty()) "Simpan Kosong" else "Simpan (${pickedTracks.size})",
+                    enabled = canSave,
+                    onClick = { onCreateAndSave(playlistName.trim(), pickedTracks, false) },
+                    modifier = Modifier.weight(1f),
+                )
+                MupaPrimaryButton(
+                    text = "Simpan & Putar",
+                    icon = Icons.Rounded.PlayArrow,
+                    enabled = canSave && pickedTracks.isNotEmpty(),
+                    onClick = { onCreateAndSave(playlistName.trim(), pickedTracks, true) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}

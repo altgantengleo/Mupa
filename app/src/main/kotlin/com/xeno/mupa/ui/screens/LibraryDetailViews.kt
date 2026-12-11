@@ -450,6 +450,7 @@ internal fun LibraryCategoryDetailList(
 @Composable
 internal fun LibraryPlaylistDetailView(
     playlist: MupaUserPlaylist,
+    offlineTrackIds: Set<String> = emptySet(),
     stripArtistName: Boolean,
     currentPlayingTrackId: String?,
     contentPadding: PaddingValues,
@@ -598,11 +599,26 @@ internal fun LibraryPlaylistDetailView(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val readyOfflineCount = remember(playlist.tracks, offlineTrackIds) {
+                            playlist.tracks.count { it.sourceType == AudioSourceType.LOCAL || it.id in offlineTrackIds }
+                        }
+                        val allOfflineReady = playlist.tracks.isNotEmpty() && readyOfflineCount == playlist.tracks.size
                         Text(
-                            text = "${playlist.tracks.size} lagu · ${if (playlist.sourceType == AudioSourceType.LOCAL) "Ponsel" else "Awan"}",
+                            text = "${playlist.tracks.size} lagu · ${if (playlist.sourceType == AudioSourceType.LOCAL) "Playlist Offline" else "Awan"}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (playlist.tracks.isNotEmpty()) {
+                            Text(
+                                text = if (allOfflineReady) {
+                                    "100% Siap Offline ✓"
+                                } else {
+                                    "$readyOfflineCount/${playlist.tracks.size} Siap Offline"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (allOfflineReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
                 Row(
@@ -649,9 +665,12 @@ internal fun LibraryPlaylistDetailView(
                             onClick = onAddSongs,
                             modifier = Modifier.weight(1f),
                         )
-                        if (playlist.sourceType == AudioSourceType.STREAMING) {
+                        val missingOfflineCount = remember(playlist.tracks, offlineTrackIds) {
+                            playlist.tracks.count { it.sourceType == AudioSourceType.STREAMING && it.id !in offlineTrackIds }
+                        }
+                        if (missingOfflineCount > 0) {
                             MupaSecondaryButton(
-                                text = "Unduh Semua",
+                                text = "Unduh ($missingOfflineCount)",
                                 icon = Icons.Rounded.DownloadForOffline,
                                 onClick = onDownloadAll,
                                 modifier = Modifier.weight(1f),
@@ -803,6 +822,7 @@ internal fun LibraryFolderDetailSheet(
     onPlayShuffled: (List<Track>) -> Unit,
     onOpenArtist: (Artist, List<Track>) -> Unit,
     onDownloadMissingLyrics: () -> Unit,
+    onSaveAsOfflinePlaylist: ((String, List<Track>) -> Unit)? = null,
     onTrackMore: (Track) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -864,6 +884,15 @@ internal fun LibraryFolderDetailSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+
+            if (onSaveAsOfflinePlaylist != null && tracks.isNotEmpty()) {
+                MupaSecondaryButton(
+                    text = "Jadikan Playlist Offline",
+                    icon = Icons.Rounded.Add,
+                    onClick = { onSaveAsOfflinePlaylist(folderTitle, tracks) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             if (tracks.isNotEmpty()) {

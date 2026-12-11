@@ -718,11 +718,23 @@ class LibraryViewModel @Inject constructor(
     }
 
     fun createPlaylistWithTrack(name: String, track: Track) {
-        val created = userPlaylistStore.createPlaylist(name, _uiState.value.activeSource) ?: return
-        userPlaylistStore.addTrackToPlaylist(created.id, track)
+        userPlaylistStore.createPlaylistWithTracks(name, _uiState.value.activeSource, listOf(track))
     }
 
-    /** v3.8.0 — Live Search lagu (global 4-provider untuk Streaming & filter instan untuk Lokal) di dalam sheet Tambah Lagu ke Playlist. */
+    /** v5.7.0: Buat Playlist Khusus Mode Offline dari pilihan lagu Unduhan + Folder Lokal. */
+    fun createOfflinePlaylist(name: String, tracks: List<Track>): MupaUserPlaylist? {
+        return userPlaylistStore.createPlaylistWithTracks(name, AudioSourceType.LOCAL, tracks)
+    }
+
+    /** v5.7.0: Unduh massal lagu yang belum tersedia offline dalam 1 ketukan. */
+    fun downloadTracksBatch(tracks: List<Track>) {
+        val offlineIds = _uiState.value.offlineTrackIds
+        val missing = tracks.filter { it.sourceType == AudioSourceType.STREAMING && it.id !in offlineIds }
+        if (missing.isEmpty()) return
+        offlineDownloadRepository.downloadTracks(missing)
+    }
+
+    /** v3.8.0 — Live Search lagu (global 4-provider untuk Streaming & filter instan Lokal+Unduhan untuk Offline) di dalam sheet Tambah Lagu ke Playlist. */
     fun onPlaylistAddQueryChange(query: String) {
         _uiState.update { it.copy(playlistAddQuery = query) }
         playlistAddSearchJob?.cancel()
@@ -732,8 +744,12 @@ class LibraryViewModel @Inject constructor(
             return
         }
         val state = _uiState.value
-        val localPool = (state.tracks + state.recentlyPlayedTracks.filter { it.sourceType == state.activeSource })
-            .distinctBy { it.id }
+        val localPool = if (state.activeSource == AudioSourceType.LOCAL) {
+            (state.offlineTracks + state.tracks).distinctBy { it.id }
+        } else {
+            (state.tracks + state.recentlyPlayedTracks.filter { it.sourceType == state.activeSource })
+                .distinctBy { it.id }
+        }
         val localMatches = localPool.filter { tr ->
             tr.title.contains(trimmed, ignoreCase = true) ||
                 tr.artistName.contains(trimmed, ignoreCase = true) ||

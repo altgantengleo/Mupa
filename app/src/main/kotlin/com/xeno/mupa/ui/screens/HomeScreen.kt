@@ -576,8 +576,13 @@ class HomeViewModel @Inject constructor(
     }
 
     fun createPlaylistWithTrack(name: String, track: Track) {
-        val created = userPlaylistStore.createPlaylist(name, track.sourceType) ?: return
-        userPlaylistStore.addTrackToPlaylist(created.id, track)
+        // v5.7.0 Fix: hormati activeSource saat ini agar lagu Unduhan di Mode Offline tetap masuk Playlist Offline (LOCAL)!
+        val targetSource = _uiState.value.activeSource
+        userPlaylistStore.createPlaylistWithTracks(name, targetSource, listOf(track))
+    }
+
+    fun createOfflinePlaylist(name: String, tracks: List<Track>) {
+        userPlaylistStore.createPlaylistWithTracks(name, AudioSourceType.LOCAL, tracks)
     }
 
     private fun loadShelves(
@@ -766,6 +771,7 @@ fun HomeScreen(
     onToggleDownloadTrack: (Track) -> Unit = {},
     onAddTrackToPlaylist: (String, Track) -> Unit = { _, _ -> },
     onCreatePlaylistWithTrack: (String, Track) -> Unit = { _, _ -> },
+    onCreateOfflinePlaylist: (String, List<Track>) -> Unit = { _, _ -> },
     onPlayNext: (Track) -> Unit = {},
     onAddToQueue: (Track) -> Unit = {},
     continueTrack: Track? = null,
@@ -782,8 +788,32 @@ fun HomeScreen(
     val bottomInset = contentPadding.calculateBottomPadding()
     val listState = rememberLazyListState()
     var openOfflineArtist by remember { mutableStateOf<OfflineArtistGroup?>(null) }
+    var showOfflinePlaylistBuilder by remember { mutableStateOf(false) }
     var contextTrack by remember { mutableStateOf<Track?>(null) }
     var trackForPlaylistSheet by remember { mutableStateOf<Track?>(null) }
+
+    // v5.7.0: Pembuat Playlist Khusus Mode Offline langsung dari Beranda
+    if (showOfflinePlaylistBuilder) {
+        val offlineDownloaded = remember(uiState.allOfflinePlayableTracks, uiState.offlineTrackIds) {
+            uiState.allOfflinePlayableTracks.filter { it.id in uiState.offlineTrackIds }
+        }
+        val offlineFolders = remember(uiState.allOfflinePlayableTracks, uiState.offlineTrackIds) {
+            uiState.allOfflinePlayableTracks.filter { it.sourceType == AudioSourceType.LOCAL && it.id !in uiState.offlineTrackIds }
+        }
+        OfflinePlaylistBuilderSheet(
+            downloadedTracks = offlineDownloaded,
+            localFolderTracks = offlineFolders,
+            stripArtistName = stripArtistName,
+            onCreateAndSave = { name, selected, playNow ->
+                onCreateOfflinePlaylist(name, selected)
+                showOfflinePlaylistBuilder = false
+                if (playNow && selected.isNotEmpty()) {
+                    onPlayTrack(selected, 0)
+                }
+            },
+            onDismiss = { showOfflinePlaylistBuilder = false },
+        )
+    }
 
     // v5.3.0: Menu aksi lagu saat menahan (long-press) sampul lagu di Beranda (Favorit, Putar Berikutnya, Antrean, Playlist, Unduh)
     contextTrack?.let { tr ->
@@ -1209,6 +1239,80 @@ fun HomeScreen(
                                         leadingIcon = Icons.Rounded.CreateNewFolder,
                                         onClick = onImportLocalFolder,
                                     )
+                                }
+                                item(key = "off_create_playlist") {
+                                    MupaFilterChip(
+                                        label = "+ Playlist Offline",
+                                        selected = false,
+                                        leadingIcon = Icons.Rounded.LibraryMusic,
+                                        onClick = { showOfflinePlaylistBuilder = true },
+                                    )
+                                }
+                            }
+                        }
+
+                        // v5.7.0: Strip "Playlist Offline Kamu" khusus Mode Offline
+                        val offlinePlaylists = uiState.userPlaylists.filter { it.sourceType == AudioSourceType.LOCAL }
+                        if (offlinePlaylists.isNotEmpty()) {
+                            item(key = "home_offline_playlists") {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    MupaSectionHeader(
+                                        title = "Playlist Offline Kamu",
+                                        subtitle = "${offlinePlaylists.size} playlist siap diputar tanpa internet",
+                                        modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        items(
+                                            items = offlinePlaylists,
+                                            key = { "home_off_pl_${it.id}" },
+                                        ) { pl ->
+                                            Column(
+                                                modifier = Modifier
+                                                    .width(136.dp)
+                                                    .clip(MupaRadii.ArtworkMedium)
+                                                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.ArtworkMedium)
+                                                    .clickable(enabled = pl.tracks.isNotEmpty()) {
+                                                        onPlayTrack(pl.tracks, 0)
+                                                    }
+                                                    .padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                if (!pl.customCoverPath.isNullOrBlank()) {
+                                                    MupaArtworkBox(
+                                                        artworkUrl = pl.customCoverPath,
+                                                        contentDescription = pl.name,
+                                                        size = 116.dp,
+                                                        shape = MupaRadii.ArtworkSmall,
+                                                    )
+                                                } else {
+                                                    com.xeno.mupa.core.designsystem.component.MupaCollageCover(
+                                                        artworkUrls = pl.tracks.map { it.artworkUrl },
+                                                        size = 116.dp,
+                                                        shape = MupaRadii.ArtworkSmall,
+                                                    )
+                                                }
+                                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(
+                                                        text = pl.name,
+                                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        text = "${pl.tracks.size} lagu · Offline",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
