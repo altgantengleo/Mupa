@@ -20,6 +20,7 @@ import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.MupaThemePreset
 import com.xeno.mupa.core.model.SearchRegion
+import com.xeno.mupa.core.model.TopSheetStyle
 import com.xeno.mupa.core.model.UserPreferences
 import com.xeno.mupa.data.backup.MupaBackupCodec
 import com.xeno.mupa.data.favorites.FavoritesRepository
@@ -254,6 +255,15 @@ class MupaAppViewModel @Inject constructor(
             )
         }
         viewModelScope.launch { preferencesRepository.setFullPlayerStyle(style) }
+    }
+
+    fun setTopSheetStyle(style: TopSheetStyle) {
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(topSheetStyle = style),
+            )
+        }
+        viewModelScope.launch { preferencesRepository.setTopSheetStyle(style) }
     }
 
     fun setSearchRegion(region: SearchRegion) {
@@ -857,6 +867,7 @@ class MupaAppViewModel @Inject constructor(
             preferencesRepository.setGlassStyle(p.glassStyle)
             preferencesRepository.setThemePreset(p.themePreset)
             preferencesRepository.setFullPlayerStyle(p.fullPlayerStyle)
+            preferencesRepository.setTopSheetStyle(p.topSheetStyle)
             preferencesRepository.setSearchRegion(p.searchRegion)
             preferencesRepository.setOledMode(p.isOledMode)
             preferencesRepository.setAuroraEnabled(p.isAuroraEnabled)

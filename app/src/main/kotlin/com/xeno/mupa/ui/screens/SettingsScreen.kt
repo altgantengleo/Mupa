@@ -140,6 +140,7 @@ import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.HapticIntensity
 import com.xeno.mupa.core.model.MupaThemePreset
 import com.xeno.mupa.core.model.SearchRegion
+import com.xeno.mupa.core.model.TopSheetStyle
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.UserPreferences
 import com.xeno.mupa.data.stats.ListeningStatsSnapshot
@@ -179,6 +180,7 @@ fun SettingsScreen(
     onGlassStyleChange: (GlassStyle) -> Unit,
     onThemePresetChange: (MupaThemePreset) -> Unit = {},
     onFullPlayerStyleChange: (FullPlayerStyle) -> Unit = {},
+    onTopSheetStyleChange: (TopSheetStyle) -> Unit = {},
     onSearchRegionChange: (SearchRegion) -> Unit = {},
     onOledModeChange: (Boolean) -> Unit,
     onUltraDynamicChange: (Boolean) -> Unit,
@@ -1255,6 +1257,34 @@ fun SettingsScreen(
                                         .coerceIn(0, FullPlayerStyle.entries.lastIndex),
                                     onSelect = { idx ->
                                         FullPlayerStyle.entries.getOrNull(idx)?.let(onFullPlayerStyleChange)
+                                    },
+                                )
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            // Gaya Top Sheet / Bilah Status atas: Fade Hitam vs Blur
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Top Sheet",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = preferences.topSheetStyle.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+
+                                MupaSegmentedTabs(
+                                    items = TopSheetStyle.entries.map { it.displayName },
+                                    selectedIndex = TopSheetStyle.entries.indexOf(preferences.topSheetStyle)
+                                        .coerceIn(0, TopSheetStyle.entries.lastIndex),
+                                    onSelect = { idx ->
+                                        TopSheetStyle.entries.getOrNull(idx)?.let(onTopSheetStyleChange)
                                     },
                                 )
                             }

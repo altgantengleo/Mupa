@@ -28,6 +28,7 @@ import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.MupaThemePreset
 import com.xeno.mupa.core.model.QueueSource
 import com.xeno.mupa.core.model.SearchRegion
+import com.xeno.mupa.core.model.TopSheetStyle
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.data.local.LocalImportRules
 import com.xeno.mupa.playback.eq.EqPreset
@@ -69,6 +70,7 @@ fun MupaNavHost(
     onGlassStyleChange: (GlassStyle) -> Unit,
     onThemePresetChange: (MupaThemePreset) -> Unit = {},
     onFullPlayerStyleChange: (FullPlayerStyle) -> Unit = {},
+    onTopSheetStyleChange: (TopSheetStyle) -> Unit = {},
     onSearchRegionChange: (SearchRegion) -> Unit = {},
     onOledModeChange: (Boolean) -> Unit,
     onAuroraEnabledChange: (Boolean) -> Unit,
@@ -440,6 +442,7 @@ fun MupaNavHost(
                 onGlassStyleChange = onGlassStyleChange,
                 onThemePresetChange = onThemePresetChange,
                 onFullPlayerStyleChange = onFullPlayerStyleChange,
+                onTopSheetStyleChange = onTopSheetStyleChange,
                 onSearchRegionChange = onSearchRegionChange,
                 onOledModeChange = onOledModeChange,
                 onUltraDynamicChange = onAuroraEnabledChange,

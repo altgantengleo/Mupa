@@ -5,6 +5,7 @@ import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.MupaThemePreset
 import com.xeno.mupa.core.model.SearchRegion
+import com.xeno.mupa.core.model.TopSheetStyle
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.UserPreferences
 import com.xeno.mupa.data.playlists.MupaSavedCollection
@@ -56,6 +57,7 @@ data class MupaBackupPayload(
     val glassStyle: String = GlassStyle.LIQUID_PLUS.name,
     val themePreset: String = MupaThemePreset.AMBER.name,
     val fullPlayerStyle: String = FullPlayerStyle.MUPA_AURA.name,
+    val topSheetStyle: String = TopSheetStyle.FADE_BLACK.name,
     val searchRegion: String = SearchRegion.INDONESIA.name,
     val isOledMode: Boolean = false,
     val isAuroraEnabled: Boolean = true,
@@ -113,6 +115,7 @@ object MupaBackupCodec {
             glassStyle = preferences.glassStyle.name,
             themePreset = preferences.themePreset.name,
             fullPlayerStyle = preferences.fullPlayerStyle.name,
+            topSheetStyle = preferences.topSheetStyle.name,
             searchRegion = preferences.searchRegion.name,
             isOledMode = preferences.isOledMode,
             isAuroraEnabled = preferences.isAuroraEnabled,
@@ -193,6 +196,7 @@ object MupaBackupCodec {
         val themePreset = MupaThemePreset.entries.firstOrNull { it.name == payload.themePreset }
             ?: MupaThemePreset.AMBER
         val fullPlayerStyle = FullPlayerStyle.fromPersistedName(payload.fullPlayerStyle)
+        val topSheetStyle = TopSheetStyle.fromPersistedName(payload.topSheetStyle)
         val searchRegion = SearchRegion.entries.firstOrNull { it.name == payload.searchRegion }
             ?: SearchRegion.INDONESIA
         val preset = EqPreset.entries.firstOrNull { it.name == payload.eqPreset } ?: EqPreset.FLAT
@@ -228,6 +232,7 @@ object MupaBackupCodec {
                     glassStyle = glass,
                     themePreset = themePreset,
                     fullPlayerStyle = fullPlayerStyle,
+                    topSheetStyle = topSheetStyle,
                     searchRegion = searchRegion,
                     isOledMode = payload.isOledMode,
                     isAuroraEnabled = payload.isAuroraEnabled,

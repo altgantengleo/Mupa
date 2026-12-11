@@ -11,6 +11,20 @@ enum class GlassStyle {
     LIQUID_PLUS,
 }
 
+enum class TopSheetStyle(
+    val displayName: String,
+    val description: String,
+) {
+    FADE_BLACK("Fade Hitam", "Gradasi gelap ringkas di bilah status — super hemat baterai"),
+    BLUR("Blur", "Efek blur progresif lembut di bilah status"),
+    ;
+
+    companion object {
+        fun fromPersistedName(name: String?): TopSheetStyle =
+            entries.firstOrNull { it.name == name } ?: FADE_BLACK
+    }
+}
+
 enum class HapticIntensity(
     val label: String,
     val levelIndex: Int,
@@ -141,6 +155,7 @@ data class UserPreferences(
     val glassStyle: GlassStyle = GlassStyle.SOLID,
     val themePreset: MupaThemePreset = MupaThemePreset.AMBER,
     val fullPlayerStyle: FullPlayerStyle = FullPlayerStyle.MUPA_AURA,
+    val topSheetStyle: TopSheetStyle = TopSheetStyle.FADE_BLACK,
     val searchRegion: SearchRegion = SearchRegion.INDONESIA,
     val isOledMode: Boolean = false,
     val isAuroraEnabled: Boolean = true,

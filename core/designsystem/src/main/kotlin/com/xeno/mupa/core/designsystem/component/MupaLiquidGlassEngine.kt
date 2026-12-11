@@ -502,7 +502,7 @@ internal object MupaMochyProgressiveBlurApi33 {
                 android.graphics.Color.BLACK,
                 android.graphics.Color.TRANSPARENT,
             ),
-            floatArrayOf(0f, 0.67f, 1f),
+            floatArrayOf(0f, 0.35f, 1f),
             Shader.TileMode.CLAMP,
         )
         return RenderEffect.createBlendModeEffect(

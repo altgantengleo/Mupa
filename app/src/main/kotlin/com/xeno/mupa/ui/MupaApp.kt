@@ -71,6 +71,7 @@ import com.xeno.mupa.core.designsystem.theme.LocalPlayerChromeInsets
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.PlayerChromeInsets
 import com.xeno.mupa.core.model.GlassStyle
+import com.xeno.mupa.core.model.TopSheetStyle
 import com.xeno.mupa.core.model.Track
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -103,6 +104,7 @@ fun MupaApp(
     onGlassStyleChange: (GlassStyle) -> Unit,
     onThemePresetChange: (com.xeno.mupa.core.model.MupaThemePreset) -> Unit = {},
     onFullPlayerStyleChange: (com.xeno.mupa.core.model.FullPlayerStyle) -> Unit = {},
+    onTopSheetStyleChange: (TopSheetStyle) -> Unit = {},
     onSearchRegionChange: (com.xeno.mupa.core.model.SearchRegion) -> Unit = {},
     onOledModeChange: (Boolean) -> Unit,
     onAuroraEnabledChange: (Boolean) -> Unit,
@@ -293,7 +295,12 @@ fun MupaApp(
                 useHazeSource &&
                 !isPlayerSheetFullyExpanded &&
                 !isThermalSaver
-            val activeHazeSource = useHazeSource && !isPlayerSheetFullyExpanded && !isThermalSaver && !activeOpticalBackdrop
+            val needsTopBlurHaze = uiState.preferences.topSheetStyle == TopSheetStyle.BLUR &&
+                !appearance.isPerformanceMode
+            val activeHazeSource = (useHazeSource || needsTopBlurHaze) &&
+                !isPlayerSheetFullyExpanded &&
+                !isThermalSaver &&
+                !activeOpticalBackdrop
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -322,6 +329,7 @@ fun MupaApp(
                     onGlassStyleChange = onGlassStyleChange,
                     onThemePresetChange = onThemePresetChange,
                     onFullPlayerStyleChange = onFullPlayerStyleChange,
+                    onTopSheetStyleChange = onTopSheetStyleChange,
                     onSearchRegionChange = onSearchRegionChange,
                     onOledModeChange = onOledModeChange,
                     onAuroraEnabledChange = onAuroraEnabledChange,
@@ -510,12 +518,15 @@ fun MupaApp(
                 }
             }
             if (showTopStatusBlur) {
+                val topSheetStyle = uiState.preferences.topSheetStyle
+                val topStripHeight = statusBarTop + if (topSheetStyle == TopSheetStyle.BLUR) 20.dp else 18.dp
                 MupaProgressiveTopStatusBar(
                     bgColor = bgColor,
+                    topSheetStyle = topSheetStyle,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .height(statusBarTop + 36.dp)
+                        .height(topStripHeight)
                         .testTag("mupa_top_status_scrim")
                         .graphicsLayer {
                             val raw = if (isHomeRoute) homeTopBlurAlpha.floatValue else 1f

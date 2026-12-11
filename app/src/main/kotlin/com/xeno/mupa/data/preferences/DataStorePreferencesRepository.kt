@@ -17,6 +17,7 @@ import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.MupaSearchRegionConfig
 import com.xeno.mupa.core.model.MupaThemePreset
 import com.xeno.mupa.core.model.SearchRegion
+import com.xeno.mupa.core.model.TopSheetStyle
 import com.xeno.mupa.core.model.UserPreferences
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -47,6 +48,7 @@ class DataStorePreferencesRepository @Inject constructor(
                 ?: MupaThemePreset.AMBER
             val fullStyleName = prefs[KEY_FULL_PLAYER_STYLE] ?: FullPlayerStyle.MUPA_AURA.name
             val fullPlayerStyle = FullPlayerStyle.fromPersistedName(fullStyleName)
+            val topSheetStyle = TopSheetStyle.fromPersistedName(prefs[KEY_TOP_SHEET_STYLE])
             val searchRegionName = prefs[KEY_SEARCH_REGION] ?: SearchRegion.INDONESIA.name
             val searchRegion = SearchRegion.entries.firstOrNull { it.name == searchRegionName }
                 ?: SearchRegion.INDONESIA
@@ -62,6 +64,7 @@ class DataStorePreferencesRepository @Inject constructor(
                 glassStyle = glassStyle,
                 themePreset = themePreset,
                 fullPlayerStyle = fullPlayerStyle,
+                topSheetStyle = topSheetStyle,
                 searchRegion = searchRegion,
                 isOledMode = prefs[KEY_OLED_MODE] ?: false,
                 isAuroraEnabled = prefs[KEY_ULTRA_DYNAMIC_ENABLED] ?: prefs[KEY_AURORA_ENABLED] ?: true,
@@ -128,6 +131,12 @@ class DataStorePreferencesRepository @Inject constructor(
     override suspend fun setFullPlayerStyle(style: FullPlayerStyle) {
         dataStore.edit { prefs ->
             prefs[KEY_FULL_PLAYER_STYLE] = style.name
+        }
+    }
+
+    override suspend fun setTopSheetStyle(style: TopSheetStyle) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TOP_SHEET_STYLE] = style.name
         }
     }
 
@@ -293,6 +302,7 @@ class DataStorePreferencesRepository @Inject constructor(
         val KEY_GLASS_STYLE = stringPreferencesKey("glass_style")
         val KEY_THEME_PRESET = stringPreferencesKey("theme_preset")
         val KEY_FULL_PLAYER_STYLE = stringPreferencesKey("full_player_style")
+        val KEY_TOP_SHEET_STYLE = stringPreferencesKey("top_sheet_style")
         val KEY_SEARCH_REGION = stringPreferencesKey("search_region")
         val KEY_OLED_MODE = booleanPreferencesKey("oled_mode")
         val KEY_AURORA_ENABLED = booleanPreferencesKey("aurora_enabled")

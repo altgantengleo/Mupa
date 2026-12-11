@@ -29,6 +29,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.paletteSpec
 import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.MupaThemePreset
+import com.xeno.mupa.core.model.TopSheetStyle
 import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -442,6 +443,7 @@ fun Modifier.mupaThemeCardSurface(
 @Composable
 fun MupaProgressiveTopStatusBar(
     bgColor: Color,
+    topSheetStyle: TopSheetStyle = TopSheetStyle.FADE_BLACK,
     modifier: Modifier = Modifier,
 ) {
     val appearance = LocalMupaAppearance.current
@@ -451,34 +453,32 @@ fun MupaProgressiveTopStatusBar(
     val isThermalSaver = LocalMupaThermalSaver.current
     val density = LocalDensity.current
 
-    val useOpticalProgressive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+    val wantsBlur = topSheetStyle == TopSheetStyle.BLUR && !isThermalSaver && !appearance.isPerformanceMode
+    val useOpticalProgressive = wantsBlur &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         LocalView.current.isHardwareAccelerated &&
         style == GlassStyle.LIQUID_PLUS &&
-        appearance.shouldUseBlurEffect &&
-        !isThermalSaver &&
         backdropState != null &&
         backdropState.isCaptureActive
 
-    val useHazeProgressive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-        style != GlassStyle.SOLID &&
-        appearance.shouldUseBlurEffect &&
-        !isThermalSaver &&
+    val useHazeProgressive = wantsBlur &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
         !useOpticalProgressive &&
         hazeState != null
 
     val topScrimBrush = androidx.compose.runtime.remember(bgColor, useOpticalProgressive, useHazeProgressive) {
         if (useOpticalProgressive || useHazeProgressive) {
-            // Persis kurva scrim atas Mochy HomeScreen (0.0 -> 0.80, 0.30 -> 0.50, 0.62 -> 0.22, 1.0 -> 0.0)
+            // Scrim tipis supaya blur kaca tetap tembus bening & jam tetap kontras
             Brush.verticalGradient(
-                0.0f to bgColor.copy(alpha = 0.80f),
-                0.30f to bgColor.copy(alpha = 0.50f),
-                0.62f to bgColor.copy(alpha = 0.22f),
+                0.0f to bgColor.copy(alpha = 0.56f),
+                0.45f to bgColor.copy(alpha = 0.22f),
                 1.0f to Color.Transparent,
             )
         } else {
+            // Mode Fade Hitam klasik: ringkas, bersih, 0 beban GPU blur
             Brush.verticalGradient(
                 0.0f to bgColor.copy(alpha = 0.96f),
-                0.58f to bgColor.copy(alpha = 0.76f),
+                0.55f to bgColor.copy(alpha = 0.76f),
                 1.0f to Color.Transparent,
             )
         }
@@ -486,7 +486,7 @@ fun MupaProgressiveTopStatusBar(
 
     val blurModifier = when {
         useOpticalProgressive -> {
-            val blurPx = with(density) { 18.dp.toPx() }
+            val blurPx = with(density) { 14.dp.toPx() }
             Modifier.mupaProgressiveTopBlur(
                 backdropState = backdropState!!,
                 blurRadiusPx = blurPx,
@@ -496,9 +496,9 @@ fun MupaProgressiveTopStatusBar(
         }
         useHazeProgressive -> {
             Modifier.hazeEffect(state = hazeState!!) {
-                blurRadius = 22.dp
+                blurRadius = 16.dp
                 backgroundColor = bgColor
-                tints = listOf(HazeTint(bgColor.copy(alpha = 0.24f)))
+                tints = listOf(HazeTint(bgColor.copy(alpha = 0.20f)))
                 progressive = HazeProgressive.verticalGradient(
                     startIntensity = 1f,
                     endIntensity = 0f,

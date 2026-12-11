@@ -8,6 +8,7 @@ import com.xeno.mupa.core.model.HapticIntensity
 import com.xeno.mupa.core.model.MupaThemePreset
 import com.xeno.mupa.core.model.Playlist
 import com.xeno.mupa.core.model.SearchRegion
+import com.xeno.mupa.core.model.TopSheetStyle
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.UserPreferences
 import kotlinx.coroutines.flow.Flow
@@ -56,6 +57,7 @@ interface PreferencesRepository {
     suspend fun setGlassStyle(style: GlassStyle)
     suspend fun setThemePreset(preset: MupaThemePreset) = Unit
     suspend fun setFullPlayerStyle(style: FullPlayerStyle) = Unit
+    suspend fun setTopSheetStyle(style: TopSheetStyle) = Unit
     suspend fun setSearchRegion(region: SearchRegion) = Unit
     suspend fun setOledMode(enabled: Boolean)
     suspend fun setAuroraEnabled(enabled: Boolean)

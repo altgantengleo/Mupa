@@ -300,6 +300,7 @@ class MainActivity : ComponentActivity() {
                     onGlassStyleChange = appViewModel::setGlassStyle,
                     onThemePresetChange = appViewModel::setThemePreset,
                     onFullPlayerStyleChange = appViewModel::setFullPlayerStyle,
+                    onTopSheetStyleChange = appViewModel::setTopSheetStyle,
                     onSearchRegionChange = appViewModel::setSearchRegion,
                     onOledModeChange = appViewModel::setOledMode,
                     onAuroraEnabledChange = appViewModel::setAuroraEnabled,
