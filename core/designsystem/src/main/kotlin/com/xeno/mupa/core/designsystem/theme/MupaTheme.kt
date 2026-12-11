@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.Dp
@@ -80,6 +81,7 @@ val LocalPlayerChromeInsets = compositionLocalOf { PlayerChromeInsets() }
 val LocalMupaHazeState = compositionLocalOf<HazeState?> { null }
 val LocalMupaBackdropState = compositionLocalOf<MupaBackdropState?> { null }
 val LocalMupaThermalSaver = compositionLocalOf { false }
+val LocalMupaHomeTopBlurAlpha = compositionLocalOf<MutableFloatState?> { null }
 
 @Composable
 fun MupaTheme(

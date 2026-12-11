@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -403,5 +404,117 @@ fun Modifier.mupaOpticalLiquidGlass(
             )
             surfaceLayer.renderEffect = effect?.asComposeRenderEffect()
             drawLayer(surfaceLayer)
+        }
+}
+
+/**
+ * AGSL Progressive Top Blur ala Mochy (v5.6.2, API 33+):
+ * - Hanya 1 pass: blur terkuantisasi (`MupaBlurEffectCache`) pada resolusi 1/2 (beban GPU 1/4)
+ *   + fade smoothstep dari atas (penuh) ke bawah (0% transparan) + micro-dither OLED.
+ * - Radius dikunci tetap (0 rebuild shader saat scroll); intensitas diatur lewat `graphicsLayer { alpha }`.
+ */
+internal object MupaProgressiveTopBlurShaderApi33 {
+
+    private const val PROGRESSIVE_TOP_BLUR_AGSL = """
+        uniform shader uBackdrop;
+        uniform float uHeight;
+        uniform float3 uTintRgb;
+        uniform float uTintAlpha;
+
+        half4 main(float2 fragCoord) {
+            float t = clamp(fragCoord.y / max(uHeight, 1.0), 0.0, 1.0);
+            float mask = 1.0 - smoothstep(0.12, 1.0, t);
+            mask = mask * mask;
+            half4 c = uBackdrop.eval(fragCoord);
+            half3 blended = mix(c.rgb, half3(uTintRgb), half(uTintAlpha * mask));
+            float grain = fract(sin(dot(fragCoord, float2(12.9898, 78.233))) * 43758.5453);
+            blended += half3((grain - 0.5) / 255.0);
+            half a = half(mask);
+            return half4(clamp(blended, half3(0.0), half3(1.0)) * a, a);
+        }
+    """
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    fun createShaderHolder(): Any = RuntimeShader(PROGRESSIVE_TOP_BLUR_AGSL)
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    fun buildEffect(
+        shaderHolder: Any,
+        halfHeightPx: Float,
+        halfBlurRadiusPx: Float,
+        tintColor: Color,
+        tintAlpha: Float,
+    ): RenderEffect? {
+        val shader = shaderHolder as? RuntimeShader ?: return null
+        if (halfHeightPx < 2f) return null
+        shader.setFloatUniform("uHeight", halfHeightPx)
+        shader.setFloatUniform("uTintRgb", tintColor.red, tintColor.green, tintColor.blue)
+        shader.setFloatUniform("uTintAlpha", tintAlpha.coerceIn(0f, 0.85f))
+        val fadeEffect = RenderEffect.createRuntimeShaderEffect(shader, "uBackdrop")
+        val blurEffect = MupaBlurEffectCache.getBlurEffect(halfBlurRadiusPx)
+        return if (blurEffect != null) {
+            RenderEffect.createChainEffect(fadeEffect, blurEffect)
+        } else {
+            fadeEffect
+        }
+    }
+}
+
+/**
+ * Modifier draw-phase untuk Progressive Top Status Blur (API 33+, sibling dari [MupaBackdropState]):
+ * - Merekam irisan atas [backdropState.layer] pada resolusi 1/2 lalu di-upscale halus -> < 0.1 ms/frame.
+ * - Tidak pernah memanggil capture ulang backdrop (0 extra capture, 0 feedback loop).
+ */
+fun Modifier.mupaProgressiveTopBlur(
+    backdropState: MupaBackdropState,
+    blurRadiusPx: Float,
+    tintColor: Color,
+    tintAlpha: Float = 0.28f,
+): Modifier = composed {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !LocalView.current.isHardwareAccelerated) {
+        return@composed this
+    }
+
+    val surfaceLayer = rememberGraphicsLayer()
+    val shaderHolder = remember { MupaProgressiveTopBlurShaderApi33.createShaderHolder() }
+    var surfaceOffsetInRoot by remember { mutableStateOf(Offset.Zero) }
+
+    this
+        .onGloballyPositioned { coords ->
+            surfaceOffsetInRoot = coords.positionInRoot()
+        }
+        .drawBehind {
+            if (!drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@drawBehind
+            if (!backdropState.isCaptureActive || !backdropState.hasCapturedFrame) return@drawBehind
+            val w = size.width
+            val h = size.height
+            if (w < 2f || h < 2f) return@drawBehind
+
+            val halfW = (w * 0.5f).roundToInt().coerceAtLeast(1)
+            val halfH = (h * 0.5f).roundToInt().coerceAtLeast(1)
+            val scaleDownX = halfW / w
+            val scaleDownY = halfH / h
+            val dx = backdropState.sourceOffsetInRoot.x - surfaceOffsetInRoot.x
+            val dy = backdropState.sourceOffsetInRoot.y - surfaceOffsetInRoot.y
+
+            surfaceLayer.record(size = IntSize(halfW, halfH)) {
+                scale(scaleX = scaleDownX, scaleY = scaleDownY, pivot = Offset.Zero) {
+                    translate(left = dx, top = dy) {
+                        drawLayer(backdropState.layer)
+                    }
+                }
+            }
+
+            val effect = MupaProgressiveTopBlurShaderApi33.buildEffect(
+                shaderHolder = shaderHolder,
+                halfHeightPx = halfH.toFloat(),
+                halfBlurRadiusPx = blurRadiusPx * 0.5f,
+                tintColor = tintColor,
+                tintAlpha = tintAlpha,
+            )
+            surfaceLayer.renderEffect = effect?.asComposeRenderEffect()
+            scale(scaleX = w / halfW, scaleY = h / halfH, pivot = Offset.Zero) {
+                drawLayer(surfaceLayer)
+            }
         }
 }

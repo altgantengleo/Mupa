@@ -29,6 +29,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.paletteSpec
 import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.MupaThemePreset
+import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
@@ -430,4 +431,86 @@ fun Modifier.mupaThemeCardSurface(
             )
     }
 }
+
+/**
+ * Bilah status blur progresif ala Mochy (v5.6.2):
+ * - Wajib dipasang sebagai SIBLING di luar `mupaBackdropSource` / `hazeSource` (0 render-feedback loop).
+ * - LIQUID_PLUS (API 33+): AGSL downscale 1/2 + blur terkuantisasi + fade smoothstep (< 0.1 ms/frame).
+ * - CRYSTAL (API 31+): HazeProgressive.verticalGradient bawaan Haze 1.5.2.
+ * - SOLID / Thermal Saver / API < 31: Gradasi scrim ringan (0 beban GPU blur).
+ */
+@Composable
+fun MupaProgressiveTopStatusBar(
+    bgColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val appearance = LocalMupaAppearance.current
+    val style = appearance.glassStyle
+    val hazeState = LocalMupaHazeState.current
+    val backdropState = LocalMupaBackdropState.current
+    val isThermalSaver = LocalMupaThermalSaver.current
+    val density = LocalDensity.current
+
+    val useOpticalProgressive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        LocalView.current.isHardwareAccelerated &&
+        style == GlassStyle.LIQUID_PLUS &&
+        appearance.shouldUseBlurEffect &&
+        !isThermalSaver &&
+        backdropState != null &&
+        backdropState.isCaptureActive
+
+    val useHazeProgressive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        style != GlassStyle.SOLID &&
+        appearance.shouldUseBlurEffect &&
+        !isThermalSaver &&
+        !useOpticalProgressive &&
+        hazeState != null
+
+    val topScrimBrush = androidx.compose.runtime.remember(bgColor, useOpticalProgressive, useHazeProgressive) {
+        if (useOpticalProgressive || useHazeProgressive) {
+            Brush.verticalGradient(
+                0.0f to bgColor.copy(alpha = 0.46f),
+                0.52f to bgColor.copy(alpha = 0.18f),
+                1.0f to Color.Transparent,
+            )
+        } else {
+            Brush.verticalGradient(
+                0.0f to bgColor.copy(alpha = 0.96f),
+                0.58f to bgColor.copy(alpha = 0.76f),
+                1.0f to Color.Transparent,
+            )
+        }
+    }
+
+    val blurModifier = when {
+        useOpticalProgressive -> {
+            val blurPx = with(density) { 26.dp.toPx() }
+            Modifier.mupaProgressiveTopBlur(
+                backdropState = backdropState!!,
+                blurRadiusPx = blurPx,
+                tintColor = bgColor,
+                tintAlpha = if (appearance.isOledMode) 0.34f else 0.24f,
+            )
+        }
+        useHazeProgressive -> {
+            Modifier.hazeEffect(state = hazeState!!) {
+                blurRadius = 22.dp
+                backgroundColor = bgColor
+                tints = listOf(HazeTint(bgColor.copy(alpha = 0.24f)))
+                progressive = HazeProgressive.verticalGradient(
+                    startIntensity = 1f,
+                    endIntensity = 0f,
+                )
+            }
+        }
+        else -> Modifier
+    }
+
+    Box(
+        modifier = modifier
+            .then(blurModifier)
+            .background(topScrimBrush),
+    )
+}
+
 

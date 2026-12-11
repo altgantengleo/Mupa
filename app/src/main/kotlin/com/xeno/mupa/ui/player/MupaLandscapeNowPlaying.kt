@@ -1016,14 +1016,20 @@ private fun LandscapeMiniActionChip(
 ) {
     val bgColor = when {
         active -> MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
-        translucentBackdrop -> Color.Black.copy(alpha = 0.34f)
-        else -> Color.White.copy(alpha = 0.08f)
+        translucentBackdrop -> Color.White.copy(alpha = 0.13f)
+        else -> Color.White.copy(alpha = 0.09f)
+    }
+    val borderColor = when {
+        active -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+        translucentBackdrop -> Color.White.copy(alpha = 0.22f)
+        else -> Color.White.copy(alpha = 0.14f)
     }
     Row(
         modifier = modifier
             .height(34.dp)
             .clip(MupaRadii.Pill)
             .background(bgColor)
+            .border(0.75.dp, borderColor, MupaRadii.Pill)
             .clickable(onClick = onClick)
             .padding(horizontal = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1032,28 +1038,39 @@ private fun LandscapeMiniActionChip(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (active) MaterialTheme.colorScheme.primary else MupaPalette.LogoCream.copy(alpha = 0.88f),
+            tint = if (active) MaterialTheme.colorScheme.primary else MupaPalette.LogoCream.copy(alpha = 0.90f),
             modifier = Modifier.size(14.dp),
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-            color = if (active) MaterialTheme.colorScheme.primary else MupaPalette.LogoCream.copy(alpha = 0.90f),
+            color = if (active) MaterialTheme.colorScheme.primary else MupaPalette.LogoCream.copy(alpha = 0.92f),
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
         )
         if (badgeCount != null && badgeCount > 0) {
-            Text(
-                text = if (badgeCount > 99) "99+" else badgeCount.toString(),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                color = if (active) MaterialTheme.colorScheme.primary else MupaPalette.LogoCream.copy(alpha = 0.68f),
-                maxLines = 1,
-                softWrap = false,
-            )
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(
+                        if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                        else Color.White.copy(alpha = 0.14f),
+                    )
+                    .padding(horizontal = 4.5.dp, vertical = 0.5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = if (active) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.90f),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
     }
 }

@@ -17,10 +17,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -50,6 +53,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -120,11 +125,28 @@ fun MupaQueueOverlay(
     val haptics = LocalMupaHaptics.current
     val density = LocalDensity.current
     val primaryAccent = MaterialTheme.colorScheme.primary
+    val useTranslucentGlass = !appearance.isOledMode &&
+        appearance.glassStyle != com.xeno.mupa.core.model.GlassStyle.SOLID
     val backgroundColor = when {
         appearance.isOledMode -> MupaPalette.OledBackground
         appearance.shouldRenderUltraDynamic -> appearance.effectiveUltraDynamicPalette.bgDeep
         else -> MaterialTheme.colorScheme.background
     }
+    val sheetGlassBrush = remember(backgroundColor, useTranslucentGlass) {
+        if (useTranslucentGlass) {
+            Brush.verticalGradient(
+                0.0f to backgroundColor.copy(alpha = 0.56f),
+                0.28f to backgroundColor.copy(alpha = 0.74f),
+                1.0f to backgroundColor.copy(alpha = 0.88f),
+            )
+        } else {
+            Brush.verticalGradient(listOf(backgroundColor, backgroundColor))
+        }
+    }
+    val cardGlassFill = if (useTranslucentGlass) Color.White.copy(alpha = 0.09f) else MaterialTheme.colorScheme.surfaceContainer
+    val pillGlassFill = if (useTranslucentGlass) Color.White.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceContainer
+    val pillGlassBorder = if (useTranslucentGlass) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.outlineVariant
+    val dividerGlassColor = if (useTranslucentGlass) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.outlineVariant
     val currentTrack = queue.getOrNull(currentIndex)
     val upcomingStartQueueIdx = (currentIndex + 1).coerceAtLeast(0)
 
@@ -279,14 +301,48 @@ fun MupaQueueOverlay(
     val totalDurationMs = queue.sumOf { it.durationMs.coerceAtLeast(0L) }
     val totalDurationLabel = TrackDisplayRules.formatDuration(totalDurationMs)
 
+    val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(backgroundColor)
+            .then(
+                if (useTranslucentGlass) {
+                    Modifier
+                        .clip(sheetShape)
+                        .background(sheetGlassBrush)
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.verticalGradient(
+                                0.0f to Color.White.copy(alpha = 0.24f),
+                                0.20f to Color.White.copy(alpha = 0.06f),
+                                1.0f to Color.Transparent,
+                            ),
+                            shape = sheetShape,
+                        )
+                } else {
+                    Modifier.background(backgroundColor)
+                },
+            )
             .statusBarsPadding()
             .navigationBarsPadding()
             .displayCutoutPadding(),
     ) {
+        if (useTranslucentGlass) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(MupaRadii.Pill)
+                        .background(Color.White.copy(alpha = 0.30f)),
+                )
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -350,8 +406,12 @@ fun MupaQueueOverlay(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(MupaRadii.ArtworkMedium)
-                        .background(MaterialTheme.colorScheme.surfaceContainer)
-                        .border(1.dp, primaryAccent.copy(alpha = 0.35f), MupaRadii.ArtworkMedium)
+                        .background(cardGlassFill)
+                        .border(
+                            width = 1.dp,
+                            color = if (useTranslucentGlass) primaryAccent.copy(alpha = 0.45f) else primaryAccent.copy(alpha = 0.35f),
+                            shape = MupaRadii.ArtworkMedium,
+                        )
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -403,13 +463,13 @@ fun MupaQueueOverlay(
                 modifier = Modifier
                     .clip(MupaRadii.Pill)
                     .background(
-                        if (isSmartPickerEnabled) primaryAccent.copy(alpha = 0.18f)
-                        else MaterialTheme.colorScheme.surfaceContainer,
+                        if (isSmartPickerEnabled) primaryAccent.copy(alpha = 0.20f)
+                        else pillGlassFill,
                     )
                     .border(
                         width = 1.dp,
                         color = if (isSmartPickerEnabled) primaryAccent.copy(alpha = 0.55f)
-                        else MaterialTheme.colorScheme.outlineVariant,
+                        else pillGlassBorder,
                         shape = MupaRadii.Pill,
                     )
                     .clickable(onClick = onToggleSmartPicker)
@@ -441,8 +501,8 @@ fun MupaQueueOverlay(
                 Row(
                     modifier = Modifier
                         .clip(MupaRadii.Pill)
-                        .background(MaterialTheme.colorScheme.surfaceContainer)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
+                        .background(pillGlassFill)
+                        .border(1.dp, pillGlassBorder, MupaRadii.Pill)
                         .clickable(onClick = onClearManualQueue)
                         .padding(horizontal = 11.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -491,7 +551,7 @@ fun MupaQueueOverlay(
         }
 
         HorizontalDivider(
-            color = MaterialTheme.colorScheme.outlineVariant,
+            color = dividerGlassColor,
             modifier = Modifier.padding(horizontal = 20.dp),
         )
 

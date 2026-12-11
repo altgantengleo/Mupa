@@ -265,10 +265,19 @@ internal fun NowPlayingActionButton(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = 6.dp, y = (-4).dp)
+                        .offset(x = 7.dp, y = (-4).dp)
                         .clip(CircleShape)
-                        .background(if (active) MaterialTheme.colorScheme.primary else MupaPalette.Surface2)
-                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                        .background(
+                            if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.90f)
+                            else Color.White.copy(alpha = 0.16f),
+                        )
+                        .border(
+                            width = 0.75.dp,
+                            color = if (active) MaterialTheme.colorScheme.primary
+                            else Color.White.copy(alpha = 0.30f),
+                            shape = CircleShape,
+                        )
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -279,7 +288,7 @@ internal fun NowPlayingActionButton(
                             fontWeight = FontWeight.Bold,
                             fontFeatureSettings = TABULAR_NUMS_FEATURE,
                         ),
-                        color = if (active) MupaPalette.LogoCharcoal else MupaPalette.LogoCream,
+                        color = if (active) MupaPalette.LogoCharcoal else Color.White,
                     )
                 }
             }

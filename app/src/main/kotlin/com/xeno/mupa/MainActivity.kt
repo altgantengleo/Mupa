@@ -68,6 +68,7 @@ import kotlinx.coroutines.delay
 class MainActivity : ComponentActivity() {
     private val openNowPlayingSignal = mutableIntStateOf(0)
     private val openUpdateSheetSignal = mutableIntStateOf(0)
+    private val widgetAutoPlaySignal = mutableIntStateOf(0)
 
     override fun onStart() {
         super.onStart()
@@ -90,6 +91,9 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(MupaUpdateNotifier.EXTRA_OPEN_UPDATE_SHEET, false)) {
             openUpdateSheetSignal.intValue += 1
         }
+        if (intent.getBooleanExtra(com.xeno.mupa.widget.MupaWidgetUpdater.EXTRA_WIDGET_AUTO_PLAY, false)) {
+            widgetAutoPlaySignal.intValue += 1
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -100,6 +104,9 @@ class MainActivity : ComponentActivity() {
         }
         if (intent?.getBooleanExtra(MupaUpdateNotifier.EXTRA_OPEN_UPDATE_SHEET, false) == true) {
             openUpdateSheetSignal.intValue += 1
+        }
+        if (intent?.getBooleanExtra(com.xeno.mupa.widget.MupaWidgetUpdater.EXTRA_WIDGET_AUTO_PLAY, false) == true) {
+            widgetAutoPlaySignal.intValue += 1
         }
 
         var keepSplash = true
@@ -134,6 +141,16 @@ class MainActivity : ComponentActivity() {
             val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
 
             keepSplash = !uiState.isReady
+
+            // v5.6.2: Cold-start auto-play saat tombol Play widget ditekan ketika proses aplikasi sudah mati
+            LaunchedEffect(widgetAutoPlaySignal.intValue, uiState.isReady, playerState.currentTrack) {
+                if (widgetAutoPlaySignal.intValue > 0 && uiState.isReady && playerState.currentTrack != null) {
+                    widgetAutoPlaySignal.intValue = 0
+                    if (!playerState.isPlaying) {
+                        playerViewModel.togglePlayPause()
+                    }
+                }
+            }
 
             val isThermalSaver by com.xeno.mupa.performance.MupaThermalGovernor.isThermalSaverActive.collectAsStateWithLifecycle()
             LaunchedEffect(uiState.preferences.flagshipHyperEngineEnabled, uiState.preferences.isPerformanceMode, isThermalSaver) {

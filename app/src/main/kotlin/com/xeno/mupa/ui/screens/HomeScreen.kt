@@ -930,16 +930,18 @@ fun HomeScreen(
     }
     val bgColor = MaterialTheme.colorScheme.background
 
-    val showScrolledStatusScrim by remember(listState) {
+    val topBlurAlphaState = com.xeno.mupa.core.designsystem.theme.LocalMupaHomeTopBlurAlpha.current
+    val statusScrimAlpha by remember(listState) {
         derivedStateOf {
-            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 280
+            when {
+                listState.firstVisibleItemIndex > 0 -> 1f
+                else -> (listState.firstVisibleItemScrollOffset / 240f).coerceIn(0f, 1f)
+            }
         }
     }
-    val statusScrimAlpha by animateFloatAsState(
-        targetValue = if (showScrolledStatusScrim) 1f else 0f,
-        animationSpec = MupaMotion.standardTween(220),
-        label = "homeStatusScrimAlpha",
-    )
+    androidx.compose.runtime.LaunchedEffect(statusScrimAlpha, topBlurAlphaState) {
+        topBlurAlphaState?.floatValue = statusScrimAlpha
+    }
 
     val heroPages = remember(uiState.mixHero, uiState.shelves, uiState.recentlyPlayedTracks, continueTrack, continueQueue, continueIndex, stripArtistName) {
         // Hero Beranda menampilkan HANYA lagu terakhir yang diputar (bukan Mix Mupa) sesuai arahan user.
@@ -1531,23 +1533,6 @@ fun HomeScreen(
             }
         }
 
-        // Scrim status bar adaptif saat Beranda di-scroll melewati Hero agar judul rak tidak bertabrakan dengan jam/baterai
-        if (topInset > 0.dp && statusScrimAlpha > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(topInset + 24.dp)
-                    .graphicsLayer { alpha = statusScrimAlpha }
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to bgColor.copy(alpha = 0.96f),
-                            0.65f to bgColor.copy(alpha = 0.78f),
-                            1.0f to Color.Transparent,
-                        ),
-                    ),
-            )
-        }
     }
 }
 

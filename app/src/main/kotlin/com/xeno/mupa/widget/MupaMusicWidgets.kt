@@ -98,20 +98,14 @@ class MupaWidgetActionReceiver : BroadcastReceiver() {
             else -> false
         }
         if (!handledDirect) {
-            val svcIntent = Intent(context, MupaPlaybackService::class.java).setAction(action)
-            runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(svcIntent)
-                } else {
-                    context.startService(svcIntent)
-                }
-            }.onFailure {
-                val launch = Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    putExtra(MupaPlaybackService.EXTRA_OPEN_NOW_PLAYING, true)
-                }
-                runCatching { context.startActivity(launch) }
+            // v5.6.2 Fix Cold-Start Widget Play: hindari ForegroundServiceStartNotAllowedException Android 12-16
+            // dan masalah service kosong (mediaItemCount == 0) dengan membangunkan MainActivity + auto-play.
+            val launch = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(MupaPlaybackService.EXTRA_OPEN_NOW_PLAYING, true)
+                putExtra(MupaWidgetUpdater.EXTRA_WIDGET_AUTO_PLAY, action == MupaPlaybackService.ACTION_WIDGET_PLAY_PAUSE)
             }
+            runCatching { context.startActivity(launch) }
         }
     }
 }
@@ -130,6 +124,8 @@ object MupaWidgetUpdater {
     fun attachHttpClient(client: OkHttpClient) {
         sharedHttpClient = client
     }
+    const val EXTRA_WIDGET_AUTO_PLAY = "com.xeno.mupa.extra.WIDGET_AUTO_PLAY"
+
     private const val PREFS_NAME = "mupa_widget_state"
     private const val KEY_TITLE = "title"
     private const val KEY_ARTIST = "artist"
@@ -137,6 +133,8 @@ object MupaWidgetUpdater {
     private const val KEY_PLAYING = "playing"
     private const val KEY_FAVORITE = "favorite"
     private const val KEY_REPEAT = "repeat"
+    private const val KEY_POSITION_MS = "position_ms"
+    private const val KEY_DURATION_MS = "duration_ms"
     private const val DEFAULT_ACCENT = 0xFFFF5A3C.toInt()
     private const val FAV_ACTIVE_COLOR = 0xFFFF5A3C.toInt()
     private const val IDLE_ICON_COLOR = 0xCCF6F4EF.toInt()
@@ -170,6 +168,9 @@ object MupaWidgetUpdater {
 
     @Volatile
     private var liveDurationMs: Long = 0L
+
+    @Volatile
+    private var lastPersistedProgressEpochSec: Long = -1L
 
     private data class FlipState(var child: Int = 0, var lastPrimary: String = "")
     private val flipStates = ConcurrentHashMap<Int, FlipState>()
@@ -239,13 +240,17 @@ object MupaWidgetUpdater {
             .putBoolean(KEY_PLAYING, isPlaying)
             .putBoolean(KEY_FAVORITE, isFavorite)
             .putBoolean(KEY_REPEAT, isRepeatActive)
+            .putLong(KEY_POSITION_MS, livePositionMs)
+            .putLong(KEY_DURATION_MS, liveDurationMs)
             .apply()
         refreshAll(appCtx)
     }
 
     /**
-     * Pembaruan ringan (lirik aktif + progres 4×2) tanpa disk write.
-     * Otomatis dilewati bila tidak ada widget terpasang atau layar sedang mati.
+     * Pembaruan ringan v5.6.2 (anti-kedip & hemat Binder IPC):
+     * - Jika hanya detik progres yang berubah (bukan pergantian lirik), kirim `partiallyUpdateAppWidget()`
+     *   hanya untuk progress bar & timestamp di 4×2 (0 bitmap dikirim ulang, 0 flicker ViewFlipper!).
+     * - Checkpoint posisi ke SharedPreferences setiap 5 detik agar progress tidak reset ke 0:00 pasca proses mati.
      */
     fun updateLiveTick(
         context: Context,
@@ -263,7 +268,42 @@ object MupaWidgetUpdater {
         liveDurationMs = durationMs.coerceAtLeast(0L)
         liveCurrentLyric = currentLyric
         liveNextLyric = nextLyric
-        refreshAll(appCtx, animateLyricFlip = lyricChanged)
+
+        val posSec = livePositionMs / 1000L
+        if (lastPersistedProgressEpochSec < 0L || kotlin.math.abs(posSec - lastPersistedProgressEpochSec) >= 5L) {
+            lastPersistedProgressEpochSec = posSec
+            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putLong(KEY_POSITION_MS, livePositionMs)
+                .putLong(KEY_DURATION_MS, liveDurationMs)
+                .apply()
+        }
+
+        if (lyricChanged) {
+            refreshAll(appCtx, animateLyricFlip = true)
+        } else {
+            pushPartialProgressTick(appCtx)
+        }
+    }
+
+    private fun pushPartialProgressTick(appCtx: Context) {
+        val mgr = AppWidgetManager.getInstance(appCtx)
+        val ids4x2 = mgr.getAppWidgetIds(ComponentName(appCtx, MupaWidgetCard4x2Provider::class.java))
+        if (ids4x2.isEmpty()) return
+        val progress = if (liveDurationMs > 0L) {
+            ((livePositionMs * 1000L) / liveDurationMs).toInt().coerceIn(0, 1000)
+        } else {
+            0
+        }
+        val partial = RemoteViews(appCtx.packageName, R.layout.widget_mupa_4x2).apply {
+            setProgressBar(R.id.widget_progress, 1000, progress, false)
+            setTextViewText(R.id.widget_elapsed, formatClock(livePositionMs))
+            setTextViewText(R.id.widget_duration, formatClock(liveDurationMs))
+        }
+        runCatching {
+            ids4x2.forEach { widgetId ->
+                mgr.partiallyUpdateAppWidget(widgetId, partial)
+            }
+        }
     }
 
     fun refreshAll(context: Context, animateLyricFlip: Boolean = false) {
@@ -281,6 +321,14 @@ object MupaWidgetUpdater {
         val isPlaying = prefs.getBoolean(KEY_PLAYING, false)
         val isFavorite = prefs.getBoolean(KEY_FAVORITE, false)
         val isRepeatActive = prefs.getBoolean(KEY_REPEAT, false)
+        if (liveDurationMs <= 0L) {
+            val savedDur = prefs.getLong(KEY_DURATION_MS, 0L).coerceAtLeast(0L)
+            val savedPos = prefs.getLong(KEY_POSITION_MS, 0L).coerceAtLeast(0L)
+            if (savedDur > 0L) {
+                liveDurationMs = savedDur
+                livePositionMs = savedPos.coerceAtMost(savedDur)
+            }
+        }
 
         val cached = if (
             artworkUrl != null &&
@@ -354,11 +402,6 @@ object MupaWidgetUpdater {
         val primaryLine = if (hasSynced) liveCurrentLyric else title
         val secondaryLine = if (hasSynced) liveNextLyric else artist
         val headerLine = if (hasSynced) "$title — $artist" else "MUPA"
-        val combinedBarTitle = if (title == "Mupa" && artist == "Ketuk untuk memutar") {
-            "Mupa — Ketuk untuk memutar"
-        } else {
-            "$title — $artist"
-        }
 
         runCatching {
             ids2x2.forEach { widgetId ->
@@ -382,12 +425,10 @@ object MupaWidgetUpdater {
             if (ids4x1.isNotEmpty()) {
                 val views = build4x1Views(
                     context = appCtx,
-                    combinedTitle = combinedBarTitle,
+                    title = title,
+                    artist = artist,
                     art = art,
-                    accentColor = accent,
                     isPlaying = isPlaying,
-                    isFavorite = isFavorite,
-                    isRepeatActive = isRepeatActive,
                 )
                 mgr.updateAppWidget(ids4x1, views)
             }
@@ -403,6 +444,7 @@ object MupaWidgetUpdater {
                     accentColor = accent,
                     isPlaying = isPlaying,
                     isFavorite = isFavorite,
+                    isRepeatActive = isRepeatActive,
                     animateLyricFlip = animateLyricFlip,
                 )
                 mgr.updateAppWidget(widgetId, views)
@@ -423,6 +465,14 @@ object MupaWidgetUpdater {
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_mupa_2x2)
         bindBackdrop(views, art?.frostedBackdrop)
+        val miniCover = art?.roundedCover
+        if (miniCover != null && !miniCover.isRecycled) {
+            views.setInt(R.id.widget_cover, "setBackgroundResource", 0)
+            views.setImageViewBitmap(R.id.widget_cover, miniCover)
+        } else {
+            views.setInt(R.id.widget_cover, "setBackgroundResource", R.drawable.bg_widget_cover_placeholder)
+            views.setImageViewResource(R.id.widget_cover, R.drawable.ic_notification)
+        }
         views.setTextViewText(R.id.widget_brand, header)
         views.setTextColor(R.id.widget_brand, makePastelBrandTint(accentColor))
         bindFlipperLyric(views, widgetId, primaryLine, secondaryLine, animateLyricFlip)
@@ -433,6 +483,7 @@ object MupaWidgetUpdater {
         val openPending = openAppPendingIntent(context, 2102)
         views.setOnClickPendingIntent(android.R.id.background, openPending)
         views.setOnClickPendingIntent(R.id.widget_root, openPending)
+        views.setOnClickPendingIntent(R.id.widget_cover, openPending)
         views.setOnClickPendingIntent(R.id.widget_btn_prev, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_PREV, 2203))
         views.setOnClickPendingIntent(R.id.widget_btn_play, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_PLAY_PAUSE, 2201))
         views.setOnClickPendingIntent(R.id.widget_btn_next, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_NEXT, 2202))
@@ -441,16 +492,15 @@ object MupaWidgetUpdater {
 
     private fun build4x1Views(
         context: Context,
-        combinedTitle: String,
+        title: String,
+        artist: String,
         art: LoadedArtwork?,
-        accentColor: Int,
         isPlaying: Boolean,
-        isFavorite: Boolean,
-        isRepeatActive: Boolean,
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_mupa_4x1)
         bindBackdrop(views, art?.frostedBackdrop)
-        views.setTextViewText(R.id.widget_title, combinedTitle)
+        views.setTextViewText(R.id.widget_title, title)
+        views.setTextViewText(R.id.widget_artist, artist)
         val circle = art?.circleCover
         if (circle != null && !circle.isRecycled) {
             views.setInt(R.id.widget_cover, "setBackgroundResource", 0)
@@ -463,22 +513,14 @@ object MupaWidgetUpdater {
             R.id.widget_btn_play,
             if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
         )
-        views.setImageViewResource(
-            R.id.widget_btn_fav,
-            if (isFavorite) R.drawable.ic_notif_favorite_filled else R.drawable.ic_notif_favorite_border,
-        )
-        views.setInt(R.id.widget_btn_fav, "setColorFilter", if (isFavorite) FAV_ACTIVE_COLOR else IDLE_ICON_COLOR)
-        views.setInt(R.id.widget_btn_repeat, "setColorFilter", if (isRepeatActive) makePastelBrandTint(accentColor) else IDLE_ICON_COLOR)
 
         val openPending = openAppPendingIntent(context, 2101)
         views.setOnClickPendingIntent(android.R.id.background, openPending)
         views.setOnClickPendingIntent(R.id.widget_root, openPending)
         views.setOnClickPendingIntent(R.id.widget_cover, openPending)
-        views.setOnClickPendingIntent(R.id.widget_btn_fav, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_FAVORITE, 2204))
         views.setOnClickPendingIntent(R.id.widget_btn_prev, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_PREV, 2203))
         views.setOnClickPendingIntent(R.id.widget_btn_play, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_PLAY_PAUSE, 2201))
         views.setOnClickPendingIntent(R.id.widget_btn_next, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_NEXT, 2202))
-        views.setOnClickPendingIntent(R.id.widget_btn_repeat, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_REPEAT, 2205))
         return views
     }
 
@@ -492,6 +534,7 @@ object MupaWidgetUpdater {
         accentColor: Int,
         isPlaying: Boolean,
         isFavorite: Boolean,
+        isRepeatActive: Boolean,
         animateLyricFlip: Boolean,
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_mupa_4x2)
@@ -526,6 +569,7 @@ object MupaWidgetUpdater {
             if (isFavorite) R.drawable.ic_notif_favorite_filled else R.drawable.ic_notif_favorite_border,
         )
         views.setInt(R.id.widget_btn_fav, "setColorFilter", if (isFavorite) FAV_ACTIVE_COLOR else IDLE_ICON_COLOR)
+        views.setInt(R.id.widget_btn_repeat, "setColorFilter", if (isRepeatActive) makePastelBrandTint(accentColor) else IDLE_ICON_COLOR)
 
         val openPending = openAppPendingIntent(context, 2104)
         views.setOnClickPendingIntent(android.R.id.background, openPending)
@@ -535,6 +579,7 @@ object MupaWidgetUpdater {
         views.setOnClickPendingIntent(R.id.widget_btn_prev, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_PREV, 2203))
         views.setOnClickPendingIntent(R.id.widget_btn_play, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_PLAY_PAUSE, 2201))
         views.setOnClickPendingIntent(R.id.widget_btn_next, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_NEXT, 2202))
+        views.setOnClickPendingIntent(R.id.widget_btn_repeat, actionPendingIntent(context, MupaPlaybackService.ACTION_WIDGET_REPEAT, 2205))
         return views
     }
 

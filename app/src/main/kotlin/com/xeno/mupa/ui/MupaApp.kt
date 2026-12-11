@@ -36,6 +36,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +56,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import android.os.Build
+import com.xeno.mupa.core.designsystem.component.MupaProgressiveTopStatusBar
 import com.xeno.mupa.core.designsystem.component.UltraDynamicBackground
 import com.xeno.mupa.core.designsystem.component.mupaBackdropSource
 import com.xeno.mupa.core.designsystem.component.rememberMupaBackdropState
@@ -63,6 +65,7 @@ import com.xeno.mupa.core.designsystem.haptic.rememberMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.LocalMupaBackdropState
 import com.xeno.mupa.core.designsystem.theme.LocalMupaHazeState
+import com.xeno.mupa.core.designsystem.theme.LocalMupaHomeTopBlurAlpha
 import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
 import com.xeno.mupa.core.designsystem.theme.LocalPlayerChromeInsets
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
@@ -258,6 +261,7 @@ fun MupaApp(
     val screenContentPadding = chromeInsets.screenPaddingValues()
     val hazeState = remember { HazeState() }
     val backdropState = rememberMupaBackdropState()
+    val homeTopBlurAlpha = remember { mutableFloatStateOf(0f) }
     val isThermalSaver by com.xeno.mupa.performance.MupaThermalGovernor.isThermalSaverActive.collectAsStateWithLifecycle()
     val bgColor = MaterialTheme.colorScheme.background
     val mupaHaptics = rememberMupaHaptics(
@@ -270,6 +274,7 @@ fun MupaApp(
         LocalMupaHazeState provides hazeState,
         LocalMupaBackdropState provides backdropState,
         LocalMupaThermalSaver provides isThermalSaver,
+        LocalMupaHomeTopBlurAlpha provides homeTopBlurAlpha,
         LocalMupaHaptics provides mupaHaptics,
     ) {
         Box(
@@ -383,29 +388,6 @@ fun MupaApp(
                         ),
                 )
 
-                // Scrim status bar global agar konten scroll di Cari/Pustaka/Akun/Pengaturan tidak terpotong di bawah jam (N3)
-                if (currentRoute != MupaTopLevelDestination.HOME.route) {
-                    val topStatusScrimBrush = remember(bgColor) {
-                        Brush.verticalGradient(
-                            0.0f to bgColor.copy(alpha = 0.98f),
-                            0.55f to bgColor.copy(alpha = 0.80f),
-                            1.0f to Color.Transparent,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .height(statusBarTop + 18.dp)
-                            .testTag("mupa_top_status_scrim")
-                            .graphicsLayer {
-                                val p = playerSheetState.progress
-                                alpha = (1f - p / 0.30f).coerceIn(0f, 1f)
-                            }
-                            .background(topStatusScrimBrush),
-                    )
-                }
-
                 // Banner melayang otomatis saat koneksi putus/kembali & beralih Lokal <-> Streaming
                 val showTransientNotice = !uiState.connectivityNotice.isNullOrBlank()
                 val showForcedCloudOfflinePill = !showTransientNotice &&
@@ -516,6 +498,31 @@ fun MupaApp(
                         )
                     }
                 }
+            }
+
+            // Sibling Progressive Top Status Blur ala Mochy (v5.6.2):
+            // Di luar `mupaBackdropSource` & `hazeSource` -> 0 feedback loop, 0 extra capture, alpha-only anti-jank!
+            val isHomeRoute = currentRoute == MupaTopLevelDestination.HOME.route
+            val showTopStatusBlur by remember(isHomeRoute) {
+                derivedStateOf {
+                    val raw = if (isHomeRoute) homeTopBlurAlpha.floatValue else 1f
+                    raw > 0.01f && playerSheetState.progress < 0.70f
+                }
+            }
+            if (showTopStatusBlur) {
+                MupaProgressiveTopStatusBar(
+                    bgColor = bgColor,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(statusBarTop + 28.dp)
+                        .testTag("mupa_top_status_scrim")
+                        .graphicsLayer {
+                            val raw = if (isHomeRoute) homeTopBlurAlpha.floatValue else 1f
+                            val p = playerSheetState.progress
+                            alpha = raw.coerceIn(0f, 1f) * (1f - p * 1.5f).coerceIn(0f, 1f)
+                        },
+                )
             }
 
             // Scrim gradasi bawah + Mini Player + Bottom Nav beranimasi halus saat masuk/keluar Pengaturan
