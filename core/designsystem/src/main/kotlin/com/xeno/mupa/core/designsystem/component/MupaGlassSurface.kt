@@ -468,10 +468,11 @@ fun MupaProgressiveTopStatusBar(
 
     val topScrimBrush = androidx.compose.runtime.remember(bgColor, useOpticalProgressive, useHazeProgressive) {
         if (useOpticalProgressive || useHazeProgressive) {
+            // Persis kurva scrim atas Mochy HomeScreen (0.0 -> 0.80, 0.30 -> 0.50, 0.62 -> 0.22, 1.0 -> 0.0)
             Brush.verticalGradient(
-                0.0f to bgColor.copy(alpha = 0.58f),
-                0.45f to bgColor.copy(alpha = 0.24f),
-                0.78f to bgColor.copy(alpha = 0.06f),
+                0.0f to bgColor.copy(alpha = 0.80f),
+                0.30f to bgColor.copy(alpha = 0.50f),
+                0.62f to bgColor.copy(alpha = 0.22f),
                 1.0f to Color.Transparent,
             )
         } else {
@@ -485,12 +486,12 @@ fun MupaProgressiveTopStatusBar(
 
     val blurModifier = when {
         useOpticalProgressive -> {
-            val blurPx = with(density) { 22.dp.toPx() }
+            val blurPx = with(density) { 18.dp.toPx() }
             Modifier.mupaProgressiveTopBlur(
                 backdropState = backdropState!!,
                 blurRadiusPx = blurPx,
                 tintColor = bgColor,
-                tintAlpha = if (appearance.isOledMode) 0.50f else 0.36f,
+                tintAlpha = 0f,
             )
         }
         useHazeProgressive -> {

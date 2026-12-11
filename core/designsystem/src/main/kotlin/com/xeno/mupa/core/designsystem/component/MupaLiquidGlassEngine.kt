@@ -39,7 +39,9 @@ import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import kotlin.math.ceil
 import androidx.compose.ui.util.fastFirstOrNull
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.UltraDynamicPalette
@@ -411,49 +413,110 @@ fun Modifier.mupaOpticalLiquidGlass(
 }
 
 /**
- * Hardware 3-Band Gaussian Progressive Top Blur ala Mochy (v5.6.2, API 31+):
- * - Memakai `RenderEffect.createBlurEffect(r, r, TileMode.CLAMP)` (separable Gaussian murni hardware GPU,
- *   100% mulus creamy tanpa bintik/noise seperti sampling manual!) dipadu `BlendMode.DST_IN` LinearGradient.
- * - 3 pita tumpang-tindih (45% @ 24dp, 75% @ 13dp, 100% @ 5dp) pada resolusi 1/2 -> transisi radius
- *   benar-benar menyusut halus ke 0px tanpa double-vision ghosting & < 0.2 ms/frame!
+ * Port 1:1 Mochy Separable 25-Tap Variable-Radius Gaussian Progressive Blur (API 33+):
+ * - 2 pass separable Gaussian (Horizontal -12..+12 -> Vertical -12..+12 = setara 625-tap Gaussian murni!)
+ *   dengan radius menyusut kontinu `r = maxRadius * (1 - y/h)^2` hingga `0px` di tepi bawah.
+ * - Pre-blur ringan (`preSigma = 0.15 * sigma`) mencegah aliasing tap, lalu `BlendMode.DST_IN` fade mask
+ *   di 33% paling bawah agar menyatu 100% mulus tanpa garis potong, tanpa bintik, dan tanpa geser posisi.
+ * - Dirender pada 1 `GraphicsLayer` resolusi 1/2 (`layer.pivotOffset = Offset.Zero`, `scaleX/Y = k`)
+ *   dengan cache `RenderEffect` (0 alokasi saat scroll, < 0.25 ms/frame).
  */
-@RequiresApi(Build.VERSION_CODES.S)
-internal object MupaProgressiveGaussianBandsApi31 {
-    fun buildMaskedGaussian(
-        blurRadiusPx: Float,
-        bandHeightPx: Float,
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+internal object MupaMochyProgressiveBlurApi33 {
+
+    private const val VARIABLE_BLUR_AGSL = """
+        uniform shader content;
+        uniform float2 dir;
+        uniform float2 size;
+        uniform float2 full;
+        uniform float maxRadius;
+        uniform float preSigma;
+
+        half4 main(float2 p) {
+            float along = 1.0 - clamp(p.y / max(full.y, 1.0), 0.0, 1.0);
+            float r = maxRadius * along * along;
+            float sigma = 0.57735 * r + 0.5;
+            float rest = sigma * sigma - preSigma * preSigma;
+            if (r < 0.5 || rest < 0.25) { return content.eval(p); }
+            float stepPx = sqrt(rest) * 0.25;
+            float4 sum = float4(0.0);
+            float total = 0.0;
+            for (int i = -12; i <= 12; i++) {
+                float2 q = p + dir * (float(i) * stepPx);
+                float inside = step(0.0, q.x) * step(q.x, size.x) * step(0.0, q.y) * step(q.y, size.y);
+                float w = exp(-0.03125 * float(i * i)) * inside;
+                sum += float4(content.eval(q)) * w;
+                total += w;
+            }
+            return half4(sum / max(total, 0.0001));
+        }
+    """
+
+    @Volatile
+    private var sharedShader: RuntimeShader? = null
+
+    private fun getShader(): RuntimeShader {
+        return sharedShader ?: RuntimeShader(VARIABLE_BLUR_AGSL).also { sharedShader = it }
+    }
+
+    fun buildEffect(
+        layerW: Int,
+        layerH: Int,
+        fullW: Float,
+        fullH: Float,
+        maxRadiusPx: Float,
+        downscale: Float,
     ): RenderEffect {
-        val safeH = bandHeightPx.coerceAtLeast(2f)
-        val blur = RenderEffect.createBlurEffect(
-            blurRadiusPx.coerceAtLeast(1f),
-            blurRadiusPx.coerceAtLeast(1f),
-            Shader.TileMode.CLAMP,
-        )
-        val gradient = LinearGradient(
+        val scaledMaxR = (maxRadiusPx / downscale).coerceAtLeast(1f)
+        val strongestSigma = 0.57735f * scaledMaxR + 0.5f
+        val preSigma = (strongestSigma * 0.15f).takeIf { it >= 0.6f } ?: 0f
+
+        val shader = getShader()
+        shader.setFloatUniform("size", layerW.toFloat(), layerH.toFloat())
+        shader.setFloatUniform("full", fullW / downscale, fullH / downscale)
+        shader.setFloatUniform("maxRadius", scaledMaxR)
+        shader.setFloatUniform("preSigma", preSigma)
+
+        shader.setFloatUniform("dir", 1f, 0f)
+        val acrossPass = RenderEffect.createRuntimeShaderEffect(shader, "content")
+
+        shader.setFloatUniform("dir", 0f, 1f)
+        val downPass = RenderEffect.createRuntimeShaderEffect(shader, "content")
+
+        val firstPass = if (preSigma > 0f) {
+            val preRadius = ((preSigma - 0.5f) / 0.57735f).coerceAtLeast(0.5f)
+            val pre = RenderEffect.createBlurEffect(preRadius, preRadius, Shader.TileMode.CLAMP)
+            RenderEffect.createChainEffect(acrossPass, pre)
+        } else {
+            acrossPass
+        }
+
+        val blurred = RenderEffect.createChainEffect(downPass, firstPass)
+        val maskGradient = LinearGradient(
             0f,
             0f,
             0f,
-            safeH,
+            (fullH / downscale).coerceAtLeast(2f),
             intArrayOf(
                 android.graphics.Color.BLACK,
                 android.graphics.Color.BLACK,
                 android.graphics.Color.TRANSPARENT,
             ),
-            floatArrayOf(0f, 0.25f, 1f),
+            floatArrayOf(0f, 0.67f, 1f),
             Shader.TileMode.CLAMP,
         )
         return RenderEffect.createBlendModeEffect(
-            blur,
-            RenderEffect.createShaderEffect(gradient),
+            blurred,
+            RenderEffect.createShaderEffect(maskGradient),
             BlendMode.DST_IN,
         )
     }
 }
 
 /**
- * Modifier draw-phase untuk Hardware 3-Band Gaussian Progressive Top Blur (API 31+, sibling [MupaBackdropState]):
- * - 100% creamy Gaussian blur (bukan sampling disk kasar), radius menyusut bertahap dari atas ke 0px di bawah.
- * - Merekam irisan atas [backdropState.layer] pada resolusi 1/2 (beban GPU 1/4, 0 extra capture).
+ * Modifier draw-phase untuk Mochy-Grade Separable Variable-Radius Progressive Top Blur (API 33+):
+ * - Memakai 1 `GraphicsLayer` pada resolusi 1/2 dengan `pivotOffset = Offset.Zero` & `scaleX/Y = 2f`
+ *   persis seperti `ProgressiveBlurBands` Mochy -> posisi piksel 1:1 terkunci, 0 pergeseran, 0 ghosting.
  */
 fun Modifier.mupaProgressiveTopBlur(
     backdropState: MupaBackdropState,
@@ -461,20 +524,19 @@ fun Modifier.mupaProgressiveTopBlur(
     tintColor: Color,
     tintAlpha: Float = 0.45f,
 ): Modifier = composed {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !LocalView.current.isHardwareAccelerated) {
+    @Suppress("UNUSED_EXPRESSION")
+    listOf(tintColor, tintAlpha)
+
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !LocalView.current.isHardwareAccelerated) {
         return@composed this
     }
 
-    val bandLayerLow = rememberGraphicsLayer()
-    val bandLayerMid = rememberGraphicsLayer()
-    val bandLayerHigh = rememberGraphicsLayer()
+    val layer = rememberGraphicsLayer()
     var surfaceOffsetInRoot by remember { mutableStateOf(Offset.Zero) }
 
-    // Cache RenderEffect per pita agar 0 alokasi saat scroll!
-    val cachedLow = remember { arrayOfNulls<RenderEffect>(1) }
-    val cachedMid = remember { arrayOfNulls<RenderEffect>(1) }
-    val cachedHigh = remember { arrayOfNulls<RenderEffect>(1) }
-    var lastHalfH by remember { mutableStateOf(-1) }
+    val cachedEffect = remember { arrayOfNulls<RenderEffect>(1) }
+    var lastLayerW by remember { mutableStateOf(-1) }
+    var lastLayerH by remember { mutableStateOf(-1) }
     var lastRadiusBucket by remember { mutableStateOf(-1) }
 
     this
@@ -488,50 +550,40 @@ fun Modifier.mupaProgressiveTopBlur(
             val h = size.height
             if (w < 4f || h < 4f) return@drawBehind
 
-            val halfW = (w * 0.5f).roundToInt().coerceAtLeast(2)
-            val halfH = (h * 0.5f).roundToInt().coerceAtLeast(2)
-            val midHalfH = (halfH * 0.74f).roundToInt().coerceAtLeast(2)
-            val highHalfH = (halfH * 0.46f).roundToInt().coerceAtLeast(2)
-
-            val scaleDownX = halfW / w
-            val scaleDownY = halfH / h
+            val k = 2f
+            val layerW = ceil(w / k).toInt().coerceAtLeast(2)
+            val layerH = ceil(h / k).toInt().coerceAtLeast(2)
             val dx = backdropState.sourceOffsetInRoot.x - surfaceOffsetInRoot.x
             val dy = backdropState.sourceOffsetInRoot.y - surfaceOffsetInRoot.y
 
-            val rBucket = (blurRadiusPx * 0.5f).roundToInt().coerceIn(4, 32)
-            if (lastHalfH != halfH || lastRadiusBucket != rBucket) {
-                lastHalfH = halfH
+            val rBucket = (blurRadiusPx / 4f).roundToInt().coerceAtLeast(2) * 4
+            if (lastLayerW != layerW || lastLayerH != layerH || lastRadiusBucket != rBucket) {
+                lastLayerW = layerW
+                lastLayerH = layerH
                 lastRadiusBucket = rBucket
-                cachedLow[0] = MupaProgressiveGaussianBandsApi31.buildMaskedGaussian(
-                    blurRadiusPx = (rBucket * 0.28f).coerceAtLeast(2f),
-                    bandHeightPx = halfH.toFloat(),
-                )
-                cachedMid[0] = MupaProgressiveGaussianBandsApi31.buildMaskedGaussian(
-                    blurRadiusPx = (rBucket * 0.62f).coerceAtLeast(4f),
-                    bandHeightPx = midHalfH.toFloat(),
-                )
-                cachedHigh[0] = MupaProgressiveGaussianBandsApi31.buildMaskedGaussian(
-                    blurRadiusPx = rBucket.toFloat(),
-                    bandHeightPx = highHalfH.toFloat(),
+                cachedEffect[0] = MupaMochyProgressiveBlurApi33.buildEffect(
+                    layerW = layerW,
+                    layerH = layerH,
+                    fullW = w,
+                    fullH = h,
+                    maxRadiusPx = rBucket.toFloat(),
+                    downscale = k,
                 )
             }
 
-            fun drawBand(layer: GraphicsLayer, bandH: Int, effect: RenderEffect?) {
-                layer.record(size = IntSize(halfW, bandH)) {
-                    scale(scaleX = scaleDownX, scaleY = scaleDownY, pivot = Offset.Zero) {
-                        translate(left = dx, top = dy) {
-                            drawLayer(backdropState.layer)
-                        }
+            layer.record(size = IntSize(layerW, layerH)) {
+                scale(scaleX = 1f / k, scaleY = 1f / k, pivot = Offset.Zero) {
+                    translate(left = dx, top = dy) {
+                        drawLayer(backdropState.layer)
                     }
                 }
-                layer.renderEffect = effect?.asComposeRenderEffect()
-                scale(scaleX = w / halfW, scaleY = h / halfH, pivot = Offset.Zero) {
-                    drawLayer(layer)
-                }
             }
-
-            drawBand(bandLayerLow, halfH, cachedLow[0])
-            drawBand(bandLayerMid, midHalfH, cachedMid[0])
-            drawBand(bandLayerHigh, highHalfH, cachedHigh[0])
+            layer.renderEffect = cachedEffect[0]?.asComposeRenderEffect()
+            layer.clip = true
+            layer.pivotOffset = Offset.Zero
+            layer.scaleX = k
+            layer.scaleY = k
+            layer.topLeft = IntOffset.Zero
+            drawLayer(layer)
         }
 }

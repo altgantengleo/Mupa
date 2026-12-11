@@ -515,7 +515,7 @@ fun MupaApp(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .height(statusBarTop + 28.dp)
+                        .height(statusBarTop + 36.dp)
                         .testTag("mupa_top_status_scrim")
                         .graphicsLayer {
                             val raw = if (isHomeRoute) homeTopBlurAlpha.floatValue else 1f
