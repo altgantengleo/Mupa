@@ -27,6 +27,7 @@ import java.io.IOException
 class MupaChunkedRangeDataSource(
     private val upstream: DataSource,
     private val chunkSizeBytes: Long = DEFAULT_CHUNK_SIZE_BYTES,
+    private val onRefreshExpiredUrl: ((DataSpec) -> DataSpec?)? = null,
 ) : DataSource {
 
     private var activeBaseSpec: DataSpec? = null
@@ -39,15 +40,18 @@ class MupaChunkedRangeDataSource(
     private var currentChunkRead: Long = 0L
     private var consecutiveShortChunks: Int = 0
     private var upstreamOpened: Boolean = false
+    private var hasRefreshedUrlForOpen: Boolean = false
 
     class Factory(
         private val upstreamFactory: DataSource.Factory,
         private val chunkSizeBytes: Long = DEFAULT_CHUNK_SIZE_BYTES,
+        private val onRefreshExpiredUrl: ((DataSpec) -> DataSpec?)? = null,
     ) : DataSource.Factory {
         override fun createDataSource(): DataSource =
             MupaChunkedRangeDataSource(
                 upstream = upstreamFactory.createDataSource(),
                 chunkSizeBytes = chunkSizeBytes,
+                onRefreshExpiredUrl = onRefreshExpiredUrl,
             )
     }
 
@@ -210,14 +214,32 @@ class MupaChunkedRangeDataSource(
         val openedLen = try {
             upstream.open(chunkSpec)
         } catch (io: IOException) {
-            if (!retryTransient || isNonRetryableHttp(io)) throw io
-            closeUpstreamOnly()
-            try {
-                Thread.sleep(150L)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
+            // v5.5.0 Hot Mid-Stream 403/410 URL Renewal (Metrolist pattern):
+            // Perbarui URL stream yang kedaluwarsa di tempat (maks 1x per sesi) TANPA me-restart decoder ExoPlayer!
+            if (isExpiredHttp403Or410(io) && !hasRefreshedUrlForOpen && onRefreshExpiredUrl != null) {
+                hasRefreshedUrlForOpen = true
+                closeUpstreamOnly()
+                val refreshedBase = runCatching { onRefreshExpiredUrl?.invoke(base) }.getOrNull()
+                if (refreshedBase != null) {
+                    activeBaseSpec = refreshedBase
+                    val refreshedChunkSpec = refreshedBase.buildUpon()
+                        .setPosition(nextPosition)
+                        .setLength(chunkLen)
+                        .build()
+                    upstream.open(refreshedChunkSpec)
+                } else {
+                    throw io
+                }
+            } else {
+                if (!retryTransient || isNonRetryableHttp(io)) throw io
+                closeUpstreamOnly()
+                try {
+                    Thread.sleep(150L)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+                upstream.open(chunkSpec)
             }
-            upstream.open(chunkSpec)
         }
 
         upstreamOpened = true
@@ -255,6 +277,7 @@ class MupaChunkedRangeDataSource(
         currentChunkRemaining = 0L
         currentChunkRead = 0L
         consecutiveShortChunks = 0
+        hasRefreshedUrlForOpen = false
     }
 
     companion object {
@@ -290,6 +313,13 @@ class MupaChunkedRangeDataSource(
                 .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
                 .firstOrNull() ?: return false
             return httpErr.responseCode in setOf(401, 403, 404, 410, 416)
+        }
+
+        private fun isExpiredHttp403Or410(io: IOException): Boolean {
+            val httpErr = generateSequence<Throwable>(io) { it.cause }
+                .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                .firstOrNull() ?: return false
+            return httpErr.responseCode == 403 || httpErr.responseCode == 410
         }
     }
 }

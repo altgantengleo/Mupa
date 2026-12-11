@@ -330,6 +330,7 @@ class MupaPlaybackService : MediaLibraryService() {
     private var forceRefreshTrackId: String? = null
     @Volatile
     private var evictCacheBeforeResumeTrackId: String? = null
+    private val activeStreamRequestsByCacheKey = java.util.concurrent.ConcurrentHashMap<String, StreamLookupRequest>()
     private var stallTrackId: String? = null
     private var stallLastBufferedMs: Long = -1L
     private var stallLastPositionMs: Long = -1L
@@ -895,8 +896,33 @@ class MupaPlaybackService : MediaLibraryService() {
             okHttpFallbackFactory = okHttpUpstreamFactory,
             shouldBypassCronet = { MupaMediaSessionBridge.isCellularFailoverActiveProvider?.invoke() == true },
         )
-        // v4.8.0 + v5.4.0 Anti-Throttle: pecah stream googlevideo.com per 1 MB Range chunk + baca `clen` langsung
-        val upstreamFactory = MupaChunkedRangeDataSource.Factory(hybridHttpFactory)
+        // v4.8.0 + v5.5.0 Anti-Throttle + Hot Mid-Stream 403 URL Renewal:
+        // pecah stream googlevideo.com per 1 MB Range chunk, baca `clen`, dan perbarui URL 403/410 di tempat!
+        val upstreamFactory = MupaChunkedRangeDataSource.Factory(
+            upstreamFactory = hybridHttpFactory,
+            onRefreshExpiredUrl = { expiredSpec ->
+                val key = expiredSpec.key
+                val lookupReq = if (!key.isNullOrBlank()) activeStreamRequestsByCacheKey[key] else null
+                if (lookupReq == null) {
+                    null
+                } else {
+                    MupaMediaSessionBridge.onStreamForbidden?.invoke()
+                    val refreshed = runCatching {
+                        runBlocking(Dispatchers.IO) {
+                            withTimeout(10_000L) {
+                                providerRegistry.resolve(lookupReq, forceRefresh = true)
+                            }
+                        }.getOrNull()
+                    }.getOrNull()
+                    refreshed?.let { out ->
+                        expiredSpec.buildUpon()
+                            .setUri(Uri.parse(out.stream.url))
+                            .setHttpRequestHeaders(out.stream.headers)
+                            .build()
+                    }
+                }
+            },
+        )
         val cacheFactory = CacheDataSource.Factory()
             .setCache(audioCache.simpleCache)
             .setUpstreamDataSourceFactory(upstreamFactory)
@@ -908,24 +934,37 @@ class MupaPlaybackService : MediaLibraryService() {
         }
         val resilientErrorPolicy = MupaResilientLoadErrorPolicy()
 
-        val renderersFactory = object : DefaultRenderersFactory(this) {
-            override fun buildAudioSink(
-                context: Context,
-                enableFloatOutput: Boolean,
-                enableAudioTrackPlaybackParams: Boolean,
-            ): AudioSink = DefaultAudioSink.Builder(context)
-                .setEnableFloatOutput(enableFloatOutput || MupaHyperEngineConfig.losslessFlacEnabled)
-                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                .setAudioProcessors(customAudioProcessors.toTypedArray())
-                .build()
+        val renderersFactory = MupaAudioRenderersFactory(
+            context = this,
+            forceFloatOutput = MupaHyperEngineConfig.losslessFlacEnabled,
+            audioProcessors = customAudioProcessors.toTypedArray(),
+        )
+
+        // v5.5.0: Index seeking MP3 VBR/CBR akurat (Gramophone) + Hardware Audio Offload adaptif dengan gapless guard
+        val extractorsFactory = androidx.media3.extractor.DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+            .setMp3ExtractorFlags(androidx.media3.extractor.mp3.Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
+
+        val trackSelector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this).apply {
+            setParameters(
+                buildUponParameters()
+                    .setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true)
+                    .setAudioOffloadPreferences(
+                        androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.Builder()
+                            .setAudioOffloadMode(
+                                androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED,
+                            )
+                            .setIsGaplessSupportRequired(true)
+                            .build(),
+                    ),
+            )
         }
-            .setEnableDecoderFallback(true)
-            .setMediaCodecSelector(MupaAudioDecoderPolicy)
 
         val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
+            .setTrackSelector(trackSelector)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(
-                DefaultMediaSourceFactory(resolvingFactory)
+                DefaultMediaSourceFactory(resolvingFactory, extractorsFactory)
                     .setLoadErrorHandlingPolicy(resilientErrorPolicy),
             )
             .setAudioAttributes(
@@ -943,6 +982,7 @@ class MupaPlaybackService : MediaLibraryService() {
             .build()
 
         exoPlayer.addListener(serviceRecoveryListener)
+        val primaryMixDspForRg = customAudioProcessors.filterIsInstance<MupaMixDspProcessor>().firstOrNull()
         exoPlayer.addAnalyticsListener(
             object : androidx.media3.exoplayer.analytics.AnalyticsListener {
                 override fun onAudioInputFormatChanged(
@@ -960,6 +1000,19 @@ class MupaPlaybackService : MediaLibraryService() {
                         channelCount = format.channelCount,
                         pcmEncoding = format.pcmEncoding,
                     )
+                    // v5.5.0 ReplayGain 2.0 & Opus R128 Auto Album/Track (Pure Kotlin)
+                    val rgTags = MupaReplayGainParser.parseFromFormat(format)
+                    if (!rgTags.isEmpty) {
+                        val idx = exoPlayer.currentMediaItemIndex
+                        val curAlbum = exoPlayer.currentMediaItem?.mediaMetadata?.albumTitle?.toString()?.trim().orEmpty()
+                        val prevAlbum = if (idx > 0) exoPlayer.getMediaItemAt(idx - 1).mediaMetadata.albumTitle?.toString()?.trim().orEmpty() else ""
+                        val nextAlbum = if (idx + 1 < exoPlayer.mediaItemCount) exoPlayer.getMediaItemAt(idx + 1).mediaMetadata.albumTitle?.toString()?.trim().orEmpty() else ""
+                        val preferAlbum = curAlbum.isNotEmpty() && (curAlbum.equals(prevAlbum, true) || curAlbum.equals(nextAlbum, true))
+                        val rgLinear = MupaReplayGainParser.calculateSafeLinearGain(rgTags, preferAlbumMode = preferAlbum)
+                        primaryMixDspForRg?.setReplayGainLinear(rgLinear)
+                    } else {
+                        primaryMixDspForRg?.setReplayGainLinear(1f)
+                    }
                 }
 
                 override fun onAudioDecoderInitialized(
@@ -985,6 +1038,7 @@ class MupaPlaybackService : MediaLibraryService() {
             exoPlayer,
             sessionCallback,
         )
+            .setPeriodicPositionUpdateEnabled(false)
             .setBitmapLoader(bitmapLoader)
             .setCustomLayout(buildCustomLayoutButtons())
         buildSessionActivityPendingIntent()?.let { pendingIntent ->
@@ -1175,20 +1229,21 @@ class MupaPlaybackService : MediaLibraryService() {
             }
         }
 
+        val lookupRequest = StreamLookupRequest(
+            trackId = trackId,
+            title = title,
+            artistName = artist,
+            durationMs = durationMs,
+            quality = if (MupaHyperEngineConfig.effectiveDataSaverEnabled) {
+                com.xeno.mupa.streaming.api.AudioQualityPreference.LOW
+            } else {
+                com.xeno.mupa.streaming.api.AudioQualityPreference.HIGH
+            },
+        )
         val outcome = runBlocking(Dispatchers.IO) {
             withTimeout(16_000L) {
                 providerRegistry.resolve(
-                    StreamLookupRequest(
-                        trackId = trackId,
-                        title = title,
-                        artistName = artist,
-                        durationMs = durationMs,
-                        quality = if (MupaHyperEngineConfig.effectiveDataSaverEnabled) {
-                            com.xeno.mupa.streaming.api.AudioQualityPreference.LOW
-                        } else {
-                            com.xeno.mupa.streaming.api.AudioQualityPreference.HIGH
-                        },
-                    ),
+                    lookupRequest,
                     forceRefresh = shouldForceRefresh,
                 )
             }
@@ -1207,6 +1262,10 @@ class MupaPlaybackService : MediaLibraryService() {
             else ->
                 "mupa_tmp_${outcome.providerId}_${trackId}_${System.currentTimeMillis() / 60_000L}"
         }
+        if (activeStreamRequestsByCacheKey.size > 32) {
+            activeStreamRequestsByCacheKey.clear()
+        }
+        activeStreamRequestsByCacheKey[cacheKey] = lookupRequest
 
         return dataSpec.buildUpon()
             .setUri(Uri.parse(outcome.stream.url))

@@ -1,6 +1,8 @@
 package com.xeno.mupa.ui.player
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import kotlinx.coroutines.CancellationException
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -264,12 +266,25 @@ fun MupaPlayerOverlayHost(
     val latestSkipNext by rememberUpdatedState(skipNextWithDir)
     val latestSkipPrev by rememberUpdatedState(skipPreviousWithDir)
 
-    // Back bertahap: Cinema -> Overlay (Queue/EQ/Lyrics) -> Full -> Mini
-    BackHandler(enabled = playerState.isCinemaMode || sheetState.isExpanded) {
-        when {
-            playerState.isCinemaMode -> onCloseCinema()
-            playerState.activeOverlay != PlayerOverlayPane.NONE -> onCloseOverlay()
-            else -> sheetState.collapse()
+    // v5.5.0 Native Predictive Back (Android 14–16 / HyperOS 3.0):
+    // Geser tepi layar meluncurkan Full Player mengikuti jari secara real-time, lalu tutup mulus saat dilepas!
+    PredictiveBackHandler(enabled = playerState.isCinemaMode || sheetState.isExpanded) { progressFlow ->
+        val isDirectFullCollapse = !playerState.isCinemaMode && playerState.activeOverlay == PlayerOverlayPane.NONE
+        try {
+            progressFlow.collect { backEvent ->
+                if (isDirectFullCollapse) {
+                    sheetState.snapPredictiveBackProgress(backEvent.progress)
+                }
+            }
+            when {
+                playerState.isCinemaMode -> onCloseCinema()
+                playerState.activeOverlay != PlayerOverlayPane.NONE -> onCloseOverlay()
+                else -> sheetState.collapse()
+            }
+        } catch (_: CancellationException) {
+            if (isDirectFullCollapse) {
+                sheetState.expand()
+            }
         }
     }
 

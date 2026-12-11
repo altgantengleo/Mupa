@@ -131,6 +131,13 @@ class MupaPlayerSheetState(
         }
     }
 
+    /** v5.5.0 Predictive Back (Android 14–16): geser sheet secara proporsional mengikuti jari saat back swipe. */
+    suspend fun snapPredictiveBackProgress(backProgress: Float) {
+        isDragging = true
+        val target = (1f - backProgress.coerceIn(0f, 1f) * 0.45f).coerceIn(0.50f, 1f)
+        animatable.snapTo(target)
+    }
+
     /** Dipakai pengujian frame-by-frame animasi di progres pasti (0, 0.25, 0.5, 0.75, 1). */
     fun snapToForTest(value: Float) {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {

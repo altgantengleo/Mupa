@@ -46,11 +46,10 @@ object MupaBlurEffectCache {
         }
         val clamped = rawRadiusPx.coerceAtMost(maxAllowed)
         val step = when {
-            clamped <= 12f -> 1f
             clamped <= 32f -> 2f
             else -> 4f
         }
-        return ((clamped / step).roundToInt() * step).coerceIn(1f, maxAllowed)
+        return ((clamped / step).roundToInt() * step).coerceIn(2f, maxAllowed)
     }
 
     @RequiresApi(Build.VERSION_CODES.S)

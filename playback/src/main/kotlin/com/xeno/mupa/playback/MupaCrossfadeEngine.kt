@@ -589,18 +589,11 @@ class MupaCrossfadeEngine(
         // v5.4.0: Dek standby memakai MupaAdaptiveLoadControl dinamis yang SAMA dengan dek utama
         // sehingga buffer Overdrive/UNLI (60-90s/240-300s) TIDAK hilang setelah Super Crossfade!
         val loadControl = MupaAdaptiveLoadControl()
-        val renderersFactory = object : DefaultRenderersFactory(context) {
-            override fun buildAudioSink(
-                ctx: Context,
-                enableFloatOutput: Boolean,
-                enableAudioTrackPlaybackParams: Boolean,
-            ): AudioSink = DefaultAudioSink.Builder(ctx)
-                .setEnableFloatOutput(enableFloatOutput)
-                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                .setAudioProcessors(freshProcessors.toTypedArray())
-                .build()
-        }.setEnableDecoderFallback(true)
-            .setMediaCodecSelector(MupaAudioDecoderPolicy)
+        val renderersFactory = MupaAudioRenderersFactory(
+            context = context,
+            forceFloatOutput = false,
+            audioProcessors = freshProcessors.toTypedArray(),
+        )
 
         return ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)

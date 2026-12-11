@@ -107,6 +107,12 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
     @Volatile
     private var loudnessTrimLinear: Float = 1f
 
+    // v5.5.0: ReplayGain 2.0 / Opus R128 linear gain (Pure Kotlin, default 1.0f = 0% CPU fast-path)
+    @Volatile
+    private var replayGainLinear: Float = 1f
+
+    private var smoothedReplayGain: Float = 1f
+
     @Volatile
     var lastBeatElapsedMs: Long = 0L
         private set
@@ -187,6 +193,10 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
         loudnessTrimLinear = 1f
     }
 
+    fun setReplayGainLinear(linear: Float) {
+        replayGainLinear = linear.coerceIn(0.18f, 1.995f)
+    }
+
     fun prepareIncomingDeck(loudnessTrim: Float = 1f) {
         role = MixDeckRole.INCOMING
         targetProgress = 0f
@@ -243,9 +253,12 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
         val activeRole = role
         val superOn = MupaCrossfadeConfig.isSuperCrossfadeEnabled()
 
-        // Fast-path: 0% CPU saat tidak crossfade, Super Crossfade mati, dan LyricsAutoSync tidak merekam
+        // Fast-path: 0% CPU saat tidak crossfade, Super Crossfade mati, LyricsAutoSync tidak merekam,
+        // dan ReplayGain tidak aktif (~1.0f)
         val captureVocal = MupaAudioEnergyBridge.captureEnabled
-        if (activeRole == MixDeckRole.PASS_THROUGH && !superOn && !captureVocal) {
+        val rgTarget = replayGainLinear
+        val replayGainActive = abs(rgTarget - 1f) >= 0.004f || abs(smoothedReplayGain - 1f) >= 0.004f
+        if (activeRole == MixDeckRole.PASS_THROUGH && !superOn && !captureVocal && !replayGainActive) {
             val out = replaceOutputBuffer(remaining)
             out.put(inputBuffer)
             out.flip()
@@ -259,9 +272,36 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
         val totalFrames = remaining / bytesPerFrame
 
         if (activeRole == MixDeckRole.PASS_THROUGH) {
-            val out = replaceOutputBuffer(remaining)
-            out.put(inputBuffer)
-            out.flip()
+            if (!replayGainActive) {
+                val out = replaceOutputBuffer(remaining)
+                out.put(inputBuffer)
+                out.flip()
+            } else {
+                val out = replaceOutputBuffer(remaining)
+                for (frame in 0 until totalFrames) {
+                    smoothedReplayGain += (rgTarget - smoothedReplayGain) * 0.003f
+                    val g = smoothedReplayGain.toDouble()
+                    for (ch in 0 until channels) {
+                        val rawSample = if (isFloatEncoding) {
+                            inputBuffer.float.toDouble()
+                        } else {
+                            inputBuffer.short.toDouble() / 32768.0
+                        }
+                        var scaled = rawSample * g
+                        // Soft-knee saturation di atas 0.92 agar boost ReplayGain 100% bebas clipping tanpa NDK!
+                        if (abs(scaled) > 0.92) {
+                            scaled = kotlin.math.tanh(scaled * 1.05) * 0.985
+                        }
+                        if (isFloatEncoding) {
+                            out.putFloat(scaled.toFloat().coerceIn(-1f, 1f))
+                        } else {
+                            val pcm = (scaled * 32767.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                            out.putShort(pcm.toShort())
+                        }
+                    }
+                }
+                out.flip()
+            }
             if (lastFilterRole != MixDeckRole.PASS_THROUGH) {
                 lastFilterRole = MixDeckRole.PASS_THROUGH
                 lastCutoffHz = 0.0
@@ -307,7 +347,7 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
             lastCutoffHz = desiredCutoffHz
         }
 
-        val finalTargetGain = (targetGain * loudnessTrimLinear).coerceIn(0f, 1.35f)
+        val finalTargetGain = (targetGain * loudnessTrimLinear * replayGainLinear).coerceIn(0f, 1.35f)
         val out = replaceOutputBuffer(remaining)
 
         var frameEnergyAccum = 0.0

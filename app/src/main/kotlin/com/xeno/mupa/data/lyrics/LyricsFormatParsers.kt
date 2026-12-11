@@ -107,14 +107,21 @@ object TtmlLyricsParser {
             val pBody = pMatch.groupValues[2]
             val pBegin = parseTtmlTimeMs(attrBeginRegex.find(pAttrs)?.groupValues?.getOrNull(1)) ?: return@forEach
             val pEnd = parseTtmlTimeMs(attrEndRegex.find(pAttrs)?.groupValues?.getOrNull(1))
+            val pAgent = Regex("""ttm:agent\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                .find(pAttrs)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            val isSecondaryVoice = pAgent.equals("v2", ignoreCase = true) || pAgent.endsWith("2")
+            val isParagraphBg = Regex("""ttm:role\s*=\s*["']x-bg["']""", RegexOption.IGNORE_CASE)
+                .containsMatchIn(pAttrs)
 
             val words = mutableListOf<LyricsWord>()
+            val bgWords = mutableListOf<LyricsWord>()
             val spanMatches = spanTagRegex.findAll(pBody).toList()
 
             var lastEndIndex = 0
             for (sMatch in spanMatches) {
                 val sAttrs = sMatch.groupValues[1]
-                // Lewati sub-kontainer ttm:role metadata bila tidak berisi teks vokal bernilai
+                val isSpanBg = Regex("""ttm:role\s*=\s*["']x-bg["']""", RegexOption.IGNORE_CASE)
+                    .containsMatchIn(sAttrs)
                 val sBegin = parseTtmlTimeMs(attrBeginRegex.find(sAttrs)?.groupValues?.getOrNull(1))
                 val sEnd = parseTtmlTimeMs(attrEndRegex.find(sAttrs)?.groupValues?.getOrNull(1))
                 val innerRaw = stripAnyTagRegex.replace(sMatch.groupValues[2], "")
@@ -126,12 +133,13 @@ object TtmlLyricsParser {
                     val tokenText = unescaped.trim()
                     if (tokenText.isNotEmpty()) {
                         val effectiveEnd = (sEnd ?: (sBegin + 360L)).coerceAtLeast(sBegin + 60L)
-                        words.add(
+                        val targetList = if (isSpanBg) bgWords else words
+                        targetList.add(
                             LyricsWord(
                                 startMs = sBegin,
                                 endMs = effectiveEnd,
                                 text = tokenText,
-                                attachToPrevious = words.isNotEmpty() && !hadSpaceBefore,
+                                attachToPrevious = targetList.isNotEmpty() && !hadSpaceBefore,
                             ),
                         )
                     }
@@ -143,6 +151,11 @@ object TtmlLyricsParser {
             for (i in 0 until words.lastIndex) {
                 if (words[i].endMs <= words[i].startMs) {
                     words[i] = words[i].copy(endMs = words[i + 1].startMs.coerceAtLeast(words[i].startMs + 60L))
+                }
+            }
+            for (i in 0 until bgWords.lastIndex) {
+                if (bgWords[i].endMs <= bgWords[i].startMs) {
+                    bgWords[i] = bgWords[i].copy(endMs = bgWords[i + 1].startMs.coerceAtLeast(bgWords[i].startMs + 60L))
                 }
             }
 
@@ -164,8 +177,32 @@ object TtmlLyricsParser {
                         endTimestampMs = pEnd?.takeIf { it > pBegin },
                         text = lineText,
                         wordTimings = words,
+                        isSecondaryVoice = isSecondaryVoice,
+                        isBackgroundVocal = isParagraphBg,
                     ),
                 )
+            }
+            if (bgWords.isNotEmpty()) {
+                val bgText = buildString {
+                    bgWords.forEachIndexed { idx, w ->
+                        if (idx > 0 && !w.attachToPrevious) append(' ')
+                        append(w.text)
+                    }
+                }.trim()
+                if (bgText.isNotEmpty()) {
+                    val bgStart = bgWords.minOf { it.startMs }
+                    val bgEnd = bgWords.maxOf { it.endMs }
+                    lines.add(
+                        LyricsLine(
+                            timestampMs = bgStart,
+                            endTimestampMs = bgEnd.takeIf { it > bgStart },
+                            text = bgText,
+                            wordTimings = bgWords,
+                            isSecondaryVoice = isSecondaryVoice,
+                            isBackgroundVocal = true,
+                        ),
+                    )
+                }
             }
         }
 

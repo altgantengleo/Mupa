@@ -1026,6 +1026,9 @@ class MupaPlayerViewModel @Inject constructor(
         if (upcoming.isEmpty()) return
         preResolveJob?.cancel()
         preResolveJob = viewModelScope.launch(Dispatchers.IO) {
+            // v5.5.0 Skip-Debounce (Metrolist pattern): tunda 1,5 dtk sebelum prefetch agar rapid skip tidak buang kuota!
+            kotlinx.coroutines.delay(1_500L)
+            if (_uiState.value.currentTrack?.id != activeTrackId) return@launch
             val isBackgroundGameMode = !com.xeno.mupa.performance.MupaAppLifecycle.isForeground.value
             // Prioritas penuh untuk lagu aktif dulu sampai bunyi & aman di buffer!
             // Saat di background (mis. main Mobile Legends), tunggu buffer aktif >= 15 dtk agar 100% bandwidth untuk lagu aktif!

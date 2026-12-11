@@ -870,8 +870,15 @@ fun MupaSyncedLyricsList(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    // Mupa v3.7.0 Fix: Hapus .clip() sebelum graphicsLayer scale & beri headroom padding kanan 30dp
-                    // agar baris aktif saat membesar (scaleX = 1.06f dari TransformOrigin kiri) TIDAK pernah terpotong!
+                    val effectiveLineAlign = when {
+                        isCinemaScale -> TextAlign.Center
+                        line.isSecondaryVoice -> TextAlign.End
+                        else -> textAlign
+                    }
+                    val effectiveTextSize = if (line.isBackgroundVocal) textSize * 0.80f else textSize
+                    val effectiveLineHeight = if (line.isBackgroundVocal) lineHeight * 0.84f else lineHeight
+
+                    // Mupa v3.7.0 + v5.5.0: Duet right-align (`v2`) + vokal latar (`x-bg`) + Reflow-Free Bold Bounds!
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -882,16 +889,28 @@ fun MupaSyncedLyricsList(
                                 onSeekTo(line.timestampMs)
                             }
                             .padding(
-                                start = if (isCinemaScale) 16.dp else 4.dp,
-                                end = if (isCinemaScale) 16.dp else 30.dp,
-                                top = 4.dp,
-                                bottom = 4.dp,
+                                start = when {
+                                    isCinemaScale -> 16.dp
+                                    line.isSecondaryVoice -> 30.dp
+                                    else -> 4.dp
+                                },
+                                end = when {
+                                    isCinemaScale -> 16.dp
+                                    line.isSecondaryVoice -> 4.dp
+                                    else -> 30.dp
+                                },
+                                top = if (line.isBackgroundVocal) 1.dp else 4.dp,
+                                bottom = if (line.isBackgroundVocal) 2.dp else 4.dp,
                             )
                             .graphicsLayer {
                                 scaleX = animScale
                                 scaleY = animScale
                                 clip = false
-                                transformOrigin = if (isCinemaScale) TransformOrigin.Center else TransformOrigin(0f, 0.5f)
+                                transformOrigin = when {
+                                    isCinemaScale -> TransformOrigin.Center
+                                    line.isSecondaryVoice -> TransformOrigin(1f, 0.5f)
+                                    else -> TransformOrigin(0f, 0.5f)
+                                }
                             }
                             .then(
                                 if (animBlurDp > 0.1.dp) {
@@ -911,11 +930,11 @@ fun MupaSyncedLyricsList(
                                 isPlaying = isPlaying,
                                 isAppForeground = isAppForeground,
                                 isThermalSaver = isThermalSaver,
-                                litColor = activeAccentColor,
-                                unlitColor = Color.White.copy(alpha = 0.40f),
+                                litColor = if (line.isBackgroundVocal) activeAccentColor.copy(alpha = 0.82f) else activeAccentColor,
+                                unlitColor = Color.White.copy(alpha = if (line.isBackgroundVocal) 0.30f else 0.40f),
                                 textStyle = MaterialTheme.typography.titleLarge.copy(
-                                    fontSize = textSize,
-                                    lineHeight = lineHeight,
+                                    fontSize = effectiveTextSize,
+                                    lineHeight = effectiveLineHeight,
                                     fontWeight = FontWeight.ExtraBold,
                                 ),
                                 glowShadow = Shadow(
@@ -923,21 +942,36 @@ fun MupaSyncedLyricsList(
                                     offset = Offset(0f, 2f),
                                     blurRadius = if (isLandscapeMode && !isCinemaScale) 22f else 18f,
                                 ),
-                                textAlign = textAlign,
+                                textAlign = effectiveLineAlign,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         } else {
-                            Text(
-                                text = line.text,
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontSize = textSize,
-                                    lineHeight = lineHeight,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = baseInactiveColor,
-                                textAlign = textAlign,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                            // v5.5.0 Reflow-Free Bold Bounds (PixelPlayer pattern):
+                            // Cadangkan bounding box ExtraBold tak terlihat agar transisi ke aktif 0 layout reflow di 120 Hz!
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = line.text,
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontSize = effectiveTextSize,
+                                        lineHeight = effectiveLineHeight,
+                                        fontWeight = FontWeight.ExtraBold,
+                                    ),
+                                    color = Color.Transparent,
+                                    textAlign = effectiveLineAlign,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Text(
+                                    text = line.text,
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontSize = effectiveTextSize,
+                                        lineHeight = effectiveLineHeight,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = if (line.isBackgroundVocal) baseInactiveColor.copy(alpha = (animAlpha * 0.78f).coerceIn(0.14f, 0.72f)) else baseInactiveColor,
+                                    textAlign = effectiveLineAlign,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                         val romajiText = romanizedLines.getOrNull(index)
                         if (!romajiText.isNullOrBlank()) {

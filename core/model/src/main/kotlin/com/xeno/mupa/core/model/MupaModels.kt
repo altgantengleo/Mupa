@@ -123,6 +123,8 @@ data class LyricsLine(
     val endTimestampMs: Long? = null,
     val text: String,
     val wordTimings: List<LyricsWord> = emptyList(),
+    val isSecondaryVoice: Boolean = false,
+    val isBackgroundVocal: Boolean = false,
 )
 
 data class LyricsWord(
