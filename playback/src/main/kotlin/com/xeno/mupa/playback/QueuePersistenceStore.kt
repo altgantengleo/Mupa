@@ -69,9 +69,9 @@ object MupaMediaSessionBridge {
     @Volatile
     var latestAudioStats: StreamAudioStats = StreamAudioStats()
 
-    /** Resolver jalur berkas audio offline (v1.7) agar lagu unduhan langsung diputar tanpa internet. */
+    /** Resolver jalur/URI berkas audio offline (v5.8.0: exact ID + lintas-ID Unduhan & Folder Lokal). */
     @Volatile
-    var resolveOfflineFilePath: ((String) -> String?)? = null
+    var resolveOfflineFilePath: ((trackId: String, title: String, artistName: String) -> String?)? = null
 
     /** Callback pembersih cache DNS RAM saat stall rescue / ganti jaringan di Service. */
     @Volatile

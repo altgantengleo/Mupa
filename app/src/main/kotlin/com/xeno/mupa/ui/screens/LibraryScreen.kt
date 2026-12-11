@@ -191,6 +191,8 @@ fun LibraryScreen(
     onResetLocalLibrary: () -> Unit = {},
     onRemoveLocalTrack: (String) -> Unit,
     onToggleFavoriteTrack: (String) -> Unit,
+    onRemoveFavoritesBatch: (Set<String>) -> Unit = {},
+    onAddTracksToPlaylist: (String, List<Track>) -> Unit = { _, _ -> },
     onCreatePlaylist: (String) -> Unit,
     onPlayTrack: (List<Track>, Int) -> Unit,
     onRetry: () -> Unit,
@@ -870,6 +872,9 @@ fun LibraryScreen(
                 onPlayTrack = onPlayTrack,
                 onPlayShuffled = onPlayShuffled,
                 onTrackMore = { contextTrack = it },
+                onRemoveFavoritesBatch = onRemoveFavoritesBatch,
+                onAddTracksToPlaylist = onAddTracksToPlaylist,
+                onDownloadTracks = onDownloadTracks,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -1777,21 +1782,22 @@ fun LibraryScreen(
                             }
                         }
 
-                        // v5.7.0: Pemilih tampilan ringkas Lagu | Artis | Album di dalam Unduhan Offline
-                        val downloadAlbumBuckets = filteredOffline
-                            .groupBy { tr ->
-                                tr.albumTitle?.trim()?.takeIf { it.isNotBlank() } ?: "Single & Lainnya"
+                        // v5.8.0: Pemilih tampilan ringkas Lagu | Artis | Playlist (manual, bukan auto-album!)
+                        val qPl = offlineSearchQuery.trim().lowercase()
+                        val downloadPlaylists = uiState.userPlaylists
+                            .filter { pl ->
+                                val isOfflineOrHasDownloaded = pl.sourceType == AudioSourceType.LOCAL ||
+                                    pl.tracks.any { it.id in uiState.offlineTrackIds }
+                                val matchesQ = qPl.isEmpty() || pl.name.lowercase().contains(qPl)
+                                isOfflineOrHasDownloaded && matchesQ
                             }
-                            .entries
-                            .map { (albumTitle, list) -> Triple(albumTitle, list.firstOrNull()?.artistName.orEmpty(), list) }
-                            .sortedByDescending { it.third.size }
-                        if (uiState.offlineTracks.isNotEmpty()) {
+                        if (uiState.offlineTracks.isNotEmpty() || downloadPlaylists.isNotEmpty()) {
                             item(key = "lib_downloads_subtabs") {
                                 MupaSegmentedTabs(
                                     items = listOf(
                                         "Lagu (${filteredOffline.size})",
                                         "Artis (${downloadArtistBuckets.size})",
-                                        "Album (${downloadAlbumBuckets.size})",
+                                        "Playlist (${downloadPlaylists.size})",
                                     ),
                                     selectedIndex = downloadsSubTab.coerceIn(0, 2),
                                     onSelect = { downloadsSubTab = it },
@@ -1801,63 +1807,90 @@ fun LibraryScreen(
                         }
 
                         if (downloadsSubTab == 2) {
-                            if (downloadAlbumBuckets.isEmpty()) {
-                                item(key = "lib_downloads_albums_empty") {
+                            item(key = "lib_downloads_create_playlist_btn") {
+                                MupaSecondaryButton(
+                                    text = "Buat Playlist Offline Manual",
+                                    icon = Icons.Rounded.Add,
+                                    onClick = {
+                                        offlineBuilderInitialName = ""
+                                        showOfflinePlaylistBuilder = true
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            if (downloadPlaylists.isEmpty()) {
+                                item(key = "lib_downloads_playlists_empty") {
                                     MupaEmptyState(
-                                        icon = Icons.Rounded.Album,
-                                        title = "Belum ada album unduhan",
-                                        subtitle = "Lagu yang kamu unduh akan dikelompokkan otomatis berdasarkan album di sini.",
+                                        icon = Icons.Rounded.LibraryMusic,
+                                        title = "Belum ada playlist unduhan",
+                                        subtitle = "Susun sendiri playlist offline manual dari lagu unduhan & folder lokalmu di sini.",
                                     )
                                 }
                             } else {
                                 items(
-                                    items = downloadAlbumBuckets,
-                                    key = { "dl_alb_${it.first}" },
-                                ) { (albumTitle, albumArtist, albumTracks) ->
-                                    val albumBytes = albumTracks.sumOf { uiState.offlineTrackSizes[it.id] ?: 0L }
-                                    val albumMb = String.format(java.util.Locale.US, "%.1f MB", albumBytes / (1024.0 * 1024.0))
+                                    items = downloadPlaylists,
+                                    key = { "dl_pl_${it.id}" },
+                                ) { pl ->
+                                    val offlineReadyTracks = pl.tracks.filter {
+                                        it.sourceType == AudioSourceType.LOCAL || it.id in uiState.offlineTrackIds
+                                    }
+                                    val readyCount = offlineReadyTracks.size
+                                    val totalCount = pl.tracks.size
+                                    val coverUrl = pl.customCoverPath
+                                        ?: pl.tracks.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(MupaRadii.ArtworkMedium)
                                             .background(MaterialTheme.colorScheme.surfaceContainer)
-                                            .clickable { onPlayTrack(albumTracks, 0) }
+                                            .clickable { openPlaylistId = pl.id }
                                             .padding(10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
                                         MupaArtworkBox(
-                                            artworkUrl = albumTracks.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl,
-                                            contentDescription = albumTitle,
+                                            artworkUrl = coverUrl,
+                                            contentDescription = pl.name,
                                             size = 50.dp,
                                             shape = MupaRadii.ArtworkSmall,
                                         )
                                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
-                                                text = albumTitle,
+                                                text = pl.name,
                                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                                 color = MaterialTheme.colorScheme.onSurface,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
-                                                text = buildString {
-                                                    if (albumArtist.isNotBlank()) append("$albumArtist · ")
-                                                    append("${albumTracks.size} lagu")
-                                                    if (albumBytes > 0L) append(" · $albumMb")
+                                                text = when {
+                                                    totalCount == 0 -> "Playlist kosong"
+                                                    readyCount == totalCount -> "$totalCount lagu · 100% Siap Offline"
+                                                    else -> "$totalCount lagu · $readyCount/$totalCount siap offline"
                                                 },
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = if (totalCount > 0 && readyCount == totalCount) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                         }
-                                        Icon(
-                                            imageVector = Icons.Rounded.PlayArrow,
-                                            contentDescription = "Putar album",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(22.dp),
-                                        )
+                                        if (offlineReadyTracks.isNotEmpty()) {
+                                            IconButton(
+                                                onClick = { onPlayTrack(offlineReadyTracks, 0) },
+                                                modifier = Modifier.size(36.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PlayArrow,
+                                                    contentDescription = "Putar playlist",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(22.dp),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

@@ -507,7 +507,10 @@ class LyricsRepository internal constructor(
         timeoutMs: Long = 6_500L,
     ): LyricsDocument? = withContext(Dispatchers.IO) {
         if (track.id.isBlank() || isInstrumentalTrack(track.title)) return@withContext null
-        offlineLyricsStore?.read(track.id)?.let { return@withContext it }
+        offlineLyricsStore?.read(track.id)?.let { existingDoc ->
+            cacheOfflineLyricsExtras(track.id, existingDoc)
+            return@withContext existingDoc
+        }
 
         val req = LyricsRequest(
             trackId = track.id,
@@ -525,6 +528,7 @@ class LyricsRepository internal constructor(
             localProvider.fetch(req).getOrNull()?.let { doc ->
                 offlineLyricsStore?.save(track.id, doc)
                 persistPositiveCache(key, doc, now)
+                cacheOfflineLyricsExtras(track.id, doc)
                 return@withContext doc
             }
         }
@@ -543,6 +547,7 @@ class LyricsRepository internal constructor(
                 )
                 if (doc.syncQuality() == LyricsSyncQuality.WORD_SYNCED) {
                     offlineLyricsStore?.save(track.id, doc)
+                    cacheOfflineLyricsExtras(track.id, doc)
                     return@withContext doc
                 }
             }
@@ -573,7 +578,43 @@ class LyricsRepository internal constructor(
         val winner = bestPair?.second ?: return@withContext null
         offlineLyricsStore?.save(track.id, winner)
         persistPositiveCache(key, winner, now)
+        cacheOfflineLyricsExtras(track.id, winner)
         winner
+    }
+
+    /**
+     * v5.8.0: Otomatis unduh & simpan permanen Terjemahan Indonesia (`id`) + Romaji akurat (Jepang/Korea/Mandarin)
+     * ke [OfflineLyricsStore] agar terjemahan & romaji langsung tampil 0ms di Mode Pesawat!
+     */
+    private suspend fun cacheOfflineLyricsExtras(trackId: String, doc: LyricsDocument) {
+        val store = offlineLyricsStore ?: return
+        if (doc.lines.isEmpty()) return
+        coroutineScope {
+            val translationJob = async(Dispatchers.IO) {
+                if (!store.hasTranslation(trackId, "id")) {
+                    withTimeoutOrNull(8_000L) {
+                        MupaLyricsTranslator.translateLines(doc.lines, targetLang = "id").getOrNull()?.let { tr ->
+                            if (tr.size == doc.lines.size && tr.any { it.isNotBlank() }) {
+                                store.saveTranslation(trackId, doc.lines, "id", tr)
+                            }
+                        }
+                    }
+                }
+            }
+            val romajiJob = async(Dispatchers.IO) {
+                if (MupaLyricsRomanizer.hasRomanizableScript(doc.lines) && !store.hasRomaji(trackId)) {
+                    withTimeoutOrNull(8_000L) {
+                        MupaLyricsRomanizer.romanizeLinesOnline(doc.lines).getOrNull()?.let { rm ->
+                            if (rm.size == doc.lines.size && rm.any { !it.isNullOrBlank() }) {
+                                store.saveRomaji(trackId, doc.lines, rm)
+                            }
+                        }
+                    }
+                }
+            }
+            runCatching { translationJob.await() }
+            runCatching { romajiJob.await() }
+        }
     }
 
     /** Menyimpan lirik pilihan manual user ke cache agar otomatis dipakai saat lagu diputar lagi. */

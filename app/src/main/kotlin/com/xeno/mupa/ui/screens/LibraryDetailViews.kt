@@ -10,9 +10,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -66,6 +68,7 @@ import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -282,6 +285,7 @@ internal fun LibraryOverviewTile(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun LibraryCategoryDetailList(
     category: LibraryTileCategory,
@@ -294,9 +298,113 @@ internal fun LibraryCategoryDetailList(
     onPlayTrack: (List<Track>, Int) -> Unit,
     onPlayShuffled: ((List<Track>, QueueSource) -> Unit)? = null,
     onTrackMore: (Track) -> Unit = {},
+    onRemoveFavoritesBatch: (Set<String>) -> Unit = {},
+    onAddTracksToPlaylist: (String, List<Track>) -> Unit = { _, _ -> },
+    onDownloadTracks: (List<Track>) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val tracks = uiState.tracksForOpenCategory()
+    val allTracks = uiState.tracksForOpenCategory()
+    val isFavorites = category == LibraryTileCategory.FAVORITES
+    var searchQuery by remember(category) { mutableStateOf("") }
+    var selectionMode by remember(category) { mutableStateOf(false) }
+    var selectedIds by remember(category) { mutableStateOf<Set<String>>(emptySet()) }
+    var showConfirmUnfavoriteDialog by remember { mutableStateOf(false) }
+    var showAddSelectedToPlaylistDialog by remember { mutableStateOf(false) }
+
+    val tracks = remember(allTracks, searchQuery, isFavorites) {
+        val q = searchQuery.trim().lowercase()
+        if (!isFavorites || q.isEmpty()) allTracks
+        else allTracks.filter {
+            it.title.lowercase().contains(q) || it.artistName.lowercase().contains(q)
+        }
+    }
+    val selectedTracks = remember(tracks, selectedIds) {
+        tracks.filter { it.id in selectedIds }
+    }
+
+    BackHandler(enabled = selectionMode) {
+        selectionMode = false
+        selectedIds = emptySet()
+    }
+
+    if (showConfirmUnfavoriteDialog && selectedIds.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showConfirmUnfavoriteDialog = false },
+            title = { Text("Hapus ${selectedIds.size} lagu dari Favorit?") },
+            text = { Text("Lagu yang dipilih akan dihapus dari daftar Favoritmu. File audio tidak ikut terhapus.") },
+            confirmButton = {
+                MupaTextButton(
+                    text = "Hapus Favorit",
+                    accent = true,
+                    onClick = {
+                        onRemoveFavoritesBatch(selectedIds)
+                        selectedIds = emptySet()
+                        selectionMode = false
+                        showConfirmUnfavoriteDialog = false
+                    },
+                )
+            },
+            dismissButton = {
+                MupaTextButton(
+                    text = "Batal",
+                    onClick = { showConfirmUnfavoriteDialog = false },
+                )
+            },
+        )
+    }
+
+    if (showAddSelectedToPlaylistDialog && selectedTracks.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showAddSelectedToPlaylistDialog = false },
+            title = { Text("Masukkan ${selectedTracks.size} lagu ke Playlist") },
+            text = {
+                if (uiState.userPlaylists.isEmpty()) {
+                    Text("Belum ada playlist. Buat playlist dulu di halaman Pustaka.")
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        uiState.userPlaylists.take(12).forEach { pl ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MupaRadii.ArtworkSmall)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .clickable {
+                                        onAddTracksToPlaylist(pl.id, selectedTracks)
+                                        selectedIds = emptySet()
+                                        selectionMode = false
+                                        showAddSelectedToPlaylistDialog = false
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = pl.name,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = "${pl.tracks.size} lagu",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                MupaTextButton(
+                    text = "Tutup",
+                    onClick = { showAddSelectedToPlaylistDialog = false },
+                )
+            },
+        )
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = contentPadding,
@@ -315,71 +423,213 @@ internal fun LibraryCategoryDetailList(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f),
                 ) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                    IconButton(
+                        onClick = {
+                            if (selectionMode) {
+                                selectionMode = false
+                                selectedIds = emptySet()
+                            } else {
+                                onBack()
+                            }
+                        },
+                        modifier = Modifier.size(48.dp),
+                    ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Kembali ke Pustaka",
+                            imageVector = if (selectionMode) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = if (selectionMode) "Keluar mode pilih" else "Kembali ke Pustaka",
                             tint = MaterialTheme.colorScheme.onBackground,
                         )
                     }
                     Column {
                         Text(
-                            text = category.label,
+                            text = if (selectionMode) "${selectedIds.size} dipilih" else category.label,
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onBackground,
                         )
                         Text(
-                            text = "${tracks.size} lagu · ${uiState.sort.label}",
+                            text = if (selectionMode) {
+                                "Ketuk lagu untuk memilih / batal"
+                            } else {
+                                "${tracks.size} lagu · ${uiState.sort.label}"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
-                // SATU tombol Urutkan/Filter yang membuka MupaFilterSheet (bukan 3 baris chip)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (tracks.isNotEmpty()) {
-                        IconButton(
-                            onClick = { onPlayTrack(tracks, 0) },
-                            modifier = Modifier.size(44.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = "Putar ${category.label}",
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        IconButton(
+                    if (selectionMode) {
+                        val allSelected = tracks.isNotEmpty() && tracks.all { it.id in selectedIds }
+                        MupaTextButton(
+                            text = if (allSelected) "Batal Semua" else "Pilih Semua",
+                            accent = true,
                             onClick = {
-                                val source = if (uiState.activeSource == AudioSourceType.LOCAL) {
-                                    QueueSource.Local(category.label)
-                                } else {
-                                    QueueSource.PlaylistOrAlbum(category.name.lowercase(), category.label)
-                                }
-                                if (onPlayShuffled != null) {
-                                    onPlayShuffled(tracks, source)
-                                } else {
-                                    onPlayTrack(tracks, 0)
-                                }
+                                selectedIds = if (allSelected) emptySet() else tracks.mapTo(HashSet()) { it.id }
                             },
-                            modifier = Modifier
-                                .size(44.dp)
-                                .testTag("library_shuffle_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Shuffle,
-                                contentDescription = "Acak ${category.label}",
-                                tint = MaterialTheme.colorScheme.primary,
+                        )
+                    } else {
+                        if (tracks.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onPlayTrack(tracks, 0) },
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "Putar ${category.label}",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val source = if (uiState.activeSource == AudioSourceType.LOCAL) {
+                                        QueueSource.Local(category.label)
+                                    } else {
+                                        QueueSource.PlaylistOrAlbum(category.name.lowercase(), category.label)
+                                    }
+                                    if (onPlayShuffled != null) {
+                                        onPlayShuffled(tracks, source)
+                                    } else {
+                                        onPlayTrack(tracks, 0)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .testTag("library_shuffle_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shuffle,
+                                    contentDescription = "Acak ${category.label}",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                        if (isFavorites && allTracks.isNotEmpty()) {
+                            MupaSecondaryButton(
+                                text = "Pilih",
+                                icon = Icons.Rounded.Check,
+                                onClick = { selectionMode = true },
+                            )
+                        } else {
+                            MupaSecondaryButton(
+                                text = "Urutkan",
+                                icon = Icons.Rounded.Tune,
+                                onClick = onOpenFilter,
                             )
                         }
                     }
-                    MupaSecondaryButton(
-                        text = "Urutkan",
-                        icon = Icons.Rounded.Tune,
-                        onClick = onOpenFilter,
+                }
+            }
+        }
+
+        // Bilah Aksi Multi-Select Favorit (v5.8.0: Multi-Unfavorite, Tambah ke Playlist, Unduh, Putar)
+        if (isFavorites && selectionMode) {
+            item(key = "fav_multi_action_bar") {
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    item(key = "act_unfav") {
+                        MupaSecondaryButton(
+                            text = "Hapus Favorit (${selectedIds.size})",
+                            icon = Icons.Rounded.DeleteOutline,
+                            onClick = { if (selectedIds.isNotEmpty()) showConfirmUnfavoriteDialog = true },
+                        )
+                    }
+                    item(key = "act_playlist") {
+                        MupaSecondaryButton(
+                            text = "Ke Playlist",
+                            icon = Icons.Rounded.PlaylistAdd,
+                            onClick = { if (selectedTracks.isNotEmpty()) showAddSelectedToPlaylistDialog = true },
+                        )
+                    }
+                    if (uiState.activeSource == AudioSourceType.STREAMING) {
+                        item(key = "act_download") {
+                            MupaSecondaryButton(
+                                text = "Unduh",
+                                icon = Icons.Rounded.DownloadForOffline,
+                                onClick = {
+                                    if (selectedTracks.isNotEmpty()) {
+                                        onDownloadTracks(selectedTracks)
+                                        selectedIds = emptySet()
+                                        selectionMode = false
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    item(key = "act_play") {
+                        MupaPrimaryButton(
+                            text = "Putar",
+                            icon = Icons.Rounded.PlayArrow,
+                            onClick = {
+                                if (selectedTracks.isNotEmpty()) {
+                                    onPlayTrack(selectedTracks, 0)
+                                    selectedIds = emptySet()
+                                    selectionMode = false
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Kotak Cari Instan di dalam Favorit (muncul saat >= 5 lagu) + tombol Urutkan
+        if (isFavorites && allTracks.size >= 5) {
+            item(key = "fav_search_bar") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Cari di Favorit...") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        trailingIcon = if (searchQuery.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Bersihkan pencarian",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        } else null,
+                        singleLine = true,
+                        shape = MupaRadii.Pill,
+                        modifier = Modifier.weight(1f),
                     )
+                    if (!selectionMode) {
+                        IconButton(
+                            onClick = onOpenFilter,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainer),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = "Urutkan",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -433,15 +683,68 @@ internal fun LibraryCategoryDetailList(
                 key = { _, track -> "det_${track.id}" },
             ) { index, track ->
                 val display = TrackDisplayRules.formatTrack(track, stripArtistName)
-                MupaTrackRow(
-                    title = display.title,
-                    subtitle = display.subtitle,
-                    durationText = display.durationText,
-                    artworkUrl = track.artworkUrl,
-                    isPlaying = track.id == currentPlayingTrackId,
-                    onClick = { onPlayTrack(tracks, index) },
-                    onMoreClick = { onTrackMore(track) },
-                )
+                if (isFavorites && selectionMode) {
+                    val isChecked = track.id in selectedIds
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MupaRadii.ArtworkSmall)
+                            .background(
+                                if (isChecked) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                else Color.Transparent,
+                            )
+                            .clickable {
+                                selectedIds = if (isChecked) selectedIds - track.id else selectedIds + track.id
+                            }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = isChecked,
+                            onCheckedChange = { checked ->
+                                selectedIds = if (checked) selectedIds + track.id else selectedIds - track.id
+                            },
+                            colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.primary),
+                        )
+                        Box(modifier = Modifier.weight(1f)) {
+                            MupaTrackRow(
+                                title = display.title,
+                                subtitle = display.subtitle,
+                                durationText = display.durationText,
+                                artworkUrl = track.artworkUrl,
+                                isPlaying = track.id == currentPlayingTrackId,
+                                onClick = {
+                                    selectedIds = if (isChecked) selectedIds - track.id else selectedIds + track.id
+                                },
+                                onMoreClick = null,
+                            )
+                        }
+                    }
+                } else {
+                    Box(
+                        modifier = if (isFavorites) {
+                            Modifier.combinedClickable(
+                                onClick = { onPlayTrack(tracks, index) },
+                                onLongClick = {
+                                    selectionMode = true
+                                    selectedIds = selectedIds + track.id
+                                },
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ) {
+                        MupaTrackRow(
+                            title = display.title,
+                            subtitle = display.subtitle,
+                            durationText = display.durationText,
+                            artworkUrl = track.artworkUrl,
+                            isPlaying = track.id == currentPlayingTrackId,
+                            onClick = { onPlayTrack(tracks, index) },
+                            onMoreClick = { onTrackMore(track) },
+                        )
+                    }
+                }
             }
         }
     }

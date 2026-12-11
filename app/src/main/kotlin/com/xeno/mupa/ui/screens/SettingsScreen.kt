@@ -2341,6 +2341,19 @@ fun SettingsScreen(
                                 },
                             )
 
+                            var preferOfflineWhenStreaming by remember {
+                                mutableStateOf(com.xeno.mupa.core.model.MupaHyperEngineConfig.preferOfflineWhenStreaming)
+                            }
+                            MupaSettingRow(
+                                title = "Utamakan File Offline saat Streaming",
+                                subtitle = "Bila lagu yang diputar atau di antrean sudah tersimpan di Unduhan / Folder Lokal, langsung putar versi offline (0 kuota & 0 ms)",
+                                checked = preferOfflineWhenStreaming,
+                                onCheckedChange = { enabled ->
+                                    com.xeno.mupa.performance.FlagshipHyperEngine.setPreferOfflineWhenStreaming(dsCtx, enabled)
+                                    preferOfflineWhenStreaming = enabled
+                                },
+                            )
+
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

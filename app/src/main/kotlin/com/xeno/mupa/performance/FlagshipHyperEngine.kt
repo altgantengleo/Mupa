@@ -82,6 +82,7 @@ object FlagshipHyperEngine {
     private const val KEY_UNLI_CACHE_GB = "mupa_engine_unli_cache_gb"
     private const val KEY_AUTO_DATA_SAVER_CELLULAR = "mupa_auto_data_saver_cellular"
     private const val KEY_DUAL_NETWORK_BOOST = "mupa_dual_network_boost"
+    private const val KEY_PREFER_OFFLINE_WHEN_STREAMING = "mupa_prefer_offline_when_streaming"
 
     @Volatile
     private var initialized: Boolean = false
@@ -147,6 +148,7 @@ object FlagshipHyperEngine {
             MupaHyperEngineConfig.unliAudioCacheGb = sp.getInt(KEY_UNLI_CACHE_GB, 5).coerceIn(1, 5)
             MupaHyperEngineConfig.autoDataSaverOnCellular = sp.getBoolean(KEY_AUTO_DATA_SAVER_CELLULAR, false)
             MupaHyperEngineConfig.dualNetworkBoostEnabled = sp.getBoolean(KEY_DUAL_NETWORK_BOOST, false)
+            MupaHyperEngineConfig.preferOfflineWhenStreaming = sp.getBoolean(KEY_PREFER_OFFLINE_WHEN_STREAMING, true)
         }
         initialized = true
 
@@ -256,6 +258,13 @@ object FlagshipHyperEngine {
         if (!initialized) initialize(appCtx)
         MupaHyperEngineConfig.dualNetworkBoostEnabled = enabled
         persistSync(appCtx) { putBoolean(KEY_DUAL_NETWORK_BOOST, enabled) }
+    }
+
+    fun setPreferOfflineWhenStreaming(context: Context, enabled: Boolean) {
+        val appCtx = context.applicationContext ?: context
+        if (!initialized) initialize(appCtx)
+        MupaHyperEngineConfig.preferOfflineWhenStreaming = enabled
+        persist(appCtx) { putBoolean(KEY_PREFER_OFFLINE_WHEN_STREAMING, enabled) }
     }
 
     fun setOverdriveFlags(

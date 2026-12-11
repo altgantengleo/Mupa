@@ -4,6 +4,7 @@ import android.content.Context
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.data.local.LocalLibraryRepository
+import com.xeno.mupa.data.offline.OfflineDownloadRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,11 +41,19 @@ private data class FavoriteTrackRecord(
  *   dan statistik Akun selalu sinkron seketika tanpa restart.
  */
 @Singleton
-class FavoritesRepository @Inject constructor(
-    @ApplicationContext appContext: Context,
-    private val localLibraryRepository: LocalLibraryRepository,
+class FavoritesRepository internal constructor(
+    private val storeFile: File,
+    private val localLibraryRepository: LocalLibraryRepository?,
 ) {
-    private val storeFile = File(appContext.filesDir, "mupa_favorites.json")
+    @Inject
+    constructor(
+        @ApplicationContext appContext: Context,
+        localLibraryRepository: LocalLibraryRepository,
+    ) : this(
+        storeFile = File(appContext.filesDir, "mupa_favorites.json"),
+        localLibraryRepository = localLibraryRepository,
+    )
+
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
@@ -66,24 +75,32 @@ class FavoritesRepository @Inject constructor(
     init {
         loadFromDisk()
         // Gabungkan lagu lokal yang sudah pernah ditandai favorit di Room
-        ioScope.launch {
-            localLibraryRepository.localTracksFlow.collect { localTracks ->
-                val roomFavLocals = localTracks.filter { it.isFavorite }
-                if (roomFavLocals.isEmpty()) return@collect
-                synchronized(lock) {
-                    val current = _favorites.value.toMutableList()
-                    val existingIds = current.mapTo(HashSet()) { it.id }
-                    var changed = false
-                    for (t in roomFavLocals) {
-                        if (t.id !in existingIds) {
-                            current.add(0, t.copy(isFavorite = true))
-                            existingIds.add(t.id)
-                            changed = true
+        localLibraryRepository?.let { localRepo ->
+            ioScope.launch {
+                localRepo.localTracksFlow.collect { localTracks ->
+                    val roomFavLocals = localTracks.filter { it.isFavorite }
+                    if (roomFavLocals.isEmpty()) return@collect
+                    synchronized(lock) {
+                        val current = _favorites.value.toMutableList()
+                        val existingIds = current.mapTo(HashSet()) { it.id }
+                        val existingLocalKeys = current
+                            .filter { it.sourceType == AudioSourceType.LOCAL }
+                            .flatMapTo(HashSet()) { OfflineDownloadRepository.buildDuplicateKeys(it) }
+                        var changed = false
+                        for (t in roomFavLocals) {
+                            val dupKeys = OfflineDownloadRepository.buildDuplicateKeys(t)
+                            val isDup = t.id in existingIds || dupKeys.any { it in existingLocalKeys }
+                            if (!isDup) {
+                                current.add(0, t.copy(isFavorite = true))
+                                existingIds.add(t.id)
+                                existingLocalKeys.addAll(dupKeys)
+                                changed = true
+                            }
                         }
-                    }
-                    if (changed) {
-                        _favorites.value = current
-                        persistLocked(current)
+                        if (changed) {
+                            _favorites.value = current
+                            persistLocked(current)
+                        }
                     }
                 }
             }
@@ -93,16 +110,40 @@ class FavoritesRepository @Inject constructor(
     fun isFavorite(trackId: String): Boolean =
         _favorites.value.any { it.id == trackId }
 
+    fun isTrackFavorited(track: Track): Boolean {
+        val current = _favorites.value
+        if (current.any { it.id == track.id }) return true
+        val keys = OfflineDownloadRepository.buildDuplicateKeys(track)
+        if (keys.isEmpty()) return false
+        return current.any { existing ->
+            existing.sourceType == track.sourceType &&
+                OfflineDownloadRepository.buildDuplicateKeys(existing).any { it in keys }
+        }
+    }
+
+    private fun findDuplicateIndexLocked(list: List<Track>, track: Track): Int {
+        val exactIdx = list.indexOfFirst { it.id == track.id }
+        if (exactIdx >= 0) return exactIdx
+        val targetKeys = OfflineDownloadRepository.buildDuplicateKeys(track)
+        if (targetKeys.isEmpty()) return -1
+        return list.indexOfFirst { existing ->
+            existing.sourceType == track.sourceType &&
+                OfflineDownloadRepository.buildDuplicateKeys(existing).any { it in targetKeys }
+        }
+    }
+
     fun toggleFavorite(track: Track): Boolean {
         val nowFavorite: Boolean
+        val removedTrack: Track?
         val updatedList: List<Track>
         synchronized(lock) {
             val current = _favorites.value.toMutableList()
-            val existingIdx = current.indexOfFirst { it.id == track.id }
+            val existingIdx = findDuplicateIndexLocked(current, track)
             if (existingIdx >= 0) {
-                current.removeAt(existingIdx)
+                removedTrack = current.removeAt(existingIdx)
                 nowFavorite = false
             } else {
+                removedTrack = null
                 val now = System.currentTimeMillis()
                 current.add(
                     0,
@@ -118,9 +159,10 @@ class FavoritesRepository @Inject constructor(
             persistLocked(updatedList)
         }
 
-        if (track.sourceType == AudioSourceType.LOCAL) {
+        val syncTarget = removedTrack ?: track
+        if (syncTarget.sourceType == AudioSourceType.LOCAL) {
             ioScope.launch {
-                localLibraryRepository.setFavorite(track.id, nowFavorite)
+                localLibraryRepository?.setFavorite(syncTarget.id, nowFavorite)
             }
         }
         return nowFavorite
@@ -132,13 +174,48 @@ class FavoritesRepository @Inject constructor(
             return toggleFavorite(existing)
         }
         ioScope.launch {
-            localLibraryRepository.toggleFavorite(trackId)
+            localLibraryRepository?.toggleFavorite(trackId)
         }
         return false
     }
 
     /**
-     * Tambahkan banyak lagu sekaligus ke daftar Favorit Mupa tanpa duplikasi (mis. dari Lagu Disukai Spotify).
+     * Hapus banyak lagu favorit sekaligus (v5.8.0 Multi-Unfavorite) + sinkron Room `local_tracks`.
+     */
+    fun removeFavoritesBatch(trackIds: Set<String>): Int {
+        if (trackIds.isEmpty()) return 0
+        val removedLocals = mutableListOf<String>()
+        var removedCount = 0
+        synchronized(lock) {
+            val current = _favorites.value
+            val remaining = ArrayList<Track>(current.size)
+            for (tr in current) {
+                if (tr.id in trackIds) {
+                    removedCount++
+                    if (tr.sourceType == AudioSourceType.LOCAL) {
+                        removedLocals += tr.id
+                    }
+                } else {
+                    remaining += tr
+                }
+            }
+            if (removedCount > 0) {
+                _favorites.value = remaining
+                persistLocked(remaining)
+            }
+        }
+        if (removedLocals.isNotEmpty()) {
+            ioScope.launch {
+                removedLocals.forEach { id ->
+                    localLibraryRepository?.setFavorite(id, false)
+                }
+            }
+        }
+        return removedCount
+    }
+
+    /**
+     * Tambahkan banyak lagu sekaligus ke daftar Favorit Mupa tanpa duplikasi (lintas-ID & smart duplicate keys).
      */
     fun addFavoritesBatch(tracks: List<Track>): Int {
         if (tracks.isEmpty()) return 0
@@ -146,12 +223,22 @@ class FavoritesRepository @Inject constructor(
         synchronized(lock) {
             val current = _favorites.value.toMutableList()
             val existingIds = current.mapTo(HashSet()) { it.id }
+            val existingKeysBySource = HashMap<AudioSourceType, MutableSet<String>>().apply {
+                AudioSourceType.entries.forEach { put(it, HashSet()) }
+                current.forEach { tr ->
+                    this[tr.sourceType]?.addAll(OfflineDownloadRepository.buildDuplicateKeys(tr))
+                }
+            }
             val now = System.currentTimeMillis()
             // Pertahankan urutan asli dengan menyisipkan lagu baru di atas secara terurut
             val fresh = mutableListOf<Track>()
             for (t in tracks) {
-                if (t.id !in existingIds) {
+                val dupKeys = OfflineDownloadRepository.buildDuplicateKeys(t)
+                val sourceKeys = existingKeysBySource.getOrPut(t.sourceType) { HashSet() }
+                val isDup = t.id in existingIds || (dupKeys.isNotEmpty() && dupKeys.any { it in sourceKeys })
+                if (!isDup) {
                     existingIds.add(t.id)
+                    sourceKeys.addAll(dupKeys)
                     fresh += t.copy(
                         isFavorite = true,
                         dateAddedEpochMs = t.dateAddedEpochMs.takeIf { it > 0L } ?: now,
@@ -172,22 +259,40 @@ class FavoritesRepository @Inject constructor(
         runCatching {
             if (!storeFile.exists()) return
             val records = json.decodeFromString<List<FavoriteTrackRecord>>(storeFile.readText())
-            val tracks = records.map { rec ->
-                Track(
+            val seenIds = HashSet<String>(records.size)
+            val seenKeysBySource = HashMap<AudioSourceType, MutableSet<String>>()
+            val deduped = ArrayList<Track>(records.size)
+            var hadDuplicates = false
+            for (rec in records) {
+                val src = runCatching { AudioSourceType.valueOf(rec.sourceType) }
+                    .getOrDefault(AudioSourceType.STREAMING)
+                val tr = Track(
                     id = rec.id,
                     title = rec.title,
                     artistName = rec.artistName,
                     albumTitle = rec.albumTitle,
                     durationMs = rec.durationMs,
                     artworkUrl = rec.artworkUrl,
-                    sourceType = runCatching { AudioSourceType.valueOf(rec.sourceType) }
-                        .getOrDefault(AudioSourceType.STREAMING),
+                    sourceType = src,
                     isFavorite = true,
                     dateAddedEpochMs = rec.addedAtEpochMs,
                 )
+                val dupKeys = OfflineDownloadRepository.buildDuplicateKeys(tr)
+                val sourceKeys = seenKeysBySource.getOrPut(src) { HashSet() }
+                val isDup = tr.id in seenIds || (dupKeys.isNotEmpty() && dupKeys.any { it in sourceKeys })
+                if (isDup) {
+                    hadDuplicates = true
+                } else {
+                    seenIds.add(tr.id)
+                    sourceKeys.addAll(dupKeys)
+                    deduped += tr
+                }
             }
             synchronized(lock) {
-                _favorites.value = tracks
+                _favorites.value = deduped
+                if (hadDuplicates) {
+                    persistLocked(deduped)
+                }
             }
         }
     }

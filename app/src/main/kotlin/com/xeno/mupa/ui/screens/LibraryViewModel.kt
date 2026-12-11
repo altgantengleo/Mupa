@@ -671,6 +671,14 @@ class LibraryViewModel @Inject constructor(
         favoritesRepository.toggleFavoriteById(trackId, fallbackTrack = track)
     }
 
+    fun removeFavoritesBatch(trackIds: Set<String>) {
+        favoritesRepository.removeFavoritesBatch(trackIds)
+    }
+
+    fun addTracksToPlaylist(playlistId: String, tracks: List<Track>) {
+        tracks.forEach { tr -> userPlaylistStore.addTrackToPlaylist(playlistId, tr) }
+    }
+
     fun createPlaylist(name: String) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return

@@ -47,6 +47,11 @@ object MupaLyricsTranslator {
         if (lines.isEmpty()) return@withContext Result.success(emptyList())
         val cacheKey = "$targetLang|${lines.size}|${lines.joinToString("\u0001") { it.text }.hashCode()}"
         cache[cacheKey]?.let { return@withContext Result.success(it) }
+        // v5.8.0: Cek terjemahan offline permanen (0 ms, jalan penuh di Mode Pesawat!)
+        OfflineLyricsStore.activeInstance?.readTranslationByLines(lines, targetLang)?.let { offlineHit ->
+            cache[cacheKey] = offlineHit
+            return@withContext Result.success(offlineHit)
+        }
 
         runCatching {
             val out = MutableList(lines.size) { "" }

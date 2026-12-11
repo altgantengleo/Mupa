@@ -140,6 +140,11 @@ object MupaLyricsRomanizer {
         if (lines.isEmpty()) return@withContext Result.success(emptyList())
         val cacheKey = "${lines.size}|${lines.joinToString("\u0001") { it.text }.hashCode()}"
         onlineCache[cacheKey]?.let { return@withContext Result.success(it) }
+        // v5.8.0: Cek romaji offline permanen (0 ms, Kanji/Hangul/Pinyin tetap akurat di Mode Pesawat!)
+        OfflineLyricsStore.activeInstance?.readRomajiByLines(lines)?.let { offlineHit ->
+            onlineCache[cacheKey] = offlineHit
+            return@withContext Result.success(offlineHit)
+        }
 
         runCatching {
             val out = MutableList<String?>(lines.size) { null }

@@ -26,6 +26,10 @@ object MupaHyperEngineConfig {
     @Volatile
     var dualNetworkBoostEnabled: Boolean = false
 
+    /** Utamakan file unduhan / folder lokal saat memutar lagu di mode Streaming (v5.8.0 — default ON, 0 kuota & 0ms). */
+    @Volatile
+    var preferOfflineWhenStreaming: Boolean = true
+
     // --- Audio Lossless / FLAC Opt-In (v4.7.0 — default OFF, 0ms overhead saat mati) ---
     @Volatile
     var losslessFlacEnabled: Boolean = false

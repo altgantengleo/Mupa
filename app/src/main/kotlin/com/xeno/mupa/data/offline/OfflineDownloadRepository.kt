@@ -24,7 +24,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -95,23 +97,28 @@ class OfflineDownloadRepository @Inject constructor(
     private val indexFile = File(appContext.filesDir, "mupa_offline_tracks.json")
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val downloadSemaphore = Semaphore(permits = 4)
-    private val lyricsBackfillSemaphore = Semaphore(permits = 4)
+    private val downloadSemaphore = Semaphore(permits = 3)
+    private val batchDownloadSemaphore = Semaphore(permits = 2)
+    private val resolveSemaphore = Semaphore(permits = 2)
+    private val lyricsBackfillSemaphore = Semaphore(permits = 3)
+    private val persistMutex = Mutex()
+    private val lastResolveEpochMs = AtomicLong(0L)
+    private val pendingQueueCount = AtomicInteger(0)
     private val lock = Any()
 
-    /** Pool HTTP/1.1 terisolasi khusus unduhan massal agar 4 lagu x 4 chunk (16 soket) melaju penuh tanpa antre Coil/Search! */
+    /** Pool HTTP/1.1 terisolasi khusus unduhan massal (v5.8.0: timeout stabil + koneksi terkendali anti-429 YouTube). */
     private val downloadHttpClient: OkHttpClient by lazy {
         val dlDispatcher = Dispatcher().apply {
-            maxRequests = 32
-            maxRequestsPerHost = 16
+            maxRequests = 24
+            maxRequestsPerHost = 10
         }
         okHttpClient.newBuilder()
             .dispatcher(dlDispatcher)
             .protocols(listOf(Protocol.HTTP_1_1))
-            .connectionPool(ConnectionPool(16, 45, TimeUnit.SECONDS))
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .writeTimeout(12, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(12, 45, TimeUnit.SECONDS))
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
@@ -159,6 +166,12 @@ class OfflineDownloadRepository @Inject constructor(
     @Volatile
     private var offlineTrackKeys: Set<String> = emptySet()
 
+    @Volatile
+    private var offlinePathByDuplicateKey: Map<String, String> = emptyMap()
+
+    @Volatile
+    private var localUriByDuplicateKey: Map<String, String> = emptyMap()
+
     private val _totalBytes = MutableStateFlow(0L)
     val totalBytes: StateFlow<Long> = _totalBytes.asStateFlow()
 
@@ -186,10 +199,23 @@ class OfflineDownloadRepository @Inject constructor(
 
     init {
         loadFromDisk()
-        MupaMediaSessionBridge.resolveOfflineFilePath = { id -> getOfflineAudioPath(id) }
+        MupaMediaSessionBridge.resolveOfflineFilePath = { id, title, artist ->
+            resolveOfflineMediaUri(id, title, artist)
+        }
         ioScope.launch {
             localLibraryRepository.localTracksFlow.collect { locals ->
-                localTrackKeys = locals.flatMapTo(HashSet()) { buildDuplicateKeys(it) }
+                val keys = HashSet<String>(locals.size * 2)
+                val uriMap = HashMap<String, String>(locals.size * 2)
+                locals.forEach { tr ->
+                    val dupKeys = buildDuplicateKeys(tr)
+                    keys.addAll(dupKeys)
+                    val usableUri = tr.id.takeIf { it.startsWith("content://") || it.startsWith("file://") || File(it).exists() }
+                    if (usableUri != null) {
+                        dupKeys.forEach { k -> uriMap.putIfAbsent(k, usableUri) }
+                    }
+                }
+                localTrackKeys = keys
+                localUriByDuplicateKey = uriMap
                 refreshOnDeviceKeys()
             }
         }
@@ -220,6 +246,35 @@ class OfflineDownloadRepository @Inject constructor(
         if (f.exists() && f.length() > 1024L) f.absolutePath else null
     }
 
+    /**
+     * v5.8.0 Smart Offline-First Resolver:
+     * 1) Cocokkan exact trackId di Unduhan Offline.
+     * 2) Cocokkan lintas-ID (judul + artis presisi) di Unduhan Offline.
+     * 3) Cocokkan lintas-ID di Folder Lokal (MP3/FLAC) agar streaming langsung 0 kuota & 0 ms!
+     */
+    fun resolveOfflineMediaUri(trackId: String, title: String, artistName: String): String? {
+        getOfflineAudioPath(trackId)?.let { return it }
+        if (title.isBlank()) return null
+        val probe = Track(id = trackId, title = title, artistName = artistName)
+        val keys = buildDuplicateKeys(probe)
+        if (keys.isEmpty()) return null
+        val offlineMap = offlinePathByDuplicateKey
+        for (k in keys) {
+            val path = offlineMap[k] ?: continue
+            val f = File(path)
+            if (f.exists() && f.length() > 1024L) return f.absolutePath
+        }
+        val localMap = localUriByDuplicateKey
+        for (k in keys) {
+            val uri = localMap[k] ?: continue
+            if (uri.startsWith("content://")) return uri
+            val filePath = if (uri.startsWith("file://")) uri.removePrefix("file://") else uri
+            val f = File(filePath)
+            if (f.exists() && f.length() > 1024L) return uri
+        }
+        return null
+    }
+
     fun downloadTrack(track: Track, showFeedback: Boolean = true): DownloadStartResult {
         if (track.sourceType == AudioSourceType.LOCAL) {
             return DownloadStartResult.UNSUPPORTED_LOCAL
@@ -245,41 +300,57 @@ class OfflineDownloadRepository @Inject constructor(
         _failedDownloads.update { list -> list.filterNot { it.id == track.id } }
         activeTracksMeta[track.id] = track
         updateProgress(track.id, 0.03f)
+        val queuedNow = pendingQueueCount.incrementAndGet()
+        val isBatchMode = queuedNow > 3
 
         val job = ioScope.launch {
             try {
-                downloadSemaphore.withPermit {
+                val activeSem = if (isBatchMode || pendingQueueCount.get() > 3) batchDownloadSemaphore else downloadSemaphore
+                activeSem.withPermit {
                     val safeName = sha1Hex(track.id)
                     val targetFile = File(audioDir, "$safeName.m4a")
                     val tmpFile = File(audioDir, "$safeName.part")
 
-                    // Unduh sampul & lirik sinkron secara paralel sejak awal agar total waktu super singkat!
+                    // Unduh sampul secara paralel sejak awal; lirik + terjemahan/romaji jalan setelah audio sukses saat batch agar bebas burst!
                     val coverDeferred = async(Dispatchers.IO) { downloadCoverQuietly(track.artworkUrl, safeName) }
-                    val lyricsJob = ioScope.launch {
-                        runCatching {
-                            lyricsRepository.fetchBestLyricsForOffline(track, timeoutMs = 6_500L)
+                    val eagerLyricsJob = if (!isBatchMode) {
+                        ioScope.launch {
+                            runCatching {
+                                lyricsRepository.fetchBestLyricsForOffline(track, timeoutMs = 6_500L)
+                            }
                         }
-                    }
+                    } else null
 
                     var success = false
                     var attempt = 0
-                    while (attempt < 2 && !success) {
+                    val maxAttempts = 3
+                    while (attempt < maxAttempts && !success) {
                         val forceRefresh = attempt > 0
                         if (forceRefresh) {
                             providerRegistry.invalidateCachedStream(track.id)
                             innerTubeProvider.invalidateVideoMatch(track.id)
-                            delay(450L)
+                            // Exponential backoff adaptif agar tidak memicu Circuit Breaker berantai saat 30+ lagu
+                            val backoffMs = if (attempt == 1) 1_400L else 3_600L
+                            delay(backoffMs)
                         }
                         val attemptResult = runCatching {
-                            val outcome = providerRegistry.resolve(
-                                StreamLookupRequest(
-                                    trackId = track.id,
-                                    title = track.title,
-                                    artistName = track.artistName,
-                                    durationMs = track.durationMs,
-                                ),
-                                forceRefresh = forceRefresh,
-                            ).getOrThrow()
+                            val outcome = resolveSemaphore.withPermit {
+                                // Pacing 350ms antar-resolve InnerTube saat batch untuk mencegah HTTP 429/403
+                                if (pendingQueueCount.get() > 2) {
+                                    val elapsed = System.currentTimeMillis() - lastResolveEpochMs.get()
+                                    if (elapsed in 0L..349L) delay(350L - elapsed)
+                                }
+                                lastResolveEpochMs.set(System.currentTimeMillis())
+                                providerRegistry.resolve(
+                                    StreamLookupRequest(
+                                        trackId = track.id,
+                                        title = track.title,
+                                        artistName = track.artistName,
+                                        durationMs = track.durationMs,
+                                    ),
+                                    forceRefresh = forceRefresh,
+                                ).getOrThrow()
+                            }
 
                             updateProgress(track.id, 0.08f)
                             downloadFastWithChunking(
@@ -287,12 +358,22 @@ class OfflineDownloadRepository @Inject constructor(
                                 url = outcome.stream.url,
                                 headers = outcome.stream.headers,
                                 tmpFile = tmpFile,
+                                maxWorkers = if (pendingQueueCount.get() > 3) 2 else 4,
                             )
                         }
                         if (attemptResult.isSuccess) {
                             success = true
                         } else {
                             runCatching { tmpFile.delete() }
+                            val errMsg = attemptResult.exceptionOrNull()?.message.orEmpty()
+                            val isCircuitOrLimit = errMsg.contains("Circuit", ignoreCase = true) ||
+                                errMsg.contains("429") ||
+                                errMsg.contains("403")
+                            if (isCircuitOrLimit) {
+                                // Pulihkan circuit breaker setelah jeda dingin agar 25+ lagu berikutnya tidak langsung gagal massal
+                                delay(4_000L)
+                                providerRegistry.resetCircuitBreakers()
+                            }
                             attempt++
                         }
                     }
@@ -321,19 +402,30 @@ class OfflineDownloadRepository @Inject constructor(
                             publishAndPersistLocked()
                         }
                         if (showFeedback) showToast("Tersimpan offline: ${track.title}")
-                        // Beri kesempatan singkat agar lirik sinkron ikut selesai bila hampir rampung; sisanya jalan mulus di background
-                        runCatching { withTimeoutOrNull(750L) { lyricsJob.join() } }
+                        if (eagerLyricsJob != null) {
+                            runCatching { withTimeoutOrNull(750L) { eagerLyricsJob.join() } }
+                        } else {
+                            // Batch mode: antrekan unduh lirik + terjemahan/romaji offline secara terkendali di background
+                            ioScope.launch {
+                                lyricsBackfillSemaphore.withPermit {
+                                    runCatching {
+                                        lyricsRepository.fetchBestLyricsForOffline(track, timeoutMs = 6_500L)
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         coverDeferred.cancel()
-                        lyricsJob.cancel()
+                        eagerLyricsJob?.cancel()
                         runCatching { tmpFile.delete() }
                         _failedDownloads.update { list ->
-                            (list.filterNot { it.id == track.id } + track).takeLast(12)
+                            (list.filterNot { it.id == track.id } + track).takeLast(100)
                         }
                         if (showFeedback) showToast("Gagal mengunduh \"${track.title}\" — cek koneksi")
                     }
                 }
             } finally {
+                pendingQueueCount.decrementAndGet().coerceAtLeast(0)
                 activeJobs.remove(track.id)
                 updateProgress(track.id, null)
             }
@@ -369,6 +461,7 @@ class OfflineDownloadRepository @Inject constructor(
         url: String,
         headers: Map<String, String>,
         tmpFile: File,
+        maxWorkers: Int = 4,
     ) {
         var totalBytes = extractContentLengthFromUrl(url) ?: -1L
         var supportsRange = totalBytes > 0L
@@ -404,7 +497,7 @@ class OfflineDownloadRepository @Inject constructor(
                 ONE_MB
             }
             val totalChunks = ((totalBytes + chunkSize - 1L) / chunkSize).toInt().coerceAtLeast(1)
-            val workerCount = minOf(4, totalChunks)
+            val workerCount = minOf(maxWorkers.coerceIn(1, 4), totalChunks)
             val nextChunkIdx = AtomicInteger(0)
             val writtenTotal = AtomicLong(0L)
             val lastReportMs = AtomicLong(0L)
@@ -512,22 +605,15 @@ class OfflineDownloadRepository @Inject constructor(
     }
 
     fun downloadTracks(tracks: List<Track>) {
-        var started = 0
-        var skippedDuplicate = 0
-        tracks.filter { it.sourceType == AudioSourceType.STREAMING }.forEach { tr ->
-            when (downloadTrack(tr, showFeedback = false)) {
-                DownloadStartResult.STARTED -> started++
-                DownloadStartResult.ALREADY_DOWNLOADED, DownloadStartResult.ALREADY_IN_LOCAL_IMPORTS -> skippedDuplicate++
-                else -> {}
+        val uniqueCandidates = tracks
+            .filter { it.sourceType == AudioSourceType.STREAMING }
+            .distinctBy { it.id }
+        if (uniqueCandidates.isEmpty()) return
+        // Jalankan antrean batch di IO agar 30-100+ lagu tidak memblokir main thread UI sama sekali!
+        ioScope.launch {
+            uniqueCandidates.forEach { tr ->
+                downloadTrack(tr, showFeedback = false)
             }
-        }
-        when {
-            started > 0 && skippedDuplicate > 0 ->
-                showToast("Mengunduh $started lagu ($skippedDuplicate sudah ada di perangkat)")
-            started > 0 ->
-                showToast("Mengunduh $started lagu...")
-            skippedDuplicate > 0 ->
-                showToast("Semua lagu sudah ada di perangkat")
         }
     }
 
@@ -535,7 +621,10 @@ class OfflineDownloadRepository @Inject constructor(
         if (lyricsBackfillJob?.isActive == true) return
         val missing = tracks
             .distinctBy { it.id }
-            .filter { !offlineLyricsStore.hasLyrics(it.id) && !LyricsRepository.isInstrumentalTrack(it.title) }
+            .filter {
+                (!offlineLyricsStore.hasLyrics(it.id) || !offlineLyricsStore.hasTranslation(it.id, "id")) &&
+                    !LyricsRepository.isInstrumentalTrack(it.title)
+            }
         if (missing.isEmpty()) return
 
         _lyricsBackfillProgress.value = 0 to missing.size
@@ -628,12 +717,14 @@ class OfflineDownloadRepository @Inject constructor(
         publishStateLocked()
         val snapshot = recordsById.values.toList()
         ioScope.launch {
-            runCatching {
-                val tmp = File(indexFile.parentFile, "${indexFile.name}.tmp")
-                tmp.writeText(json.encodeToString(snapshot))
-                if (!tmp.renameTo(indexFile)) {
-                    indexFile.writeText(json.encodeToString(snapshot))
-                    tmp.delete()
+            persistMutex.withLock {
+                runCatching {
+                    val tmp = File(indexFile.parentFile, "${indexFile.name}.tmp")
+                    tmp.writeText(json.encodeToString(snapshot))
+                    if (!tmp.renameTo(indexFile)) {
+                        indexFile.writeText(json.encodeToString(snapshot))
+                        tmp.delete()
+                    }
                 }
             }
         }
@@ -657,6 +748,12 @@ class OfflineDownloadRepository @Inject constructor(
         _trackFileSizes.value = ordered.associate { it.id to it.fileSizeBytes }
         _totalBytes.value = ordered.sumOf { it.fileSizeBytes }
         offlineTrackKeys = _offlineTracks.value.flatMapTo(HashSet()) { buildDuplicateKeys(it) }
+        val pathMap = HashMap<String, String>(ordered.size * 2)
+        ordered.forEach { rec ->
+            val probe = Track(id = rec.id, title = rec.title, artistName = rec.artistName)
+            buildDuplicateKeys(probe).forEach { k -> pathMap.putIfAbsent(k, rec.audioFilePath) }
+        }
+        offlinePathByDuplicateKey = pathMap
         refreshOnDeviceKeys()
     }
 

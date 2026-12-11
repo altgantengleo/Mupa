@@ -1211,14 +1211,34 @@ class MupaPlaybackService : MediaLibraryService() {
             throw IOException("TrackId streaming kosong")
         }
 
-        // Prioritaskan berkas unduhan offline bila tersedia (0 kuota, 0 buffering, jalan saat mode pesawat!)
-        val offlinePath = MupaMediaSessionBridge.resolveOfflineFilePath?.invoke(trackId)
-        if (!offlinePath.isNullOrBlank()) {
-            val offlineFile = java.io.File(offlinePath)
-            if (offlineFile.exists() && offlineFile.length() > 1024L) {
-                return dataSpec.buildUpon()
-                    .setUri(Uri.fromFile(offlineFile))
-                    .build()
+        // v5.8.0 Smart Offline-First: prioritaskan berkas unduhan offline atau folder lokal (0 kuota, 0ms, bebas buffering!)
+        if (MupaHyperEngineConfig.preferOfflineWhenStreaming) {
+            val offlineTarget = MupaMediaSessionBridge.resolveOfflineFilePath?.invoke(trackId, title, artist)
+            if (!offlineTarget.isNullOrBlank()) {
+                when {
+                    offlineTarget.startsWith("content://") -> {
+                        return dataSpec.buildUpon()
+                            .setUri(Uri.parse(offlineTarget))
+                            .build()
+                    }
+                    offlineTarget.startsWith("file://") -> {
+                        val parsed = Uri.parse(offlineTarget)
+                        val f = parsed.path?.let { java.io.File(it) }
+                        if (f != null && f.exists() && f.length() > 1024L) {
+                            return dataSpec.buildUpon()
+                                .setUri(parsed)
+                                .build()
+                        }
+                    }
+                    else -> {
+                        val offlineFile = java.io.File(offlineTarget)
+                        if (offlineFile.exists() && offlineFile.length() > 1024L) {
+                            return dataSpec.buildUpon()
+                                .setUri(Uri.fromFile(offlineFile))
+                                .build()
+                        }
+                    }
+                }
             }
         }
 
