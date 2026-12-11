@@ -12,14 +12,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,94 +37,86 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import com.xeno.mupa.core.designsystem.component.MupaLogoGlyph
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
+import com.xeno.mupa.core.designsystem.theme.MupaRadii
+import com.xeno.mupa.core.model.Track
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Loading / Splash Screen Mupa V2.0 (Ember Editorial — halus, modern, tanpa bounce/overshoot):
- * - Emblem lingkaran kaca gelap dengan cincin cahaya koral-amber berputar halus saat memuat.
- * - Indikator gelombang audio 3-batang halus & status muat ringkas di bagian bawah.
- * - Menyatu mulus dari Theme.Mupa.Splash (#16161A) lalu meluruh bersih saat aplikasi siap.
+ * Golden Editorial Splash Screen Mupa (v5.6.1):
+ * - Fase 1: Ikon Mupa muncul tenang di tengah dengan cincin cahaya ember berputar halus.
+ * - Fase 2: Bila ada riwayat lagu terakhir, lingkaran ikon Mupa ber-morph & memekar mulus
+ *   menjadi sampul album lagu terakhir lengkap dengan judul & progress bar terakhir,
+ *   lalu meluruh bersih masuk ke Beranda (0 kedipan, tanpa bounce).
  */
 @Composable
 fun MupaSplashOverlay(
     isAppReady: Boolean,
+    lastTrack: Track? = null,
+    lastProgressFraction: Float = 0f,
     onFinished: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val logoProgress = remember { Animatable(0f) }
+    val morphToCover = remember { Animatable(0f) }
     val textProgress = remember { Animatable(0f) }
     val glowProgress = remember { Animatable(0f) }
     val exitProgress = remember { Animatable(0f) }
+
+    val hasLastCover = !lastTrack?.artworkUrl.isNullOrBlank()
 
     val infinite = rememberInfiniteTransition(label = "splashAmbient")
     val ringRotation by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2400, easing = LinearEasing),
+            animation = tween(durationMillis = 2200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "splashRingRot",
     )
-    val bar1 by infinite.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(tween(420), RepeatMode.Reverse),
-        label = "splashBar1",
-    )
-    val bar2 by infinite.animateFloat(
-        initialValue = 0.95f,
-        targetValue = 0.30f,
-        animationSpec = infiniteRepeatable(tween(340), RepeatMode.Reverse),
-        label = "splashBar2",
-    )
-    val bar3 by infinite.animateFloat(
-        initialValue = 0.50f,
-        targetValue = 0.92f,
-        animationSpec = infiniteRepeatable(tween(480), RepeatMode.Reverse),
-        label = "splashBar3",
-    )
 
     LaunchedEffect(Unit) {
         launch {
-            glowProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = MupaMotion.emphasizedTween(640),
-            )
+            glowProgress.animateTo(1f, animationSpec = MupaMotion.emphasizedTween(460))
         }
         launch {
-            logoProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = MupaMotion.emphasizedTween(440),
-            )
+            logoProgress.animateTo(1f, animationSpec = MupaMotion.emphasizedTween(340))
         }
-        delay(140L)
-        textProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = MupaMotion.emphasizedTween(380),
-        )
+        delay(100L)
+        textProgress.animateTo(1f, animationSpec = MupaMotion.emphasizedTween(300))
     }
 
-    LaunchedEffect(isAppReady) {
+    LaunchedEffect(isAppReady, hasLastCover) {
         if (!isAppReady) return@LaunchedEffect
-        delay(620L)
+        if (hasLastCover) {
+            // Fase 2: Morph halus dari Ikon Mupa -> Sampul Album lagu terakhir
+            delay(200L)
+            morphToCover.animateTo(1f, animationSpec = MupaMotion.emphasizedTween(360))
+            delay(260L)
+        } else {
+            delay(240L)
+        }
         exitProgress.animateTo(
             targetValue = 1f,
-            animationSpec = MupaMotion.standardTween(300),
+            animationSpec = MupaMotion.standardTween(260),
         )
         onFinished()
     }
 
     val exitVal = exitProgress.value
     val masterAlpha = (1f - exitVal).coerceIn(0f, 1f)
-    val masterScale = 1f + 0.025f * exitVal
+    val masterScale = 1f + 0.03f * exitVal
+    val morph = morphToCover.value
 
     Box(
         modifier = modifier
@@ -140,26 +132,16 @@ fun MupaSplashOverlay(
                 if (g > 0.01f) {
                     val cx = size.width * 0.5f
                     val cy = size.height * 0.44f
-                    val maxR = size.minDimension * (0.50f + 0.24f * g)
+                    val maxR = size.minDimension * (0.48f + 0.22f * g)
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                MupaPalette.CoralPrimary.copy(alpha = 0.26f * g),
+                                MupaPalette.CoralPrimary.copy(alpha = 0.24f * g),
                                 MupaPalette.WarmAmber.copy(alpha = 0.10f * g),
                                 Color.Transparent,
                             ),
                             center = Offset(cx, cy),
                             radius = maxR,
-                        ),
-                    )
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                MupaPalette.WarmAmber.copy(alpha = 0.14f * g),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.80f, size.height * 0.64f),
-                            radius = size.minDimension * 0.54f,
                         ),
                     )
                 }
@@ -171,39 +153,73 @@ fun MupaSplashOverlay(
             verticalArrangement = Arrangement.Center,
         ) {
             val lp = logoProgress.value
-            // Emblem lingkaran kaca + cincin cahaya berputar halus
+            val cornerDp = (56f - 32f * morph).dp
+            val containerShape = RoundedCornerShape(cornerDp)
+            val boxSizeDp = (108f + 24f * morph).dp
+
             Box(
                 modifier = Modifier
-                    .size(112.dp)
+                    .size(boxSizeDp)
                     .graphicsLayer {
                         alpha = lp
-                        val s = 0.86f + 0.14f * lp
+                        val s = 0.88f + 0.12f * lp
                         scaleX = s
                         scaleY = s
                     }
                     .drawBehind {
-                        rotate(ringRotation) {
-                            drawCircle(
-                                brush = Brush.sweepGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        MupaPalette.CoralPrimary.copy(alpha = 0.78f),
-                                        MupaPalette.WarmAmber.copy(alpha = 0.55f),
-                                        Color.Transparent,
+                        val ringAlpha = (1f - morph * 0.75f).coerceIn(0f, 1f)
+                        if (ringAlpha > 0.02f) {
+                            rotate(ringRotation) {
+                                drawCircle(
+                                    brush = Brush.sweepGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            MupaPalette.CoralPrimary.copy(alpha = 0.78f * ringAlpha),
+                                            MupaPalette.WarmAmber.copy(alpha = 0.55f * ringAlpha),
+                                            Color.Transparent,
+                                        ),
                                     ),
-                                ),
-                                radius = size.minDimension * 0.5f - 2.dp.toPx(),
-                                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
-                            )
+                                    radius = size.minDimension * 0.5f - 2.dp.toPx(),
+                                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
+                                )
+                            }
                         }
                     }
                     .padding(6.dp)
-                    .clip(CircleShape)
+                    .clip(containerShape)
                     .background(Color(0xFF1F1F26))
-                    .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape),
+                    .border(1.dp, Color.White.copy(alpha = 0.10f + 0.08f * morph), containerShape),
                 contentAlignment = Alignment.Center,
             ) {
-                MupaLogoGlyph(size = 64.dp)
+                // Layer 1: Ikon Mupa (meluruh saat morph -> cover)
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        alpha = (1f - morph * 1.25f).coerceIn(0f, 1f)
+                        val s = 1f - 0.16f * morph
+                        scaleX = s
+                        scaleY = s
+                    },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    MupaLogoGlyph(size = 60.dp)
+                }
+
+                // Layer 2: Sampul Album Lagu Terakhir (memekar masuk saat morph)
+                if (hasLastCover) {
+                    AsyncImage(
+                        model = lastTrack?.artworkUrl,
+                        contentDescription = lastTrack?.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                alpha = morph
+                                val s = 1.14f - 0.14f * morph
+                                scaleX = s
+                                scaleY = s
+                            },
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(18.dp))
@@ -212,59 +228,63 @@ fun MupaSplashOverlay(
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier.graphicsLayer {
-                    alpha = tp
-                    translationY = (1f - tp) * 14f
-                },
+                modifier = Modifier
+                    .padding(horizontal = 32.dp)
+                    .graphicsLayer {
+                        alpha = tp
+                        translationY = (1f - tp) * 12f
+                    },
             ) {
                 Text(
                     text = "mupa",
                     style = MaterialTheme.typography.headlineLarge.copy(
-                        fontSize = 34.sp,
+                        fontSize = 32.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.6).sp,
                     ),
                     color = MupaPalette.LogoCream,
                 )
-                Text(
-                    text = "Musik tenang, tanpa batas",
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        letterSpacing = 0.45.sp,
-                    ),
-                    color = MupaPalette.LogoCream.copy(alpha = 0.64f),
-                )
-            }
-        }
 
-        // Indikator muat elegan di bawah layar (gelombang audio 3-batang + teks status)
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 52.dp)
-                .graphicsLayer { alpha = textProgress.value * 0.85f },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.height(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                listOf(bar1, bar2, bar3).forEach { frac ->
-                    Box(
-                        modifier = Modifier
-                            .width(3.dp)
-                            .height((14f * frac).dp)
-                            .clip(CircleShape)
-                            .background(MupaPalette.CoralPrimary),
+                if (hasLastCover && lastTrack != null && morph > 0.15f) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.graphicsLayer { alpha = morph },
+                    ) {
+                        Text(
+                            text = "${lastTrack.title} · ${lastTrack.artistName}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MupaPalette.LogoCream.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        // Mini progress bar riwayat lagu terakhir
+                        if (lastProgressFraction > 0.005f) {
+                            Box(
+                                modifier = Modifier
+                                    .width(136.dp)
+                                    .height(3.dp)
+                                    .clip(MupaRadii.Pill)
+                                    .background(Color.White.copy(alpha = 0.14f)),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(lastProgressFraction.coerceIn(0.02f, 1f))
+                                        .height(3.dp)
+                                        .clip(MupaRadii.Pill)
+                                        .background(MupaPalette.CoralPrimary),
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "Musik tenang, tanpa batas",
+                        style = MaterialTheme.typography.bodySmall.copy(letterSpacing = 0.45.sp),
+                        color = MupaPalette.LogoCream.copy(alpha = 0.62f),
                     )
                 }
             }
-            Text(
-                text = if (isAppReady) "Siap memutar" else "Menyiapkan katalog & audio...",
-                style = MaterialTheme.typography.labelMedium,
-                color = MupaPalette.LogoCream.copy(alpha = 0.65f),
-            )
         }
     }
 }

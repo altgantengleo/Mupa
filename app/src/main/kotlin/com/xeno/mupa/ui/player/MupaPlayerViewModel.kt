@@ -751,6 +751,14 @@ class MupaPlayerViewModel @Inject constructor(
                 } else {
                     restoredTracks
                 }
+                val restoredPos = restored.positionMs.coerceIn(0L, current.durationMs.coerceAtLeast(1L))
+                val restoredDur = current.durationMs.coerceAtLeast(0L)
+                lastSavedPositionMs = restoredPos
+                _playbackProgress.value = PlaybackProgressState(
+                    positionMs = restoredPos,
+                    bufferedPositionMs = restoredPos,
+                    durationMs = restoredDur,
+                )
                 _uiState.update { state ->
                     if (state.queue.isNotEmpty()) return@update state
                     state.copy(
@@ -764,8 +772,8 @@ class MupaPlayerViewModel @Inject constructor(
                         shuffleSeed = restored.shuffleSeed,
                         originalQueueOrder = restoredOrder,
                         recentPlayedIds = restored.recentTrackIds,
-                        positionMs = restored.positionMs.coerceIn(0L, current.durationMs.coerceAtLeast(1L)),
-                        durationMs = current.durationMs.coerceAtLeast(0L),
+                        positionMs = restoredPos,
+                        durationMs = restoredDur,
                     )
                 }
                 // Ekstrak & pra-panas Ultra Dynamic segera untuk lagu yang dipulihkan + antrean berikutnya
@@ -800,14 +808,23 @@ class MupaPlayerViewModel @Inject constructor(
             )
         }
 
-    private fun persistCurrentQueue() {
+    @Volatile
+    private var lastSavedPositionMs: Long = 0L
+
+    private fun persistCurrentQueue(positionOverrideMs: Long? = null) {
         val snapshot = _uiState.value
         if (snapshot.queue.isEmpty()) return
+        val livePos = (positionOverrideMs ?: maxOf(
+            _playbackProgress.value.positionMs,
+            snapshot.positionMs,
+            runCatching { mediaController?.currentPosition ?: 0L }.getOrDefault(0L),
+        )).coerceAtLeast(0L)
+        lastSavedPositionMs = livePos
         viewModelScope.launch(Dispatchers.IO) {
             queueStore.save(
                 tracks = snapshot.queue,
                 currentIndex = snapshot.currentIndex,
-                positionMs = snapshot.positionMs,
+                positionMs = livePos,
                 source = snapshot.queueSource,
                 continuationToken = snapshot.continuationToken,
                 radioPlaylistId = snapshot.radioPlaylistId,
@@ -1263,6 +1280,7 @@ class MupaPlayerViewModel @Inject constructor(
                     }
                     ctrl.pause()
                     ctrl.volume = MupaCrossfadeConfig.getSleepTimerMasterGain()
+                    persistCurrentQueue(positionOverrideMs = ctrl.currentPosition.coerceAtLeast(0L))
                 }
             } else {
                 awaitingNetworkResumeTrackId = null
@@ -2438,6 +2456,10 @@ class MupaPlayerViewModel @Inject constructor(
                     if (dur != null && dur != _uiState.value.durationMs) {
                         _uiState.update { state -> state.copy(durationMs = dur) }
                     }
+                    // v5.6.1: Checkpoint posisi tiap 5 dtk agar hapus dari Recent Apps tetap memulihkan progress bar!
+                    if (pos > 0L && kotlin.math.abs(pos - lastSavedPositionMs) >= 5_000L) {
+                        persistCurrentQueue(positionOverrideMs = pos)
+                    }
                     delay(250L)
                 } else {
                     val st = _uiState.value
@@ -2529,6 +2551,25 @@ class MupaPlayerViewModel @Inject constructor(
 
     override fun onCleared() {
         isCleared = true
+        // v5.6.1: Simpan posisi terakhir secara sinkron sebelum proses/ViewModel berakhir (swipe dari Recents)
+        runCatching {
+            val snap = _uiState.value
+            if (snap.queue.isNotEmpty()) {
+                val finalPos = maxOf(_playbackProgress.value.positionMs, snap.positionMs).coerceAtLeast(0L)
+                queueStore.save(
+                    tracks = snap.queue,
+                    currentIndex = snap.currentIndex,
+                    positionMs = finalPos,
+                    source = snap.queueSource,
+                    continuationToken = snap.continuationToken,
+                    radioPlaylistId = snap.radioPlaylistId,
+                    isShuffleEnabled = snap.isShuffleEnabled,
+                    shuffleSeed = snap.shuffleSeed,
+                    originalOrderIds = snap.originalQueueOrder.map { it.id },
+                    recentTrackIds = snap.recentPlayedIds,
+                )
+            }
+        }
         audioDeviceCallback?.let { cb ->
             runCatching {
                 val am = appContext.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager

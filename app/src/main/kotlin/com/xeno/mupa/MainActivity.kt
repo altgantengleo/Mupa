@@ -104,6 +104,17 @@ class MainActivity : ComponentActivity() {
 
         var keepSplash = true
         splash.setKeepOnScreenCondition { keepSplash }
+        // v5.6.1: Animasi exit native Android 12–16 (ikon OS meluruh halus 200ms tanpa kedipan)
+        splash.setOnExitAnimationListener { splashViewProvider ->
+            val view = splashViewProvider.view
+            view.animate()
+                .alpha(0f)
+                .scaleX(1.06f)
+                .scaleY(1.06f)
+                .setDuration(200L)
+                .withEndAction { splashViewProvider.remove() }
+                .start()
+        }
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),

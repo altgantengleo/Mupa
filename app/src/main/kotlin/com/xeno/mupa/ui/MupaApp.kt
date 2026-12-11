@@ -704,10 +704,13 @@ fun MupaApp(
                 )
             }
 
-            // Splash screen animasi halus saat pertama kali masuk aplikasi (bisa dimatikan di Pengaturan)
+            // Splash screen animasi halus (Icon Mupa -> morph ke sampul lagu terakhir + progress bar terakhir)
             if (showSplashIntro && uiState.preferences.splashScreenEnabled) {
+                val playbackProg by com.xeno.mupa.ui.player.LocalPlaybackProgressFlow.current.collectAsStateWithLifecycle()
                 MupaSplashOverlay(
                     isAppReady = uiState.isReady,
+                    lastTrack = playerState.currentTrack,
+                    lastProgressFraction = playbackProg.progressFraction,
                     onFinished = { showSplashIntro = false },
                     modifier = Modifier.fillMaxSize(),
                 )
