@@ -98,6 +98,8 @@ object MupaNetworkDiagnosticsRunner {
         }
         val mbps = (downloadedBytes.toDouble() / (1024.0 * 1024.0)) / chunkSec
         val speedText = String.format(Locale.US, "%.1f MB/s", mbps)
-        "Disegarkan · DNS ${dnsMs}ms · API ${resMs}ms · CDN $speedText"
+        val regionCode = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion.code
+        val transport = com.xeno.mupa.playback.MupaMediaSessionBridge.streamingTransportLabel
+        "[$regionCode · $transport] DNS ${dnsMs}ms · API ${resMs}ms · CDN $speedText"
     }
 }

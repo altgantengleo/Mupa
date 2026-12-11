@@ -55,9 +55,15 @@ data class InnerTubeClientProfile(
     }
 
     fun buildStreamHeaders(): Map<String, String> = buildMap {
+        val hl = MupaSearchRegionConfig.activeRegion.hl
+        val acceptLang = if (hl.startsWith("en", ignoreCase = true)) {
+            "en-US,en;q=0.9"
+        } else {
+            "$hl,en-US;q=0.8,en;q=0.7"
+        }
         put("User-Agent", userAgent)
         put("Accept", "*/*")
-        put("Accept-Language", "en-US,en;q=0.9")
+        put("Accept-Language", acceptLang)
         if (!isNativeApp) {
             put("Origin", apiOrigin)
             put("Referer", "$apiOrigin/")

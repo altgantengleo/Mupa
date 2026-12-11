@@ -72,7 +72,15 @@ class MupaChunkedRangeDataSource(
         isChunkingActive = true
         nextPosition = dataSpec.position.coerceAtLeast(0L)
         requestedRemaining = dataSpec.length
-        totalContentLength = C.LENGTH_UNSET.toLong()
+        // v5.4.0: Baca `clen` langsung dari URL googlevideo.com (seperti Mochy) agar SimpleCache
+        // langsung mengetahui ukuran total berkas sebelum membaca potongan #1!
+        totalContentLength = parseTotalLengthFromUri(dataSpec.uri) ?: C.LENGTH_UNSET.toLong()
+        if (totalContentLength != C.LENGTH_UNSET.toLong() && nextPosition >= totalContentLength) {
+            isChunkingActive = false
+            val res = upstream.open(dataSpec)
+            upstreamOpened = true
+            return res
+        }
 
         openNextChunk(retryTransient = true)
 
@@ -257,6 +265,12 @@ class MupaChunkedRangeDataSource(
         fun isGoogleVideoHost(host: String): Boolean =
             host.equals("googlevideo.com", ignoreCase = true) ||
                 host.endsWith(".googlevideo.com", ignoreCase = true)
+
+        fun parseTotalLengthFromUri(uri: Uri): Long? = runCatching {
+            val host = uri.host?.lowercase().orEmpty()
+            if (!uri.isHierarchical || !isGoogleVideoHost(host)) return@runCatching null
+            uri.getQueryParameter("clen")?.toLongOrNull()?.takeIf { it > 0L }
+        }.getOrNull()
 
         fun parseTotalLengthFromHeaders(headers: Map<String, List<String>>): Long? {
             for ((k, values) in headers) {

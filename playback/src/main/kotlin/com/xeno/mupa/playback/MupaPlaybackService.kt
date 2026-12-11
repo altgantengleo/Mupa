@@ -363,7 +363,7 @@ class MupaPlaybackService : MediaLibraryService() {
             if (curPos > 0L) lastKnownPositionMs = curPos
 
             val thresholdMs = if (state == Player.STATE_BUFFERING) {
-                STALL_RESCUE_THRESHOLD_MS
+                if (MupaMediaSessionBridge.isAppForeground) STALL_RESCUE_THRESHOLD_MS else BACKGROUND_STALL_RESCUE_THRESHOLD_MS
             } else {
                 READY_FREEZE_THRESHOLD_MS
             }
@@ -399,23 +399,31 @@ class MupaPlaybackService : MediaLibraryService() {
                 isDeviceNetworkAvailable() &&
                 stallRescuesForCurrentTrack < MAX_STALL_RESCUES_PER_TRACK
             ) {
-                // Lagu macet/throttled/beku -> HARD RESET p.stop() + evict cache + rotasi klien InnerTube!
+                // v5.4.0 Surgical Stall Recovery:
+                // - Percobaan 1 (Soft Rescue): JANGAN hapus cache audio & JANGAN matikan socket pool / rotasi VISIONOS!
+                //   Cukup reconnect ringan agar buffer yang sudah tersimpan di SimpleCache tetap terpakai 100% (anti-lag saat main ML).
+                // - Percobaan 2+ (Hard Rescue): baru evict cache parsial, bersihkan pool mati & rotasi profil klien.
                 stallRescueInFlight = true
                 stallRescuesForCurrentTrack += 1
+                val isHardRescue = stallRescuesForCurrentTrack >= 2
                 stallSinceElapsedMs = now
                 MupaHyperEngineConfig.recordStallRescue()
                 val idx = active.currentMediaItemIndex.takeIf { it >= 0 } ?: 0
                 val resumePos = maxOf(curPos, lastKnownPositionMs)
-                forceRefreshTrackId = mediaId
+                if (isHardRescue) {
+                    forceRefreshTrackId = mediaId
+                }
                 serviceScope.launch {
                     try {
-                        runCatching { MupaMediaSessionBridge.onClearDnsCache?.invoke() }
-                        runCatching { MupaMediaSessionBridge.onRotateStreamProfile?.invoke() }
-                        runCatching { streamingHttpClient?.connectionPool?.evictAll() }
-                        runCatching { okHttpClient.connectionPool.evictAll() }
-                        if (!mediaId.isNullOrBlank()) {
-                            runCatching { audioCache.evictTrack(mediaId) }
-                            runCatching { providerRegistry.invalidateCachedStream(mediaId) }
+                        if (isHardRescue) {
+                            runCatching { MupaMediaSessionBridge.onClearDnsCache?.invoke() }
+                            runCatching { MupaMediaSessionBridge.onRotateStreamProfile?.invoke() }
+                            runCatching { streamingHttpClient?.connectionPool?.evictAll() }
+                            runCatching { okHttpClient.connectionPool.evictAll() }
+                            if (!mediaId.isNullOrBlank()) {
+                                runCatching { audioCache.evictTrack(mediaId) }
+                                runCatching { providerRegistry.invalidateCachedStream(mediaId) }
+                            }
                         }
                     } finally {
                         mainHandler.post {
@@ -849,32 +857,25 @@ class MupaPlaybackService : MediaLibraryService() {
             ),
         )
 
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                MupaHyperEngineConfig.exoMinBufferMs,
-                MupaHyperEngineConfig.exoMaxBufferMs,
-                MupaHyperEngineConfig.exoPlaybackBufferMs,
-                MupaHyperEngineConfig.exoRebufferMs,
-            )
-            .setTargetBufferBytes(MupaHyperEngineConfig.exoTargetBufferBytes)
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
+        // v5.4.0: Inisialisasi async Google Play Services Cronet (HTTP/3 QUIC) tanpa block cold-start
+        MupaCronetEngineHolder.ensureInitializedAsync(this)
 
-        // v4.0.0 NetFix: Dispatcher & pool terisolasi khusus streaming audio (tidak pernah antre di belakang Coil/Search)
-        // + Interceptor anti-korupsi yang menolak body text/html atau application/json SEBELUM masuk SimpleCache!
+        val loadControl = MupaAdaptiveLoadControl()
+
+        // v4.0.0 + v5.4.0 NetFix: Dispatcher & pool terisolasi khusus streaming audio (HTTP/2 + HTTP/1.1;
+        // Cronet HTTP/3 QUIC otomatis mengambil alih begitu GMS Cronet siap!)
         val streamingDispatcher = okhttp3.Dispatcher().apply {
             maxRequests = 16
             maxRequestsPerHost = 8
         }
         val streamingOkHttp = okHttpClient.newBuilder()
             .dispatcher(streamingDispatcher)
-            // v4.8.0 NetFix: HTTP/1.1 pada streaming audio bebas HTTP/2 head-of-line stall & +64% lebih cepat di googlevideo!
-            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+            .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
             .connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .writeTimeout(8, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS)
-            .connectionPool(okhttp3.ConnectionPool(10, 30, TimeUnit.SECONDS))
+            .connectionPool(okhttp3.ConnectionPool(10, 45, TimeUnit.SECONDS))
             .retryOnConnectionFailure(true)
             .addInterceptor { chain ->
                 val resp = chain.proceed(chain.request())
@@ -889,9 +890,13 @@ class MupaPlaybackService : MediaLibraryService() {
             }
             .build()
         streamingHttpClient = streamingOkHttp
-        val rawUpstreamFactory = OkHttpDataSource.Factory(streamingOkHttp)
-        // v4.8.0 Anti-Throttle: pecah stream googlevideo.com per 1 MB Range chunk (~4.8 MB/s vs 34 KB/s unbounded!)
-        val upstreamFactory = MupaChunkedRangeDataSource.Factory(rawUpstreamFactory)
+        val okHttpUpstreamFactory = OkHttpDataSource.Factory(streamingOkHttp)
+        val hybridHttpFactory = MupaCronetEngineHolder.HybridFactory(
+            okHttpFallbackFactory = okHttpUpstreamFactory,
+            shouldBypassCronet = { MupaMediaSessionBridge.isCellularFailoverActiveProvider?.invoke() == true },
+        )
+        // v4.8.0 + v5.4.0 Anti-Throttle: pecah stream googlevideo.com per 1 MB Range chunk + baca `clen` langsung
+        val upstreamFactory = MupaChunkedRangeDataSource.Factory(hybridHttpFactory)
         val cacheFactory = CacheDataSource.Factory()
             .setCache(audioCache.simpleCache)
             .setUpstreamDataSourceFactory(upstreamFactory)
@@ -1159,6 +1164,15 @@ class MupaPlaybackService : MediaLibraryService() {
         if (shouldForceRefresh) {
             forceRefreshTrackId = null
             runCatching { audioCache.evictTrack(trackId) }
+        } else {
+            // v5.4.0 Cache-First 0ms (setara Mochy): bila seluruh lagu sudah tersimpan utuh di SimpleCache disk,
+            // langsung putar dari disk dalam 0ms TANPA memanggil InnerTube / jaringan sama sekali!
+            val cachedKey = audioCache.findWholeCachedKey(trackId, dataSpec.position)
+            if (cachedKey != null) {
+                return dataSpec.buildUpon()
+                    .setKey(cachedKey)
+                    .build()
+            }
         }
 
         val outcome = runBlocking(Dispatchers.IO) {
@@ -1216,6 +1230,7 @@ class MupaPlaybackService : MediaLibraryService() {
         private const val MAX_SERVICE_RETRY_ATTEMPTS = 6
         private const val STALL_POLL_INTERVAL_MS = 1_500L
         private const val STALL_RESCUE_THRESHOLD_MS = 4_500L
+        private const val BACKGROUND_STALL_RESCUE_THRESHOLD_MS = 6_500L
         private const val READY_FREEZE_THRESHOLD_MS = 5_500L
         private const val MAX_STALL_RESCUES_PER_TRACK = 5
 

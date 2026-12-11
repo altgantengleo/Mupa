@@ -89,6 +89,22 @@ object MupaMediaSessionBridge {
     @Volatile
     var onServiceNetworkLost: (() -> Unit)? = null
 
+    /** Status foreground UI (v5.4.0) untuk Game-Safe Buffer & ambang Stall Watchdog adaptif. */
+    @Volatile
+    var isAppForeground: Boolean = true
+
+    /** Label transport streaming aktif ("Cronet HTTP/3 QUIC" vs "OkHttp HTTP/2") untuk diagnostik. */
+    @Volatile
+    var streamingTransportLabel: String = "OkHttp HTTP/2"
+
+    /** Provider status failover seluler Dual-Network agar Cronet mundur ke OkHttp saat failover aktif. */
+    @Volatile
+    var isCellularFailoverActiveProvider: (() -> Boolean)? = null
+
+    /** Callback invalidasi cache URL stream saat ganti jaringan / failover seluler / ganti region. */
+    @Volatile
+    var onInvalidateStreamUrlCache: (() -> Unit)? = null
+
     @Volatile
     private var onSessionLayoutRefresh: (() -> Unit)? = null
 

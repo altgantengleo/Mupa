@@ -1,0 +1,108 @@
+package com.xeno.mupa.playback
+
+import android.content.Context
+import android.os.Build
+import android.util.Log
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.cronet.CronetDataSource
+import com.google.android.gms.net.CronetProviderInstaller
+import org.chromium.net.CronetEngine
+import org.chromium.net.CronetProvider
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Pengelola HTTP/3 QUIC berbasis Google Play Services Cronet (v5.4.0):
+ * - 0 file `.so` native di APK (menumpang Cronet bawaan Google Play Services di perangkat).
+ * - Diaktifkan secara async agar 0 ms dampak ke cold-start.
+ * - Bebas TCP head-of-line blocking saat jaringan padat / bermain game (Mobile Legends).
+ * - Otomatis fallback ke OkHttp HTTP/2 jika perangkat non-GMS atau saat unit test Robolectric.
+ */
+@OptIn(UnstableApi::class)
+object MupaCronetEngineHolder {
+    private const val TAG = "MupaCronet"
+
+    @Volatile
+    private var cronetEngine: CronetEngine? = null
+
+    @Volatile
+    private var cronetFactory: CronetDataSource.Factory? = null
+
+    private val initStarted = AtomicBoolean(false)
+
+    private val networkExecutor: ExecutorService by lazy {
+        Executors.newFixedThreadPool(4) { r ->
+            Thread(r, "MupaCronetNet").apply { isDaemon = true }
+        }
+    }
+
+    val isQuicReady: Boolean
+        get() = cronetFactory != null
+
+    fun ensureInitializedAsync(context: Context) {
+        if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) return
+        if (!initStarted.compareAndSet(false, true)) return
+        val appContext = context.applicationContext ?: context
+        networkExecutor.execute {
+            runCatching {
+                val installTask = CronetProviderInstaller.installProvider(appContext)
+                installTask.addOnCompleteListener(networkExecutor) {
+                    buildAndAttachEngine(appContext)
+                }
+            }.onFailure {
+                // Coba langsung jika provider sudah terpasang sebelumnya
+                buildAndAttachEngine(appContext)
+            }
+        }
+    }
+
+    private fun buildAndAttachEngine(appContext: Context) {
+        if (cronetFactory != null) return
+        val engine = runCatching {
+            val providers = CronetProvider.getAllProviders(appContext)
+                .filter { it.isEnabled && !it.name.equals(CronetProvider.PROVIDER_NAME_FALLBACK, ignoreCase = true) }
+                .sortedByDescending { it.name.contains("Google-Play-Services", ignoreCase = true) }
+            val bestProvider = providers.firstOrNull() ?: return
+            bestProvider.createBuilder()
+                .enableQuic(true)
+                .enableHttp2(true)
+                .enableBrotli(true)
+                .addQuicHint("googlevideo.com", 443, 443)
+                .addQuicHint("music.youtube.com", 443, 443)
+                .addQuicHint("www.youtube.com", 443, 443)
+                .build()
+        }.onFailure { err ->
+            Log.d(TAG, "GMS Cronet tidak tersedia, fallback OkHttp HTTP/2: ${err.message}")
+        }.getOrNull() ?: return
+
+        cronetEngine = engine
+        cronetFactory = CronetDataSource.Factory(engine, networkExecutor)
+            .setConnectionTimeoutMs(4_000)
+            .setReadTimeoutMs(8_000)
+            .setResetTimeoutOnRedirects(true)
+            .setHandleSetCookieRequests(false)
+        MupaMediaSessionBridge.streamingTransportLabel = "Cronet HTTP/3 QUIC"
+        Log.i(TAG, "Cronet HTTP/3 QUIC aktif untuk streaming audio Mupa")
+    }
+
+    /**
+     * DataSource.Factory hibrida: memakai Cronet HTTP/3 QUIC begitu siap,
+     * dan mulus kembali ke OkHttp HTTP/2 jika belum siap / Dual-Network Cellular failover aktif.
+     */
+    class HybridFactory(
+        private val okHttpFallbackFactory: DataSource.Factory,
+        private val shouldBypassCronet: () -> Boolean = { false },
+    ) : DataSource.Factory {
+        override fun createDataSource(): DataSource {
+            val cf = cronetFactory
+            return if (cf != null && !shouldBypassCronet()) {
+                cf.createDataSource()
+            } else {
+                okHttpFallbackFactory.createDataSource()
+            }
+        }
+    }
+}

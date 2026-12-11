@@ -33,6 +33,8 @@ dependencies {
     api(libs.androidx.media3.exoplayer)
     api(libs.androidx.media3.session)
     implementation(libs.androidx.media3.datasource.okhttp)
+    implementation(libs.androidx.media3.datasource.cronet)
+    implementation(libs.google.play.services.cronet)
     implementation(libs.androidx.media3.common)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.coroutines.android)

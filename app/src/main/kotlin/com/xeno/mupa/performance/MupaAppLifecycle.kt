@@ -15,9 +15,11 @@ object MupaAppLifecycle {
 
     fun onForeground() {
         _isForeground.value = true
+        com.xeno.mupa.playback.MupaMediaSessionBridge.isAppForeground = true
     }
 
     fun onBackground() {
         _isForeground.value = false
+        com.xeno.mupa.playback.MupaMediaSessionBridge.isAppForeground = false
     }
 }

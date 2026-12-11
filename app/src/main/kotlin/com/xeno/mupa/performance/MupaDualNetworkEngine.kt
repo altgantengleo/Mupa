@@ -127,7 +127,12 @@ object MupaDualNetworkEngine {
     /** Dipanggil saat Wi-Fi terputus/goyah agar jalur 4G/5G yang sudah hangat langsung mengambil alih. */
     fun triggerTemporaryCellularFailover(durationMs: Long = 6_000L) {
         if (isCellularWarm) {
+            val wasActive = isCellularFailoverActive
             preferCellularUntilElapsedMs = SystemClock.elapsedRealtime() + durationMs
+            // v5.4.0: Bersihkan URL stream terikat IP Wi-Fi/VPN agar jalur seluler tidak kena HTTP 403!
+            if (!wasActive) {
+                runCatching { com.xeno.mupa.playback.MupaMediaSessionBridge.onInvalidateStreamUrlCache?.invoke() }
+            }
         }
     }
 

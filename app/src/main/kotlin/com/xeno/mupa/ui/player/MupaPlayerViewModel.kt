@@ -1026,33 +1026,42 @@ class MupaPlayerViewModel @Inject constructor(
         if (upcoming.isEmpty()) return
         preResolveJob?.cancel()
         preResolveJob = viewModelScope.launch(Dispatchers.IO) {
+            val isBackgroundGameMode = !com.xeno.mupa.performance.MupaAppLifecycle.isForeground.value
             // Prioritas penuh untuk lagu aktif dulu sampai bunyi & aman di buffer!
-            val readyBufMs = if (MupaHyperEngineConfig.isUnliActive || MupaHyperEngineConfig.isOverdriveAudioOn) 2_500L else 3_500L
-            if (!awaitActiveTrackReady(activeTrackId, minBufferedMs = readyBufMs, maxWaitMs = 7_000L)) {
+            // Saat di background (mis. main Mobile Legends), tunggu buffer aktif >= 15 dtk agar 100% bandwidth untuk lagu aktif!
+            val readyBufMs = when {
+                isBackgroundGameMode -> 15_000L
+                MupaHyperEngineConfig.isUnliActive || MupaHyperEngineConfig.isOverdriveAudioOn -> 2_500L
+                else -> 3_500L
+            }
+            if (!awaitActiveTrackReady(activeTrackId, minBufferedMs = readyBufMs, maxWaitMs = if (isBackgroundGameMode) 12_000L else 7_000L)) {
                 return@launch
             }
-            // v5.2.1 Queue Artwork Fast-Lane Pre-Warm: pra-muat thumbnail sampul 12-16 lagu antrian berikutnya ke Coil
-            // agar saat membuka Antrian / Album langsung tampil 0ms!
-            val artWarmCount = if (MupaHyperEngineConfig.isOverdriveRenderOn) 16 else 10
-            val queueArts = _uiState.value.queue
-                .drop(_uiState.value.currentIndex + 1)
-                .take(artWarmCount)
-                .mapNotNull { it.artworkUrl?.takeIf { u -> u.startsWith("http") } }
-                .distinct()
-            if (queueArts.isNotEmpty()) {
-                runCatching {
-                    val loader = coil3.SingletonImageLoader.get(appContext)
-                    queueArts.forEach { artUrl ->
-                        loader.enqueue(
-                            coil3.request.ImageRequest.Builder(appContext)
-                                .data(artUrl)
-                                .size(192)
-                                .build(),
-                        )
+            // v5.2.1 + v5.4.0: Pra-muat thumbnail sampul antrian HANYA saat foreground (0 kompetisi bandwidth saat main game!)
+            if (!isBackgroundGameMode) {
+                val artWarmCount = if (MupaHyperEngineConfig.isOverdriveRenderOn) 16 else 10
+                val queueArts = _uiState.value.queue
+                    .drop(_uiState.value.currentIndex + 1)
+                    .take(artWarmCount)
+                    .mapNotNull { it.artworkUrl?.takeIf { u -> u.startsWith("http") } }
+                    .distinct()
+                if (queueArts.isNotEmpty()) {
+                    runCatching {
+                        val loader = coil3.SingletonImageLoader.get(appContext)
+                        queueArts.forEach { artUrl ->
+                            loader.enqueue(
+                                coil3.request.ImageRequest.Builder(appContext)
+                                    .data(artUrl)
+                                    .size(192)
+                                    .build(),
+                            )
+                        }
                     }
                 }
             }
-            for ((idx, nextTrack) in upcoming.withIndex()) {
+            val effectiveUpcoming = if (isBackgroundGameMode) upcoming.take(1) else upcoming
+            val effectiveHeadWarmCount = if (isBackgroundGameMode) minOf(headWarmCount, 1) else headWarmCount
+            for ((idx, nextTrack) in effectiveUpcoming.withIndex()) {
                 if (_uiState.value.currentTrack?.id != activeTrackId) return@launch
                 if (_uiState.value.isBuffering) {
                     if (!awaitActiveTrackReady(activeTrackId, minBufferedMs = readyBufMs, maxWaitMs = 5_000L)) {
@@ -1070,9 +1079,13 @@ class MupaPlayerViewModel @Inject constructor(
                     ).getOrNull()
                 }.getOrNull()
 
-                // Pra-hangatkan awal audio (512 KB di UNLI / 192 KB di Flagship) LANGSUNG ke SimpleCache disk!
-                if (outcome != null && idx < headWarmCount) {
-                    val warmBufMs = if (MupaHyperEngineConfig.isUnliActive) 6_000L else 9_000L
+                // Pra-hangatkan awal audio (640 KB di UNLI / 384 KB di Overdrive) LANGSUNG ke SimpleCache disk!
+                if (outcome != null && idx < effectiveHeadWarmCount) {
+                    val warmBufMs = when {
+                        isBackgroundGameMode -> 18_000L
+                        MupaHyperEngineConfig.isUnliActive -> 6_000L
+                        else -> 9_000L
+                    }
                     if (awaitActiveTrackReady(activeTrackId, minBufferedMs = warmBufMs, maxWaitMs = 8_000L)) {
                         val warmed = runCatching {
                             audioCache.warmAudioHead(
@@ -1090,7 +1103,7 @@ class MupaPlayerViewModel @Inject constructor(
                     }
                 }
 
-                if (idx < lyricsCount && _uiState.value.currentTrack?.id == activeTrackId && !_uiState.value.isBuffering) {
+                if (!isBackgroundGameMode && idx < lyricsCount && _uiState.value.currentTrack?.id == activeTrackId && !_uiState.value.isBuffering) {
                     runCatching {
                         lyricsRepository.getLyrics(
                             LyricsRequest(

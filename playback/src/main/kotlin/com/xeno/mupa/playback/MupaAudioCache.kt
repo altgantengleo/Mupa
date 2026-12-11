@@ -8,6 +8,7 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -56,9 +57,34 @@ class MupaAudioCache(
     }
 
     /**
-     * Menghangatkan `maxBytes` awal (default 192 KB ≈ 10-12 dtk audio) langsung ke SimpleCache disk
-     * dengan cache key persis sama (`mupa_stream_${tag}_$trackId`) yang dibaca ExoPlayer, sehingga tombol Next
-     * berbunyi 0 ms dari disk lokal (BUKAN dibuang ke RAM!).
+     * v5.4.0 Cache-First 0ms: cek apakah lagu sudah tersimpan UTUH di SimpleCache disk.
+     * Jika utuh (contentLength diketahui & semua byte dari `position` hingga akhir sudah ada),
+     * kembalikan cacheKey sehingga MupaPlaybackService langsung memutar 0ms TANPA memanggil InnerTube!
+     */
+    fun findWholeCachedKey(trackId: String, position: Long = 0L): String? {
+        if (trackId.isBlank()) return null
+        val safePos = position.coerceAtLeast(0L)
+        for (tag in listOf("m4a", "opus", "aud")) {
+            val key = "${CACHE_KEY_PREFIX}${tag}_$trackId"
+            val totalLen = runCatching {
+                ContentMetadata.getContentLength(simpleCache.getContentMetadata(key))
+            }.getOrDefault(androidx.media3.common.C.LENGTH_UNSET.toLong())
+            if (totalLen > 16_384L && safePos < totalLen) {
+                val remaining = totalLen - safePos
+                val wholeCached = runCatching {
+                    simpleCache.isCached(key, safePos, remaining)
+                }.getOrDefault(false)
+                if (wholeCached) return key
+            }
+        }
+        return null
+    }
+
+    /**
+     * Menghangatkan `maxBytes` awal (default 256–640 KB ≈ 15-40 dtk audio) langsung ke SimpleCache disk
+     * dengan cache key persis sama (`mupa_stream_v3_${tag}_$trackId`) yang dibaca ExoPlayer,
+     * memakai pool koneksi yang sama + MupaChunkedRangeDataSource agar 0 handshake TLS ekstra
+     * dan `clen` total ukuran lagu tertulis rapi ke metadata cache.
      */
     fun warmAudioHead(
         trackId: String,
@@ -76,26 +102,13 @@ class MupaAudioCache(
         if (alreadyCached >= 65_536L) return false
 
         return runCatching {
-            val safeClient = httpClient.newBuilder()
-                .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
-                .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
-                .addInterceptor { chain ->
-                    val resp = chain.proceed(chain.request())
-                    if (resp.isSuccessful) {
-                        val ct = resp.header("Content-Type")?.lowercase().orEmpty()
-                        if (ct.startsWith("text/") || ct.contains("json")) {
-                            resp.close()
-                            throw java.io.IOException("warmAudioHead menolak respons non-audio ($ct)")
-                        }
-                    }
-                    resp
-                }
-                .build()
-            val upstreamFactory = OkHttpDataSource.Factory(safeClient)
+            val rawUpstreamFactory = MupaCronetEngineHolder.HybridFactory(
+                okHttpFallbackFactory = OkHttpDataSource.Factory(httpClient),
+            )
+            val chunkedUpstreamFactory = MupaChunkedRangeDataSource.Factory(rawUpstreamFactory)
             val cacheDataSource = CacheDataSource.Factory()
                 .setCache(simpleCache)
-                .setUpstreamDataSourceFactory(upstreamFactory)
+                .setUpstreamDataSourceFactory(chunkedUpstreamFactory)
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                 .createDataSourceForDownloading()
             val dataSpec = DataSpec.Builder()

@@ -74,12 +74,17 @@ object InnerTubeParser {
             val lowerReason = reason.orEmpty().lowercase()
             val error = when {
                 status == "LOGIN_REQUIRED" && (
-                    lowerReason.contains("bot") ||
+                    !InnerTubeAuthConfig.hasValidAuth() ||
+                        lowerReason.contains("bot") ||
                         lowerReason.contains("confirm") ||
-                        lowerReason.contains("konfirmasi")
+                        lowerReason.contains("konfirmasi") ||
+                        lowerReason.contains("ボット") ||
+                        lowerReason.contains("로봇") ||
+                        lowerReason.contains("机器人") ||
+                        lowerReason.contains("बॉट")
                     ) ->
                     StreamingError.BotCheck(reason ?: "Verifikasi bot YouTube")
-                lowerReason.contains("country") || lowerReason.contains("region") || lowerReason.contains("geo") ->
+                isGeoBlockedReason(lowerReason) ->
                     StreamingError.GeoBlocked(reason ?: "Konten dibatasi wilayah")
                 status == "UNPLAYABLE" || status == "ERROR" ->
                     StreamingError.Unavailable(reason ?: "Stream tidak dapat diputar ($status)")
@@ -296,19 +301,13 @@ object InnerTubeParser {
             .filter { it != " • " && it != "•" && it.isNotBlank() }
 
         val artist = bylineRuns.firstOrNull {
-            !isDurationToken(it) &&
-                !it.equals("Song", true) &&
-                !it.equals("Lagu", true) &&
-                !it.equals("Video", true) &&
-                !it.contains("views", true) &&
-                !it.contains("ditonton", true)
+            !isDurationToken(it) && !isNonArtistLabelToken(it)
         } ?: "Artis Tidak Diketahui"
 
         val album = bylineRuns.getOrNull(1)?.takeIf {
             !isDurationToken(it) &&
                 !it.matches(Regex("""^\d{4}$""")) &&
-                !it.contains("views", true) &&
-                !it.contains("ditonton", true)
+                !isNonArtistLabelToken(it)
         }
 
         val durationText = renderer["lengthText"]?.let { extractRunsText(it) }
@@ -327,6 +326,69 @@ object InnerTubeParser {
             artworkUrl = thumbUrl,
             sourceType = AudioSourceType.STREAMING,
         )
+    }
+
+    internal fun isNonArtistLabelToken(token: String): Boolean {
+        val t = token.trim()
+        if (t.isEmpty()) return true
+        if (t.equals("Song", true) || t.equals("Lagu", true) || t.equals("Video", true) ||
+            t.equals("Music Video", true) || t.equals("Audio", true) ||
+            t == "曲" || t == "動画" || t == "ミュージック ビデオ" ||
+            t == "노래" || t == "동영상" || t == "뮤직비디오" ||
+            t == "歌曲" || t == "视频" || t == "影片" || t == "音乐视频" ||
+            t == "गाना" || t == "वीडियो"
+        ) {
+            return true
+        }
+        val lower = t.lowercase()
+        return lower.contains("views") ||
+            lower.contains("ditonton") ||
+            lower.contains("plays") ||
+            lower.contains("kali diputar") ||
+            t.contains("回視聴") ||
+            t.contains("回再生") ||
+            t.contains("조회수") ||
+            (t.contains("회") && t.any { it.isDigit() }) ||
+            t.contains("次观看") ||
+            t.contains("次觀看") ||
+            t.contains("次播放") ||
+            t.contains("बार देखा गया")
+    }
+
+    internal fun isAlbumTypeToken(token: String): Boolean {
+        val t = token.trim()
+        return t.equals("Album", true) ||
+            t.equals("EP", true) ||
+            t.equals("Single", true) ||
+            t == "アルバム" || t == "シングル" ||
+            t == "앨범" || t == "싱글" ||
+            t == "专辑" || t == "專輯" || t == "单曲" || t == "單曲" ||
+            t == "एल्बम" || t == "सिंगल"
+    }
+
+    internal fun isPlaylistLabelToken(token: String): Boolean {
+        val t = token.trim()
+        return t.equals("Playlist", true) ||
+            t == "プレイリスト" ||
+            t == "재생목록" ||
+            t == "播放列表" ||
+            t == "播放清單" ||
+            t == "प्लेलिस्ट"
+    }
+
+    internal fun isGeoBlockedReason(lowerReason: String): Boolean {
+        if (lowerReason.isBlank()) return false
+        return lowerReason.contains("country") ||
+            lowerReason.contains("region") ||
+            lowerReason.contains("geo") ||
+            lowerReason.contains("negara") ||
+            lowerReason.contains("wilayah") ||
+            lowerReason.contains("お住まいの国") ||
+            lowerReason.contains("국가") ||
+            lowerReason.contains("国家") ||
+            lowerReason.contains("地区") ||
+            lowerReason.contains("地區") ||
+            lowerReason.contains("देश")
     }
 
     internal fun upscaleArtworkUrl(rawUrl: String?): String? {
@@ -416,14 +478,7 @@ object InnerTubeParser {
             .filter { it != " • " && it != "•" && it.isNotBlank() }
 
         val artist = subtitleRuns.firstOrNull {
-            !isDurationToken(it) &&
-                !it.equals("Song", true) &&
-                !it.equals("Lagu", true) &&
-                !it.equals("Video", true) &&
-                !it.contains("views", true) &&
-                !it.contains("ditonton", true) &&
-                !it.contains("plays", true) &&
-                !it.contains("kali diputar", true)
+            !isDurationToken(it) && !isNonArtistLabelToken(it)
         } ?: "Artis Tidak Diketahui"
         val durationToken = subtitleRuns.lastOrNull { isDurationToken(it) }
         val durationMs = durationToken?.let { parseDurationTokenMs(it) } ?: 0L
@@ -452,7 +507,7 @@ object InnerTubeParser {
         val subtitleRuns = renderer["subtitle"]?.let { extractRunsList(it) }.orEmpty()
             .filter { it != " • " && it != "•" && it.isNotBlank() }
         val artist = subtitleRuns.firstOrNull {
-            !it.equals("Song", true) && !it.equals("Lagu", true) && !it.equals("Video", true)
+            !isDurationToken(it) && !isNonArtistLabelToken(it)
         } ?: "Artis Tidak Diketahui"
         val thumbnailUrl = upscaleArtworkUrl(extractBestThumbnail(renderer))
             ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
@@ -616,13 +671,10 @@ object InnerTubeParser {
             .map { it.trim() }
             .filter { it.isNotEmpty() && it != "•" && it != "·" }
 
-        val typeToken = subRuns.firstOrNull {
-            it.equals("Album", true) || it.equals("EP", true) || it.equals("Single", true)
-        } ?: "Album"
+        val typeToken = subRuns.firstOrNull { isAlbumTypeToken(it) } ?: "Album"
         val yearToken = subRuns.firstOrNull { Regex("""^\d{4}$""").matches(it) }
         val artist = subRuns.firstOrNull {
-            !it.equals("Album", true) && !it.equals("EP", true) && !it.equals("Single", true) &&
-                !Regex("""^\d{4}$""").matches(it)
+            !isAlbumTypeToken(it) && !isNonArtistLabelToken(it) && !Regex("""^\d{4}$""").matches(it)
         } ?: "Artis Tidak Diketahui"
 
         val art = upscaleArtworkUrl(extractBestThumbnail(renderer))
@@ -647,13 +699,10 @@ object InnerTubeParser {
         val subRuns = renderer["subtitle"]?.let { extractRunsList(it) }.orEmpty()
             .map { it.trim() }
             .filter { it.isNotEmpty() && it != "•" && it != "·" }
-        val typeToken = subRuns.firstOrNull {
-            it.equals("Album", true) || it.equals("EP", true) || it.equals("Single", true)
-        } ?: "Album"
+        val typeToken = subRuns.firstOrNull { isAlbumTypeToken(it) } ?: "Album"
         val yearToken = subRuns.firstOrNull { Regex("""^\d{4}$""").matches(it) }
         val artist = subRuns.firstOrNull {
-            !it.equals("Album", true) && !it.equals("EP", true) && !it.equals("Single", true) &&
-                !Regex("""^\d{4}$""").matches(it)
+            !isAlbumTypeToken(it) && !isNonArtistLabelToken(it) && !Regex("""^\d{4}$""").matches(it)
         } ?: "Artis Tidak Diketahui"
         val art = upscaleArtworkUrl(extractBestThumbnail(renderer))
         return RemoteAlbumItem(
@@ -690,8 +739,8 @@ object InnerTubeParser {
                                 ?.get("musicResponsiveListItemFlexColumnRenderer")?.asObjectOrNull()
                                 ?.get("text")?.let { extractRunsList(it) }.orEmpty()
                                 .map { it.trim() }
-                                .filter { it.isNotEmpty() && it != "•" && it != "·" && !it.equals("Playlist", true) }
-                            val creator = subRuns.firstOrNull { !it.contains("views", true) && !it.contains("lagu", true) && !it.contains("songs", true) }
+                                .filter { it.isNotEmpty() && it != "•" && it != "·" && !isPlaylistLabelToken(it) }
+                            val creator = subRuns.firstOrNull { !isNonArtistLabelToken(it) && !it.contains("lagu", true) && !it.contains("songs", true) }
                                 ?: "Komunitas"
                             val countHint = subRuns.firstNotNullOfOrNull { s ->
                                 Regex("""(\d+)\s*(?:songs|tracks|lagu)""", RegexOption.IGNORE_CASE).find(s)?.groupValues?.get(1)?.toIntOrNull()

@@ -586,11 +586,9 @@ class MupaCrossfadeEngine(
         createdExtraProcessors.add(freshProcessors)
         standbyMixDsp = freshMixDsp
 
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 45_000, 650, 1_400)
-            .setTargetBufferBytes(10 * 1024 * 1024)
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
+        // v5.4.0: Dek standby memakai MupaAdaptiveLoadControl dinamis yang SAMA dengan dek utama
+        // sehingga buffer Overdrive/UNLI (60-90s/240-300s) TIDAK hilang setelah Super Crossfade!
+        val loadControl = MupaAdaptiveLoadControl()
         val renderersFactory = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(
                 ctx: Context,

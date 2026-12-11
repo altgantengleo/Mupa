@@ -309,18 +309,9 @@ class SearchViewModel @Inject constructor(
                 _uiState.update { it.copy(userPlaylists = pls) }
             }
         }
-        viewModelScope.launch {
-            val charts = runCatching { catalogAggregator.getLiveChartTracks(limit = 10) }.getOrDefault(emptyList())
-            if (charts.isNotEmpty()) {
-                _uiState.update { it.copy(trendingTracks = charts) }
-            }
-        }
-        viewModelScope.launch {
-            val famousArtists = runCatching { catalogAggregator.getLiveChartArtists(limit = 10) }.getOrDefault(emptyList())
-            if (famousArtists.isNotEmpty()) {
-                _uiState.update { it.copy(trendingArtists = famousArtists) }
-            }
-        }
+        // v5.4.0 Multi-Regional Cold-Start Fix: tunggu emisi pertama searchRegion dari DataStore
+        // sebelum memuat trendingTracks & trendingArtists (tidak lagi salah memuat ID saat user pilih JP/KR/US!)
+        // dan ikut segarkan trendingArtists saat user mengganti region!
         var initializedRegion = false
         viewModelScope.launch {
             preferencesRepository.userPreferences
@@ -331,12 +322,21 @@ class SearchViewModel @Inject constructor(
                     val firstEmit = !initializedRegion
                     initializedRegion = true
                     _uiState.update { it.copy(searchRegion = region) }
-                    if (!firstEmit) {
+                    launch {
                         val refreshedCharts = runCatching { catalogAggregator.getLiveChartTracks(limit = 10) }
                             .getOrDefault(emptyList())
                         if (refreshedCharts.isNotEmpty()) {
                             _uiState.update { it.copy(trendingTracks = refreshedCharts) }
                         }
+                    }
+                    launch {
+                        val refreshedArtists = runCatching { catalogAggregator.getLiveChartArtists(limit = 10) }
+                            .getOrDefault(emptyList())
+                        if (refreshedArtists.isNotEmpty()) {
+                            _uiState.update { it.copy(trendingArtists = refreshedArtists) }
+                        }
+                    }
+                    if (!firstEmit) {
                         val st = _uiState.value
                         if (st.query.isNotBlank() && st.source == AudioSourceType.STREAMING) {
                             triggerSearch(

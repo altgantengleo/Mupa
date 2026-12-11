@@ -121,11 +121,12 @@ class SwrCache<K : Any, V : Any>(
  * Pra-panas koneksi DNS + TLS + HTTP/2 connection pool saat app dibuka (ringan, tidak memblokir UI).
  */
 object ProviderPrewarmer {
-    // v2.8 Thread Diet: hangatkan 3 host inti saja (hindari thread HTTP/2 idle untuk Apple/Audius saat boot!)
+    // v2.8 + v5.4.0: hangatkan host inti termasuk iTunes (dipakai di seluruh chart & pencarian multi-regional)
     private val warmUrls = listOf(
         "https://www.youtube.com/generate_204",
         "https://music.youtube.com/generate_204",
         "https://api.deezer.com/infos",
+        "https://itunes.apple.com/search?term=a&limit=1",
     )
 
     suspend fun prewarm(client: OkHttpClient) = withContext(Dispatchers.IO) {
@@ -177,11 +178,14 @@ class MultiProviderCatalogAggregator(
 
     private fun recordConsensus(normQuery: String, trackKey: String, signal: TrackConsensusSignal) {
         if (consensusByQueryTrack.size > 6_000) consensusByQueryTrack.clear()
-        consensusByQueryTrack["$normQuery|$trackKey"] = signal.officialProviders.size to signal.bestOfficialPos
+        val regionCode = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion.code
+        consensusByQueryTrack["$regionCode|$normQuery|$trackKey"] = signal.officialProviders.size to signal.bestOfficialPos
     }
 
-    private fun getConsensus(normQuery: String, trackKey: String): Pair<Int, Int>? =
-        consensusByQueryTrack["$normQuery|$trackKey"]
+    private fun getConsensus(normQuery: String, trackKey: String): Pair<Int, Int>? {
+        val regionCode = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion.code
+        return consensusByQueryTrack["$regionCode|$normQuery|$trackKey"]
+    }
 
     fun searchTracksProgressive(
         query: String,
@@ -320,7 +324,8 @@ class MultiProviderCatalogAggregator(
     }
 
     fun observeArtistsProgressive(query: String, limit: Int = 24): Flow<List<Artist>> = channelFlow {
-        val normKey = query.trim().lowercase().ifEmpty { "__trending__" }
+        val regionCode = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion.code
+        val normKey = "$regionCode|${query.trim().lowercase().ifEmpty { "__trending__" }}"
         val startMs = System.currentTimeMillis()
         var recordedFirst = false
 
@@ -1080,7 +1085,8 @@ class MultiProviderCatalogAggregator(
      * Official Albums/EPs/Singles + Artis Serupa) — menyaring cover, karaoke, & re-upload tak resmi!
      */
     suspend fun getArtistProfile(artist: Artist): ArtistProfileBundle = coroutineScope {
-        val cacheKey = "v2|${artist.id}|${artist.name.lowercase()}"
+        val regionCode = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion.code
+        val cacheKey = "v2|$regionCode|${artist.id}|${artist.name.lowercase()}"
         val cached = artistProfileCache.get(cacheKey)
         if (cached != null && !cached.isStale) {
             return@coroutineScope cached.value

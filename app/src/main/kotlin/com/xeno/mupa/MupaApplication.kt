@@ -86,6 +86,14 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
         com.xeno.mupa.playback.MupaMediaSessionBridge.onServiceNetworkLost = {
             com.xeno.mupa.performance.MupaDualNetworkEngine.triggerTemporaryCellularFailover(6_000L)
         }
+        com.xeno.mupa.playback.MupaMediaSessionBridge.isCellularFailoverActiveProvider = {
+            com.xeno.mupa.performance.MupaDualNetworkEngine.isCellularFailoverActive
+        }
+        if (::providerRegistry.isInitialized) {
+            com.xeno.mupa.playback.MupaMediaSessionBridge.onInvalidateStreamUrlCache = {
+                providerRegistry.clearCachedStreams()
+            }
+        }
         if (::innerTubeProvider.isInitialized) {
             com.xeno.mupa.playback.MupaMediaSessionBridge.onStreamForbidden = {
                 innerTubeProvider.clearPreferredProfile()

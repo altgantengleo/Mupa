@@ -97,8 +97,9 @@ class InnerTubeProvider(
                 return@withContext Result.success(fromCharts.distinctBy { it.id }.take(limit))
             }
 
-            // Tambah dari pencarian umum agar daftar awal selalu kaya & berfoto HD
-            val seedQueries = listOf("Indonesia Pop", "Indie Indonesia", "Global Top Artists")
+            // v5.4.0 Multi-Regional: gunakan chartQueryHint dari region aktif (bukan hardcoded Indonesia!)
+            val activeRegion = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion
+            val seedQueries = listOf(activeRegion.chartQueryHint, "Top Artists ${activeRegion.displayName}", "Global Top Artists").distinct()
             val combined = fromCharts.toMutableList()
             for (q in seedQueries) {
                 if (combined.size >= limit) break
@@ -691,6 +692,7 @@ class InnerTubeProvider(
                 val secondaryQuery = "${request.artistName} ${request.title} audio".trim()
                 val extraCandidates = searchSongsFast(secondaryQuery, limit = 8)
                 val extraIds = pickRankedStrictMatches(request, extraCandidates, maxCandidates = 3)
+                    .ifEmpty { pickCrossScriptFallbackMatches(request, extraCandidates, maxCandidates = 2) }
                     .map { it.id }
                     .filterNot { it in triedVideoIds }
                 tryResolveCandidateIds(extraIds, verifyVideoMeta = true)?.let { return@withContext Result.success(it) }
@@ -727,7 +729,9 @@ class InnerTubeProvider(
             }
             val poToken = if (!profile.isNativeApp) InnerTubeAuthConfig.activePoToken() else null
             val payload = buildJsonObject {
-                put("context", profile.buildContextJson(visitorData = visitorData))
+                // v5.4.0 Multi-Regional: pakai hl="en" khusus di /player (sambil tetap mempertahankan gl=activeRegion.gl!)
+                // agar playabilityStatus.reason & videoDetails selalu seragam lintas semua region (JP/KR/CN/IN/ID/US).
+                put("context", profile.buildContextJson(hl = "en", visitorData = visitorData))
                 put("videoId", videoId)
                 put("contentCheckOk", true)
                 put("racyCheckOk", true)
@@ -769,7 +773,7 @@ class InnerTubeProvider(
                     preferredStreamProfileId = profile.id
                     return Result.success(resolved)
                 } else {
-                    if (profile.ownVisitorId) visitorCache.remove(profile.id)
+                    if (profile.ownVisitorId) visitorCache.remove(visitorCacheKey(profile))
                     lastError = StreamingError.BotCheck("Stream HTTP 403 dari ${profile.id}")
                     continue
                 }
@@ -781,7 +785,7 @@ class InnerTubeProvider(
             }
             val err = parsed.exceptionOrNull()
             if (err is StreamingError.BotCheck && profile.ownVisitorId) {
-                visitorCache.remove(profile.id)
+                visitorCache.remove(visitorCacheKey(profile))
             }
             if (err != null) lastError = err
             // Jika 2 klien teratas sama-sama menyatakan video tidak tersedia / geo-blocked,
@@ -807,9 +811,12 @@ class InnerTubeProvider(
         )
     }
 
+    private fun visitorCacheKey(profile: InnerTubeClientProfile): String =
+        "${profile.id}:${com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion.gl}"
+
     private fun getCachedVisitorDataOnly(profile: InnerTubeClientProfile): String? {
         val now = System.currentTimeMillis()
-        val cached = visitorCache[profile.id]
+        val cached = visitorCache[visitorCacheKey(profile)]
         return if (cached != null && now < cached.expiresAtMs) cached.visitorData else null
     }
 
@@ -832,7 +839,8 @@ class InnerTubeProvider(
 
     private fun getOrFetchVisitorData(profile: InnerTubeClientProfile): String? {
         val now = System.currentTimeMillis()
-        val cached = visitorCache[profile.id]
+        val key = visitorCacheKey(profile)
+        val cached = visitorCache[key]
         if (cached != null && now < cached.expiresAtMs) {
             return cached.visitorData
         }
@@ -841,7 +849,7 @@ class InnerTubeProvider(
         }
         val raw = postInnerTube(profile, "visitor_id", body.toString()).getOrNull() ?: return null
         val vd = InnerTubeParser.extractVisitorData(raw)?.takeIf { it.isNotBlank() } ?: return null
-        visitorCache[profile.id] = CachedVisitor(vd, now + TimeUnit.MINUTES.toMillis(30))
+        visitorCache[key] = CachedVisitor(vd, now + TimeUnit.MINUTES.toMillis(30))
         return vd
     }
 
@@ -882,9 +890,16 @@ class InnerTubeProvider(
         visitorData: String? = null,
     ): Result<String> {
         val url = "${profile.apiOrigin}/youtubei/v1/$endpoint?prettyPrint=false"
+        val hl = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion.hl
+        val acceptLang = if (endpoint == "player" || hl.startsWith("en", ignoreCase = true)) {
+            "en-US,en;q=0.9"
+        } else {
+            "$hl,en-US;q=0.8,en;q=0.7"
+        }
         val reqBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", profile.userAgent)
+            .header("Accept-Language", acceptLang)
             .header("X-YouTube-Client-Name", profile.clientNameHeaderId)
             .header("X-YouTube-Client-Version", profile.clientVersion)
             .post(jsonBody.toRequestBody(JSON_MEDIA_TYPE))
@@ -1046,9 +1061,10 @@ class InnerTubeProvider(
             )
             if (targetTitle.isBlank()) return true
 
-            // Bila lintas aksara (Latin vs CJK/Hangul/Arab), cukup validasi durasi + anti-alt
-            val crossScript = containsNonLatinScript(request.title) != containsNonLatinScript(vTitle) ||
-                (request.artistName.isNotBlank() && containsNonLatinScript(request.artistName) != containsNonLatinScript(vAuthor))
+            // v5.4.0: Deteksi lintas keluarga aksara (Latin vs Hangul vs Kana/Hanzi vs Devanagari)
+            // agar lagu JP Kanji vs KR Hangul tidak keliru ditolak sebagai Mismatch videoDetails!
+            val crossScript = dominantScriptFamily(request.title) != dominantScriptFamily(vTitle) ||
+                (request.artistName.isNotBlank() && dominantScriptFamily(request.artistName) != dominantScriptFamily(vAuthor))
 
             val targetIsAlt = com.xeno.mupa.core.model.SmartQueueFilter.isAlternateVersionTitle(request.title)
             if (!targetIsAlt && (
@@ -1146,6 +1162,38 @@ class InnerTubeProvider(
                 code in 0x3400..0x4DBF || // CJK Extension A
                 code in 0x4E00..0x9FFF || // CJK Unified Ideographs
                 code in 0xAC00..0xD7AF // Hangul
+        }
+
+        internal fun dominantScriptFamily(s: String): String {
+            var hasHangul = false
+            var hasKana = false
+            var hasCjk = false
+            var hasDevanagari = false
+            var hasArabic = false
+            var hasCyrillic = false
+            var hasThai = false
+            for (ch in s) {
+                val code = ch.code
+                when (code) {
+                    in 0xAC00..0xD7AF -> hasHangul = true
+                    in 0x3040..0x30FF -> hasKana = true
+                    in 0x3400..0x4DBF, in 0x4E00..0x9FFF -> hasCjk = true
+                    in 0x0900..0x097F -> hasDevanagari = true
+                    in 0x0600..0x06FF -> hasArabic = true
+                    in 0x0400..0x04FF -> hasCyrillic = true
+                    in 0x0E00..0x0E7F -> hasThai = true
+                }
+            }
+            return when {
+                hasHangul -> "hangul"
+                hasKana -> "kana"
+                hasCjk -> "cjk"
+                hasDevanagari -> "devanagari"
+                hasArabic -> "arabic"
+                hasCyrillic -> "cyrillic"
+                hasThai -> "thai"
+                else -> "latin"
+            }
         }
 
         private fun containsNonSpaceScript(s: String): Boolean = s.any { ch ->

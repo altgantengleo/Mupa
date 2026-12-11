@@ -182,9 +182,9 @@ class PipedInvidiousStreamProvider(
     private fun normalizeTokens(raw: String): Set<String> = raw
         .lowercase()
         .replace(Regex("""\([^)]*\)|\[[^]]*]"""), " ")
-        .replace(Regex("""[^a-z0-9\s]"""), " ")
+        .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
         .split(Regex("""\s+"""))
-        .filter { it.length >= 2 }
+        .filter { tok -> tok.length >= 2 || tok.any { it.code >= 0x3040 } }
         .toSet()
 
     private fun tokenOverlap(expected: Set<String>, actual: Set<String>): Float {

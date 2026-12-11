@@ -163,14 +163,16 @@ class DeezerCatalogProvider(
         val raw = fetchJson("$baseUrl/search/artist?q=$encoded&limit=10").getOrNull() ?: return null
         val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
         val data = root["data"]?.asArr().orEmpty()
-        val normTarget = trimmed.lowercase().replace(Regex("""[^a-z0-9\s]"""), "").trim()
+        val normTarget = trimmed.lowercase().replace(Regex("""[^\p{L}\p{N}\s]"""), "").trim()
+        if (normTarget.isEmpty()) return null
         var bestId: String? = null
         var bestScore = Long.MIN_VALUE
         for (item in data) {
             val obj = item.asObj() ?: continue
             val id = obj["id"]?.asStr()?.takeIf { it.all(Char::isDigit) && it.isNotEmpty() } ?: continue
             val name = obj["name"]?.asStr()?.trim().orEmpty()
-            val normName = name.lowercase().replace(Regex("""[^a-z0-9\s]"""), "").trim()
+            val normName = name.lowercase().replace(Regex("""[^\p{L}\p{N}\s]"""), "").trim()
+            if (normName.isEmpty()) continue
             val fans = obj["nb_fan"]?.asInt()?.toLong() ?: 0L
             val nameMatchTier = when {
                 normName == normTarget -> 3_000_000_000L

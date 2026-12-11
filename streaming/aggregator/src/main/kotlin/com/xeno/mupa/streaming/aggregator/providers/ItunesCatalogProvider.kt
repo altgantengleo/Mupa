@@ -157,14 +157,16 @@ class ItunesCatalogProvider(
             .getOrNull() ?: return null
         val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
         val results = root["results"]?.asArr().orEmpty()
-        val normTarget = trimmed.lowercase().replace(Regex("""[^a-z0-9\s]"""), "").trim()
+        val normTarget = trimmed.lowercase().replace(Regex("""[^\p{L}\p{N}\s]"""), "").trim()
+        if (normTarget.isEmpty()) return null
         var bestId: String? = null
         var bestScore = -1
         for (item in results) {
             val obj = item.asObj() ?: continue
             val id = obj["artistId"]?.asStr()?.takeIf { it.all(Char::isDigit) && it.isNotEmpty() } ?: continue
             val name = obj["artistName"]?.asStr()?.trim().orEmpty()
-            val normName = name.lowercase().replace(Regex("""[^a-z0-9\s]"""), "").trim()
+            val normName = name.lowercase().replace(Regex("""[^\p{L}\p{N}\s]"""), "").trim()
+            if (normName.isEmpty()) continue
             val score = when {
                 normName == normTarget -> 100
                 normName.startsWith(normTarget) || normTarget.startsWith(normName) -> 70
@@ -197,7 +199,8 @@ class ItunesCatalogProvider(
 
     override suspend fun getTrendingArtists(limit: Int): Result<List<Artist>> =
         withContext(Dispatchers.IO) {
-            val url = "$baseUrl/search?term=Pop+Indonesia&country=$countryCode&media=music&entity=song&limit=${limit.coerceIn(1, 25)}"
+            val hint = URLEncoder.encode(com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion.chartQueryHint, "UTF-8")
+            val url = "$baseUrl/search?term=$hint&country=$countryCode&media=music&entity=song&limit=${limit.coerceIn(1, 25)}"
             fetchJson(url).fold(
                 onSuccess = { parseArtistsFromTracksResponse(it, limit) },
                 onFailure = { Result.failure(it) },
@@ -205,9 +208,11 @@ class ItunesCatalogProvider(
         }
 
     private fun fetchJson(url: String): Result<String> {
+        val hl = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion.hl
         val req = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
+            .header("Accept-Language", if (hl.startsWith("en", true)) "en-US,en;q=0.9" else "$hl,en-US;q=0.8,en;q=0.7")
             .get()
             .build()
         return try {

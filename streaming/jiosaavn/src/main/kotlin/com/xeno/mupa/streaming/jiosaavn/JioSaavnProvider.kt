@@ -109,6 +109,9 @@ object JioSaavnParser {
 
         val normTargetTitle = normalizeSimple(expectedTitle)
         val normTargetArtist = normalizeSimple(expectedArtist)
+        if (expectedTitle.isNotBlank() && normTargetTitle.isEmpty()) {
+            return Result.failure(StreamingError.Unavailable("Judul non-kompatibel untuk fallback JioSaavn"))
+        }
         val targetIsAlt = ALT_VERSION_REGEX.containsMatchIn(expectedTitle)
         val checkStrict = normTargetTitle.isNotEmpty()
 
@@ -190,7 +193,7 @@ object JioSaavnParser {
         .replace("&amp;", " ")
         .replace("&quot;", " ")
         .replace(Regex("""[\(\[](feat\.?|ft\.?|official|video|audio|lyrics?)[^\)\]]*[\)\]]"""), " ")
-        .replace(Regex("""[^a-z0-9\s]"""), " ")
+        .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
         .replace(Regex("""\s+"""), " ")
         .trim()
 
