@@ -201,11 +201,15 @@ fun AccountScreen(
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var showAdminShortcut by remember { mutableStateOf(MupaAdminBridge.isAdminShortcutEnabled(context)) }
+    var showAdminShortcut by remember { mutableStateOf(MupaAdminBridge.getCachedAdminShortcutEnabled(context)) }
+    var adminRefreshTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(context, adminRefreshTick) {
+        showAdminShortcut = MupaAdminBridge.isAdminShortcutEnabledAsync(context)
+    }
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                showAdminShortcut = MupaAdminBridge.isAdminShortcutEnabled(context)
+                adminRefreshTick++
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

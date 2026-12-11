@@ -757,8 +757,11 @@ object MupaWidgetUpdater {
         val x = (raw.width - side) / 2
         val y = (raw.height - side) / 2
         val square = runCatching { Bitmap.createBitmap(raw, x, y, side, side) }.getOrNull()
-        // Jangan recycle bitmap milik Coil RAM cache!
-        if (fromCoil == null) {
+        // Jangan pernah recycle bitmap milik Coil RAM cache!
+        // Catatan penting Android: Bitmap.createBitmap(raw, 0, 0, w, h) pada bitmap immutable persegi
+        // mengembalikan referensi `raw` ITU SENDIRI (square === raw), sehingga `square.recycle()`
+        // sebelumnya mematikan bitmap aktif Coil yang sedang digambar Compose -> FATAL CRASH!
+        if (fromCoil == null && square !== raw) {
             runCatching { raw.recycle() }
         }
         if (square == null) return null
@@ -766,7 +769,9 @@ object MupaWidgetUpdater {
         val rounded = runCatching { buildMaskedCover(square, size = 256, cornerFraction = 0.16f) }.getOrNull()
         val circle = runCatching { buildMaskedCover(square, size = 192, cornerFraction = 0.50f) }.getOrNull()
         val frosted = runCatching { buildFrostedBackdrop(square) }.getOrNull()
-        runCatching { square.recycle() }
+        if (square !== raw || fromCoil == null) {
+            runCatching { square.recycle() }
+        }
         if (rounded == null || circle == null || frosted == null) return null
 
         cachedArtworkKey = artworkUrl
