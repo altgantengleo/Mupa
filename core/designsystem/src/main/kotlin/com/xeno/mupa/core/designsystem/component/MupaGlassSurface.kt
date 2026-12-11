@@ -467,16 +467,11 @@ fun MupaProgressiveTopStatusBar(
         hazeState != null
 
     val topScrimBrush = androidx.compose.runtime.remember(bgColor, useOpticalProgressive, useHazeProgressive) {
-        if (useOpticalProgressive) {
-            // Veil sudah menyatu presisi di dalam AGSL progressive blur; tambah scrim super tipis saja di tepi status bar
+        if (useOpticalProgressive || useHazeProgressive) {
             Brush.verticalGradient(
-                0.0f to bgColor.copy(alpha = 0.28f),
-                0.45f to Color.Transparent,
-            )
-        } else if (useHazeProgressive) {
-            Brush.verticalGradient(
-                0.0f to bgColor.copy(alpha = 0.55f),
-                0.52f to bgColor.copy(alpha = 0.22f),
+                0.0f to bgColor.copy(alpha = 0.58f),
+                0.45f to bgColor.copy(alpha = 0.24f),
+                0.78f to bgColor.copy(alpha = 0.06f),
                 1.0f to Color.Transparent,
             )
         } else {
@@ -490,12 +485,12 @@ fun MupaProgressiveTopStatusBar(
 
     val blurModifier = when {
         useOpticalProgressive -> {
-            val blurPx = with(density) { 10.dp.toPx() }
+            val blurPx = with(density) { 22.dp.toPx() }
             Modifier.mupaProgressiveTopBlur(
                 backdropState = backdropState!!,
                 blurRadiusPx = blurPx,
                 tintColor = bgColor,
-                tintAlpha = if (appearance.isOledMode) 0.68f else 0.58f,
+                tintAlpha = if (appearance.isOledMode) 0.50f else 0.36f,
             )
         }
         useHazeProgressive -> {

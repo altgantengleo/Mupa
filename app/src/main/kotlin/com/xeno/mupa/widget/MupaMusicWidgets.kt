@@ -17,6 +17,11 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.toBitmap
 import android.os.Bundle
 import android.os.PowerManager
 import android.view.View
@@ -661,7 +666,7 @@ object MupaWidgetUpdater {
         return "%d:%02d".format(m, s)
     }
 
-    private fun loadArtworkAndFrosted(context: Context, artworkUrl: String?): LoadedArtwork? {
+    private suspend fun loadArtworkAndFrosted(context: Context, artworkUrl: String?): LoadedArtwork? {
         if (artworkUrl.isNullOrBlank()) return null
         if (
             cachedArtworkKey == artworkUrl &&
@@ -677,7 +682,19 @@ object MupaWidgetUpdater {
             )
         }
 
-        val raw = runCatching {
+        // Prioritas #1: Coil SingletonImageLoader (hit RAM cache 0ms + 384MB Disk cache offline + semua format WebP/AVIF/content/file/http!)
+        val fromCoil = runCatching {
+            val loader = SingletonImageLoader.get(context)
+            val request = ImageRequest.Builder(context)
+                .data(artworkUrl)
+                .size(320, 320)
+                .allowHardware(false)
+                .build()
+            val result = loader.execute(request)
+            (result as? SuccessResult)?.image?.toBitmap()
+        }.getOrNull()
+
+        val raw = fromCoil ?: runCatching {
             when {
                 artworkUrl.startsWith("content://") -> {
                     val uri = Uri.parse(artworkUrl)
@@ -740,7 +757,10 @@ object MupaWidgetUpdater {
         val x = (raw.width - side) / 2
         val y = (raw.height - side) / 2
         val square = runCatching { Bitmap.createBitmap(raw, x, y, side, side) }.getOrNull()
-        runCatching { raw.recycle() }
+        // Jangan recycle bitmap milik Coil RAM cache!
+        if (fromCoil == null) {
+            runCatching { raw.recycle() }
+        }
         if (square == null) return null
 
         val rounded = runCatching { buildMaskedCover(square, size = 256, cornerFraction = 0.16f) }.getOrNull()
@@ -775,15 +795,15 @@ object MupaWidgetUpdater {
      * ringan di Binder IPC, dan mulus saat di-upscale GPU oleh ImageView centerCrop.
      */
     private fun buildFrostedBackdrop(square: Bitmap): Bitmap {
-        val dim = 120
+        val dim = 96
         val small = Bitmap.createScaledBitmap(square, dim, dim, true)
         val src = IntArray(dim * dim)
         val tmp = IntArray(dim * dim)
         small.getPixels(src, 0, dim, 0, 0, dim, dim)
         if (small !== square) small.recycle()
 
-        val radius = 3
-        repeat(2) {
+        val radius = 6
+        repeat(3) {
             boxBlurHorizontal(src, tmp, dim, dim, radius)
             boxBlurVertical(tmp, src, dim, dim, radius)
         }
