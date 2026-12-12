@@ -101,6 +101,7 @@ data class MupaPlayerUiState(
     val sleepTimerPaused: Boolean = false,
     val sleepTimerEndOfTrack: Boolean = false,
     val playbackSpeed: Float = 1.0f,
+    val playbackPitch: Float = 1.0f,
     val isBuffering: Boolean = false,
     val isCurrentTrackDownloaded: Boolean = false,
     val isCurrentTrackInLocalImports: Boolean = false,

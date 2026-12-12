@@ -222,12 +222,30 @@ data class SearchUiState(
     val isLoading: Boolean = false,
     val isMaxSearchMode: Boolean = false,
     val isLoadingMaxSearch: Boolean = false,
+    val isSpotifyConnected: Boolean = false,
+    val spotifyOnlyFilter: Boolean = false,
     val hasSearched: Boolean = false,
     val errorMessage: String? = null,
 ) {
     fun isTrackInLocalImports(track: Track): Boolean {
         if (track.sourceType == AudioSourceType.LOCAL) return true
         return OfflineDownloadRepository.buildDuplicateKeys(track).any { it in localImportTrackKeys }
+    }
+
+    fun filteredForDisplay(): SearchUiState {
+        if (!spotifyOnlyFilter) return this
+        val spTracks = results.filter { it.id.startsWith("sp_") }
+        val spArtists = artists.filter { it.id.startsWith("sp_art_") }
+        val spReleases = releases.filter { it.id.startsWith("sp_alb_") }
+        val spPlaylists = publicPlaylists.filter { it.id.startsWith("sp_pl_") }
+        return copy(
+            results = spTracks,
+            artists = spArtists,
+            releases = spReleases,
+            publicPlaylists = spPlaylists,
+            topArtist = topArtist?.takeIf { it.id.startsWith("sp_art_") } ?: spArtists.firstOrNull(),
+            topTrack = topTrack?.takeIf { it.id.startsWith("sp_") } ?: spTracks.firstOrNull(),
+        )
     }
 }
 
@@ -279,6 +297,17 @@ class SearchViewModel @Inject constructor(
         viewModelScope.launch {
             offlineDownloadRepository.localImportTrackKeys.collect { keys ->
                 _uiState.update { it.copy(localImportTrackKeys = keys) }
+            }
+        }
+        viewModelScope.launch {
+            com.xeno.mupa.data.spotify.MupaSpotifyAuthStore.state.collect { auth ->
+                val connected = auth.isSignedIn && !auth.isTokenExpired
+                _uiState.update { st ->
+                    st.copy(
+                        isSpotifyConnected = connected,
+                        spotifyOnlyFilter = if (connected) st.spotifyOnlyFilter else false,
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -440,6 +469,10 @@ class SearchViewModel @Inject constructor(
                 smartFilter = filter,
             )
         }
+    }
+
+    fun onToggleSpotifyOnlyFilter() {
+        _uiState.update { it.copy(spotifyOnlyFilter = !it.spotifyOnlyFilter) }
     }
 
     fun onToggleSource() {

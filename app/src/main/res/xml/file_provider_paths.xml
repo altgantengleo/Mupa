@@ -6,4 +6,7 @@
     <cache-path
         name="mupa_wrapped"
         path="wrapped/" />
+    <cache-path
+        name="mupa_lyric_cards"
+        path="lyric_cards/" />
 </paths>

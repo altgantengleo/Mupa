@@ -312,6 +312,7 @@ fun MupaNavHost(
                 onQueryChange = vm::onQueryChange,
                 onSelectScope = vm::onSelectScope,
                 onSelectSmartFilter = vm::onSelectSmartFilter,
+                onToggleSpotifyOnlyFilter = vm::onToggleSpotifyOnlyFilter,
                 onSelectSearchRegion = vm::onSelectSearchRegion,
                 onToggleSource = vm::onToggleSource,
                 onSwitchSource = vm::onSwitchSource,

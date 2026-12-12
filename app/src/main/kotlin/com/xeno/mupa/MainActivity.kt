@@ -357,6 +357,8 @@ class MainActivity : ComponentActivity() {
                     onToggleSleepTimerPaused = playerViewModel::toggleSleepTimerPaused,
                     onCyclePlaybackSpeed = playerViewModel::cyclePlaybackSpeed,
                     onSetPlaybackSpeed = playerViewModel::setPlaybackSpeed,
+                    onSetPlaybackPitch = playerViewModel::setPlaybackPitch,
+                    onApplySpeedAndPitch = playerViewModel::applySpeedAndPitch,
                     onSubBassPunchChange = playerViewModel::setSubBassPunchDb,
                     onVolumeBoostChange = playerViewModel::setVolumeBoostPercent,
                     onSelectEqPreset = playerViewModel::selectEqPreset,

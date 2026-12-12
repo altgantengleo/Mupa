@@ -548,15 +548,16 @@ class MupaPlayerViewModel @Inject constructor(
             audioDeviceCallback = cb
             am?.registerAudioDeviceCallback(cb, android.os.Handler(android.os.Looper.getMainLooper()))
         }
-        // v3.0+ Kecepatan putar (pitch tetap 1.0x) permanen antar-sesi
+        // v3.0+ Kecepatan & Nada/Pitch permanen antar-sesi (v6.0.0 Studio)
         runCatching {
             val prefs = appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
             val savedSpeed = prefs.getFloat("playback_speed", 1.0f).coerceIn(0.50f, 2.0f)
-            if (savedSpeed != 1.0f) {
-                _uiState.update { it.copy(playbackSpeed = savedSpeed) }
+            val savedPitch = prefs.getFloat("playback_pitch", 1.0f).coerceIn(0.75f, 1.25f)
+            if (savedSpeed != 1.0f || savedPitch != 1.0f) {
+                _uiState.update { it.copy(playbackSpeed = savedSpeed, playbackPitch = savedPitch) }
                 viewModelScope.launch {
                     withController { ctrl ->
-                        ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(savedSpeed, 1f)
+                        ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(savedSpeed, savedPitch)
                     }
                 }
             }
@@ -2328,8 +2329,38 @@ class MupaPlayerViewModel @Inject constructor(
             }
         }
         withController { ctrl ->
-            // Pitch selalu dikunci di 1.0f (Sonic time-stretching Media3 menjaga nada vokal tetap natural)
-            ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(clamped, 1f)
+            ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(clamped, _uiState.value.playbackPitch)
+        }
+    }
+
+    /** v6.0.0 Speed & Pitch Studio (Slowed / Dreamy / Nightcore / Custom). */
+    fun setPlaybackPitch(pitch: Float) {
+        val clamped = ((pitch * 100f).toInt() / 100f).coerceIn(0.75f, 1.25f)
+        _uiState.update { it.copy(playbackPitch = clamped) }
+        runCatching {
+            appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putFloat("playback_pitch", clamped)
+                .apply()
+        }
+        withController { ctrl ->
+            ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(_uiState.value.playbackSpeed, clamped)
+        }
+    }
+
+    fun applySpeedAndPitch(speed: Float, pitch: Float) {
+        val clampedSpeed = ((speed * 100f).toInt() / 100f).coerceIn(0.50f, 2.0f)
+        val clampedPitch = ((pitch * 100f).toInt() / 100f).coerceIn(0.75f, 1.25f)
+        _uiState.update { it.copy(playbackSpeed = clampedSpeed, playbackPitch = clampedPitch) }
+        runCatching {
+            appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putFloat("playback_speed", clampedSpeed)
+                .putFloat("playback_pitch", clampedPitch)
+                .apply()
+        }
+        withController { ctrl ->
+            ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(clampedSpeed, clampedPitch)
         }
     }
 

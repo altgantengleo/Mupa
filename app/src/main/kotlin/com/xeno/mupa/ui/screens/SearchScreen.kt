@@ -212,6 +212,7 @@ fun SearchScreen(
     onQueryChange: (String) -> Unit,
     onSelectScope: (SearchScope) -> Unit,
     onSelectSmartFilter: (SearchSmartFilter) -> Unit = {},
+    onToggleSpotifyOnlyFilter: () -> Unit = {},
     onSelectSearchRegion: (SearchRegion) -> Unit = {},
     onToggleSource: () -> Unit,
     onSubmitQuery: (String) -> Unit,
@@ -451,6 +452,7 @@ fun SearchScreen(
                     onQueryChange = onQueryChange,
                     onSelectScope = onSelectScope,
                     onSelectSmartFilter = onSelectSmartFilter,
+                    onToggleSpotifyOnlyFilter = onToggleSpotifyOnlyFilter,
                     onOpenRegionPicker = { showRegionSheet = true },
                     onOpenSongRecognition = {
                         val hasMic = ContextCompat.checkSelfPermission(
@@ -497,6 +499,7 @@ private fun SearchMainResultsView(
     onQueryChange: (String) -> Unit,
     onSelectScope: (SearchScope) -> Unit,
     onSelectSmartFilter: (SearchSmartFilter) -> Unit = {},
+    onToggleSpotifyOnlyFilter: () -> Unit = {},
     onOpenRegionPicker: () -> Unit = {},
     onOpenSongRecognition: () -> Unit = {},
     onToggleSource: () -> Unit,
@@ -519,6 +522,8 @@ private fun SearchMainResultsView(
     scrollToTopSignal: Int = 0,
 ) {
     val listState = rememberLazyListState()
+    val rawUiState = uiState
+    val uiState = remember(rawUiState) { rawUiState.filteredForDisplay() }
     LaunchedEffect(scrollToTopSignal) {
         if (scrollToTopSignal > 0 && (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)) {
             listState.mupaSmoothScrollToTop()
@@ -649,12 +654,19 @@ private fun SearchMainResultsView(
                 )
             }
 
-            // Filter Cerdas (Resmi & Asli / Semua Versi / Remix & Live) memakai slider fluid seragam
-            if (uiState.query.isNotBlank() && uiState.source == AudioSourceType.STREAMING) {
+            // Filter Cerdas (Resmi & Asli / Semua Versi / Remix & Live) + Filter Spotify (v6.0.0)
+            if (rawUiState.query.isNotBlank() && rawUiState.source == AudioSourceType.STREAMING) {
                 MupaChipRow {
+                    if (rawUiState.isSpotifyConnected || rawUiState.results.any { it.id.startsWith("sp_") }) {
+                        MupaFilterChip(
+                            label = if (rawUiState.spotifyOnlyFilter) "Spotify ✓" else "Spotify",
+                            selected = rawUiState.spotifyOnlyFilter,
+                            onClick = onToggleSpotifyOnlyFilter,
+                        )
+                    }
                     MupaSegmentedTabs(
                         items = SearchSmartFilter.entries.map { it.label },
-                        selectedIndex = uiState.smartFilter.ordinal,
+                        selectedIndex = rawUiState.smartFilter.ordinal,
                         onSelect = { idx -> onSelectSmartFilter(SearchSmartFilter.entries[idx]) },
                         minimal = true,
                     )

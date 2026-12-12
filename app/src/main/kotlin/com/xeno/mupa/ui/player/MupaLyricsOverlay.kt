@@ -15,9 +15,11 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Switch
@@ -145,6 +148,33 @@ fun MupaInlineLyricsPanel(
     val hasCjkOrKorean = remember(playerState.lyrics) {
         MupaLyricsRomanizer.hasRomanizableScript(playerState.lyrics)
     }
+    var shareCardLineIndex by remember(playerState.currentTrack?.id) { mutableStateOf<Int?>(null) }
+    var cardTranslatedLines by remember(playerState.lyrics) { mutableStateOf<List<String>>(emptyList()) }
+    var cardRomajiLines by remember(playerState.lyrics) { mutableStateOf<List<String?>>(emptyList()) }
+    LaunchedEffect(shareCardLineIndex, playerState.lyrics) {
+        if (shareCardLineIndex != null && playerState.lyrics.isNotEmpty()) {
+            if (cardTranslatedLines.size != playerState.lyrics.size) {
+                MupaLyricsTranslator.translateLines(playerState.lyrics, "id").onSuccess { cardTranslatedLines = it }
+            }
+            if (hasCjkOrKorean && cardRomajiLines.size != playerState.lyrics.size) {
+                MupaLyricsRomanizer.romanizeLinesOnline(playerState.lyrics).onSuccess { cardRomajiLines = it }
+            }
+        }
+    }
+
+    val currentTrack = playerState.currentTrack
+    val openCardIdx = shareCardLineIndex
+    if (openCardIdx != null && currentTrack != null && playerState.lyrics.isNotEmpty()) {
+        MupaLyricsCardSheet(
+            track = currentTrack,
+            lines = playerState.lyrics,
+            initialSelectedIndex = openCardIdx,
+            translatedLines = cardTranslatedLines,
+            romanizedLines = cardRomajiLines,
+            onDismiss = { shareCardLineIndex = null },
+        )
+    }
+
     val lyricsFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -192,6 +222,48 @@ fun MupaInlineLyricsPanel(
                             contentDescription = "Muat ulang semua sumber",
                             tint = Color.White.copy(alpha = 0.85f),
                         )
+                    }
+                }
+
+                // Kartu Tambah Lirik Manual (.lrc, .ttml, .txt) + Bagikan Kartu Lirik (v6.0.0)
+                if (playerState.lyrics.isNotEmpty() && playerState.currentTrack != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MupaRadii.ArtworkMedium)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), MupaRadii.ArtworkMedium)
+                            .clickable {
+                                onDismissSourcesSheet()
+                                val posIdx = LyricsSyncCalculator.compute(
+                                    playerState.lyrics,
+                                    positionProvider(),
+                                    playerState.lyricsOffsetMs,
+                                ).index.coerceAtLeast(0)
+                                shareCardLineIndex = posIdx
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Bagikan Kartu Lirik",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                            )
+                            Text(
+                                text = "Buat gambar estetik (atau tekan-tahan baris lirik)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.65f),
+                            )
+                        }
                     }
                 }
 
@@ -536,6 +608,7 @@ fun MupaInlineLyricsPanel(
                         showTranslation = showTranslation,
                         showRomaji = showRomaji,
                         isLandscapeMode = isLandscapeMode,
+                        onLongPressLine = { lineIdx -> shareCardLineIndex = lineIdx },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -551,6 +624,7 @@ fun MupaInlineLyricsPanel(
  *   baris jauh 0.36f, baris lampau 0.25f.
  * - Masking gradasi tepi atas/bawah + indikator titik instrumental saat jeda panjang.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MupaSyncedLyricsList(
     lines: List<LyricsLine>,
@@ -563,6 +637,7 @@ fun MupaSyncedLyricsList(
     showTranslation: Boolean = false,
     showRomaji: Boolean = false,
     isLandscapeMode: Boolean = false,
+    onLongPressLine: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -904,11 +979,22 @@ fun MupaSyncedLyricsList(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(if (isActive) Modifier.testTag("mupa_lyrics_active_line") else Modifier)
-                            .clickable(enabled = !isPlain) {
-                                userScrolledAway = false
-                                lyricHaptics.tick()
-                                onSeekTo(line.timestampMs)
-                            }
+                            .combinedClickable(
+                                enabled = !isPlain || onLongPressLine != null,
+                                onClick = {
+                                    if (!isPlain) {
+                                        userScrolledAway = false
+                                        lyricHaptics.tick()
+                                        onSeekTo(line.timestampMs)
+                                    }
+                                },
+                                onLongClick = onLongPressLine?.let { cb ->
+                                    {
+                                        lyricHaptics.confirm()
+                                        cb(index)
+                                    }
+                                },
+                            )
                             .padding(
                                 start = when {
                                     isCinemaScale -> 16.dp

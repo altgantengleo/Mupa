@@ -55,8 +55,19 @@ import com.xeno.mupa.playback.eq.EqPreset
 import com.xeno.mupa.playback.eq.FiveBandEqualizerProcessor
 import kotlin.math.roundToInt
 
+enum class AudioSpeedPitchPreset(
+    val label: String,
+    val speed: Float,
+    val pitch: Float,
+) {
+    NORMAL("Normal", 1.00f, 1.00f),
+    SLOWED("Slowed", 0.85f, 0.88f),
+    DREAMY("Dreamy", 0.92f, 0.94f),
+    NIGHTCORE("Nightcore", 1.20f, 1.15f),
+}
+
 /**
- * Overlay Equalizer 5-Band (60 Hz, 250 Hz, 1 kHz, 4 kHz, 12 kHz; -12..+12 dB)
+ * Overlay Equalizer 5-Band profesional (Mupa Fase 2R) + Studio Kecepatan & Pitch (v6.0.0)
  * dengan 5 preset standar (Flat, Vocal, Bass, Treble, Warm) + Kustom.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -75,6 +86,9 @@ fun MupaEqualizerOverlay(
     onVolumeBoostChange: (Int) -> Unit = {},
     playbackSpeed: Float = 1.0f,
     onPlaybackSpeedChange: (Float) -> Unit = {},
+    playbackPitch: Float = 1.0f,
+    onPlaybackPitchChange: (Float) -> Unit = {},
+    onApplySpeedAndPitch: (Float, Float) -> Unit = { s, _ -> onPlaybackSpeedChange(s) },
     isPerSongTuningEnabled: Boolean = false,
     onTogglePerSongTuning: () -> Unit = {},
     autoEqQuery: String = "",
@@ -309,12 +323,12 @@ fun MupaEqualizerOverlay(
             ) {
                 Column {
                     Text(
-                        text = "Kecepatan Putar",
+                        text = "Studio Kecepatan & Nada (Slowed / Nightcore)",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Pitch tetap terjaga (nada vokal natural)",
+                        text = "Atur tempo & pitch real-time tanpa merusak kualitas asli",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -335,6 +349,27 @@ fun MupaEqualizerOverlay(
                 )
             }
             val speedHaptics = LocalMupaHaptics.current
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                AudioSpeedPitchPreset.entries.forEach { preset ->
+                    val isSelected = kotlin.math.abs(playbackSpeed - preset.speed) < 0.02f &&
+                        kotlin.math.abs(playbackPitch - preset.pitch) < 0.02f
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = {
+                            speedHaptics.confirm()
+                            onApplySpeedAndPitch(preset.speed, preset.pitch)
+                        },
+                        label = { Text(preset.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MupaPalette.LogoCharcoal,
+                        ),
+                    )
+                }
+            }
             Slider(
                 value = playbackSpeed,
                 onValueChange = { raw ->
@@ -345,6 +380,42 @@ fun MupaEqualizerOverlay(
                     }
                 },
                 valueRange = 0.50f..2.00f,
+                colors = SliderDefaults.colors(
+                    thumbColor = MaterialTheme.colorScheme.primary,
+                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Nada / Pitch",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = String.format(java.util.Locale.US, "%.2f×", playbackPitch),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (kotlin.math.abs(playbackPitch - 1.0f) > 0.01f) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+            Slider(
+                value = playbackPitch.coerceIn(0.75f, 1.25f),
+                onValueChange = { raw ->
+                    val stepped = ((raw * 100f).roundToInt() / 100f).coerceIn(0.75f, 1.25f)
+                    if (kotlin.math.abs(stepped - playbackPitch) >= 0.01f) {
+                        if (kotlin.math.abs(stepped - 1.0f) < 0.01f) speedHaptics.confirm() else speedHaptics.tick()
+                        onPlaybackPitchChange(stepped)
+                    }
+                },
+                valueRange = 0.75f..1.25f,
                 colors = SliderDefaults.colors(
                     thumbColor = MaterialTheme.colorScheme.primary,
                     activeTrackColor = MaterialTheme.colorScheme.primary,
