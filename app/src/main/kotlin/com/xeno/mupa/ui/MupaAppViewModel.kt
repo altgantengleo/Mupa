@@ -304,13 +304,16 @@ class MupaAppViewModel @Inject constructor(
     }
 
     fun setActiveSource(source: AudioSourceType) {
+        if (_uiState.value.preferences.activeSource == source) return
         // Pilihan manual pengguna selalu dihormati (batalkan auto-return sebelumnya)
         autoSwitchedToLocalByOffline = false
         if (source == AudioSourceType.STREAMING && !networkMonitor.checkCurrentlyOnline()) {
             _uiState.update { it.copy(isDeviceOffline = true) }
             postConnectivityNotice("Tidak ada internet · Mode Awan dipaksa aktif", durationMs = 2_800L)
         }
-        viewModelScope.launch { preferencesRepository.setActiveSource(source) }
+        // Update optimistik 0 ms agar seluruh UI langsung berpindah tanpa menunggu fsync DataStore
+        _uiState.update { it.copy(preferences = it.preferences.copy(activeSource = source)) }
+        viewModelScope.launch(Dispatchers.IO) { preferencesRepository.setActiveSource(source) }
     }
 
     fun setCrossfadeSeconds(seconds: Int) {

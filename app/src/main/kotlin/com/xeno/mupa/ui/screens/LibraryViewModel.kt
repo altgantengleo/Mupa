@@ -463,16 +463,19 @@ class LibraryViewModel @Inject constructor(
                     )
                 }
                 if (source == AudioSourceType.LOCAL) {
-                    val mergedLocal = LinkedHashMap<String, Track>()
-                    localTracks.forEach { t ->
-                        mergedLocal[t.id] = t.copy(isFavorite = t.isFavorite || t.id in favIdSet || favoritesRepository.isTrackFavorited(t))
-                    }
-                    sourceFavs.forEach { fav ->
-                        mergedLocal.putIfAbsent(fav.id, fav.copy(isFavorite = true))
+                    val localMerged = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        val mergedLocal = LinkedHashMap<String, Track>(localTracks.size + sourceFavs.size)
+                        localTracks.forEach { t ->
+                            mergedLocal[t.id] = t.copy(isFavorite = t.isFavorite || t.id in favIdSet || favoritesRepository.isTrackFavorited(t))
+                        }
+                        sourceFavs.forEach { fav ->
+                            mergedLocal.putIfAbsent(fav.id, fav.copy(isFavorite = true))
+                        }
+                        mergedLocal.values.toList()
                     }
                     _uiState.update {
                         it.copy(
-                            tracks = mergedLocal.values.toList(),
+                            tracks = localMerged,
                             isLoading = false,
                             errorMessage = null,
                         )

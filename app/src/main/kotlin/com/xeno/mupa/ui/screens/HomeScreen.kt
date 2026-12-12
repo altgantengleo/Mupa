@@ -1121,17 +1121,6 @@ fun HomeScreen(
     val appearance = LocalMupaAppearance.current
     val homeBaseBg = if (appearance.isOledMode) Color.Black else bgColor
 
-    // Single-LazyColumn zero-jank source fade (mengganti dual-LazyColumn AnimatedContent yang memicu 200ms spike!)
-    val sourceFadeAnim = remember { Animatable(1f) }
-    var lastRenderedSource by remember { mutableStateOf(uiState.activeSource) }
-    LaunchedEffect(uiState.activeSource) {
-        if (uiState.activeSource != lastRenderedSource) {
-            lastRenderedSource = uiState.activeSource
-            sourceFadeAnim.snapTo(0.45f)
-            sourceFadeAnim.animateTo(1f, animationSpec = MupaMotion.emphasizedTween(190))
-        }
-    }
-
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -1139,13 +1128,7 @@ fun HomeScreen(
     ) {
         LazyColumn(
             state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val p = sourceFadeAnim.value
-                    alpha = p
-                    translationY = (1f - p) * 14f
-                },
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = 0.dp, bottom = bottomInset),
             verticalArrangement = Arrangement.spacedBy(MupaSpacing.SectionGap),
         ) {

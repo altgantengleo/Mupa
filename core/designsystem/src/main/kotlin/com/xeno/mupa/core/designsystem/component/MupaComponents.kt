@@ -66,6 +66,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.model.AudioSourceType
 import androidx.compose.material3.Button
@@ -88,7 +89,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -658,17 +661,16 @@ fun MupaSourceSwitch(
     val dragPhysics = rememberMupaLiquidDragPhysics(
         initialValue = selectedIndex.toFloat(),
         valueRange = 0f..1f,
-        pressedScale = 1.16f,
+        pressedScale = 1.12f,
     )
     LaunchedEffect(selectedIndex) {
-        dragPhysics.animateTo(selectedIndex.toFloat(), withPulse = true)
+        if (kotlin.math.abs(dragPhysics.targetValue - selectedIndex.toFloat()) > 0.01f) {
+            dragPhysics.animateTo(selectedIndex.toFloat(), withPulse = false)
+        }
     }
 
     val travelPx = with(density) { 46.dp.toPx() }
     val dragSlopPx = with(density) { 5.dp.toPx() }
-    // MupaSourceSwitch berada di dalam subtree HomeScreen (child dari mupaBackdropSource),
-    // sehingga dilarang menggambar backdropState.layer (mencegah RenderNode feedback-loop stack overflow).
-    // Gunakan fisika gel-squish + kaca spekular self-contained 120 Hz.
     val useLiquidThumb = appearance.glassStyle == GlassStyle.LIQUID_PLUS && !isThermalSaver
     val primaryColor = MaterialTheme.colorScheme.primary
 
@@ -725,61 +727,65 @@ fun MupaSourceSwitch(
             }
             .padding(3.dp),
     ) {
-        // Indikator pil kaca cair dengan fisika gel-squish & kilau Fresnel saat ditekan/digeser (0 cycle)
-        val pressP = dragPhysics.pressProgress
+        // Draw-phase only (0 rekomposisi/frame di 120 Hz!) — pil kaca cair + gel-squish
         Box(
             modifier = Modifier
                 .graphicsLayer {
                     translationX = dragPhysics.value * travelPx
-                    scaleX = dragPhysics.squishedScaleX(maxStretch = 0.16f)
-                    scaleY = dragPhysics.squishedScaleY(maxSquish = 0.14f)
+                    scaleX = dragPhysics.squishedScaleX(maxStretch = 0.12f)
+                    scaleY = dragPhysics.squishedScaleY(maxSquish = 0.10f)
                 }
                 .size(width = 44.dp, height = 36.dp)
                 .clip(CircleShape)
-                .background(
+                .drawBehind {
+                    val pressP = dragPhysics.pressProgress
                     if (useLiquidThumb && pressP > 0.02f) {
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.White.copy(alpha = (0.34f + 0.50f * (1f - pressP)).coerceIn(0f, 1f)),
-                                0.45f to primaryColor.copy(alpha = (1f - pressP * 0.68f).coerceIn(0.28f, 1f)),
-                                1.0f to Color(0xFFC6EEFF).copy(alpha = (0.28f + 0.40f * (1f - pressP)).coerceIn(0f, 1f)),
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.White.copy(alpha = (0.34f + 0.50f * (1f - pressP)).coerceIn(0f, 1f)),
+                                    0.45f to primaryColor.copy(alpha = (1f - pressP * 0.60f).coerceIn(0.36f, 1f)),
+                                    1.0f to Color(0xFFC6EEFF).copy(alpha = (0.28f + 0.40f * (1f - pressP)).coerceIn(0f, 1f)),
+                                ),
                             ),
                         )
+                        val strokePx = 1.dp.toPx()
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.85f * pressP),
+                                    primaryColor.copy(alpha = 0.35f * pressP),
+                                    Color(0xFFC6EEFF).copy(alpha = 0.45f * pressP),
+                                ),
+                            ),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f),
+                            style = Stroke(width = strokePx),
+                        )
                     } else {
-                        Brush.verticalGradient(listOf(primaryColor, primaryColor))
-                    },
-                )
-                .border(
-                    width = if (useLiquidThumb && pressP > 0.05f) 1.dp else 0.dp,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.88f * pressP),
-                            primaryColor.copy(alpha = 0.35f * pressP),
-                            Color(0xFFC6EEFF).copy(alpha = 0.45f * pressP),
-                        ),
-                    ),
-                    shape = CircleShape,
-                ),
+                        drawRect(color = primaryColor)
+                    }
+                },
         )
 
         Row(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val options = listOf(
-                AudioSourceType.STREAMING to Pair(Icons.Rounded.Cloud, "Mode Streaming (Awan)"),
-                AudioSourceType.LOCAL to Pair(Icons.Rounded.Smartphone, "Mode Lokal (Ponsel)"),
-            )
+            val options = remember {
+                listOf(
+                    AudioSourceType.STREAMING to Pair(Icons.Rounded.Cloud, "Mode Streaming (Awan)"),
+                    AudioSourceType.LOCAL to Pair(Icons.Rounded.Smartphone, "Mode Lokal (Ponsel)"),
+                )
+            }
             options.forEach { (source, pair) ->
                 val isSelected = activeSource == source
                 val tint by animateColorAsState(
                     targetValue = when {
-                        isSelected && useLiquidThumb && pressP > 0.45f -> Color.White
                         isSelected -> MupaPalette.LogoCharcoal
                         onDarkOverlay -> MupaPalette.TextPrimary.copy(alpha = 0.78f)
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    animationSpec = MupaMotion.standardTween(190),
+                    animationSpec = MupaMotion.standardTween(160),
                     label = "mupaSourceTint_${source.name}",
                 )
                 Box(
@@ -787,10 +793,10 @@ fun MupaSourceSwitch(
                         .size(width = 44.dp, height = 36.dp)
                         .clip(CircleShape)
                         .semantics {
+                            role = Role.Tab
                             selected = isSelected
                             contentDescription = pair.second
-                        }
-                        .clickable(role = Role.Tab) { onSwitch(source) },
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(

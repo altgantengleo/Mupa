@@ -892,7 +892,10 @@ fun LibraryScreen(
                     LibrarySort.MOST_PLAYED -> base.sortedByDescending { it.playCount }
                 }
             }
-            val artistGroups = remember(sortedTracks, uiState.offlineTracks, uiState.activeSource, uiState.sort) {
+            val artistGroups = remember(activeFilter, sortedTracks, uiState.offlineTracks, uiState.activeSource, uiState.sort) {
+                if (activeFilter != LibraryFilterChip.ARTISTS && activeFilter != LibraryFilterChip.ALL) {
+                    return@remember emptyList()
+                }
                 val pool = if (uiState.activeSource == AudioSourceType.LOCAL) {
                     (sortedTracks + uiState.offlineTracks).distinctBy { it.id }
                 } else {
@@ -945,6 +948,8 @@ fun LibraryScreen(
                 }
             }
             val downloadArtistBuckets = remember(
+                activeFilter,
+                downloadsSubTab,
                 uiState.offlineTracks,
                 uiState.offlineTrackIds,
                 uiState.offlineLyricsTrackIds,
@@ -952,6 +957,9 @@ fun LibraryScreen(
                 offlineSearchQuery,
                 uiState.sort,
             ) {
+                if (activeFilter != LibraryFilterChip.DOWNLOADS || downloadsSubTab != 1) {
+                    return@remember emptyList()
+                }
                 val q = offlineSearchQuery.trim().lowercase()
                 OfflineArtistGrouping.groupArtists(
                     tracks = uiState.offlineTracks,
@@ -964,6 +972,8 @@ fun LibraryScreen(
                 }
             }
             val offlineOriginArtistBuckets = remember(
+                activeFilter,
+                uiState.activeSource,
                 sortedTracks,
                 uiState.offlineTracks,
                 uiState.offlineTrackIds,
@@ -972,6 +982,9 @@ fun LibraryScreen(
                 offlineArtistOrigin,
                 uiState.sort,
             ) {
+                if (activeFilter != LibraryFilterChip.ARTISTS || uiState.activeSource != AudioSourceType.LOCAL) {
+                    return@remember emptyList()
+                }
                 val pool = when (offlineArtistOrigin) {
                     OfflineArtistOriginFilter.ALL -> (uiState.offlineTracks + sortedTracks).distinctBy { it.id }
                     OfflineArtistOriginFilter.DOWNLOADS -> uiState.offlineTracks
@@ -985,7 +998,10 @@ fun LibraryScreen(
                     sortAlphabetical = uiState.sort == LibrarySort.TITLE_ASC || uiState.sort == LibrarySort.ARTIST,
                 )
             }
-            val albumGroups = remember(sortedTracks, uiState.sort) {
+            val albumGroups = remember(activeFilter, sortedTracks, uiState.sort) {
+                if (activeFilter != LibraryFilterChip.ALBUMS) {
+                    return@remember emptyList()
+                }
                 val rawAlbums = sortedTracks
                     .filter { !it.albumTitle.isNullOrBlank() }
                     .groupBy { "${it.albumTitle!!.trim().lowercase()}|${it.artistName.lowercase()}" }
