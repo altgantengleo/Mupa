@@ -89,10 +89,13 @@ class MupaSpotifyPersonalRepository internal constructor(
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val httpClient: OkHttpClient = baseHttpClient.newBuilder()
-        .connectTimeout(3_000, TimeUnit.MILLISECONDS)
-        .readTimeout(4_000, TimeUnit.MILLISECONDS)
-        .callTimeout(5_000, TimeUnit.MILLISECONDS)
+        .connectTimeout(1_500, TimeUnit.MILLISECONDS)
+        .readTimeout(2_000, TimeUnit.MILLISECONDS)
+        .callTimeout(2_500, TimeUnit.MILLISECONDS)
         .build()
+
+    @Volatile
+    private var apiBlockedUntilMs: Long = 0L
 
     private val _snapshot = MutableStateFlow(SpotifyPersonalSnapshot())
     val snapshot: StateFlow<SpotifyPersonalSnapshot> = _snapshot.asStateFlow()
@@ -103,6 +106,9 @@ class MupaSpotifyPersonalRepository internal constructor(
 
     suspend fun refreshIfStale(force: Boolean = false): SpotifyPersonalSnapshot = withContext(Dispatchers.IO) {
         if (!SpotifyAuthConfig.hasActiveToken()) {
+            return@withContext _snapshot.value
+        }
+        if (!force && clockMs() < apiBlockedUntilMs) {
             return@withContext _snapshot.value
         }
         if (!force && MupaHyperEngineConfig.effectiveDataSaverEnabled) {
@@ -256,6 +262,11 @@ class MupaSpotifyPersonalRepository internal constructor(
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 if (resp.code == 401) {
                     SpotifyAuthConfig.markTokenExpired()
+                    apiBlockedUntilMs = clockMs() + 15 * 60 * 1_000L
+                    return null
+                }
+                if (resp.code == 403 || resp.code == 429) {
+                    apiBlockedUntilMs = clockMs() + 15 * 60 * 1_000L
                     return null
                 }
                 if (!resp.isSuccessful) return null

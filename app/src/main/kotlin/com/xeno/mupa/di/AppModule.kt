@@ -148,14 +148,13 @@ object AppInfrastructureModule {
     @Provides
     @Singleton
     fun provideMultiProviderCatalogAggregator(
-        spotify: SpotifyCatalogProvider,
         deezer: DeezerCatalogProvider,
         itunes: ItunesCatalogProvider,
         innerTube: InnerTubeProvider,
         audius: AudiusCatalogProvider,
         okHttpClient: OkHttpClient,
     ): MultiProviderCatalogAggregator = MultiProviderCatalogAggregator(
-        providers = listOf(spotify, deezer, itunes, innerTube, audius),
+        providers = listOf(deezer, itunes, innerTube, audius),
         maxConcurrentRequests = MupaHyperEngineConfig.searchConcurrency,
         suggestHttpClient = okHttpClient,
     )

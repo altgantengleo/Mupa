@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -314,129 +315,163 @@ fun MupaEqualizerOverlay(
             }
         }
 
-        // Kecepatan Putar (0.50x - 2.00x) dengan Pitch Terjaga (1.0x)
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // v6.0.1: Kartu Studio Kecepatan & Nada (rapi, simetris, bebas tumpukan chip duplikat)
+        val isCustomSpeedOrPitch = kotlin.math.abs(playbackSpeed - 1.0f) > 0.01f ||
+            kotlin.math.abs(playbackPitch - 1.0f) > 0.01f
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MupaRadii.ArtworkMedium)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.ArtworkMedium)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Studio Kecepatan & Nada (Slowed / Nightcore)",
-                        style = MaterialTheme.typography.titleSmall,
+                        text = "Studio Kecepatan & Nada",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Atur tempo & pitch real-time tanpa merusak kualitas asli",
+                        text = "Mode Slowed, Dreamy, Nightcore, atau atur manual",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                val speedLabel = if (playbackSpeed % 0.25f == 0f) {
-                    "${playbackSpeed.toString().removeSuffix(".0")}×"
-                } else {
-                    String.format(java.util.Locale.US, "%.2f×", playbackSpeed)
+                if (isCustomSpeedOrPitch) {
+                    Text(
+                        text = "Reset",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(MupaRadii.Pill)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                            .clickable { onApplySpeedAndPitch(1.0f, 1.0f) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
                 }
-                Text(
-                    text = speedLabel,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (kotlin.math.abs(playbackSpeed - 1.0f) > 0.01f) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
             }
+
             val speedHaptics = LocalMupaHaptics.current
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            // 1 baris 4 preset simetris (Normal · Slowed · Dreamy · Nightcore)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 AudioSpeedPitchPreset.entries.forEach { preset ->
                     val isSelected = kotlin.math.abs(playbackSpeed - preset.speed) < 0.02f &&
                         kotlin.math.abs(playbackPitch - preset.pitch) < 0.02f
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = {
-                            speedHaptics.confirm()
-                            onApplySpeedAndPitch(preset.speed, preset.pitch)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(MupaRadii.Pill)
+                            .background(
+                                if (isSelected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            )
+                            .clickable {
+                                speedHaptics.confirm()
+                                onApplySpeedAndPitch(preset.speed, preset.pitch)
+                            }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = preset.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            ),
+                            color = if (isSelected) MupaPalette.LogoCharcoal else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            // Slider Kecepatan
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Kecepatan",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = String.format(java.util.Locale.US, "%.2f×", playbackSpeed),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (kotlin.math.abs(playbackSpeed - 1.0f) > 0.01f) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
                         },
-                        label = { Text(preset.label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MupaPalette.LogoCharcoal,
-                        ),
                     )
                 }
-            }
-            Slider(
-                value = playbackSpeed,
-                onValueChange = { raw ->
-                    val stepped = ((raw * 20f).roundToInt() / 20f).coerceIn(0.50f, 2.0f)
-                    if (stepped != playbackSpeed) {
-                        if (stepped == 1.0f) speedHaptics.confirm() else speedHaptics.tick()
-                        onPlaybackSpeedChange(stepped)
-                    }
-                },
-                valueRange = 0.50f..2.00f,
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Nada / Pitch",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = String.format(java.util.Locale.US, "%.2f×", playbackPitch),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (kotlin.math.abs(playbackPitch - 1.0f) > 0.01f) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                Slider(
+                    value = playbackSpeed,
+                    onValueChange = { raw ->
+                        val stepped = ((raw * 20f).roundToInt() / 20f).coerceIn(0.50f, 2.0f)
+                        if (stepped != playbackSpeed) {
+                            if (stepped == 1.0f) speedHaptics.confirm() else speedHaptics.tick()
+                            onPlaybackSpeedChange(stepped)
+                        }
                     },
+                    valueRange = 0.50f..2.00f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-            Slider(
-                value = playbackPitch.coerceIn(0.75f, 1.25f),
-                onValueChange = { raw ->
-                    val stepped = ((raw * 100f).roundToInt() / 100f).coerceIn(0.75f, 1.25f)
-                    if (kotlin.math.abs(stepped - playbackPitch) >= 0.01f) {
-                        if (kotlin.math.abs(stepped - 1.0f) < 0.01f) speedHaptics.confirm() else speedHaptics.tick()
-                        onPlaybackPitchChange(stepped)
-                    }
-                },
-                valueRange = 0.75f..1.25f,
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                listOf(0.75f to "0.75×", 1.0f to "1×", 1.25f to "1.25×", 1.5f to "1.5×", 2.0f to "2×").forEach { (spd, lbl) ->
-                    FilterChip(
-                        selected = kotlin.math.abs(playbackSpeed - spd) < 0.02f,
-                        onClick = { onPlaybackSpeedChange(spd) },
-                        label = { Text(lbl) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MupaPalette.LogoCharcoal,
-                        ),
+
+            // Slider Nada / Pitch
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Nada (Pitch)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = String.format(java.util.Locale.US, "%.2f×", playbackPitch),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (kotlin.math.abs(playbackPitch - 1.0f) > 0.01f) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                     )
                 }
+                Slider(
+                    value = playbackPitch.coerceIn(0.75f, 1.25f),
+                    onValueChange = { raw ->
+                        val stepped = ((raw * 100f).roundToInt() / 100f).coerceIn(0.75f, 1.25f)
+                        if (kotlin.math.abs(stepped - playbackPitch) >= 0.01f) {
+                            if (kotlin.math.abs(stepped - 1.0f) < 0.01f) speedHaptics.confirm() else speedHaptics.tick()
+                            onPlaybackPitchChange(stepped)
+                        }
+                    },
+                    valueRange = 0.75f..1.25f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
 

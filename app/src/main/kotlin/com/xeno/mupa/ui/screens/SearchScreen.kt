@@ -654,16 +654,9 @@ private fun SearchMainResultsView(
                 )
             }
 
-            // Filter Cerdas (Resmi & Asli / Semua Versi / Remix & Live) + Filter Spotify (v6.0.0)
+            // Filter Cerdas (Resmi & Asli / Semua Versi / Remix & Live) memakai slider fluid seragam
             if (rawUiState.query.isNotBlank() && rawUiState.source == AudioSourceType.STREAMING) {
                 MupaChipRow {
-                    if (rawUiState.isSpotifyConnected || rawUiState.results.any { it.id.startsWith("sp_") }) {
-                        MupaFilterChip(
-                            label = if (rawUiState.spotifyOnlyFilter) "Spotify ✓" else "Spotify",
-                            selected = rawUiState.spotifyOnlyFilter,
-                            onClick = onToggleSpotifyOnlyFilter,
-                        )
-                    }
                     MupaSegmentedTabs(
                         items = SearchSmartFilter.entries.map { it.label },
                         selectedIndex = rawUiState.smartFilter.ordinal,
