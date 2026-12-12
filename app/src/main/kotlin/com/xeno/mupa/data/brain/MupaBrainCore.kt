@@ -498,7 +498,7 @@ object MupaDailyMixGenerator {
         nowMs: Long,
         maxMixes: Int = 4,
     ): List<MupaDailyMixCluster> {
-        if (state.artistCooc.isEmpty() || state.trackMeta.isEmpty()) return emptyList()
+        if (state.trackMeta.isEmpty()) return emptyList()
         val cap = maxMixes.coerceIn(1, 6)
 
         val artistsWithTracks = state.trackMeta.values
@@ -511,58 +511,119 @@ object MupaDailyMixGenerator {
             .map { it.key }
 
         val assigned = HashSet<String>()
+        val usedSeedIds = HashSet<String>()
         val mixes = ArrayList<MupaDailyMixCluster>()
 
-        for (anchor in candidates) {
-            if (mixes.size >= cap) break
-            if (anchor in assigned) continue
-            assigned.add(anchor)
+        // 1. Klaster dari graf co-listening
+        if (state.artistCooc.isNotEmpty()) {
+            for (anchor in candidates) {
+                if (mixes.size >= cap) break
+                if (anchor in assigned) continue
+                assigned.add(anchor)
 
-            val neighbors = candidates
-                .filter { it != anchor && it !in assigned }
-                .mapNotNull { other ->
-                    state.artistCooc[MupaBrainLearner.pairKey(anchor, other)]
-                        ?.takeIf { it >= MIN_COOC_WEIGHT }
-                        ?.let { other to it }
+                val neighbors = candidates
+                    .filter { it != anchor && it !in assigned }
+                    .mapNotNull { other ->
+                        state.artistCooc[MupaBrainLearner.pairKey(anchor, other)]
+                            ?.takeIf { it >= MIN_COOC_WEIGHT }
+                            ?.let { other to it }
+                    }
+                    .sortedByDescending { it.second }
+                    .take(CLUSTER_MAX_ARTISTS - 1)
+                    .map { it.first }
+
+                neighbors.forEach { assigned.add(it) }
+                val cluster = listOf(anchor) + neighbors
+                if (cluster.size < 2) continue
+
+                val seedIds = ArrayList<String>(SEEDS_PER_MIX)
+                val artistDisplays = ArrayList<String>(CLUSTER_MAX_ARTISTS)
+                val artworks = ArrayList<String>(4)
+
+                for (artistKey in cluster) {
+                    val topMeta = state.trackMeta.values
+                        .filter { it.artistKey == artistKey }
+                        .maxByOrNull { MupaBrainRanker.baseLevelActivation(state, it.trackId, nowMs) }
+                        ?: continue
+                    if (topMeta.artistDisplay.isNotBlank() && topMeta.artistDisplay !in artistDisplays) {
+                        artistDisplays.add(topMeta.artistDisplay)
+                    }
+                    if (seedIds.size < SEEDS_PER_MIX) {
+                        seedIds.add(topMeta.trackId)
+                        usedSeedIds.add(topMeta.trackId)
+                    }
+                    topMeta.artworkUrl?.takeIf { it.isNotBlank() && it !in artworks && artworks.size < 4 }?.let { artworks.add(it) }
                 }
-                .sortedByDescending { it.second }
-                .take(CLUSTER_MAX_ARTISTS - 1)
-                .map { it.first }
 
-            neighbors.forEach { assigned.add(it) }
-            val cluster = listOf(anchor) + neighbors
-            if (cluster.size < 2) continue
+                if (seedIds.isEmpty()) continue
+                val mixNum = mixes.size + 1
+                val subtitle = artistDisplays.take(3).joinToString(" · ").ifBlank { "Campuran Personal" }
+                mixes.add(
+                    MupaDailyMixCluster(
+                        id = "mupa_daily_mix_$mixNum",
+                        title = "Daily Mix $mixNum",
+                        subtitle = subtitle,
+                        artistNames = artistDisplays,
+                        seedTrackIds = seedIds,
+                        coverArtworkUrls = artworks,
+                    ),
+                )
+            }
+        }
 
-            val seedIds = ArrayList<String>(SEEDS_PER_MIX)
-            val artistDisplays = ArrayList<String>(CLUSTER_MAX_ARTISTS)
-            val artworks = ArrayList<String>(4)
-
-            for (artistKey in cluster) {
-                val topMeta = state.trackMeta.values
-                    .filter { it.artistKey == artistKey }
-                    .maxByOrNull { MupaBrainRanker.baseLevelActivation(state, it.trackId, nowMs) }
-                    ?: continue
-                if (topMeta.artistDisplay.isNotBlank() && topMeta.artistDisplay !in artistDisplays) {
-                    artistDisplays.add(topMeta.artistDisplay)
+        // 2. Lengkapi hingga 3 mix berbeda saat graf masih menghangat agar Beranda tidak hanya menampilkan 1 kartu
+        val nonBlockedTracks = state.trackMeta.values
+            .filter { it.artistKey !in state.blockedArtists }
+        if (mixes.size < minOf(3, cap) && nonBlockedTracks.size >= 3) {
+            fun addSupplementalMix(title: String, pool: List<MupaTrackStampMeta>) {
+                if (mixes.size >= cap) return
+                val picked = ArrayList<MupaTrackStampMeta>(SEEDS_PER_MIX)
+                val seenArt = HashSet<String>()
+                for (m in pool) {
+                    if (picked.size >= SEEDS_PER_MIX) break
+                    if (m.trackId in usedSeedIds && pool.size > SEEDS_PER_MIX) continue
+                    if (m.artistKey in seenArt && pool.size > SEEDS_PER_MIX) continue
+                    picked.add(m)
+                    seenArt.add(m.artistKey)
                 }
-                if (seedIds.size < SEEDS_PER_MIX) seedIds.add(topMeta.trackId)
-                topMeta.artworkUrl?.takeIf { it.isNotBlank() && it !in artworks && artworks.size < 4 }?.let { artworks.add(it) }
+                if (picked.size < 2) {
+                    for (m in pool) {
+                        if (picked.size >= SEEDS_PER_MIX) break
+                        if (picked.none { it.trackId == m.trackId }) picked.add(m)
+                    }
+                }
+                if (picked.size < 2) return
+                picked.forEach { usedSeedIds.add(it.trackId) }
+                val artists = picked.map { it.artistDisplay }.filter { it.isNotBlank() }.distinct()
+                val arts = picked.mapNotNull { it.artworkUrl?.takeIf { u -> u.isNotBlank() } }.distinct().take(4)
+                val idx = mixes.size + 1
+                mixes.add(
+                    MupaDailyMixCluster(
+                        id = "mupa_daily_mix_$idx",
+                        title = title,
+                        subtitle = artists.take(3).joinToString(" · ").ifBlank { "Pilihan Mupa Brain" },
+                        artistNames = artists,
+                        seedTrackIds = picked.map { it.trackId },
+                        coverArtworkUrls = arts,
+                    ),
+                )
             }
 
-            if (seedIds.isEmpty()) continue
-            val mixNum = mixes.size + 1
-            val subtitle = artistDisplays.take(3).joinToString(", ").ifBlank { "Campuran Personal" }
-            mixes.add(
-                MupaDailyMixCluster(
-                    id = "mupa_daily_mix_$mixNum",
-                    title = "Daily Mix $mixNum",
-                    subtitle = subtitle,
-                    artistNames = artistDisplays,
-                    seedTrackIds = seedIds,
-                    coverArtworkUrls = artworks,
-                ),
-            )
+            val byActR = nonBlockedTracks.sortedByDescending { MupaBrainRanker.baseLevelActivation(state, it.trackId, nowMs) }
+            val byLiked = nonBlockedTracks.sortedByDescending {
+                val aff = state.artistAffinity[it.artistKey]
+                (if (aff?.liked == true) 2.0 else 0.0) + (aff?.score ?: 0.0)
+            }
+            val byGenreMix = nonBlockedTracks.sortedByDescending {
+                (it.genreTag?.let { g -> state.genreAffinity[g] } ?: 0.0) +
+                    (state.recentRotation[it.artistKey] ?: 0.0) * 0.5
+            }
+
+            if (mixes.size < minOf(3, cap)) addSupplementalMix("Putaran Terkini", byActR)
+            if (mixes.size < minOf(3, cap)) addSupplementalMix("Favorit & Vibe", byLiked)
+            if (mixes.size < minOf(3, cap)) addSupplementalMix("Eksplorasi Santai", byGenreMix)
         }
+
         return mixes
     }
 }

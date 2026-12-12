@@ -657,32 +657,46 @@ fun LibraryScreen(
     )
 
     AnimatedContent(
-        targetState = Pair(uiState.openCategory, openPlaylist?.id),
+        targetState = Triple(uiState.openCategory, openPlaylist?.id, uiState.activeSource),
         transitionSpec = {
-            val openingDetail = targetState.first != null || targetState.second != null
-            if (openingDetail) {
-                (slideInHorizontally(
-                    animationSpec = MupaMotion.emphasizedTween(300),
-                    initialOffsetX = { fullWidth -> (fullWidth * 0.24f).toInt() },
-                ) + fadeIn(animationSpec = MupaMotion.standardTween(200))) togetherWith
-                    (slideOutHorizontally(
-                        animationSpec = MupaMotion.emphasizedTween(300),
-                        targetOffsetX = { fullWidth -> -(fullWidth * 0.10f).toInt() },
-                    ) + fadeOut(animationSpec = MupaMotion.standardTween(160)))
+            val sourceChanged = initialState.third != targetState.third
+            if (sourceChanged) {
+                (fadeIn(animationSpec = MupaMotion.emphasizedTween(240)) +
+                    androidx.compose.animation.scaleIn(
+                        initialScale = 0.985f,
+                        animationSpec = MupaMotion.emphasizedTween(240),
+                    )) togetherWith
+                    (fadeOut(animationSpec = MupaMotion.standardTween(160)) +
+                        androidx.compose.animation.scaleOut(
+                            targetScale = 0.99f,
+                            animationSpec = MupaMotion.standardTween(160),
+                        ))
             } else {
-                (slideInHorizontally(
-                    animationSpec = MupaMotion.emphasizedTween(280),
-                    initialOffsetX = { fullWidth -> -(fullWidth * 0.10f).toInt() },
-                ) + fadeIn(animationSpec = MupaMotion.standardTween(200))) togetherWith
-                    (slideOutHorizontally(
+                val openingDetail = targetState.first != null || targetState.second != null
+                if (openingDetail) {
+                    (slideInHorizontally(
+                        animationSpec = MupaMotion.emphasizedTween(300),
+                        initialOffsetX = { fullWidth -> (fullWidth * 0.24f).toInt() },
+                    ) + fadeIn(animationSpec = MupaMotion.standardTween(200))) togetherWith
+                        (slideOutHorizontally(
+                            animationSpec = MupaMotion.emphasizedTween(300),
+                            targetOffsetX = { fullWidth -> -(fullWidth * 0.10f).toInt() },
+                        ) + fadeOut(animationSpec = MupaMotion.standardTween(160)))
+                } else {
+                    (slideInHorizontally(
                         animationSpec = MupaMotion.emphasizedTween(280),
-                        targetOffsetX = { fullWidth -> (fullWidth * 0.24f).toInt() },
-                    ) + fadeOut(animationSpec = MupaMotion.standardTween(160)))
+                        initialOffsetX = { fullWidth -> -(fullWidth * 0.10f).toInt() },
+                    ) + fadeIn(animationSpec = MupaMotion.standardTween(200))) togetherWith
+                        (slideOutHorizontally(
+                            animationSpec = MupaMotion.emphasizedTween(280),
+                            targetOffsetX = { fullWidth -> (fullWidth * 0.24f).toInt() },
+                        ) + fadeOut(animationSpec = MupaMotion.standardTween(160)))
+                }
             }
         },
         label = "library_category_transition",
         modifier = modifier.fillMaxSize(),
-    ) { (openCategory, activePlaylistId) ->
+    ) { (openCategory, activePlaylistId, _) ->
         val activePlaylist = activePlaylistId?.let { id -> uiState.userPlaylists.firstOrNull { it.id == id } }
     // Sheet detail untuk Album / EP / Playlist Publik yang Disimpan (Pilar 1 v3.7.0)
     openSavedCollection?.let { saved ->
@@ -1460,7 +1474,10 @@ fun LibraryScreen(
                     val totalDurMs = uiState.offlineTracks.sumOf { it.durationMs.coerceAtLeast(0L) }
                     val totalDurMins = (totalDurMs / 60_000L).toInt()
                     val downloadedLyricsCount = uiState.offlineTracks.count { it.id in uiState.offlineLyricsTrackIds }
-                    val missingLyricsCount = (uiState.offlineTracks.size - downloadedLyricsCount).coerceAtLeast(0)
+                    val lyricEligibleOfflineTracks = uiState.offlineTracks.filterNot {
+                        com.xeno.mupa.data.lyrics.LyricsRepository.isNoLyricsTrack(it.title, it.artistName)
+                    }
+                    val missingLyricsCount = lyricEligibleOfflineTracks.count { it.id !in uiState.offlineLyricsTrackIds }
                     val filteredOffline = run {
                         val q = offlineSearchQuery.trim().lowercase()
                         val matched = uiState.offlineTracks.filter { tr ->
@@ -1633,12 +1650,32 @@ fun LibraryScreen(
                                         )
                                     }
                                 } else if (missingLyricsCount > 0) {
-                                    MupaSecondaryButton(
-                                        text = "Lengkapi Lirik Offline ($missingLyricsCount lagu)",
-                                        icon = Icons.Rounded.Lyrics,
-                                        onClick = { onDownloadMissingOfflineLyrics(uiState.offlineTracks) },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(MupaRadii.Pill)
+                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                            .border(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.32f),
+                                                MupaRadii.Pill,
+                                            )
+                                            .clickable { onDownloadMissingOfflineLyrics(lyricEligibleOfflineTracks) }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lyrics,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = "Lengkapi $missingLyricsCount lirik",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
                                 }
                             }
                         }

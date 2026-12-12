@@ -1138,7 +1138,10 @@ internal fun LibraryFolderDetailSheet(
         )
     }
     val lyricsCount = tracks.count { it.id in offlineLyricsTrackIds }
-    val missingLyrics = (tracks.size - lyricsCount).coerceAtLeast(0)
+    val missingLyrics = tracks.count {
+        it.id !in offlineLyricsTrackIds &&
+            !com.xeno.mupa.data.lyrics.LyricsRepository.isNoLyricsTrack(it.title, it.artistName)
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1233,12 +1236,32 @@ internal fun LibraryFolderDetailSheet(
                         )
                     }
                 } else if (missingLyrics > 0) {
-                    MupaSecondaryButton(
-                        text = "Lengkapi Lirik Folder ($missingLyrics lagu)",
-                        icon = Icons.Rounded.Lyrics,
-                        onClick = onDownloadMissingLyrics,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(MupaRadii.Pill)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.32f),
+                                MupaRadii.Pill,
+                            )
+                            .clickable(onClick = onDownloadMissingLyrics)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lyrics,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "Lengkapi $missingLyrics lirik",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
 

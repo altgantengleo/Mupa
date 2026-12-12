@@ -1,7 +1,15 @@
 package com.xeno.mupa.ui.screens
 
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -1083,6 +1091,16 @@ fun HomeScreen(
             .fillMaxSize()
             .then(if (heroPages.isNotEmpty()) Modifier.background(homeBaseBg) else Modifier),
     ) {
+        AnimatedContent(
+            targetState = uiState.activeSource,
+            transitionSpec = {
+                (fadeIn(animationSpec = MupaMotion.emphasizedTween(240)) +
+                    scaleIn(initialScale = 0.985f, animationSpec = MupaMotion.emphasizedTween(240))) togetherWith
+                    (fadeOut(animationSpec = MupaMotion.standardTween(160)) +
+                        scaleOut(targetScale = 0.99f, animationSpec = MupaMotion.standardTween(160)))
+            },
+            label = "homeSourceCrossfade",
+        ) { _ ->
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -1515,6 +1533,28 @@ fun HomeScreen(
                         }
                     }
 
+                    // Mupa v6.1.0: Grid Lompat Cepat 2-kolom ala flagship (akses 1-ketuk lagu terbaru & favorit putar)
+                    val quickAccessTracks = (uiState.recentlyPlayedTracks + uiState.onRepeatTracks)
+                        .distinctBy { it.id }
+                        .take(6)
+                    if (quickAccessTracks.size >= 4) {
+                        item(key = "home_quick_access_grid") {
+                            HomeQuickAccessGrid(
+                                tracks = quickAccessTracks,
+                                stripArtistName = stripArtistName,
+                                onPlay = { idx, tr ->
+                                    if (uiState.activeSource == AudioSourceType.STREAMING && onPlaySingleRadio != null) {
+                                        onPlaySingleRadio(tr)
+                                    } else {
+                                        onPlayTrack(quickAccessTracks, idx)
+                                    }
+                                },
+                                onLongClick = { contextTrack = it },
+                                modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
+                            )
+                        }
+                    }
+
                     // Rak Baru Diputar (tersedia di Mode Streaming & Mode Lokal!)
                     if (uiState.recentlyPlayedTracks.isNotEmpty()) {
                         item(key = "home_recently_played") {
@@ -1557,7 +1597,7 @@ fun HomeScreen(
                         }
                     }
 
-                    // Mupa v6.1.0: Daily Mix otomatis 100% on-device dari graf co-listening Mupa Brain
+                    // Mupa v6.1.0: Daily Mix otomatis 100% on-device dengan kartu Kolase Mozaik 2×2 & aksen warna
                     if (uiState.activeSource == AudioSourceType.STREAMING && uiState.dailyMixes.isNotEmpty()) {
                         item(key = "home_mupa_daily_mixes") {
                             val allKnownTracks = remember(
@@ -1576,7 +1616,7 @@ fun HomeScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 MupaSectionHeader(
                                     title = "Daily Mix Untukmu",
-                                    subtitle = "Diracik otomatis on-device dari pola dengar akhirmu",
+                                    subtitle = "Diracik otomatis on-device dari pola dengarmu",
                                     modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                 )
                                 LazyRow(
@@ -1586,11 +1626,10 @@ fun HomeScreen(
                                     itemsIndexed(
                                         items = uiState.dailyMixes,
                                         key = { _, mix -> mix.id },
-                                    ) { _, mix ->
-                                        MupaCoverCard(
-                                            title = mix.title,
-                                            subtitle = mix.subtitle,
-                                            artworkUrl = mix.coverArtworkUrls.firstOrNull(),
+                                    ) { mixIdx, mix ->
+                                        HomeDailyMixMosaicCard(
+                                            index = mixIdx,
+                                            mix = mix,
                                             onClick = {
                                                 val seedTracks = mix.seedTrackIds.mapNotNull { allKnownTracks[it] }
                                                 when {
@@ -1805,7 +1844,251 @@ fun HomeScreen(
                 }
             }
         }
+        }
+    }
+}
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HomeQuickAccessGrid(
+    tracks: List<Track>,
+    stripArtistName: Boolean,
+    onPlay: (Int, Track) -> Unit,
+    onLongClick: (Track) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val rows = remember(tracks) { tracks.chunked(2) }
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        rows.forEachIndexed { rowIdx, pair ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                pair.forEachIndexed { colIdx, track ->
+                    val globalIdx = rowIdx * 2 + colIdx
+                    val disp = TrackDisplayRules.formatTrack(track, stripArtistName)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(54.dp)
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
+                            .border(
+                                1.dp,
+                                Color.White.copy(alpha = 0.08f),
+                                androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                            )
+                            .combinedClickable(
+                                onClick = { onPlay(globalIdx, track) },
+                                onLongClick = { onLongClick(track) },
+                            )
+                            .padding(end = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        MupaArtworkBox(
+                            artworkUrl = track.artworkUrl,
+                            contentDescription = disp.title,
+                            size = 54.dp,
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(
+                                topStart = 12.dp,
+                                bottomStart = 12.dp,
+                            ),
+                            iconSize = 20.dp,
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Text(
+                                text = disp.title,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (disp.subtitle.isNotBlank()) {
+                                Text(
+                                    text = disp.subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (pair.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeDailyMixMosaicCard(
+    index: Int,
+    mix: com.xeno.mupa.data.brain.MupaDailyMixCluster,
+    onClick: () -> Unit,
+) {
+    val accentPalette = remember(index) {
+        when (index % 4) {
+            0 -> Color(0xFF1DB954) to Color(0xFF0A2E1A) // Emerald
+            1 -> Color(0xFF3B82F6) to Color(0xFF0D2042) // Sapphire
+            2 -> Color(0xFFA855F7) to Color(0xFF281040) // Violet
+            else -> Color(0xFFF59E0B) to Color(0xFF3A2306) // Amber
+        }
+    }
+    val (accent, deepTint) = accentPalette
+    val arts = mix.coverArtworkUrls
+    val cardShape = MupaRadii.ArtworkLarge
+
+    Box(
+        modifier = Modifier
+            .width(172.dp)
+            .height(210.dp)
+            .clip(cardShape)
+            .background(deepTint)
+            .border(1.dp, accent.copy(alpha = 0.42f), cardShape)
+            .clickable(onClick = onClick),
+    ) {
+        // 2x2 Mosaic Cover Collage (atau 2-split / 1-cover fallback)
+        when {
+            arts.size >= 4 -> {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        HomeMosaicTile(arts[0], Modifier.weight(1f).fillMaxSize())
+                        HomeMosaicTile(arts[1], Modifier.weight(1f).fillMaxSize())
+                    }
+                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        HomeMosaicTile(arts[2], Modifier.weight(1f).fillMaxSize())
+                        HomeMosaicTile(arts[3], Modifier.weight(1f).fillMaxSize())
+                    }
+                }
+            }
+            arts.size >= 2 -> {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    HomeMosaicTile(arts[0], Modifier.weight(1f).fillMaxSize())
+                    HomeMosaicTile(arts[1], Modifier.weight(1f).fillMaxSize())
+                }
+            }
+            else -> {
+                HomeMosaicTile(arts.firstOrNull(), Modifier.fillMaxSize())
+            }
+        }
+
+        // Gradient editorial scrim dengan sentuhan warna jewel-tone
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.Black.copy(alpha = 0.28f),
+                            0.42f to deepTint.copy(alpha = 0.25f),
+                            0.74f to deepTint.copy(alpha = 0.84f),
+                            1.0f to Color(0xFF0A0C10).copy(alpha = 0.96f),
+                        ),
+                    ),
+                ),
+        )
+
+        // Badge nomor mix di kiri atas
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(10.dp)
+                .clip(MupaRadii.Pill)
+                .background(Color.Black.copy(alpha = 0.52f))
+                .border(0.8.dp, accent.copy(alpha = 0.75f), MupaRadii.Pill)
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+        ) {
+            Text(
+                text = "MIX 0${index + 1}",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = accent,
+            )
+        }
+
+        // Judul + jajaran artis + tombol Play mengambang di bawah
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = mix.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = mix.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.80f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(accent),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Putar ${mix.title}",
+                    tint = Color.Black,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeMosaicTile(
+    url: String?,
+    modifier: Modifier = Modifier,
+) {
+    val ctx = LocalContext.current
+    if (!url.isNullOrBlank()) {
+        AsyncImage(
+            model = ImageRequest.Builder(ctx)
+                .data(url)
+                .crossfade(true)
+                .build(),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = modifier,
+        )
+    } else {
+        Box(
+            modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MusicNote,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.size(24.dp),
+            )
+        }
     }
 }
 
