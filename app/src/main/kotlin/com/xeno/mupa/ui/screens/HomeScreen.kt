@@ -15,6 +15,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.coroutineScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -251,6 +252,13 @@ class HomeViewModel @Inject constructor(
     private var latestSeeds: Set<String> = emptySet()
     private var latestSource: AudioSourceType = AudioSourceType.STREAMING
     private var loadJob: Job? = null
+    private var offlineBuildJob: Job? = null
+    private var cachedStreamingHero: Playlist? = null
+    private var cachedStreamingSpotlight: HomeHeroPage? = null
+    private var cachedStreamingShelves: List<Playlist> = emptyList()
+    private var cachedStreamingRelatedArtists: List<Artist> = emptyList()
+    private val artistSplitRegex = Regex("""(?i)\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|×|;)\s*""")
+    private val ignoredArtistTokens = setOf("", "unknown", "<unknown>", "artis tidak diketahui", "unknown artist", "various artists")
 
     init {
         viewModelScope.launch {
@@ -359,7 +367,7 @@ class HomeViewModel @Inject constructor(
                     repeatFromStats.take(12)
                 }
                 recentForSource to repeatForSource
-            }.collect { (recent, repeat) ->
+            }.flowOn(kotlinx.coroutines.Dispatchers.Default).collect { (recent, repeat) ->
                 _uiState.update {
                     it.copy(
                         recentlyPlayedTracks = recent,
@@ -385,25 +393,40 @@ class HomeViewModel @Inject constructor(
                 if (source == AudioSourceType.LOCAL) {
                     buildSmartOfflineHome(localTracks, offlineTracks, state.mixSeed)
                 } else {
-                    loadShelves(
-                        seedIds = seeds,
-                        source = source,
-                        seed = state.mixSeed,
-                        mood = state.selectedMood,
-                        refreshNonce = state.refreshNonce,
-                        forceRefresh = false,
-                        keepExistingContent = false,
-                    )
+                    // Pulihkan snapshot Cloud instan (0 ms, tanpa flash skeleton) saat balik dari Lokal -> Awan
+                    val hasCachedCloud = cachedStreamingHero != null || cachedStreamingShelves.isNotEmpty()
+                    if (hasCachedCloud && state.activeSource == AudioSourceType.LOCAL) {
+                        _uiState.update {
+                            it.copy(
+                                greeting = computeGreeting(),
+                                activeSource = AudioSourceType.STREAMING,
+                                mixHero = cachedStreamingHero,
+                                artistSpotlight = cachedStreamingSpotlight,
+                                shelves = cachedStreamingShelves,
+                                relatedArtists = cachedStreamingRelatedArtists,
+                                isLoading = false,
+                                isRefreshing = false,
+                                errorMessage = null,
+                            )
+                        }
+                    } else {
+                        loadShelves(
+                            seedIds = seeds,
+                            source = source,
+                            seed = state.mixSeed,
+                            mood = state.selectedMood,
+                            refreshNonce = state.refreshNonce,
+                            forceRefresh = false,
+                            keepExistingContent = hasCachedCloud,
+                        )
+                    }
                 }
             }
         }
     }
 
     /**
-     * Meracik Beranda Mode Offline / Lokal secara cerdas dari gabungan Lagu Diimpor + Unduhan Offline:
-     * - Mix Offline Mupa (gabungan selang-seling lagu impor & unduhan).
-     * - Rak khusus "Unduhan Offline" dan "Lagu Diimpor".
-     * - Strip "Semua Artis Offline" cerdas (memecah kolaborasi feat./ft./&/,, menyaring "Unknown", urut berdasarkan frekuensi putar & jumlah lagu).
+     * Meracik Beranda Mode Offline / Lokal di Dispatchers.Default (0 ms blokir Main UI Thread!):
      */
     private fun buildSmartOfflineHome(
         localTracks: List<Track>,
@@ -411,141 +434,146 @@ class HomeViewModel @Inject constructor(
         seed: Int,
     ) {
         loadJob?.cancel()
-        val combined = (offlineTracks + localTracks).distinctBy { it.id }
-        val heroPool = buildList {
-            val maxLen = maxOf(offlineTracks.size, localTracks.size)
-            for (i in 0 until maxLen) {
-                if (i < offlineTracks.size) add(offlineTracks[i])
-                if (i < localTracks.size) add(localTracks[i])
-            }
-        }.distinctBy { it.id }.let { list ->
-            if (seed > 0 && list.size > 1) {
-                val shift = seed % list.size
-                list.drop(shift) + list.take(shift)
-            } else {
-                list
-            }
+        offlineBuildJob?.cancel()
+        if (_uiState.value.activeSource != AudioSourceType.LOCAL) {
+            _uiState.update { it.copy(activeSource = AudioSourceType.LOCAL) }
         }
-
-        val mixHero = if (heroPool.isNotEmpty()) {
-            Playlist(
-                id = "shelf_mix_mupa",
-                title = "Mix Offline Mupa",
-                subtitle = "${heroPool.size} lagu siap putar tanpa internet",
-                tracks = heroPool.take(24),
-                isSystemGenerated = true,
-            )
-        } else {
-            null
-        }
-
-        // Pengelompokan artis cerdas dari SEMUA lagu impor & unduhan offline
-        val artistBuckets = LinkedHashMap<String, Pair<String, MutableList<Track>>>()
-        val splitRegex = Regex("""(?i)\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|×|;)\s*""")
-        val ignoredArtists = setOf("", "unknown", "<unknown>", "artis tidak diketahui", "unknown artist", "various artists")
-        for (track in combined) {
-            val rawArtists = track.artistName
-                .split(splitRegex)
-                .map { it.trim() }
-                .filter { it.lowercase() !in ignoredArtists }
-            val namesToUse = rawArtists.ifEmpty {
-                val clean = track.artistName.trim()
-                if (clean.lowercase() !in ignoredArtists) listOf(clean) else emptyList()
-            }
-            for (name in namesToUse) {
-                val key = name.lowercase()
-                val existing = artistBuckets[key]
-                if (existing == null) {
-                    artistBuckets[key] = name to mutableListOf(track)
-                } else {
-                    if (existing.second.none { it.id == track.id }) {
-                        existing.second.add(track)
+        offlineBuildJob = viewModelScope.launch {
+            val built = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val combined = (offlineTracks + localTracks).distinctBy { it.id }
+                val heroPool = buildList {
+                    val maxLen = maxOf(offlineTracks.size, localTracks.size)
+                    for (i in 0 until maxLen) {
+                        if (i < offlineTracks.size) add(offlineTracks[i])
+                        if (i < localTracks.size) add(localTracks[i])
+                    }
+                }.distinctBy { it.id }.let { list ->
+                    if (seed > 0 && list.size > 1) {
+                        val shift = seed % list.size
+                        list.drop(shift) + list.take(shift)
+                    } else {
+                        list
                     }
                 }
-            }
-        }
-        val smartOfflineArtists = artistBuckets.values
-            .sortedWith(
-                compareByDescending<Pair<String, MutableList<Track>>> { (_, trks) ->
-                    trks.sumOf { it.playCount } * 3 + trks.size * 2
-                }.thenBy { it.first.lowercase() },
-            )
-            .take(24)
-            .map { (displayName, trks) ->
-                OfflineArtistGroup(
-                    artist = Artist(
-                        id = "off_art_${displayName.lowercase().hashCode()}",
-                        name = displayName,
-                        artworkUrl = trks.firstNotNullOfOrNull { it.artworkUrl },
-                        sourceType = AudioSourceType.LOCAL,
-                    ),
-                    tracks = trks.toList(),
-                )
-            }
 
-        val shelves = buildList {
-            if (offlineTracks.isNotEmpty()) {
-                add(
+                val mixHero = if (heroPool.isNotEmpty()) {
                     Playlist(
-                        id = "shelf_offline_downloads",
-                        title = "Unduhan Offline",
-                        subtitle = "${offlineTracks.size} lagu tersimpan · 0 kuota",
-                        tracks = offlineTracks.take(20),
+                        id = "shelf_mix_mupa",
+                        title = "Mix Offline Mupa",
+                        subtitle = "${heroPool.size} lagu siap putar tanpa internet",
+                        tracks = heroPool.take(24),
                         isSystemGenerated = true,
-                    ),
-                )
-            }
-            if (localTracks.isNotEmpty()) {
-                val newestImported = localTracks.sortedByDescending { it.dateAddedEpochMs }
-                add(
-                    Playlist(
-                        id = "shelf_local_imported",
-                        title = "Lagu Diimpor",
-                        subtitle = "${localTracks.size} file audio lokal dari perangkatmu",
-                        tracks = newestImported.take(20),
-                        isSystemGenerated = true,
-                    ),
-                )
-            }
-            val topLocalArtist = smartOfflineArtists.firstOrNull { it.tracks.size >= 2 }
-            if (topLocalArtist != null) {
-                add(
-                    Playlist(
-                        id = "shelf_offline_top_artist",
-                        title = "Pilihan ${topLocalArtist.artist.name}",
-                        subtitle = "${topLocalArtist.tracks.size} lagu offline dari artis teratasmu",
-                        tracks = topLocalArtist.tracks.take(15),
-                        isSystemGenerated = true,
-                    ),
-                )
-            }
-            val favOffline = combined.filter { it.isFavorite }
-            if (favOffline.isNotEmpty()) {
-                add(
-                    Playlist(
-                        id = "shelf_offline_favorites",
-                        title = "Favorit Offline",
-                        subtitle = "${favOffline.size} lagu kesukaanmu yang siap diputar",
-                        tracks = favOffline.take(20),
-                        isSystemGenerated = true,
-                    ),
-                )
-            }
-        }
+                    )
+                } else {
+                    null
+                }
 
-        _uiState.update {
-            it.copy(
-                greeting = computeGreeting(),
-                activeSource = AudioSourceType.LOCAL,
-                mixHero = mixHero,
-                shelves = shelves,
-                relatedArtists = emptyList(),
-                offlineArtists = smartOfflineArtists,
-                allOfflinePlayableTracks = combined,
-                isLoading = false,
-                isRefreshing = false,
-                errorMessage = null,
-            )
+                val artistBuckets = LinkedHashMap<String, Pair<String, MutableList<Track>>>()
+                for (track in combined) {
+                    val rawArtists = track.artistName
+                        .split(artistSplitRegex)
+                        .map { it.trim() }
+                        .filter { it.lowercase() !in ignoredArtistTokens }
+                    val namesToUse = rawArtists.ifEmpty {
+                        val clean = track.artistName.trim()
+                        if (clean.lowercase() !in ignoredArtistTokens) listOf(clean) else emptyList()
+                    }
+                    for (name in namesToUse) {
+                        val key = name.lowercase()
+                        val existing = artistBuckets[key]
+                        if (existing == null) {
+                            artistBuckets[key] = name to mutableListOf(track)
+                        } else if (existing.second.none { it.id == track.id }) {
+                            existing.second.add(track)
+                        }
+                    }
+                }
+                val smartOfflineArtists = artistBuckets.values
+                    .sortedWith(
+                        compareByDescending<Pair<String, MutableList<Track>>> { (_, trks) ->
+                            trks.sumOf { it.playCount } * 3 + trks.size * 2
+                        }.thenBy { it.first.lowercase() },
+                    )
+                    .take(24)
+                    .map { (displayName, trks) ->
+                        OfflineArtistGroup(
+                            artist = Artist(
+                                id = "off_art_${displayName.lowercase().hashCode()}",
+                                name = displayName,
+                                artworkUrl = trks.firstNotNullOfOrNull { it.artworkUrl },
+                                sourceType = AudioSourceType.LOCAL,
+                            ),
+                            tracks = trks.toList(),
+                        )
+                    }
+
+                val shelves = buildList {
+                    if (offlineTracks.isNotEmpty()) {
+                        add(
+                            Playlist(
+                                id = "shelf_offline_downloads",
+                                title = "Unduhan Offline",
+                                subtitle = "${offlineTracks.size} lagu tersimpan · 0 kuota",
+                                tracks = offlineTracks.take(20),
+                                isSystemGenerated = true,
+                            ),
+                        )
+                    }
+                    if (localTracks.isNotEmpty()) {
+                        val newestImported = localTracks.sortedByDescending { it.dateAddedEpochMs }
+                        add(
+                            Playlist(
+                                id = "shelf_local_imported",
+                                title = "Lagu Diimpor",
+                                subtitle = "${localTracks.size} file audio lokal dari perangkatmu",
+                                tracks = newestImported.take(20),
+                                isSystemGenerated = true,
+                            ),
+                        )
+                    }
+                    val topLocalArtist = smartOfflineArtists.firstOrNull { it.tracks.size >= 2 }
+                    if (topLocalArtist != null) {
+                        add(
+                            Playlist(
+                                id = "shelf_offline_top_artist",
+                                title = "Pilihan ${topLocalArtist.artist.name}",
+                                subtitle = "${topLocalArtist.tracks.size} lagu offline dari artis teratasmu",
+                                tracks = topLocalArtist.tracks.take(15),
+                                isSystemGenerated = true,
+                            ),
+                        )
+                    }
+                    val favOffline = combined.filter { it.isFavorite }
+                    if (favOffline.isNotEmpty()) {
+                        add(
+                            Playlist(
+                                id = "shelf_offline_favorites",
+                                title = "Favorit Offline",
+                                subtitle = "${favOffline.size} lagu kesukaanmu yang siap diputar",
+                                tracks = favOffline.take(20),
+                                isSystemGenerated = true,
+                            ),
+                        )
+                    }
+                }
+                Triple(mixHero to shelves, smartOfflineArtists, combined)
+            }
+            if (latestSource != AudioSourceType.LOCAL) return@launch
+            val (heroAndShelves, smartOfflineArtists, combined) = built
+            _uiState.update {
+                it.copy(
+                    greeting = computeGreeting(),
+                    activeSource = AudioSourceType.LOCAL,
+                    mixHero = heroAndShelves.first,
+                    shelves = heroAndShelves.second,
+                    relatedArtists = emptyList(),
+                    offlineArtists = smartOfflineArtists,
+                    allOfflinePlayableTracks = combined,
+                    isLoading = false,
+                    isRefreshing = false,
+                    errorMessage = null,
+                )
+            }
         }
     }
 
@@ -739,6 +767,13 @@ class HomeViewModel @Inject constructor(
                     }.distinctBy { it.id }
 
                     val spotlight = buildDailyArtistSpotlight(favoriteArtists, allPool)
+                    val related = if (source == AudioSourceType.STREAMING) bundle.relatedArtists else emptyList()
+                    if (source == AudioSourceType.STREAMING) {
+                        cachedStreamingHero = adjustedHero
+                        cachedStreamingSpotlight = spotlight
+                        cachedStreamingShelves = nonHeroShelves
+                        cachedStreamingRelatedArtists = related
+                    }
 
                     _uiState.update {
                         it.copy(
@@ -748,7 +783,7 @@ class HomeViewModel @Inject constructor(
                             mixHero = adjustedHero,
                             artistSpotlight = spotlight,
                             shelves = nonHeroShelves,
-                            relatedArtists = if (source == AudioSourceType.STREAMING) bundle.relatedArtists else emptyList(),
+                            relatedArtists = related,
                             isLoading = false,
                             isRefreshing = false,
                             errorMessage = null,
@@ -1086,24 +1121,31 @@ fun HomeScreen(
     val appearance = LocalMupaAppearance.current
     val homeBaseBg = if (appearance.isOledMode) Color.Black else bgColor
 
+    // Single-LazyColumn zero-jank source fade (mengganti dual-LazyColumn AnimatedContent yang memicu 200ms spike!)
+    val sourceFadeAnim = remember { Animatable(1f) }
+    var lastRenderedSource by remember { mutableStateOf(uiState.activeSource) }
+    LaunchedEffect(uiState.activeSource) {
+        if (uiState.activeSource != lastRenderedSource) {
+            lastRenderedSource = uiState.activeSource
+            sourceFadeAnim.snapTo(0.45f)
+            sourceFadeAnim.animateTo(1f, animationSpec = MupaMotion.emphasizedTween(190))
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .then(if (heroPages.isNotEmpty()) Modifier.background(homeBaseBg) else Modifier),
     ) {
-        AnimatedContent(
-            targetState = uiState.activeSource,
-            transitionSpec = {
-                (fadeIn(animationSpec = MupaMotion.emphasizedTween(240)) +
-                    scaleIn(initialScale = 0.985f, animationSpec = MupaMotion.emphasizedTween(240))) togetherWith
-                    (fadeOut(animationSpec = MupaMotion.standardTween(160)) +
-                        scaleOut(targetScale = 0.99f, animationSpec = MupaMotion.standardTween(160)))
-            },
-            label = "homeSourceCrossfade",
-        ) { _ ->
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val p = sourceFadeAnim.value
+                    alpha = p
+                    translationY = (1f - p) * 14f
+                },
             contentPadding = PaddingValues(top = 0.dp, bottom = bottomInset),
             verticalArrangement = Arrangement.spacedBy(MupaSpacing.SectionGap),
         ) {
@@ -1843,7 +1885,6 @@ fun HomeScreen(
                     }
                 }
             }
-        }
         }
     }
 }

@@ -106,6 +106,7 @@ class MupaAppViewModel @Inject constructor(
     private var offlineSwitchDebounceJob: Job? = null
     @Volatile
     private var autoSwitchedToLocalByOffline: Boolean = false
+    private var lastCacheBytesComputedMs: Long = 0L
 
     private fun postConnectivityNotice(message: String, durationMs: Long = 3_800L) {
         _uiState.update { it.copy(connectivityNotice = message) }
@@ -201,28 +202,37 @@ class MupaAppViewModel @Inject constructor(
                         hardwareProfile = FlagshipHyperEngine.currentProfile(),
                     )
                 }
-                val artists = artistRepository.getArtistsByIds(prefs.favoriteArtistIds).getOrDefault(emptyList())
-                val followed = artistRepository.getArtistsByIds(prefs.followedArtistIds).getOrDefault(emptyList())
-                val sourceFavs = allFavs.filter { it.sourceType == prefs.activeSource }
-                val favIdSet = sourceFavs.mapTo(HashSet()) { it.id }
-                val activeTracks = if (prefs.activeSource == AudioSourceType.LOCAL) {
-                    localTracks.map { if (it.id in favIdSet) it.copy(isFavorite = true) else it }
-                } else {
-                    val base = musicSource.getLibraryTracks(AudioSourceType.STREAMING).getOrDefault(emptyList())
-                    val merged = LinkedHashMap<String, com.xeno.mupa.core.model.Track>()
-                    sourceFavs.forEach { merged[it.id] = it.copy(isFavorite = true) }
-                    base.forEach { t ->
-                        merged.putIfAbsent(t.id, t.copy(isFavorite = t.id in favIdSet))
+                val computed = withContext(Dispatchers.Default) {
+                    val artists = artistRepository.getArtistsByIds(prefs.favoriteArtistIds).getOrDefault(emptyList())
+                    val followed = artistRepository.getArtistsByIds(prefs.followedArtistIds).getOrDefault(emptyList())
+                    val sourceFavs = allFavs.filter { it.sourceType == prefs.activeSource }
+                    val favIdSet = sourceFavs.mapTo(HashSet()) { it.id }
+                    val activeTracks = if (prefs.activeSource == AudioSourceType.LOCAL) {
+                        localTracks.map { if (it.id in favIdSet) it.copy(isFavorite = true) else it }
+                    } else {
+                        val base = musicSource.getLibraryTracks(AudioSourceType.STREAMING).getOrDefault(emptyList())
+                        val merged = LinkedHashMap<String, com.xeno.mupa.core.model.Track>()
+                        sourceFavs.forEach { merged[it.id] = it.copy(isFavorite = true) }
+                        base.forEach { t ->
+                            merged.putIfAbsent(t.id, t.copy(isFavorite = t.id in favIdSet))
+                        }
+                        merged.values.toList()
                     }
-                    merged.values.toList()
+                    Triple(artists to followed, activeTracks.size, activeTracks.count { t -> t.isFavorite })
                 }
-                val cacheBytes = withContext(Dispatchers.IO) { computeAudioCacheBytes() }
+                val nowMs = System.currentTimeMillis()
+                val cacheBytes = if (nowMs - lastCacheBytesComputedMs >= 30_000L || _uiState.value.audioCacheBytes == 0L) {
+                    lastCacheBytesComputedMs = nowMs
+                    withContext(Dispatchers.IO) { computeAudioCacheBytes() }
+                } else {
+                    _uiState.value.audioCacheBytes
+                }
                 _uiState.update {
                     it.copy(
-                        favoriteArtists = artists,
-                        followedArtists = followed,
-                        totalTracksCount = activeTracks.size,
-                        favoriteTracksCount = activeTracks.count { t -> t.isFavorite },
+                        favoriteArtists = computed.first.first,
+                        followedArtists = computed.first.second,
+                        totalTracksCount = computed.second,
+                        favoriteTracksCount = computed.third,
                         audioCacheBytes = cacheBytes,
                         hardwareProfile = FlagshipHyperEngine.currentProfile(),
                     )

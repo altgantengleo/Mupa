@@ -657,46 +657,32 @@ fun LibraryScreen(
     )
 
     AnimatedContent(
-        targetState = Triple(uiState.openCategory, openPlaylist?.id, uiState.activeSource),
+        targetState = Pair(uiState.openCategory, openPlaylist?.id),
         transitionSpec = {
-            val sourceChanged = initialState.third != targetState.third
-            if (sourceChanged) {
-                (fadeIn(animationSpec = MupaMotion.emphasizedTween(240)) +
-                    androidx.compose.animation.scaleIn(
-                        initialScale = 0.985f,
-                        animationSpec = MupaMotion.emphasizedTween(240),
-                    )) togetherWith
-                    (fadeOut(animationSpec = MupaMotion.standardTween(160)) +
-                        androidx.compose.animation.scaleOut(
-                            targetScale = 0.99f,
-                            animationSpec = MupaMotion.standardTween(160),
-                        ))
-            } else {
-                val openingDetail = targetState.first != null || targetState.second != null
-                if (openingDetail) {
-                    (slideInHorizontally(
+            val openingDetail = targetState.first != null || targetState.second != null
+            if (openingDetail) {
+                (slideInHorizontally(
+                    animationSpec = MupaMotion.emphasizedTween(300),
+                    initialOffsetX = { fullWidth -> (fullWidth * 0.24f).toInt() },
+                ) + fadeIn(animationSpec = MupaMotion.standardTween(200))) togetherWith
+                    (slideOutHorizontally(
                         animationSpec = MupaMotion.emphasizedTween(300),
-                        initialOffsetX = { fullWidth -> (fullWidth * 0.24f).toInt() },
-                    ) + fadeIn(animationSpec = MupaMotion.standardTween(200))) togetherWith
-                        (slideOutHorizontally(
-                            animationSpec = MupaMotion.emphasizedTween(300),
-                            targetOffsetX = { fullWidth -> -(fullWidth * 0.10f).toInt() },
-                        ) + fadeOut(animationSpec = MupaMotion.standardTween(160)))
-                } else {
-                    (slideInHorizontally(
+                        targetOffsetX = { fullWidth -> -(fullWidth * 0.10f).toInt() },
+                    ) + fadeOut(animationSpec = MupaMotion.standardTween(160)))
+            } else {
+                (slideInHorizontally(
+                    animationSpec = MupaMotion.emphasizedTween(280),
+                    initialOffsetX = { fullWidth -> -(fullWidth * 0.10f).toInt() },
+                ) + fadeIn(animationSpec = MupaMotion.standardTween(200))) togetherWith
+                    (slideOutHorizontally(
                         animationSpec = MupaMotion.emphasizedTween(280),
-                        initialOffsetX = { fullWidth -> -(fullWidth * 0.10f).toInt() },
-                    ) + fadeIn(animationSpec = MupaMotion.standardTween(200))) togetherWith
-                        (slideOutHorizontally(
-                            animationSpec = MupaMotion.emphasizedTween(280),
-                            targetOffsetX = { fullWidth -> (fullWidth * 0.24f).toInt() },
-                        ) + fadeOut(animationSpec = MupaMotion.standardTween(160)))
-                }
+                        targetOffsetX = { fullWidth -> (fullWidth * 0.24f).toInt() },
+                    ) + fadeOut(animationSpec = MupaMotion.standardTween(160)))
             }
         },
         label = "library_category_transition",
         modifier = modifier.fillMaxSize(),
-    ) { (openCategory, activePlaylistId, _) ->
+    ) { (openCategory, activePlaylistId) ->
         val activePlaylist = activePlaylistId?.let { id -> uiState.userPlaylists.firstOrNull { it.id == id } }
     // Sheet detail untuk Album / EP / Playlist Publik yang Disimpan (Pilar 1 v3.7.0)
     openSavedCollection?.let { saved ->
