@@ -107,6 +107,7 @@ class OfflineDownloadRepository @Inject constructor(
     private data class QueuedDownload(
         val track: Track,
         val showFeedback: Boolean,
+        val deferCount: Int = 0,
     )
 
     private val downloadQueue = ArrayDeque<QueuedDownload>()
@@ -362,10 +363,22 @@ class OfflineDownloadRepository @Inject constructor(
                 preResolvedDeferred = null
 
                 val trackStartMs = System.currentTimeMillis()
+                val lastProgressAdvanceMs = AtomicLong(trackStartMs)
+                val lastReportedFrac = java.util.concurrent.atomic.AtomicReference(0f)
+                val deferredByStall = java.util.concurrent.atomic.AtomicBoolean(false)
                 var trackOk = false
                 var resolveMs = 0L
                 var downloadMs = 0L
                 var finalBytes = 0L
+
+                fun markProgress(frac: Float) {
+                    val prev = lastReportedFrac.get()
+                    if (frac > prev + 0.005f) {
+                        lastReportedFrac.set(frac)
+                        lastProgressAdvanceMs.set(System.currentTimeMillis())
+                    }
+                    updateProgress(track.id, frac)
+                }
 
                 val singleJob = ioScope.launch {
                     val safeName = sha1Hex(track.id)
@@ -385,13 +398,13 @@ class OfflineDownloadRepository @Inject constructor(
                     try {
                         var success = false
                         var attempt = 0
-                        val maxAttempts = 3
+                        val maxAttempts = if (nextItem.deferCount > 0) 2 else 3
                         while (attempt < maxAttempts && !success) {
-                            val forceRefresh = attempt > 0
+                            val forceRefresh = attempt > 0 || nextItem.deferCount > 0
                             if (forceRefresh) {
                                 providerRegistry.invalidateCachedStream(track.id)
                                 innerTubeProvider.invalidateVideoMatch(track.id)
-                                delay(if (attempt == 1) 1_100L else 2_800L)
+                                if (attempt > 0) delay(if (attempt == 1) 1_100L else 2_800L)
                             }
                             val attemptResult = runCatching {
                                 val resStart = System.currentTimeMillis()
@@ -401,7 +414,7 @@ class OfflineDownloadRepository @Inject constructor(
                                     resolveTrackStreamPaced(track, forceRefresh = forceRefresh)
                                 }
                                 resolveMs = System.currentTimeMillis() - resStart
-                                updateProgress(track.id, 0.08f)
+                                markProgress(0.08f)
 
                                 // Lookahead pre-resolve 1 lagu berikutnya secara senyap saat audio lagu ini mulai ditarik
                                 val peekNext = synchronized(queueLock) { downloadQueue.firstOrNull()?.track }
@@ -421,6 +434,7 @@ class OfflineDownloadRepository @Inject constructor(
                                     headers = outcome.stream.headers,
                                     tmpFile = tmpFile,
                                     maxWorkers = 6,
+                                    onProgressAdvance = { frac -> markProgress(frac) },
                                 )
                                 downloadMs = System.currentTimeMillis() - dlStart
                             }
@@ -483,7 +497,7 @@ class OfflineDownloadRepository @Inject constructor(
                                     }
                                 }
                             }
-                        } else {
+                        } else if (!deferredByStall.get()) {
                             coverDeferred.cancel()
                             eagerLyricsJob?.cancel()
                             runCatching { tmpFile.delete() }
@@ -497,15 +511,53 @@ class OfflineDownloadRepository @Inject constructor(
                     }
                 }
 
+                // Smart 4-Second Stall Watchdog: jika progress tak bergerak >= 4.2 dtk & masih ada lagu lain,
+                // geser lagu ini ke belakang antrean (sampingan/nanti) agar lagu cepat lain tidak terhambat!
+                val stallWatchdogJob = ioScope.launch {
+                    while (singleJob.isActive) {
+                        delay(600L)
+                        val hasWaitingSongs = synchronized(queueLock) { downloadQueue.isNotEmpty() }
+                        val stalledMs = System.currentTimeMillis() - lastProgressAdvanceMs.get()
+                        if (hasWaitingSongs && stalledMs >= 4_200L && nextItem.deferCount < 2) {
+                            deferredByStall.set(true)
+                            singleJob.cancel()
+                            break
+                        }
+                    }
+                }
+
                 currentActiveTrackJob = singleJob
                 activeJobs[track.id] = singleJob
                 try {
                     singleJob.join()
                 } finally {
+                    stallWatchdogJob.cancel()
                     activeJobs.remove(track.id, singleJob)
                     if (currentActiveTrackJob === singleJob) currentActiveTrackJob = null
-                    updateProgress(track.id, null)
+                    if (deferredByStall.get()) {
+                        // Kembalikan ke ujung antrean untuk dicoba lagi nanti setelah lagu lain selesai
+                        providerRegistry.invalidateCachedStream(track.id)
+                        updateProgress(track.id, 0.02f)
+                        synchronized(queueLock) {
+                            if (downloadQueue.none { it.track.id == track.id }) {
+                                downloadQueue.addLast(
+                                    nextItem.copy(
+                                        showFeedback = false,
+                                        deferCount = nextItem.deferCount + 1,
+                                    ),
+                                )
+                            }
+                        }
+                        android.util.Log.i(
+                            "MupaDownloadBench",
+                            "TRACK_DEFERRED \"${track.title}\" (stall >= 4.2s, defer #${nextItem.deferCount + 1} -> lanjut lagu berikutnya)",
+                        )
+                    } else {
+                        updateProgress(track.id, null)
+                    }
                 }
+
+                if (deferredByStall.get()) continue
 
                 val totalMs = System.currentTimeMillis() - trackStartMs
                 if (trackOk) {
@@ -587,7 +639,8 @@ class OfflineDownloadRepository @Inject constructor(
         url: String,
         headers: Map<String, String>,
         tmpFile: File,
-        maxWorkers: Int = 4,
+        maxWorkers: Int = 6,
+        onProgressAdvance: (Float) -> Unit = { updateProgress(trackId, it) },
     ) {
         var totalBytes = extractContentLengthFromUrl(url) ?: -1L
         var supportsRange = totalBytes > 0L
@@ -668,7 +721,7 @@ class OfflineDownloadRepository @Inject constructor(
                                                     val prev = lastReportMs.get()
                                                     if (now - prev >= 100L && lastReportMs.compareAndSet(prev, now)) {
                                                         val frac = (done.toFloat() / totalBytes.toFloat()).coerceIn(0.10f, 0.98f)
-                                                        updateProgress(trackId, frac)
+                                                        onProgressAdvance(frac)
                                                     }
                                                 }
                                             }
@@ -912,44 +965,64 @@ class OfflineDownloadRepository @Inject constructor(
             """\s*[\(\[\{]\s*(?:official(?:\s+(?:audio|video|mv|music\s+video|lyric\s+video|visualizer))?|lyrics?|lirik|audio|hq|hd|4k|320\s*kbps|flac|mp3|explicit)\s*[\)\]\}]""",
             RegexOption.IGNORE_CASE,
         )
-        private val artistSplitRegex = Regex("""(?i)\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|×)\s*""")
+        private val artistSplitRegex = Regex("""(?i)\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|×|·|•)\s*""")
+        private val artistChannelSuffixRegex = Regex("""(?i)\s*(?:-\s*topic|vevo|official\s*(?:music|audio|channel)?)\s*$""")
+        private val parensContentRegex = Regex("""\s*[\(\[][^\)\]]*[\)\]]\s*""")
+        private val nonLatinScriptRegex = Regex("""[^\u0000-\u024F\s0-9]""")
         private val dashSepRegex = Regex("""\s+[-–—|]\s+""")
         private val nonAlphaNumRegex = Regex("""[^\p{L}\p{N}]""")
 
         /**
-         * Menghasilkan kunci duplikat presisi lintas-spasi & format agar:
-         * - Impor lokal "yung kai - blue.mp3" / "blue yungkai.mp3" cocok dengan streaming "blue" oleh "yung kai".
+         * Menghasilkan kunci duplikat presisi lintas-provider (Spotify <-> YouTube Music <-> Deezer <-> Lokal):
+         * - Menormalisasi sufiks kanal YouTube ("Red Velvet - Topic", "Red Velvet (레드벨벳)", "Red Velvet 레드벨벳")
+         *   sehingga favorit Spotify ("Day 1" · "Red Velvet") 100% sinkron dengan hasil pencarian!
          * - Versi berbeda (mis. "PROS BANDIDO - ULTRA SLOWED" vs "PROS BANDIDO" asli) TIDAK saling memblokir!
          */
         fun buildDuplicateKeys(track: Track): Set<String> {
-            val out = HashSet<String>(6)
+            val out = HashSet<String>(10)
             val rawTitleClean = stripBenignClutter(track.title)
             val primaryArtistRaw = artistSplitRegex.split(track.artistName.trim()).firstOrNull().orEmpty().trim()
-            val hasValidArtist = primaryArtistRaw.lowercase() !in unknownArtistTokens
-            val cleanArtist = if (hasValidArtist) compactUnicode(primaryArtistRaw) else ""
-            val cleanRawTitle = compactUnicode(rawTitleClean)
+            val strippedArtistChannel = artistChannelSuffixRegex.replace(primaryArtistRaw, "").trim()
+            val hasValidArtist = strippedArtistChannel.lowercase() !in unknownArtistTokens
 
-            // Jika judul bertipe "Artis - Judul" dan prefiks cocok dengan artis, ekstrak judul bersihnya
-            var strippedPrefixTitle = cleanRawTitle
-            if (hasValidArtist && dashSepRegex.containsMatchIn(rawTitleClean)) {
+            val artistVariants = LinkedHashSet<String>(4)
+            if (hasValidArtist) {
+                val fullArtist = compactUnicode(strippedArtistChannel)
+                if (fullArtist.length >= 2) artistVariants.add(fullArtist)
+                val noParensArtist = compactUnicode(parensContentRegex.replace(strippedArtistChannel, " "))
+                if (noParensArtist.length >= 2) artistVariants.add(noParensArtist)
+                val latinOnlyArtist = compactUnicode(nonLatinScriptRegex.replace(strippedArtistChannel, " "))
+                if (latinOnlyArtist.length >= 2) artistVariants.add(latinOnlyArtist)
+            }
+
+            val cleanRawTitle = compactUnicode(rawTitleClean)
+            val titleVariants = LinkedHashSet<String>(4)
+            if (cleanRawTitle.length >= 2) titleVariants.add(cleanRawTitle)
+
+            if (artistVariants.isNotEmpty() && dashSepRegex.containsMatchIn(rawTitleClean)) {
                 val parts = dashSepRegex.split(rawTitleClean).map { it.trim() }.filter { it.isNotEmpty() }
-                if (parts.size >= 2 && compactUnicode(parts.first()) == cleanArtist) {
-                    strippedPrefixTitle = compactUnicode(parts.drop(1).joinToString(" "))
+                if (parts.size >= 2) {
+                    val firstComp = compactUnicode(parts.first())
+                    val lastComp = compactUnicode(parts.last())
+                    if (firstComp in artistVariants) {
+                        val stripped = compactUnicode(parts.drop(1).joinToString(" "))
+                        if (stripped.length >= 2) titleVariants.add(stripped)
+                    } else if (lastComp in artistVariants) {
+                        val stripped = compactUnicode(parts.dropLast(1).joinToString(" "))
+                        if (stripped.length >= 2) titleVariants.add(stripped)
+                    }
                 }
             }
 
-            if (cleanArtist.length >= 2) {
-                if (strippedPrefixTitle.length >= 2) {
-                    out.add("$strippedPrefixTitle|$cleanArtist")
-                    out.add("$strippedPrefixTitle$cleanArtist")
-                    out.add("$cleanArtist$strippedPrefixTitle")
-                }
-                if (cleanRawTitle.length >= 2 && cleanRawTitle != strippedPrefixTitle) {
-                    out.add("$cleanRawTitle|$cleanArtist")
-                    out.add("$cleanRawTitle$cleanArtist")
+            if (artistVariants.isNotEmpty()) {
+                for (a in artistVariants) {
+                    for (t in titleVariants) {
+                        out.add("$t|$a")
+                        out.add("$t$a")
+                        out.add("$a$t")
+                    }
                 }
             } else if (cleanRawTitle.length >= 6) {
-                // Kasus MP3 lokal tanpa tag artist (nama berkas langsung "blue yungkai" atau "yung kai - blue")
                 out.add(cleanRawTitle)
             }
             return out

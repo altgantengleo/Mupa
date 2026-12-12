@@ -150,7 +150,7 @@ class LyricsRepository internal constructor(
         val now = clockMs()
         val key = buildCacheKey(request)
 
-        if (isInstrumentalTrack(request.title)) {
+        if (isNoLyricsTrack(request.title, request.artistName)) {
             val manualCached = runCatching { cacheDao.getByKey(key) }.getOrNull()
             if (manualCached != null && !manualCached.isNegative && manualCached.providerId == MANUAL_IMPORT_ID && !manualCached.rawLrc.isNullOrBlank()) {
                 val parsed = LrcParser.parseDetailed(manualCached.rawLrc)
@@ -259,7 +259,7 @@ class LyricsRepository internal constructor(
     ): Flow<LyricsResolutionUpdate> = channelFlow {
         val now = clockMs()
         val key = buildCacheKey(request)
-        if (isInstrumentalTrack(request.title)) {
+        if (isNoLyricsTrack(request.title, request.artistName)) {
             val manualCached = runCatching { cacheDao.getByKey(key) }.getOrNull()
             if (manualCached != null && !manualCached.isNegative && manualCached.providerId == MANUAL_IMPORT_ID && !manualCached.rawLrc.isNullOrBlank()) {
                 val parsed = LrcParser.parseDetailed(manualCached.rawLrc)
@@ -506,7 +506,7 @@ class LyricsRepository internal constructor(
         track: Track,
         timeoutMs: Long = 6_500L,
     ): LyricsDocument? = withContext(Dispatchers.IO) {
-        if (track.id.isBlank() || isInstrumentalTrack(track.title)) return@withContext null
+        if (track.id.isBlank() || isNoLyricsTrack(track.title, track.artistName)) return@withContext null
         offlineLyricsStore?.read(track.id)?.let { existingDoc ->
             cacheOfflineLyricsExtras(track.id, existingDoc)
             return@withContext existingDoc
@@ -711,15 +711,34 @@ class LyricsRepository internal constructor(
         const val MAX_CACHE_ENTRIES = 500
         const val MANUAL_IMPORT_ID = "manual_import"
         private const val NEGATIVE_V2_ID = "none_v2"
-        const val INSTRUMENTAL_MESSAGE = "Trek instrumental — tidak memiliki lirik vokal"
+        const val INSTRUMENTAL_MESSAGE = "Trek instrumental / phonk — tidak memiliki lirik vokal"
 
         private val INSTRUMENTAL_MARKER_REGEX = Regex(
-            pattern = """(?i)(?:^|[\s(\[\-–—/|·,:])(?:inst\.?|instrumental|off[\s\-_]?vocal|minus[\s\-_]?one|karaoke|no[\s\-_]?vocal|backing[\s\-_]?track|tv[\s\-_]?size[\s\-_]?inst\.?)(?:$|[\s)\]\-–—/|·,:])""",
+            pattern = """(?i)(?:^|[\s(\[\-–—/|·,:])(?:inst\.?|instrumental|off[\s\-_]?vocal|minus[\s\-_]?one|karaoke|no[\s\-_]?vocal|backing[\s\-_]?track|tv[\s\-_]?size[\s\-_]?inst\.?|type[\s\-_]?beat)(?:$|[\s)\]\-–—/|·,:])""",
+        )
+
+        private val PHONK_NO_LYRICS_REGEX = Regex(
+            pattern = """(?i)(?:^|[\s(\[\-–—/|·,:])(?:phonk|montagem|mtgm|automotivo|krushfunk|brazilian\s*funk|aura\s*funk|mega\s*funk|brega\s*funk|mandel[aã]o|bruxaria|ritmada|funk\s+(?:do|da|de|dos|das)\b|funk\s*\((?:super\s+|ultra\s+|extra\s+)?slowed)(?:$|[\s)\]\-–—/|·,:])""",
         )
 
         fun isInstrumentalTrack(title: String): Boolean {
             if (title.isBlank()) return false
             return INSTRUMENTAL_MARKER_REGEX.containsMatchIn(title)
+        }
+
+        /**
+         * Mencegah penumpukan pencarian & cache lirik kosong/ngawur pada trek instrumental
+         * maupun Brazilian Phonk / Montagem / Automotivo yang tidak memiliki lirik vokal jelas.
+         */
+        fun isNoLyricsTrack(title: String, artist: String = ""): Boolean {
+            if (isInstrumentalTrack(title)) return true
+            if (PHONK_NO_LYRICS_REGEX.containsMatchIn(title)) return true
+            if (artist.isNotBlank() && PHONK_NO_LYRICS_REGEX.containsMatchIn(artist) &&
+                (title.contains("slowed", ignoreCase = true) || title.contains("funk", ignoreCase = true))
+            ) {
+                return true
+            }
+            return false
         }
 
         fun buildCacheKey(request: LyricsRequest): String {
