@@ -105,7 +105,7 @@ class MupaPlayerViewModel @Inject constructor(
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
-    private var pendingCommand: ((MediaController) -> Unit)? = null
+    private val pendingCommands = ArrayDeque<(MediaController) -> Unit>()
     private var positionSyncJob: Job? = null
     private var lyricsFetchJob: Job? = null
     private var radioLoadJob: Job? = null
@@ -276,6 +276,7 @@ class MupaPlayerViewModel @Inject constructor(
                 persistCurrentQueue()
                 extractUltraDynamicForTrack(track)
                 applyPerSongOrDeviceTuning(track.id)
+                applyDesiredPlaybackParameters(ctrl)
                 fetchLyricsForCurrentTrack()
                 maybeLoadMoreRadioQueue()
                 preResolveNextTrack()
@@ -553,12 +554,11 @@ class MupaPlayerViewModel @Inject constructor(
             val prefs = appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
             val savedSpeed = prefs.getFloat("playback_speed", 1.0f).coerceIn(0.50f, 2.0f)
             val savedPitch = prefs.getFloat("playback_pitch", 1.0f).coerceIn(0.75f, 1.25f)
+            MupaCrossfadeConfig.setUserPlaybackParameters(savedSpeed, savedPitch)
             if (savedSpeed != 1.0f || savedPitch != 1.0f) {
                 _uiState.update { it.copy(playbackSpeed = savedSpeed, playbackPitch = savedPitch) }
-                viewModelScope.launch {
-                    withController { ctrl ->
-                        ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(savedSpeed, savedPitch)
-                    }
+                withController { ctrl ->
+                    applyDesiredPlaybackParameters(ctrl)
                 }
             }
         }
@@ -678,10 +678,10 @@ class MupaPlayerViewModel @Inject constructor(
                         }
                         mediaController = controller
                         controller.addListener(playerListener)
+                        applyDesiredPlaybackParameters(controller)
                         syncFromController(controller)
-                        pendingCommand?.let { cmd ->
-                            pendingCommand = null
-                            cmd(controller)
+                        while (pendingCommands.isNotEmpty()) {
+                            pendingCommands.removeFirst().invoke(controller)
                         }
                     }
                     .onFailure { err ->
@@ -788,7 +788,19 @@ class MupaPlayerViewModel @Inject constructor(
         if (ctrl != null) {
             action(ctrl)
         } else {
-            pendingCommand = action
+            if (pendingCommands.size >= 16) pendingCommands.removeFirst()
+            pendingCommands.addLast(action)
+        }
+    }
+
+    private fun applyDesiredPlaybackParameters(ctrl: MediaController) {
+        val st = _uiState.value
+        val speed = st.playbackSpeed.coerceIn(0.50f, 2.0f)
+        val pitch = st.playbackPitch.coerceIn(0.75f, 1.25f)
+        MupaCrossfadeConfig.setUserPlaybackParameters(speed, pitch)
+        val desired = androidx.media3.common.PlaybackParameters(speed, pitch)
+        if (ctrl.playbackParameters != desired) {
+            ctrl.playbackParameters = desired
         }
     }
 
@@ -991,8 +1003,11 @@ class MupaPlayerViewModel @Inject constructor(
         persistCurrentQueue()
 
         val mediaItems = toMediaItems(effectiveTracks)
+        transportFadeJob?.cancel()
         withController { ctrl ->
+            ctrl.volume = MupaCrossfadeConfig.getSleepTimerMasterGain()
             ctrl.shuffleModeEnabled = false
+            applyDesiredPlaybackParameters(ctrl)
             ctrl.setMediaItems(mediaItems, safeIndex, 0L)
             ctrl.prepare()
             ctrl.play()
@@ -1356,24 +1371,32 @@ class MupaPlayerViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(isBuffering = current.sourceType == AudioSourceType.STREAMING, errorMessage = null)
                 }
+                applyDesiredPlaybackParameters(ctrl)
                 ctrl.setMediaItems(toMediaItems(state.queue), state.currentIndex, state.positionMs)
                 ctrl.prepare()
                 ctrl.play()
-            } else if (ctrl.isPlaying) {
+            } else if (ctrl.isPlaying || ctrl.playWhenReady) {
                 awaitingNetworkResumeTrackId = null
-                // v3.8.0 Transport Fade-Out halus (~150ms) sebelum pause agar tidak memutus audio mendadak
                 transportFadeJob?.cancel()
-                transportFadeJob = viewModelScope.launch {
-                    val steps = 6
-                    val startGain = MupaCrossfadeConfig.getSleepTimerMasterGain()
-                    for (s in 1..steps) {
-                        val frac = ((steps - s).toFloat() / steps.toFloat()).coerceIn(0f, 1f)
-                        ctrl.volume = (frac * startGain).coerceIn(0f, 1f)
-                        delay(25L)
-                    }
+                if (!ctrl.isPlaying) {
+                    // Sedang buffering (playWhenReady=true, isPlaying=false) -> langsung jeda seketika!
                     ctrl.pause()
                     ctrl.volume = MupaCrossfadeConfig.getSleepTimerMasterGain()
                     persistCurrentQueue(positionOverrideMs = ctrl.currentPosition.coerceAtLeast(0L))
+                } else {
+                    // v3.8.0 Transport Fade-Out halus (~150ms) sebelum pause agar tidak memutus audio mendadak
+                    transportFadeJob = viewModelScope.launch {
+                        val steps = 6
+                        val startGain = MupaCrossfadeConfig.getSleepTimerMasterGain()
+                        for (s in 1..steps) {
+                            val frac = ((steps - s).toFloat() / steps.toFloat()).coerceIn(0f, 1f)
+                            ctrl.volume = (frac * startGain).coerceIn(0f, 1f)
+                            delay(25L)
+                        }
+                        ctrl.pause()
+                        ctrl.volume = MupaCrossfadeConfig.getSleepTimerMasterGain()
+                        persistCurrentQueue(positionOverrideMs = ctrl.currentPosition.coerceAtLeast(0L))
+                    }
                 }
             } else {
                 awaitingNetworkResumeTrackId = null
@@ -1697,7 +1720,10 @@ class MupaPlayerViewModel @Inject constructor(
                     errorMessage = null,
                 )
             }
+            transportFadeJob?.cancel()
             withController { ctrl ->
+                ctrl.volume = MupaCrossfadeConfig.getSleepTimerMasterGain()
+                applyDesiredPlaybackParameters(ctrl)
                 ctrl.setMediaItems(toMediaItems(prepended), 0, 0L)
                 ctrl.prepare()
                 ctrl.play()
@@ -1735,7 +1761,10 @@ class MupaPlayerViewModel @Inject constructor(
                 errorMessage = null,
             )
         }
+        transportFadeJob?.cancel()
         withController { ctrl ->
+            ctrl.volume = MupaCrossfadeConfig.getSleepTimerMasterGain()
+            applyDesiredPlaybackParameters(ctrl)
             if (ctrl.mediaItemCount != state.queue.size) {
                 ctrl.setMediaItems(toMediaItems(state.queue), index, 0L)
                 ctrl.prepare()
@@ -1970,6 +1999,7 @@ class MupaPlayerViewModel @Inject constructor(
                 trackId,
                 com.xeno.mupa.data.audio.PerSongAudioTuning(
                     speed = st.playbackSpeed,
+                    pitch = st.playbackPitch,
                     bandGainsDb = st.eqGainsDb,
                     subBassDb = st.eqSubBassDb,
                 ),
@@ -1993,23 +2023,26 @@ class MupaPlayerViewModel @Inject constructor(
             val sub = saved.subBassDb ?: _uiState.value.eqSubBassDb
             equalizerProcessor.setBandGains(bands)
             equalizerProcessor.setSubBassPunchDb(sub)
+            MupaCrossfadeConfig.setUserPlaybackParameters(saved.speed, saved.pitch)
             _uiState.update {
                 it.copy(
                     isPerSongTuningEnabled = true,
                     playbackSpeed = saved.speed,
+                    playbackPitch = saved.pitch,
                     eqPreset = EqPreset.CUSTOM,
                     eqGainsDb = bands,
                     eqSubBassDb = sub,
                 )
             }
-            withController { it.playbackParameters = androidx.media3.common.PlaybackParameters(saved.speed, 1f) }
+            withController { it.playbackParameters = androidx.media3.common.PlaybackParameters(saved.speed, saved.pitch) }
         } else if (_uiState.value.isPerSongTuningEnabled) {
             _uiState.update { it.copy(isPerSongTuningEnabled = false) }
-            val globalSpeed = runCatching {
+            val prefs = runCatching {
                 appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
-                    .getFloat("playback_speed", 1.0f)
-            }.getOrDefault(1.0f)
-            setPlaybackSpeed(globalSpeed)
+            }.getOrNull()
+            val globalSpeed = prefs?.getFloat("playback_speed", 1.0f)?.coerceIn(0.50f, 2.0f) ?: 1.0f
+            val globalPitch = prefs?.getFloat("playback_pitch", 1.0f)?.coerceIn(0.75f, 1.25f) ?: 1.0f
+            applySpeedAndPitch(globalSpeed, globalPitch)
             loadAndApplyDeviceAudioProfile(activeDeviceProfileKey, _uiState.value.activeAudioProfileLabel)
         }
     }
@@ -2020,11 +2053,12 @@ class MupaPlayerViewModel @Inject constructor(
         if (st.isPerSongTuningEnabled) {
             songTuningStore.clear(trackId)
             _uiState.update { it.copy(isPerSongTuningEnabled = false) }
-            val globalSpeed = runCatching {
+            val prefs = runCatching {
                 appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
-                    .getFloat("playback_speed", 1.0f)
-            }.getOrDefault(1.0f)
-            setPlaybackSpeed(globalSpeed)
+            }.getOrNull()
+            val globalSpeed = prefs?.getFloat("playback_speed", 1.0f)?.coerceIn(0.50f, 2.0f) ?: 1.0f
+            val globalPitch = prefs?.getFloat("playback_pitch", 1.0f)?.coerceIn(0.75f, 1.25f) ?: 1.0f
+            applySpeedAndPitch(globalSpeed, globalPitch)
             loadAndApplyDeviceAudioProfile(activeDeviceProfileKey, st.activeAudioProfileLabel)
         } else {
             _uiState.update { it.copy(isPerSongTuningEnabled = true) }
@@ -2032,6 +2066,7 @@ class MupaPlayerViewModel @Inject constructor(
                 trackId,
                 com.xeno.mupa.data.audio.PerSongAudioTuning(
                     speed = st.playbackSpeed,
+                    pitch = st.playbackPitch,
                     bandGainsDb = st.eqGainsDb,
                     subBassDb = st.eqSubBassDb,
                 ),
@@ -2307,7 +2342,9 @@ class MupaPlayerViewModel @Inject constructor(
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        val clamped = ((speed * 20f).toInt() / 20f).coerceIn(0.50f, 2.0f)
+        val clamped = (kotlin.math.round(speed * 20f) / 20f).coerceIn(0.50f, 2.0f)
+        val pitchNow = _uiState.value.playbackPitch.coerceIn(0.75f, 1.25f)
+        MupaCrossfadeConfig.setUserPlaybackParameters(clamped, pitchNow)
         _uiState.update { it.copy(playbackSpeed = clamped) }
         val st = _uiState.value
         val trackId = st.currentTrack?.id
@@ -2316,6 +2353,7 @@ class MupaPlayerViewModel @Inject constructor(
                 trackId,
                 com.xeno.mupa.data.audio.PerSongAudioTuning(
                     speed = clamped,
+                    pitch = pitchNow,
                     bandGainsDb = st.eqGainsDb,
                     subBassDb = st.eqSubBassDb,
                 ),
@@ -2329,35 +2367,66 @@ class MupaPlayerViewModel @Inject constructor(
             }
         }
         withController { ctrl ->
-            ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(clamped, _uiState.value.playbackPitch)
+            ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(clamped, pitchNow)
         }
     }
 
     /** v6.0.0 Speed & Pitch Studio (Slowed / Dreamy / Nightcore / Custom). */
     fun setPlaybackPitch(pitch: Float) {
-        val clamped = ((pitch * 100f).toInt() / 100f).coerceIn(0.75f, 1.25f)
+        val clamped = (kotlin.math.round(pitch * 100f) / 100f).coerceIn(0.75f, 1.25f)
+        val speedNow = _uiState.value.playbackSpeed.coerceIn(0.50f, 2.0f)
+        MupaCrossfadeConfig.setUserPlaybackParameters(speedNow, clamped)
         _uiState.update { it.copy(playbackPitch = clamped) }
-        runCatching {
-            appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
-                .edit()
-                .putFloat("playback_pitch", clamped)
-                .apply()
+        val st = _uiState.value
+        val trackId = st.currentTrack?.id
+        if (st.isPerSongTuningEnabled && !trackId.isNullOrBlank()) {
+            songTuningStore.save(
+                trackId,
+                com.xeno.mupa.data.audio.PerSongAudioTuning(
+                    speed = speedNow,
+                    pitch = clamped,
+                    bandGainsDb = st.eqGainsDb,
+                    subBassDb = st.eqSubBassDb,
+                ),
+            )
+        } else {
+            runCatching {
+                appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
+                    .edit()
+                    .putFloat("playback_pitch", clamped)
+                    .apply()
+            }
         }
         withController { ctrl ->
-            ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(_uiState.value.playbackSpeed, clamped)
+            ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(speedNow, clamped)
         }
     }
 
     fun applySpeedAndPitch(speed: Float, pitch: Float) {
-        val clampedSpeed = ((speed * 100f).toInt() / 100f).coerceIn(0.50f, 2.0f)
-        val clampedPitch = ((pitch * 100f).toInt() / 100f).coerceIn(0.75f, 1.25f)
+        val clampedSpeed = (kotlin.math.round(speed * 100f) / 100f).coerceIn(0.50f, 2.0f)
+        val clampedPitch = (kotlin.math.round(pitch * 100f) / 100f).coerceIn(0.75f, 1.25f)
+        MupaCrossfadeConfig.setUserPlaybackParameters(clampedSpeed, clampedPitch)
         _uiState.update { it.copy(playbackSpeed = clampedSpeed, playbackPitch = clampedPitch) }
-        runCatching {
-            appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
-                .edit()
-                .putFloat("playback_speed", clampedSpeed)
-                .putFloat("playback_pitch", clampedPitch)
-                .apply()
+        val st = _uiState.value
+        val trackId = st.currentTrack?.id
+        if (st.isPerSongTuningEnabled && !trackId.isNullOrBlank()) {
+            songTuningStore.save(
+                trackId,
+                com.xeno.mupa.data.audio.PerSongAudioTuning(
+                    speed = clampedSpeed,
+                    pitch = clampedPitch,
+                    bandGainsDb = st.eqGainsDb,
+                    subBassDb = st.eqSubBassDb,
+                ),
+            )
+        } else {
+            runCatching {
+                appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
+                    .edit()
+                    .putFloat("playback_speed", clampedSpeed)
+                    .putFloat("playback_pitch", clampedPitch)
+                    .apply()
+            }
         }
         withController { ctrl ->
             ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(clampedSpeed, clampedPitch)
@@ -2460,12 +2529,9 @@ class MupaPlayerViewModel @Inject constructor(
         withController { ctrl ->
             runCatching {
                 val count = ctrl.mediaItemCount
-                val curMediaIdx = ctrl.currentMediaItemIndex
                 if (count == finalQueue.size &&
                     fromIndex in 0 until count &&
-                    toIndex in 0 until count &&
-                    fromIndex != curMediaIdx &&
-                    toIndex != curMediaIdx
+                    toIndex in 0 until count
                 ) {
                     ctrl.moveMediaItem(fromIndex, toIndex)
                 } else {
@@ -2731,7 +2797,14 @@ class MupaPlayerViewModel @Inject constructor(
         audioDeviceCallback = null
         MupaMediaSessionBridge.onToggleFavoriteCommand = null
         MupaMediaSessionBridge.onToggleShuffleCommand = null
-        pendingCommand = null
+        MupaMediaSessionBridge.onPlayPauseCommand = null
+        MupaMediaSessionBridge.onSkipNextCommand = null
+        MupaMediaSessionBridge.onSkipPreviousCommand = null
+        MupaMediaSessionBridge.onCycleRepeatCommand = null
+        MupaMediaSessionBridge.onStreamForbidden = null
+        MupaMediaSessionBridge.onRotateStreamProfile = null
+        pendingCommands.clear()
+        transportFadeJob?.cancel()
         stopPositionSync()
         lyricsFetchJob?.cancel()
         ultraDynamicPrewarmer.cancel()

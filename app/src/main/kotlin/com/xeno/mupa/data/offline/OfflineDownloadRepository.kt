@@ -364,8 +364,13 @@ class OfflineDownloadRepository @Inject constructor(
                         if (attemptResult.isSuccess) {
                             success = true
                         } else {
+                            val err = attemptResult.exceptionOrNull()
+                            if (err is kotlinx.coroutines.CancellationException) {
+                                runCatching { tmpFile.delete() }
+                                throw err
+                            }
                             runCatching { tmpFile.delete() }
-                            val errMsg = attemptResult.exceptionOrNull()?.message.orEmpty()
+                            val errMsg = err?.message.orEmpty()
                             val isCircuitOrLimit = errMsg.contains("Circuit", ignoreCase = true) ||
                                 errMsg.contains("429") ||
                                 errMsg.contains("403")
@@ -426,8 +431,10 @@ class OfflineDownloadRepository @Inject constructor(
                 }
             } finally {
                 pendingQueueCount.decrementAndGet().coerceAtLeast(0)
-                activeJobs.remove(track.id)
-                updateProgress(track.id, null)
+                val thisJob = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
+                if (thisJob == null || activeJobs.remove(track.id, thisJob)) {
+                    updateProgress(track.id, null)
+                }
             }
         }
         activeJobs[track.id] = job
@@ -715,9 +722,10 @@ class OfflineDownloadRepository @Inject constructor(
 
     private fun publishAndPersistLocked() {
         publishStateLocked()
-        val snapshot = recordsById.values.toList()
         ioScope.launch {
             persistMutex.withLock {
+                // Ambil snapshot terbaru DI DALAM persistMutex agar tidak pernah menimpa penghapusan terbaru!
+                val snapshot = synchronized(lock) { recordsById.values.toList() }
                 runCatching {
                     val tmp = File(indexFile.parentFile, "${indexFile.name}.tmp")
                     tmp.writeText(json.encodeToString(snapshot))

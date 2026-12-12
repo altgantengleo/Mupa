@@ -56,9 +56,15 @@ fun MupaYouTubeLoginDialog(
     val context = LocalContext.current
     var captured by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf("Masuk ke akun Google / YouTube Music") }
+    var activeWebView by remember { mutableStateOf<WebView?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
+            runCatching {
+                activeWebView?.stopLoading()
+                activeWebView?.destroy()
+                activeWebView = null
+            }
             clearWebViewSession()
         }
     }
@@ -106,6 +112,7 @@ fun MupaYouTubeLoginDialog(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         WebView(ctx).apply {
+                            activeWebView = this
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.cacheMode = WebSettings.LOAD_DEFAULT

@@ -9,6 +9,7 @@ import javax.inject.Singleton
 
 data class PerSongAudioTuning(
     val speed: Float = 1.0f,
+    val pitch: Float = 1.0f,
     val bandGainsDb: List<Float>? = null,
     val subBassDb: Float? = null,
 )
@@ -29,17 +30,19 @@ class MupaSongTuningStore @Inject constructor(
         return runCatching {
             val obj = JSONObject(raw)
             val spd = obj.optDouble("speed", 1.0).toFloat().coerceIn(0.50f, 2.0f)
+            val pitch = obj.optDouble("pitch", 1.0).toFloat().coerceIn(0.75f, 1.25f)
             val bands = obj.optJSONArray("bands")?.let { arr ->
                 List(arr.length()) { i -> arr.optDouble(i, 0.0).toFloat() }
             }
             val sub = if (obj.has("sub")) obj.optDouble("sub", 0.0).toFloat() else null
-            PerSongAudioTuning(speed = spd, bandGainsDb = bands, subBassDb = sub)
+            PerSongAudioTuning(speed = spd, pitch = pitch, bandGainsDb = bands, subBassDb = sub)
         }.getOrNull()
     }
 
     fun save(trackId: String, tuning: PerSongAudioTuning) {
         val obj = JSONObject().apply {
             put("speed", tuning.speed.toDouble())
+            put("pitch", tuning.pitch.toDouble())
             tuning.bandGainsDb?.let { list ->
                 put("bands", JSONArray().apply { list.forEach { put(it.toDouble()) } })
             }

@@ -60,4 +60,21 @@ class MupaCrossfadeProV52Test {
             ),
         )
     }
+
+    @Test
+    fun `userPlaybackParameters persists speed and pitch across crossfade clamping safely`() {
+        try {
+            MupaCrossfadeConfig.setUserPlaybackParameters(0.85f, 0.88f)
+            val slowed = MupaCrossfadeConfig.getUserPlaybackParameters()
+            assertEquals(0.85f, slowed.speed, 0.001f)
+            assertEquals(0.88f, slowed.pitch, 0.001f)
+
+            MupaCrossfadeConfig.setUserPlaybackParameters(3.5f, 0.1f)
+            val clamped = MupaCrossfadeConfig.getUserPlaybackParameters()
+            assertEquals(2.0f, clamped.speed, 0.001f)
+            assertEquals(0.75f, clamped.pitch, 0.001f)
+        } finally {
+            MupaCrossfadeConfig.setUserPlaybackParameters(1.0f, 1.0f)
+        }
+    }
 }

@@ -122,6 +122,7 @@ class ProviderRegistry(
 
     fun invalidateCachedStream(trackId: String) {
         urlCache.invalidate(trackId)
+        urlCache.invalidate("flac:$trackId")
     }
 
     /** Hapus seluruh URL stream tersimpan (wajib saat ganti Wi-Fi <-> 4G karena URL googlevideo terikat IP!). */

@@ -139,7 +139,8 @@ class ListeningStatsRepository @Inject constructor(
     private val storeFile = File(appContext.filesDir, "mupa_listening_stats.json")
     private val signalsFile = File(appContext.filesDir, "mupa_taste_signals.json")
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val lock = Any()
 
     private val events = mutableListOf<PlayEventRecord>()
@@ -315,8 +316,13 @@ class ListeningStatsRepository @Inject constructor(
             if (!storeFile.exists()) return
             val parsed = json.decodeFromString<List<PlayEventRecord>>(storeFile.readText())
             synchronized(lock) {
+                val coldStartEvents = events.toList()
                 events.clear()
-                events.addAll(parsed.takeLast(MAX_EVENTS))
+                events.addAll(parsed)
+                if (coldStartEvents.isNotEmpty()) {
+                    events.addAll(coldStartEvents)
+                }
+                while (events.size > MAX_EVENTS) events.removeAt(0)
                 _stats.value = computeSnapshot(events.toList())
             }
         }

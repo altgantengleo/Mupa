@@ -96,6 +96,7 @@ class MupaAppViewModel @Inject constructor(
     private val catalogAggregator: MultiProviderCatalogAggregator,
     private val networkMonitor: NetworkConnectivityMonitor,
     private val listenBrainzClient: com.xeno.mupa.data.streaming.ListenBrainzClient,
+    private val audioCache: com.xeno.mupa.playback.MupaAudioCache,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MupaAppUiState())
@@ -732,12 +733,7 @@ class MupaAppViewModel @Inject constructor(
     fun clearAudioCache() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                val dir = File(appContext.cacheDir, "mupa_audio_cache")
-                if (dir.exists()) {
-                    dir.listFiles()?.forEach { child ->
-                        runCatching { child.deleteRecursively() }
-                    }
-                }
+                audioCache.clearAll()
             }
             val remaining = withContext(Dispatchers.IO) { computeAudioCacheBytes() }
             _uiState.update {

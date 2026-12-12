@@ -550,9 +550,10 @@ class MupaPlaybackService : MediaLibraryService() {
                 runCatching { providerRegistry.invalidateCachedStream(currentItem.mediaId) }
             }
 
-            // Pertahankan foreground service & HyperIsland tetap tampil selama menyambung ulang
+            // Pertahankan foreground service & HyperIsland hanya saat diizinkan (anti ForegroundServiceStartNotAllowedException)
             mediaLibrarySession?.let { session ->
-                runCatching { onUpdateNotification(session, /* startInForegroundRequired = */ true) }
+                val allowFg = MupaMediaSessionBridge.isAppForeground || active.isPlaying
+                runCatching { onUpdateNotification(session, /* startInForegroundRequired = */ allowFg) }
             }
 
             if (isDeviceNetworkAvailable()) {
@@ -631,7 +632,8 @@ class MupaPlaybackService : MediaLibraryService() {
                 p.prepare()
                 p.play()
                 mediaLibrarySession?.let { session ->
-                    runCatching { onUpdateNotification(session, /* startInForegroundRequired = */ true) }
+                    val allowFg = MupaMediaSessionBridge.isAppForeground || p.isPlaying
+                    runCatching { onUpdateNotification(session, /* startInForegroundRequired = */ allowFg) }
                 }
             }
         }
@@ -845,6 +847,21 @@ class MupaPlaybackService : MediaLibraryService() {
         super.onCreate()
         ensureMediaNotificationChannel()
         registerServiceNetworkCallback()
+        // Android 12-16 (HyperOS OS3): tangkap penolakan startForegroundService() dari latar belakang agar tidak pernah crash!
+        setListener(
+            object : Listener {
+                override fun onForegroundServiceStartNotAllowedException() {
+                    // Layanan tetap aman berjalan tanpa memicu FATAL EXCEPTION di Main Looper.
+                }
+            },
+        )
+        // Muat Kecepatan & Nada Studio persisten sejak milidetik ke-0 agar dek awal & standby selalu sinkron
+        runCatching {
+            val audioPrefs = getSharedPreferences("mupa_audio_prefs", Context.MODE_PRIVATE)
+            val savedSpeed = audioPrefs.getFloat("playback_speed", 1.0f).coerceIn(0.50f, 2.0f)
+            val savedPitch = audioPrefs.getFloat("playback_pitch", 1.0f).coerceIn(0.75f, 1.25f)
+            MupaCrossfadeConfig.setUserPlaybackParameters(savedSpeed, savedPitch)
+        }
 
         val baseNotificationProvider = DefaultMediaNotificationProvider.Builder(this)
             .setChannelId(NOTIFICATION_CHANNEL_ID)
@@ -949,12 +966,14 @@ class MupaPlaybackService : MediaLibraryService() {
             setParameters(
                 buildUponParameters()
                     .setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true)
+                    // v6.0.2 CRITICAL Fix: Matikan Hardware Audio Offload karena pipeline DSP kustom Mupa
+                    // (EQ 5-Band, Sub-Bass, Volume Boost, Super Crossfade Filter, ReplayGain, LyricsAutoSync)
+                    // akan di-bypass diam-diam oleh Media3 DefaultAudioSink jika OUTPUT_MODE_OFFLOAD aktif!
                     .setAudioOffloadPreferences(
                         androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.Builder()
                             .setAudioOffloadMode(
-                                androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED,
+                                androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED,
                             )
-                            .setIsGaplessSupportRequired(true)
                             .build(),
                     ),
             )
@@ -981,18 +1000,20 @@ class MupaPlaybackService : MediaLibraryService() {
             .setWakeMode(C.WAKE_MODE_NONE)
             .build()
 
+        exoPlayer.playbackParameters = MupaCrossfadeConfig.getUserPlaybackParameters()
         exoPlayer.addListener(serviceRecoveryListener)
         val primaryMixDspForRg = customAudioProcessors.filterIsInstance<MupaMixDspProcessor>().firstOrNull()
-        exoPlayer.addAnalyticsListener(
-            object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+        val statsAnalyticsListener = object : androidx.media3.exoplayer.analytics.AnalyticsListener {
                 override fun onAudioInputFormatChanged(
                     eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
                     format: androidx.media3.common.Format,
                     decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
                 ) {
+                    val activeP = mediaLibrarySession?.player ?: player ?: exoPlayer
+                    val activeMix = crossfadeEngine?.currentActiveMixDsp() ?: primaryMixDspForRg
                     val cur = MupaMediaSessionBridge.latestAudioStats
                     MupaMediaSessionBridge.latestAudioStats = cur.copy(
-                        mediaId = exoPlayer.currentMediaItem?.mediaId.orEmpty(),
+                        mediaId = activeP.currentMediaItem?.mediaId.orEmpty(),
                         mimeType = format.sampleMimeType ?: format.containerMimeType.orEmpty(),
                         codecs = format.codecs.orEmpty(),
                         bitrateBps = if (format.bitrate > 0) format.bitrate else format.averageBitrate,
@@ -1003,13 +1024,13 @@ class MupaPlaybackService : MediaLibraryService() {
                     // v5.5.0 ReplayGain 2.0 & Opus R128 Auto Album/Track (Pure Kotlin)
                     val rgTags = MupaReplayGainParser.parseFromFormat(format)
                     if (!rgTags.isEmpty) {
-                        val idx = exoPlayer.currentMediaItemIndex
-                        val curAlbum = exoPlayer.currentMediaItem?.mediaMetadata?.albumTitle?.toString()?.trim().orEmpty()
-                        val prevAlbum = if (idx > 0) exoPlayer.getMediaItemAt(idx - 1).mediaMetadata.albumTitle?.toString()?.trim().orEmpty() else ""
-                        val nextAlbum = if (idx + 1 < exoPlayer.mediaItemCount) exoPlayer.getMediaItemAt(idx + 1).mediaMetadata.albumTitle?.toString()?.trim().orEmpty() else ""
+                        val idx = activeP.currentMediaItemIndex
+                        val curAlbum = activeP.currentMediaItem?.mediaMetadata?.albumTitle?.toString()?.trim().orEmpty()
+                        val prevAlbum = if (idx > 0 && idx - 1 < activeP.mediaItemCount) activeP.getMediaItemAt(idx - 1).mediaMetadata.albumTitle?.toString()?.trim().orEmpty() else ""
+                        val nextAlbum = if (idx >= 0 && idx + 1 < activeP.mediaItemCount) activeP.getMediaItemAt(idx + 1).mediaMetadata.albumTitle?.toString()?.trim().orEmpty() else ""
                         val preferAlbum = curAlbum.isNotEmpty() && (curAlbum.equals(prevAlbum, true) || curAlbum.equals(nextAlbum, true))
                         val rgLinear = MupaReplayGainParser.calculateSafeLinearGain(rgTags, preferAlbumMode = preferAlbum)
-                        primaryMixDspForRg?.setReplayGainLinear(rgLinear)
+                        activeMix?.setReplayGainLinear(rgLinear)
                         val usedDb = if (preferAlbum && rgTags.albumGainDb != null) rgTags.albumGainDb else rgTags.trackGainDb
                         val modeLabel = if (preferAlbum && rgTags.albumGainDb != null) "Album" else "Track"
                         MupaMediaSessionBridge.latestReplayGainLabel = if (usedDb != null) {
@@ -1018,7 +1039,7 @@ class MupaPlaybackService : MediaLibraryService() {
                             "Netral (0 dB)"
                         }
                     } else {
-                        primaryMixDspForRg?.setReplayGainLinear(1f)
+                        activeMix?.setReplayGainLinear(1f)
                         MupaMediaSessionBridge.latestReplayGainLabel = "Netral (0 dB)"
                     }
                 }
@@ -1029,14 +1050,15 @@ class MupaPlaybackService : MediaLibraryService() {
                     initializedTimestampMs: Long,
                     initializationDurationMs: Long,
                 ) {
+                    val activeP = mediaLibrarySession?.player ?: player ?: exoPlayer
                     val cur = MupaMediaSessionBridge.latestAudioStats
                     MupaMediaSessionBridge.latestAudioStats = cur.copy(
-                        mediaId = exoPlayer.currentMediaItem?.mediaId.orEmpty(),
+                        mediaId = activeP.currentMediaItem?.mediaId.orEmpty(),
                         decoderName = decoderName,
                     )
                 }
-            },
-        )
+            }
+        exoPlayer.addAnalyticsListener(statsAnalyticsListener)
         player = exoPlayer
         updateAdaptiveWakeMode(exoPlayer)
         val bitmapLoader = MupaResilientBitmapLoader(this, okHttpClient, serviceScope)
@@ -1060,6 +1082,8 @@ class MupaPlaybackService : MediaLibraryService() {
             initialActivePlayer = exoPlayer,
             initialActiveMixDsp = primaryMixDsp,
             dataSourceFactory = resolvingFactory,
+            extractorsFactory = extractorsFactory,
+            forceFloatOutputProvider = { MupaHyperEngineConfig.losslessFlacEnabled },
             loadErrorHandlingPolicy = resilientErrorPolicy,
             audioProcessorsFactory = {
                 val standbyMix = MupaMixDspProcessor()
@@ -1079,8 +1103,10 @@ class MupaPlaybackService : MediaLibraryService() {
             },
             onActivePlayerSwapped = { newActive ->
                 player?.removeListener(serviceRecoveryListener)
+                player?.removeAnalyticsListener(statsAnalyticsListener)
                 (player as? ExoPlayer)?.setWakeMode(C.WAKE_MODE_NONE)
                 newActive.addListener(serviceRecoveryListener)
+                newActive.addAnalyticsListener(statsAnalyticsListener)
                 player = newActive
                 updateAdaptiveWakeMode(newActive)
                 mediaLibrarySession?.player = newActive
@@ -1115,11 +1141,17 @@ class MupaPlaybackService : MediaLibraryService() {
 
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
         val p = session.player
-        val keepForeground = startInForegroundRequired ||
-            awaitingNetworkRecovery ||
-            p.playWhenReady ||
-            p.playbackState == Player.STATE_BUFFERING
-        super.onUpdateNotification(session, keepForeground)
+        // Hindari memaksa startForegroundService() dari latar belakang saat pemutaran tidak aktif
+        // (mencegah FATAL ForegroundServiceStartNotAllowedException pada Android 12-16 / HyperOS OS3).
+        val isAllowedInBg = MupaMediaSessionBridge.isAppForeground || p.isPlaying
+        val keepForeground = when {
+            startInForegroundRequired && (isAllowedInBg || (p.playWhenReady && p.playbackState == Player.STATE_READY)) -> true
+            !isAllowedInBg -> false
+            else -> awaitingNetworkRecovery || p.isPlaying || (p.playWhenReady && p.playbackState == Player.STATE_BUFFERING)
+        }
+        runCatching {
+            super.onUpdateNotification(session, keepForeground)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

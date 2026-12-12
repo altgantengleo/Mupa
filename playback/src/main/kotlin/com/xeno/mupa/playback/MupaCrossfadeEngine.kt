@@ -81,6 +81,10 @@ object MupaCrossfadeConfig {
     private val sleepTimerSuppressCrossfadeAtomic = AtomicBoolean(false)
     @Volatile
     private var sleepTimerMasterGainVolatile: Float = 1f
+    @Volatile
+    private var userPlaybackSpeedVolatile: Float = 1f
+    @Volatile
+    private var userPlaybackPitchVolatile: Float = 1f
     private val currentPlayingTrackIdAtomic = AtomicReference<String?>(null)
     private val trackFeaturesStore = ConcurrentHashMap<String, TrackAudioFeatures>()
 
@@ -133,6 +137,18 @@ object MupaCrossfadeConfig {
         sleepTimerEndOfTrackAtomic.set(false)
         sleepTimerSuppressCrossfadeAtomic.set(false)
         sleepTimerMasterGainVolatile = 1f
+    }
+
+    fun getUserPlaybackSpeed(): Float = userPlaybackSpeedVolatile
+
+    fun getUserPlaybackPitch(): Float = userPlaybackPitchVolatile
+
+    fun getUserPlaybackParameters(): PlaybackParameters =
+        PlaybackParameters(userPlaybackSpeedVolatile, userPlaybackPitchVolatile)
+
+    fun setUserPlaybackParameters(speed: Float, pitch: Float) {
+        userPlaybackSpeedVolatile = speed.coerceIn(0.50f, 2.0f)
+        userPlaybackPitchVolatile = pitch.coerceIn(0.75f, 1.25f)
     }
 
     fun getCurrentPlayingTrackId(): String? = currentPlayingTrackIdAtomic.get()
@@ -357,6 +373,8 @@ class MupaCrossfadeEngine(
     initialActivePlayer: ExoPlayer,
     initialActiveMixDsp: MupaMixDspProcessor?,
     private val dataSourceFactory: DataSource.Factory,
+    private val extractorsFactory: androidx.media3.extractor.ExtractorsFactory = androidx.media3.extractor.DefaultExtractorsFactory(),
+    private val forceFloatOutputProvider: () -> Boolean = { false },
     private val loadErrorHandlingPolicy: LoadErrorHandlingPolicy = DefaultLoadErrorHandlingPolicy(),
     private val audioProcessorsFactory: () -> Pair<List<AudioProcessor>, MupaMixDspProcessor>,
     private val onReleaseProcessors: (List<AudioProcessor>) -> Unit = {},
@@ -370,8 +388,10 @@ class MupaCrossfadeEngine(
 
     private var activePlayer: ExoPlayer = initialActivePlayer
     private var activeMixDsp: MupaMixDspProcessor? = initialActiveMixDsp
+    private var activeExtraProcessors: List<AudioProcessor>? = null
     private var standbyPlayer: ExoPlayer? = null
     private var standbyMixDsp: MupaMixDspProcessor? = null
+    private var standbyExtraProcessors: List<AudioProcessor>? = null
     private val createdExtraProcessors = mutableListOf<List<AudioProcessor>>()
 
     private var stagedMediaId: String? = null
@@ -388,25 +408,32 @@ class MupaCrossfadeEngine(
     private var isPerformingSwap: Boolean = false
     private var incomingSilenceNudged: Boolean = false
 
-    // Pemulihan halus tempo pasca-swap (langkah mikro 0.5% tiap 260ms -> tak terdengar telinga, 0 stutter!)
+    // Pemulihan halus tempo pasca-swap kembali ke kecepatan & nada Studio pilihan pengguna (0 stutter!)
     private var currentPostSwapSpeed: Float = 1f
+    private var isTempoRecoveryActive: Boolean = false
+    private var activeTempoLockRatio: Float = 1f
     private val tempoRecoveryRunnable = object : Runnable {
         override fun run() {
-            if (isCrossfading || abs(currentPostSwapSpeed - 1f) < 0.004f) {
-                currentPostSwapSpeed = 1f
-                if (activePlayer.playbackParameters.speed != 1f) {
-                    activePlayer.playbackParameters = PlaybackParameters.DEFAULT
+            val targetParams = MupaCrossfadeConfig.getUserPlaybackParameters()
+            val targetSpeed = targetParams.speed
+            val targetPitch = targetParams.pitch
+            if (isCrossfading || !isTempoRecoveryActive || abs(currentPostSwapSpeed - targetSpeed) < 0.004f) {
+                isTempoRecoveryActive = false
+                currentPostSwapSpeed = targetSpeed
+                if (activePlayer.playbackParameters != targetParams) {
+                    activePlayer.playbackParameters = targetParams
                 }
                 return
             }
-            val diff = 1f - currentPostSwapSpeed
+            val diff = targetSpeed - currentPostSwapSpeed
             val step = diff.coerceIn(-0.005f, 0.005f)
             currentPostSwapSpeed += step
-            if (abs(currentPostSwapSpeed - 1f) < 0.004f) {
-                currentPostSwapSpeed = 1f
-                activePlayer.playbackParameters = PlaybackParameters.DEFAULT
+            if (abs(currentPostSwapSpeed - targetSpeed) < 0.004f) {
+                isTempoRecoveryActive = false
+                currentPostSwapSpeed = targetSpeed
+                activePlayer.playbackParameters = targetParams
             } else {
-                activePlayer.playbackParameters = PlaybackParameters(currentPostSwapSpeed, 1f)
+                activePlayer.playbackParameters = PlaybackParameters(currentPostSwapSpeed.coerceIn(0.50f, 2.0f), targetPitch)
                 handler.postDelayed(this, TEMPO_RECOVERY_STEP_MS)
             }
         }
@@ -465,6 +492,21 @@ class MupaCrossfadeEngine(
             }
         }
 
+        override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+            if (isPerformingSwap || isTempoRecoveryActive) return
+            // Sinkronkan perubahan Kecepatan & Nada Studio secara live ke dek standby (termasuk saat crossfade berjalan!)
+            val userParams = MupaCrossfadeConfig.getUserPlaybackParameters()
+            val standby = standbyPlayer ?: return
+            val desiredStandby = if (isCrossfading && abs(activeTempoLockRatio - 1f) >= 0.008f) {
+                PlaybackParameters((userParams.speed * activeTempoLockRatio).coerceIn(0.50f, 2.0f), userParams.pitch)
+            } else {
+                userParams
+            }
+            if (standby.playbackParameters != desiredStandby) {
+                standby.playbackParameters = desiredStandby
+            }
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (!isPerformingSwap && (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE)) {
                 cancelCrossfade(resetActiveVolume = true)
@@ -507,12 +549,18 @@ class MupaCrossfadeEngine(
         isStandbyReady = false
         standbyMixDsp?.setPassThrough()
         val stale = standbyPlayer ?: return
+        val staleProcs = standbyExtraProcessors
         standbyPlayer = null
         standbyMixDsp = null
+        standbyExtraProcessors = null
         runCatching {
             stale.removeListener(standbyListener)
             stale.setWakeMode(C.WAKE_MODE_NONE)
             stale.release()
+        }
+        if (staleProcs != null) {
+            createdExtraProcessors.remove(staleProcs)
+            runCatching { onReleaseProcessors(staleProcs) }
         }
     }
 
@@ -549,6 +597,8 @@ class MupaCrossfadeEngine(
 
     fun currentActivePlayer(): ExoPlayer = activePlayer
 
+    fun currentActiveMixDsp(): MupaMixDspProcessor? = activeMixDsp
+
     fun release() {
         handler.removeCallbacksAndMessages(null)
         runCatching { activePlayer.removeListener(activeListener) }
@@ -574,9 +624,12 @@ class MupaCrossfadeEngine(
 
     private fun stopTempoRecovery() {
         handler.removeCallbacks(tempoRecoveryRunnable)
-        currentPostSwapSpeed = 1f
-        if (activePlayer.playbackParameters.speed != 1f) {
-            activePlayer.playbackParameters = PlaybackParameters.DEFAULT
+        isTempoRecoveryActive = false
+        activeTempoLockRatio = 1f
+        val userParams = MupaCrossfadeConfig.getUserPlaybackParameters()
+        currentPostSwapSpeed = userParams.speed
+        if (activePlayer.playbackParameters != userParams) {
+            activePlayer.playbackParameters = userParams
         }
     }
 
@@ -584,6 +637,7 @@ class MupaCrossfadeEngine(
         standbyPlayer?.let { return it }
         val (freshProcessors, freshMixDsp) = audioProcessorsFactory()
         createdExtraProcessors.add(freshProcessors)
+        standbyExtraProcessors = freshProcessors
         standbyMixDsp = freshMixDsp
 
         // v5.4.0: Dek standby memakai MupaAdaptiveLoadControl dinamis yang SAMA dengan dek utama
@@ -591,14 +645,14 @@ class MupaCrossfadeEngine(
         val loadControl = MupaAdaptiveLoadControl()
         val renderersFactory = MupaAudioRenderersFactory(
             context = context,
-            forceFloatOutput = false,
+            forceFloatOutput = forceFloatOutputProvider(),
             audioProcessors = freshProcessors.toTypedArray(),
         )
 
         return ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(
-                DefaultMediaSourceFactory(dataSourceFactory)
+                DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
                     .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy),
             )
             .setAudioAttributes(musicAudioAttributes, /* handleAudioFocus = */ false)
@@ -608,6 +662,7 @@ class MupaCrossfadeEngine(
             .build()
             .also { created ->
                 created.volume = 1f
+                created.playbackParameters = MupaCrossfadeConfig.getUserPlaybackParameters()
                 // v5.2.0: cegah dek standby/fading meluncur sendiri ke lagu lain saat selesai
                 created.pauseAtEndOfMediaItems = true
                 created.addListener(standbyListener)
@@ -753,7 +808,7 @@ class MupaCrossfadeEngine(
         isStandbyReady = false
         standby.stop()
         standby.clearMediaItems()
-        standby.playbackParameters = PlaybackParameters.DEFAULT
+        standby.playbackParameters = MupaCrossfadeConfig.getUserPlaybackParameters()
         if (plan.useDjFilterSweep && standbyMixDsp != null) {
             standby.volume = 1f
             standbyMixDsp?.prepareIncomingDeck(loudnessTrim = plan.incomingLoudnessTrim)
@@ -779,13 +834,13 @@ class MupaCrossfadeEngine(
         crossfadeHeardMs = 0.0
         lastCrossfadeTrackPosMs = activePlayer.currentPosition.coerceAtLeast(0L)
 
-        // Kunci tempo dek masuk SEKALI sebelum play() -> nol stutter Sonic, beat menyatu mulus!
+        // Kunci tempo dek masuk SEKALI sebelum play() relatif terhadap Kecepatan & Nada Studio pengguna!
+        val userParams = MupaCrossfadeConfig.getUserPlaybackParameters()
         val lockSpeed = plan.incomingLockedSpeed.coerceIn(0.92f, 1.08f)
-        standby.playbackParameters = if (plan.useDjFilterSweep && abs(lockSpeed - 1f) >= 0.008f) {
-            PlaybackParameters(lockSpeed, 1f)
-        } else {
-            PlaybackParameters.DEFAULT
-        }
+        val effectiveLockRatio = if (plan.useDjFilterSweep && abs(lockSpeed - 1f) >= 0.008f) lockSpeed else 1f
+        activeTempoLockRatio = effectiveLockRatio
+        val incomingSpeed = (userParams.speed * effectiveLockRatio).coerceIn(0.50f, 2.0f)
+        standby.playbackParameters = PlaybackParameters(incomingSpeed, userParams.pitch)
 
         val sleepGain = MupaCrossfadeConfig.getSleepTimerMasterGain()
         if (plan.useDjFilterSweep && activeMixDsp != null && standbyMixDsp != null) {
@@ -888,11 +943,12 @@ class MupaCrossfadeEngine(
         isCrossfadePaused = false
         MupaJointDeckLevel.reset()
 
+        val userParams = MupaCrossfadeConfig.getUserPlaybackParameters()
         val lockedSpeedAtSwap = incomingDeck.playbackParameters.speed
 
         outgoingDeck.volume = 0f
         outgoingDeck.pauseAtEndOfMediaItems = true
-        outgoingDeck.playbackParameters = PlaybackParameters.DEFAULT
+        outgoingDeck.playbackParameters = userParams
         outgoingDsp?.setPassThrough()
         incomingDeck.volume = MupaCrossfadeConfig.getSleepTimerMasterGain()
         incomingDeck.pauseAtEndOfMediaItems = false
@@ -930,10 +986,14 @@ class MupaCrossfadeEngine(
 
         incomingDeck.setAudioAttributes(musicAudioAttributes, /* handleAudioFocus = */ true)
 
+        val outgoingProcs = activeExtraProcessors
+        val incomingProcs = standbyExtraProcessors
         activePlayer = incomingDeck
         standbyPlayer = outgoingDeck
         activeMixDsp = incomingDsp
         standbyMixDsp = outgoingDsp
+        activeExtraProcessors = incomingProcs
+        standbyExtraProcessors = outgoingProcs
         activeMixDsp?.resetAudioDetection()
 
         activePlayer.addListener(activeListener)
@@ -951,14 +1011,17 @@ class MupaCrossfadeEngine(
 
         onActivePlayerSwapped(activePlayer)
 
-        // Setelah swap selesai, luncurkan kecepatan dek aktif kembali ke 1.00x secara halus (0 stutter!)
-        if (abs(lockedSpeedAtSwap - 1f) >= 0.008f) {
+        // Setelah swap selesai, luncurkan kecepatan dek aktif kembali ke Kecepatan & Nada Studio pengguna (0 stutter!)
+        activeTempoLockRatio = 1f
+        if (abs(lockedSpeedAtSwap - userParams.speed) >= 0.008f) {
             currentPostSwapSpeed = lockedSpeedAtSwap
+            isTempoRecoveryActive = true
             handler.removeCallbacks(tempoRecoveryRunnable)
             handler.postDelayed(tempoRecoveryRunnable, TEMPO_RECOVERY_STEP_MS)
         } else {
-            currentPostSwapSpeed = 1f
-            activePlayer.playbackParameters = PlaybackParameters.DEFAULT
+            isTempoRecoveryActive = false
+            currentPostSwapSpeed = userParams.speed
+            activePlayer.playbackParameters = userParams
         }
 
         isPerformingSwap = false
@@ -977,10 +1040,11 @@ class MupaCrossfadeEngine(
         if (resetActiveVolume) {
             activePlayer.volume = MupaCrossfadeConfig.getSleepTimerMasterGain()
         }
+        activeTempoLockRatio = 1f
         standbyPlayer?.let { standby ->
             runCatching {
                 standby.volume = 0f
-                standby.playbackParameters = PlaybackParameters.DEFAULT
+                standby.playbackParameters = MupaCrossfadeConfig.getUserPlaybackParameters()
                 standby.pause()
             }
         }
@@ -997,7 +1061,7 @@ class MupaCrossfadeEngine(
         standbyPlayer?.let { standby ->
             runCatching {
                 standby.setWakeMode(C.WAKE_MODE_NONE)
-                standby.playbackParameters = PlaybackParameters.DEFAULT
+                standby.playbackParameters = MupaCrossfadeConfig.getUserPlaybackParameters()
                 standby.stop()
                 standby.clearMediaItems()
             }

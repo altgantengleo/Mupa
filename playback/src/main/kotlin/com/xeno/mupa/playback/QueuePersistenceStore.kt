@@ -237,6 +237,8 @@ class QueuePersistenceStore(
         encodeDefaults = true
     }
 
+    private val ioLock = Any()
+
     fun save(
         tracks: List<Track>,
         currentIndex: Int,
@@ -275,20 +277,28 @@ class QueuePersistenceStore(
             originalOrderIds = originalOrderIds,
             recentTrackIds = recentTrackIds.takeLast(20),
         )
-        runCatching {
-            file.parentFile?.mkdirs()
-            file.writeText(json.encodeToString(snapshot), Charsets.UTF_8)
+        val encoded = json.encodeToString(snapshot)
+        synchronized(ioLock) {
+            runCatching {
+                file.parentFile?.mkdirs()
+                val tmp = File(file.parentFile, "${file.name}.tmp")
+                tmp.writeText(encoded, Charsets.UTF_8)
+                if (!tmp.renameTo(file)) {
+                    file.writeText(encoded, Charsets.UTF_8)
+                    tmp.delete()
+                }
+            }
         }
     }
 
-    fun load(): PersistedQueueSnapshot? {
-        if (!file.exists()) return null
-        return runCatching {
+    fun load(): PersistedQueueSnapshot? = synchronized(ioLock) {
+        if (!file.exists()) return@synchronized null
+        runCatching {
             json.decodeFromString<PersistedQueueSnapshot>(file.readText(Charsets.UTF_8))
         }.getOrNull()
     }
 
-    fun clear() {
+    fun clear() = synchronized(ioLock) {
         runCatching { if (file.exists()) file.delete() }
     }
 }

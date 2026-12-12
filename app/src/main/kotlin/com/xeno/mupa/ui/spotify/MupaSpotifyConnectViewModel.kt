@@ -140,7 +140,9 @@ class MupaSpotifyConnectViewModel @Inject constructor(
         }
         _state.value = SpotifyConnectUiState.Loading("Menyambungkan sesi Spotify tersimpan…")
         connectPollerJob = viewModelScope.launch {
-            val connected = runCatching { importer.tryConnectAccount(session) }.getOrNull()
+            val connected = runCatching {
+                importer.tryConnectAccount(session, allowImmediateWebApi = true)
+            }.getOrNull()
             if (connected != null) {
                 activeLibrary = connected
                 loadAccountPlaylists(connected)

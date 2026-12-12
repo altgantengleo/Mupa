@@ -62,6 +62,7 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
 
     private var sampleRateHz: Int = 48_000
     private var channelCount: Int = 2
+    private var inputEncoding: Int = C.ENCODING_PCM_16BIT
 
     // Direct Form II Transposed state: [channel][band][z1, z2]
     private var z1: Array<DoubleArray> = Array(2) { DoubleArray(BAND_COUNT) }
@@ -124,9 +125,12 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
         !enabled || (gainsDb.all { abs(it) < 0.05f } && subBassPunchDb < 0.05f && volumeBoostPercent <= MIN_VOLUME_BOOST_PERCENT)
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT &&
+            inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT
+        ) {
             return AudioProcessor.AudioFormat.NOT_SET
         }
+        inputEncoding = inputAudioFormat.encoding
         sampleRateHz = inputAudioFormat.sampleRate.coerceAtLeast(8_000)
         channelCount = inputAudioFormat.channelCount.coerceIn(1, 8)
         coeffs = computeAllCoeffs(sampleRateHz, gainsDb)
@@ -158,11 +162,16 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
             1.0
         }
         val channels = channelCount
-        val totalSamples = remaining / 2
+        val isFloatPcm = inputEncoding == C.ENCODING_PCM_FLOAT
+        val totalSamples = if (isFloatPcm) remaining / 4 else remaining / 2
 
         for (i in 0 until totalSamples) {
             val ch = i % channels
-            var x = inputBuffer.short.toDouble() / 32768.0
+            var x = if (isFloatPcm) {
+                inputBuffer.float.toDouble()
+            } else {
+                inputBuffer.short.toDouble() / 32768.0
+            }
 
             if (hasEqBands) {
                 val chZ1 = z1[ch]
@@ -195,8 +204,12 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
             } else {
                 x
             }
-            val pcm = (limited * 32767.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-            output.putShort(pcm.toShort())
+            if (isFloatPcm) {
+                output.putFloat(limited.toFloat().coerceIn(-1f, 1f))
+            } else {
+                val pcm = (limited * 32767.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                output.putShort(pcm.toShort())
+            }
         }
 
         output.flip()

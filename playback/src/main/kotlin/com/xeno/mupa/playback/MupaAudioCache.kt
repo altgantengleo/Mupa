@@ -132,6 +132,17 @@ class MupaAudioCache(
         }
     }
 
+    /**
+     * v6.0.2 FATAL Fix: Hapus isi cache lewat API resmi SimpleCache.removeResource()
+     * (JANGAN pernah deleteRecursively folder mupa_audio_cache di belakang SimpleCache yang sedang hidup!).
+     */
+    fun clearAll() {
+        val keys = runCatching { simpleCache.keys.toList() }.getOrDefault(emptyList())
+        keys.forEach { key ->
+            runCatching { simpleCache.removeResource(key) }
+        }
+    }
+
     fun release() {
         runCatching { simpleCache.release() }
     }

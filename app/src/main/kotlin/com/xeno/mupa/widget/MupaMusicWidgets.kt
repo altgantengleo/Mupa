@@ -148,20 +148,13 @@ object MupaWidgetUpdater {
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    @Volatile
-    private var cachedArtworkKey: String? = null
+    private data class CachedWidgetArtwork(
+        val key: String,
+        val art: LoadedArtwork,
+    )
 
     @Volatile
-    private var cachedRoundedCover: Bitmap? = null
-
-    @Volatile
-    private var cachedCircleCover: Bitmap? = null
-
-    @Volatile
-    private var cachedFrostedBackdrop: Bitmap? = null
-
-    @Volatile
-    private var cachedAccentColor: Int = DEFAULT_ACCENT
+    private var cachedWidgetArtwork: CachedWidgetArtwork? = null
 
     @Volatile
     private var liveCurrentLyric: String = ""
@@ -336,22 +329,13 @@ object MupaWidgetUpdater {
             }
         }
 
-        val cached = if (
+        val cached = cachedWidgetArtwork?.takeIf {
             artworkUrl != null &&
-            cachedArtworkKey == artworkUrl &&
-            cachedRoundedCover?.isRecycled == false &&
-            cachedCircleCover?.isRecycled == false &&
-            cachedFrostedBackdrop?.isRecycled == false
-        ) {
-            LoadedArtwork(
-                roundedCover = cachedRoundedCover!!,
-                circleCover = cachedCircleCover!!,
-                frostedBackdrop = cachedFrostedBackdrop!!,
-                accentColor = cachedAccentColor,
-            )
-        } else {
-            null
-        }
+                it.key == artworkUrl &&
+                !it.art.roundedCover.isRecycled &&
+                !it.art.circleCover.isRecycled &&
+                !it.art.frostedBackdrop.isRecycled
+        }?.art
 
         pushAllWidgets(
             appCtx = appCtx,
@@ -611,28 +595,30 @@ object MupaWidgetUpdater {
     ) {
         val st = flipStates.getOrPut(widgetId) { FlipState() }
         val nextVisibility = if (secondary.isBlank()) View.GONE else View.VISIBLE
-        if (allowFlip && st.lastPrimary.isNotEmpty() && st.lastPrimary != primary) {
-            val nextChild = if (st.child == 0) 1 else 0
-            st.child = nextChild
-            st.lastPrimary = primary
-            if (nextChild == 0) {
+        synchronized(st) {
+            if (allowFlip && st.lastPrimary.isNotEmpty() && st.lastPrimary != primary) {
+                val nextChild = if (st.child == 0) 1 else 0
+                st.child = nextChild
+                st.lastPrimary = primary
+                if (nextChild == 0) {
+                    views.setTextViewText(R.id.widget_lyric_a, primary)
+                    views.setTextViewText(R.id.widget_next_a, secondary)
+                    views.setViewVisibility(R.id.widget_next_a, nextVisibility)
+                } else {
+                    views.setTextViewText(R.id.widget_lyric_b, primary)
+                    views.setTextViewText(R.id.widget_next_b, secondary)
+                    views.setViewVisibility(R.id.widget_next_b, nextVisibility)
+                }
+                views.setDisplayedChild(R.id.widget_lyric_flipper, nextChild)
+            } else {
+                st.lastPrimary = primary
                 views.setTextViewText(R.id.widget_lyric_a, primary)
                 views.setTextViewText(R.id.widget_next_a, secondary)
                 views.setViewVisibility(R.id.widget_next_a, nextVisibility)
-            } else {
                 views.setTextViewText(R.id.widget_lyric_b, primary)
                 views.setTextViewText(R.id.widget_next_b, secondary)
                 views.setViewVisibility(R.id.widget_next_b, nextVisibility)
             }
-            views.setDisplayedChild(R.id.widget_lyric_flipper, nextChild)
-        } else {
-            st.lastPrimary = primary
-            views.setTextViewText(R.id.widget_lyric_a, primary)
-            views.setTextViewText(R.id.widget_next_a, secondary)
-            views.setViewVisibility(R.id.widget_next_a, nextVisibility)
-            views.setTextViewText(R.id.widget_lyric_b, primary)
-            views.setTextViewText(R.id.widget_next_b, secondary)
-            views.setViewVisibility(R.id.widget_next_b, nextVisibility)
         }
     }
 
@@ -668,19 +654,12 @@ object MupaWidgetUpdater {
 
     private suspend fun loadArtworkAndFrosted(context: Context, artworkUrl: String?): LoadedArtwork? {
         if (artworkUrl.isNullOrBlank()) return null
-        if (
-            cachedArtworkKey == artworkUrl &&
-            cachedRoundedCover?.isRecycled == false &&
-            cachedCircleCover?.isRecycled == false &&
-            cachedFrostedBackdrop?.isRecycled == false
-        ) {
-            return LoadedArtwork(
-                roundedCover = cachedRoundedCover!!,
-                circleCover = cachedCircleCover!!,
-                frostedBackdrop = cachedFrostedBackdrop!!,
-                accentColor = cachedAccentColor,
-            )
-        }
+        cachedWidgetArtwork?.takeIf {
+            it.key == artworkUrl &&
+                !it.art.roundedCover.isRecycled &&
+                !it.art.circleCover.isRecycled &&
+                !it.art.frostedBackdrop.isRecycled
+        }?.let { return it.art }
 
         // Prioritas #1: Coil SingletonImageLoader (hit RAM cache 0ms + 384MB Disk cache offline + semua format WebP/AVIF/content/file/http!)
         val fromCoil = runCatching {
@@ -756,30 +735,18 @@ object MupaWidgetUpdater {
         val side = minOf(raw.width, raw.height).coerceAtLeast(1)
         val x = (raw.width - side) / 2
         val y = (raw.height - side) / 2
-        val square = runCatching { Bitmap.createBitmap(raw, x, y, side, side) }.getOrNull()
-        // Jangan pernah recycle bitmap milik Coil RAM cache!
-        // Catatan penting Android: Bitmap.createBitmap(raw, 0, 0, w, h) pada bitmap immutable persegi
-        // mengembalikan referensi `raw` ITU SENDIRI (square === raw), sehingga `square.recycle()`
-        // sebelumnya mematikan bitmap aktif Coil yang sedang digambar Compose -> FATAL CRASH!
-        if (fromCoil == null && square !== raw) {
-            runCatching { raw.recycle() }
-        }
-        if (square == null) return null
-
+        val square = runCatching { Bitmap.createBitmap(raw, x, y, side, side) }.getOrNull() ?: return null
+        // v6.0.2 Native Safety: JANGAN pernah memanggil Bitmap.recycle() secara manual di coroutine widget!
+        // ART NativeAllocationRegistry membebaskan piksel secara aman oleh GC, sedangkan recycle() manual
+        // berisiko memicu SIGSEGV libhwui (SkColorInfo::operator=) atau RecycledBitmap saat RenderThread menggambar.
         val rounded = runCatching { buildMaskedCover(square, size = 256, cornerFraction = 0.16f) }.getOrNull()
         val circle = runCatching { buildMaskedCover(square, size = 192, cornerFraction = 0.50f) }.getOrNull()
         val frosted = runCatching { buildFrostedBackdrop(square) }.getOrNull()
-        if (square !== raw || fromCoil == null) {
-            runCatching { square.recycle() }
-        }
         if (rounded == null || circle == null || frosted == null) return null
 
-        cachedArtworkKey = artworkUrl
-        cachedRoundedCover = rounded
-        cachedCircleCover = circle
-        cachedFrostedBackdrop = frosted
-        cachedAccentColor = accent
-        return LoadedArtwork(rounded, circle, frosted, accent)
+        val loaded = LoadedArtwork(rounded, circle, frosted, accent)
+        cachedWidgetArtwork = CachedWidgetArtwork(key = artworkUrl, art = loaded)
+        return loaded
     }
 
     private fun buildMaskedCover(square: Bitmap, size: Int, cornerFraction: Float): Bitmap {
@@ -791,7 +758,6 @@ object MupaWidgetUpdater {
         }
         val radius = size * cornerFraction
         canvas.drawRoundRect(RectF(0f, 0f, size.toFloat(), size.toFloat()), radius, radius, paint)
-        if (scaled !== square) scaled.recycle()
         return out
     }
 
@@ -805,7 +771,6 @@ object MupaWidgetUpdater {
         val src = IntArray(dim * dim)
         val tmp = IntArray(dim * dim)
         small.getPixels(src, 0, dim, 0, 0, dim, dim)
-        if (small !== square) small.recycle()
 
         val radius = 6
         repeat(3) {
@@ -897,7 +862,6 @@ object MupaWidgetUpdater {
                 }
             }
         }
-        if (sample !== bitmap) sample.recycle()
         if (bestScore < 0.12f) return DEFAULT_ACCENT
         return Color.HSVToColor(
             0xFF,

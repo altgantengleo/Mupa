@@ -55,7 +55,8 @@ class FavoritesRepository internal constructor(
     )
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val lock = Any()
 
     private val _favorites = MutableStateFlow<List<Track>>(emptyList())

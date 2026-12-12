@@ -193,7 +193,10 @@ class MupaSpotifyImporter @Inject constructor(
      * Coba hubungkan sesi WebView Spotify (mengutamakan Pathfinder GraphQL seperti web player resmi,
      * lalu jatuh ke Web API jika query Pathfinder belum muncul setelah 16 detik).
      */
-    suspend fun tryConnectAccount(session: SpotifyCapturedSession): SpotifyAccountLibrary? = withContext(Dispatchers.IO) {
+    suspend fun tryConnectAccount(
+        session: SpotifyCapturedSession,
+        allowImmediateWebApi: Boolean = false,
+    ): SpotifyAccountLibrary? = withContext(Dispatchers.IO) {
         // 1. Jalur utama: Pathfinder GraphQL
         val queries = session.snapshotQueries()
         val libraryQ = queries.filter { LIBRARY_QUERY_REGEX.matches(it.name) }
@@ -226,7 +229,7 @@ class MupaSpotifyImporter @Inject constructor(
 
         // 2. Jalur cadangan: Spotify Web API v1 (dengan header browser lengkap agar tidak ditolak 403)
         val tokens = session.bearerTokens()
-        if (tokens.isNotEmpty() && session.newestBearerAgeMs() >= WEB_API_FALLBACK_DELAY_MS) {
+        if (tokens.isNotEmpty() && (allowImmediateWebApi || session.newestBearerAgeMs() >= WEB_API_FALLBACK_DELAY_MS)) {
             val captured = session.snapshotHeaders()
             for (token in tokens) {
                 val triedKey = "api|$token"

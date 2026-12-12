@@ -983,10 +983,12 @@ private fun MupaSpotifyWebView(
             )
 
             popupWebView?.let { activePopup ->
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { activePopup },
-                )
+                androidx.compose.runtime.key(activePopup) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { activePopup },
+                    )
+                }
             }
         }
     }

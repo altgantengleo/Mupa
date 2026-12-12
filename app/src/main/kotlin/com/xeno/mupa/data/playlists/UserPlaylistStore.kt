@@ -96,7 +96,9 @@ class UserPlaylistStore @Inject constructor(
     private val collectionsFile = File(appContext.filesDir, "mupa_saved_collections.json")
     private val coversDir = File(appContext.filesDir, "playlist_covers").apply { mkdirs() }
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Serialisasi penulisan disk 1-per-1 agar mutasi cepat/impor massal tidak pernah merusak file .tmp
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val lock = Any()
 
     private val _playlists = MutableStateFlow<List<MupaUserPlaylist>>(emptyList())

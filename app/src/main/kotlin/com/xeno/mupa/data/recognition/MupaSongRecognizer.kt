@@ -131,7 +131,15 @@ object MupaSongRecognizer {
 
             while (currentCoroutineContext().isActive) {
                 val read = recorder.read(readBuf, 0, readBuf.size)
-                if (read <= 0) continue
+                if (read < 0) {
+                    onPhase(SongRecognitionPhase.Failed("Mikrofon terputus atau dipakai aplikasi lain. Coba lagi."))
+                    return@withContext null
+                }
+                if (read == 0) {
+                    if ((System.currentTimeMillis() - startMs) >= MAX_RECORD_SEC * 1000L) break
+                    kotlinx.coroutines.delay(15L)
+                    continue
+                }
 
                 var sumSq = 0.0
                 for (i in 0 until read) {
