@@ -264,8 +264,11 @@ fun LibraryScreen(
     var openPlaylistId by remember { mutableStateOf<String?>(null) }
     var showAddTracksPickerForPlaylistId by remember { mutableStateOf<String?>(null) }
 
-    val openPlaylist = remember(uiState.userPlaylists, openPlaylistId) {
-        openPlaylistId?.let { id -> uiState.userPlaylists.firstOrNull { it.id == id } }
+    val allKnownPlaylists = remember(uiState.userPlaylists, uiState.streamingPlaylists) {
+        (uiState.userPlaylists + uiState.streamingPlaylists).distinctBy { it.id }
+    }
+    val openPlaylist = remember(allKnownPlaylists, openPlaylistId) {
+        openPlaylistId?.let { id -> allKnownPlaylists.firstOrNull { it.id == id } }
     }
 
     MupaAddToPlaylistSheet(
@@ -276,8 +279,8 @@ fun LibraryScreen(
         onCreatePlaylistWithTrack = onCreatePlaylistWithTrack,
     )
 
-    val pickerPlaylist = remember(uiState.userPlaylists, showAddTracksPickerForPlaylistId) {
-        showAddTracksPickerForPlaylistId?.let { id -> uiState.userPlaylists.firstOrNull { it.id == id } }
+    val pickerPlaylist = remember(allKnownPlaylists, showAddTracksPickerForPlaylistId) {
+        showAddTracksPickerForPlaylistId?.let { id -> allKnownPlaylists.firstOrNull { it.id == id } }
     }
     if (pickerPlaylist != null) {
         LibraryAddSongsToPlaylistSheet(
@@ -683,7 +686,7 @@ fun LibraryScreen(
         label = "library_category_transition",
         modifier = modifier.fillMaxSize(),
     ) { (openCategory, activePlaylistId) ->
-        val activePlaylist = activePlaylistId?.let { id -> uiState.userPlaylists.firstOrNull { it.id == id } }
+        val activePlaylist = activePlaylistId?.let { id -> allKnownPlaylists.firstOrNull { it.id == id } }
     // Sheet detail untuk Album / EP / Playlist Publik yang Disimpan (Pilar 1 v3.7.0)
     openSavedCollection?.let { saved ->
         val liveSaved = uiState.savedCollections.firstOrNull { it.id == saved.id } ?: saved
@@ -1824,9 +1827,9 @@ fun LibraryScreen(
                             }
                         }
 
-                        // v5.8.0: Pemilih tampilan ringkas Lagu | Artis | Playlist (manual, bukan auto-album!)
+                        // v5.8.0 + v6.1.0 Fix: gabungkan playlist Lokal & Streaming agar playlist yang berisi lagu unduhan TETAP tampil di Mode Ponsel maupun Awan!
                         val qPl = offlineSearchQuery.trim().lowercase()
-                        val downloadPlaylists = uiState.userPlaylists
+                        val downloadPlaylists = allKnownPlaylists
                             .filter { pl ->
                                 val isOfflineOrHasDownloaded = pl.sourceType == AudioSourceType.LOCAL ||
                                     pl.tracks.any { it.id in uiState.offlineTrackIds }

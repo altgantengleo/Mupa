@@ -461,8 +461,9 @@ class HomeViewModel @Inject constructor(
                                     artistSpotlight = cachedStreamingSpotlight,
                                     shelves = cachedStreamingShelves,
                                     relatedArtists = cachedStreamingRelatedArtists,
-                                    recentlyPlayedTracks = cachedStreamingRecent,
-                                    onRepeatTracks = cachedStreamingRepeat,
+                                    recentlyPlayedTracks = cachedStreamingRecent.ifEmpty { it.recentlyPlayedTracks },
+                                    onRepeatTracks = cachedStreamingRepeat.ifEmpty { it.onRepeatTracks },
+                                    isOffline = !networkMonitor.checkCurrentlyOnline(),
                                     isLoading = false,
                                     isRefreshing = false,
                                     errorMessage = null,
@@ -1201,13 +1202,29 @@ fun HomeScreen(
     val hasContent = heroPages.isNotEmpty() || uiState.shelves.isNotEmpty()
     val appearance = LocalMupaAppearance.current
     val homeBaseBg = if (appearance.isOledMode) Color.Black else bgColor
-    val offlinePlaylists = remember(uiState.userPlaylists) {
-        uiState.userPlaylists.filter { it.sourceType == AudioSourceType.LOCAL }
+    val offlinePlaylists = remember(uiState.userPlaylists, uiState.offlineTrackIds) {
+        uiState.userPlaylists.filter { pl ->
+            pl.sourceType == AudioSourceType.LOCAL || pl.tracks.any { it.id in uiState.offlineTrackIds }
+        }
     }
-    val quickAccessTracks = remember(uiState.recentlyPlayedTracks, uiState.onRepeatTracks) {
-        (uiState.recentlyPlayedTracks + uiState.onRepeatTracks)
-            .distinctBy { it.id }
-            .take(6)
+    val quickAccessTracks = remember(
+        uiState.recentlyPlayedTracks,
+        uiState.onRepeatTracks,
+        uiState.mixHero,
+        uiState.shelves,
+        uiState.allOfflinePlayableTracks,
+    ) {
+        buildList {
+            addAll(uiState.recentlyPlayedTracks)
+            addAll(uiState.onRepeatTracks)
+            uiState.mixHero?.tracks?.let { addAll(it) }
+            if (size < 12) {
+                uiState.shelves.forEach { addAll(it.tracks) }
+            }
+            if (size < 12) {
+                addAll(uiState.allOfflinePlayableTracks)
+            }
+        }.distinctBy { it.id }.take(6)
     }
     val visibleShelves = remember(uiState.shelves, uiState.onRepeatTracks) {
         uiState.shelves
@@ -1651,8 +1668,8 @@ fun HomeScreen(
                         }
                     }
 
-                    // Mupa v6.1.0: Grid Lompat Cepat 2-kolom ala flagship (akses 1-ketuk lagu terbaru & favorit putar)
-                    if (quickAccessTracks.size >= 4) {
+                    // Mupa v6.1.0: Grid Lompat Cepat 2-kolom ala flagship (stabil 2–6 kartu, tidak pernah hilang tiba-tiba)
+                    if (quickAccessTracks.size >= 2) {
                         item(key = "home_quick_access_grid", contentType = "quick_grid") {
                             HomeQuickAccessGrid(
                                 tracks = quickAccessTracks,
