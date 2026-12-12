@@ -12,6 +12,7 @@ import com.xeno.mupa.streaming.api.StreamLookupRequest
 import com.xeno.mupa.streaming.innertube.InnerTubeProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -97,25 +98,34 @@ class OfflineDownloadRepository @Inject constructor(
     private val indexFile = File(appContext.filesDir, "mupa_offline_tracks.json")
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val downloadSemaphore = Semaphore(permits = 3)
-    private val batchDownloadSemaphore = Semaphore(permits = 2)
-    private val resolveSemaphore = Semaphore(permits = 2)
-    private val lyricsBackfillSemaphore = Semaphore(permits = 3)
+    private val lyricsBackfillSemaphore = Semaphore(permits = 2)
     private val persistMutex = Mutex()
     private val lastResolveEpochMs = AtomicLong(0L)
-    private val pendingQueueCount = AtomicInteger(0)
     private val lock = Any()
+    private val queueLock = Any()
 
-    /** Pool HTTP/1.1 terisolasi khusus unduhan massal (v5.8.0: timeout stabil + koneksi terkendali anti-429 YouTube). */
+    private data class QueuedDownload(
+        val track: Track,
+        val showFeedback: Boolean,
+    )
+
+    private val downloadQueue = ArrayDeque<QueuedDownload>()
+    private var queueRunnerJob: Job? = null
+    @Volatile
+    private var currentActiveTrackId: String? = null
+    @Volatile
+    private var currentActiveTrackJob: Job? = null
+
+    /** Pool HTTP/1.1 terisolasi khusus unduhan Hyper-Sequential 1-per-1 (100% bandwidth ke 1 lagu). */
     private val downloadHttpClient: OkHttpClient by lazy {
         val dlDispatcher = Dispatcher().apply {
-            maxRequests = 24
+            maxRequests = 16
             maxRequestsPerHost = 10
         }
         okHttpClient.newBuilder()
             .dispatcher(dlDispatcher)
             .protocols(listOf(Protocol.HTTP_1_1))
-            .connectionPool(ConnectionPool(12, 45, TimeUnit.SECONDS))
+            .connectionPool(ConnectionPool(10, 45, TimeUnit.SECONDS))
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
@@ -292,156 +302,265 @@ class OfflineDownloadRepository @Inject constructor(
             return DownloadStartResult.ALREADY_DOWNLOADED
         }
         if (_activeProgress.value.containsKey(track.id)) {
-            if (showFeedback) showToast("\"${track.title}\" sedang diunduh...")
+            if (showFeedback) showToast("\"${track.title}\" sudah ada di antrean unduhan...")
             return DownloadStartResult.ALREADY_IN_PROGRESS
         }
 
         if (showFeedback) showToast("Mengunduh \"${track.title}\"...")
         _failedDownloads.update { list -> list.filterNot { it.id == track.id } }
         activeTracksMeta[track.id] = track
-        updateProgress(track.id, 0.03f)
-        val queuedNow = pendingQueueCount.incrementAndGet()
-        val isBatchMode = queuedNow > 3
+        updateProgress(track.id, 0.02f)
 
-        val job = ioScope.launch {
-            try {
-                val activeSem = if (isBatchMode || pendingQueueCount.get() > 3) batchDownloadSemaphore else downloadSemaphore
-                activeSem.withPermit {
+        synchronized(queueLock) {
+            if (downloadQueue.none { it.track.id == track.id } && currentActiveTrackId != track.id) {
+                downloadQueue.addLast(QueuedDownload(track, showFeedback))
+            }
+            if (queueRunnerJob?.isActive != true) {
+                queueRunnerJob = ioScope.launch { runHyperSequentialQueue() }
+            }
+        }
+        return DownloadStartResult.STARTED
+    }
+
+    /**
+     * Hyper-Sequential 1-per-1 Turbo Pipeline (v6.1.0):
+     * - Fokus 100% bandwidth (hingga 6 worker chunk paralel <= 1 MB) ke 1 lagu aktif tanpa rebutan soket.
+     * - Lookahead pre-resolve URL lagu berikutnya saat lagu saat ini sedang menyedot audio -> jeda antar lagu ~0 ms!
+     * - Nol burst InnerTube (bebas efek domino HTTP 429/403 & Circuit Breaker).
+     */
+    private suspend fun runHyperSequentialQueue() {
+        val batchStartMs = System.currentTimeMillis()
+        var batchOk = 0
+        var batchFail = 0
+        var preResolvedTrackId: String? = null
+        var preResolvedDeferred: Deferred<ProviderRegistry.ResolutionOutcome?>? = null
+
+        try {
+            while (true) {
+                val nextItem = synchronized(queueLock) {
+                    if (downloadQueue.isEmpty()) {
+                        currentActiveTrackId = null
+                        null
+                    } else {
+                        val item = downloadQueue.removeFirst()
+                        currentActiveTrackId = item.track.id
+                        item
+                    }
+                } ?: break
+
+                val track = nextItem.track
+                val isSingleMode = synchronized(queueLock) { downloadQueue.isEmpty() } && batchOk == 0 && batchFail == 0
+
+                // Ambil hasil pre-resolve jika cocok dengan lagu saat ini
+                val preDeferredForCurrent = if (preResolvedTrackId == track.id) {
+                    preResolvedDeferred
+                } else {
+                    preResolvedDeferred?.cancel()
+                    null
+                }
+                preResolvedTrackId = null
+                preResolvedDeferred = null
+
+                val trackStartMs = System.currentTimeMillis()
+                var trackOk = false
+                var resolveMs = 0L
+                var downloadMs = 0L
+                var finalBytes = 0L
+
+                val singleJob = ioScope.launch {
                     val safeName = sha1Hex(track.id)
                     val targetFile = File(audioDir, "$safeName.m4a")
                     val tmpFile = File(audioDir, "$safeName.part")
-
-                    // Unduh sampul secara paralel sejak awal; lirik + terjemahan/romaji jalan setelah audio sukses saat batch agar bebas burst!
                     val coverDeferred = async(Dispatchers.IO) { downloadCoverQuietly(track.artworkUrl, safeName) }
-                    val eagerLyricsJob = if (!isBatchMode) {
+                    val eagerLyricsJob = if (isSingleMode) {
                         ioScope.launch {
                             runCatching {
                                 lyricsRepository.fetchBestLyricsForOffline(track, timeoutMs = 6_500L)
                             }
                         }
-                    } else null
-
-                    var success = false
-                    var attempt = 0
-                    val maxAttempts = 3
-                    while (attempt < maxAttempts && !success) {
-                        val forceRefresh = attempt > 0
-                        if (forceRefresh) {
-                            providerRegistry.invalidateCachedStream(track.id)
-                            innerTubeProvider.invalidateVideoMatch(track.id)
-                            // Exponential backoff adaptif agar tidak memicu Circuit Breaker berantai saat 30+ lagu
-                            val backoffMs = if (attempt == 1) 1_400L else 3_600L
-                            delay(backoffMs)
-                        }
-                        val attemptResult = runCatching {
-                            val outcome = resolveSemaphore.withPermit {
-                                // Pacing 350ms antar-resolve InnerTube saat batch untuk mencegah HTTP 429/403
-                                if (pendingQueueCount.get() > 2) {
-                                    val elapsed = System.currentTimeMillis() - lastResolveEpochMs.get()
-                                    if (elapsed in 0L..349L) delay(350L - elapsed)
-                                }
-                                lastResolveEpochMs.set(System.currentTimeMillis())
-                                providerRegistry.resolve(
-                                    StreamLookupRequest(
-                                        trackId = track.id,
-                                        title = track.title,
-                                        artistName = track.artistName,
-                                        durationMs = track.durationMs,
-                                    ),
-                                    forceRefresh = forceRefresh,
-                                ).getOrThrow()
-                            }
-
-                            updateProgress(track.id, 0.08f)
-                            downloadFastWithChunking(
-                                trackId = track.id,
-                                url = outcome.stream.url,
-                                headers = outcome.stream.headers,
-                                tmpFile = tmpFile,
-                                maxWorkers = if (pendingQueueCount.get() > 3) 2 else 4,
-                            )
-                        }
-                        if (attemptResult.isSuccess) {
-                            success = true
-                        } else {
-                            val err = attemptResult.exceptionOrNull()
-                            if (err is kotlinx.coroutines.CancellationException) {
-                                runCatching { tmpFile.delete() }
-                                throw err
-                            }
-                            runCatching { tmpFile.delete() }
-                            val errMsg = err?.message.orEmpty()
-                            val isCircuitOrLimit = errMsg.contains("Circuit", ignoreCase = true) ||
-                                errMsg.contains("429") ||
-                                errMsg.contains("403")
-                            if (isCircuitOrLimit) {
-                                // Pulihkan circuit breaker setelah jeda dingin agar 25+ lagu berikutnya tidak langsung gagal massal
-                                delay(4_000L)
-                                providerRegistry.resetCircuitBreakers()
-                            }
-                            attempt++
-                        }
+                    } else {
+                        null
                     }
 
-                    if (success) {
-                        if (targetFile.exists()) targetFile.delete()
-                        if (!tmpFile.renameTo(targetFile)) {
-                            tmpFile.copyTo(targetFile, overwrite = true)
-                            tmpFile.delete()
+                    try {
+                        var success = false
+                        var attempt = 0
+                        val maxAttempts = 3
+                        while (attempt < maxAttempts && !success) {
+                            val forceRefresh = attempt > 0
+                            if (forceRefresh) {
+                                providerRegistry.invalidateCachedStream(track.id)
+                                innerTubeProvider.invalidateVideoMatch(track.id)
+                                delay(if (attempt == 1) 1_100L else 2_800L)
+                            }
+                            val attemptResult = runCatching {
+                                val resStart = System.currentTimeMillis()
+                                val outcome = if (!forceRefresh && preDeferredForCurrent != null) {
+                                    preDeferredForCurrent.await() ?: resolveTrackStreamPaced(track, forceRefresh = false)
+                                } else {
+                                    resolveTrackStreamPaced(track, forceRefresh = forceRefresh)
+                                }
+                                resolveMs = System.currentTimeMillis() - resStart
+                                updateProgress(track.id, 0.08f)
+
+                                // Lookahead pre-resolve 1 lagu berikutnya secara senyap saat audio lagu ini mulai ditarik
+                                val peekNext = synchronized(queueLock) { downloadQueue.firstOrNull()?.track }
+                                if (peekNext != null && preResolvedTrackId != peekNext.id) {
+                                    preResolvedTrackId = peekNext.id
+                                    preResolvedDeferred = ioScope.async {
+                                        runCatching {
+                                            resolveTrackStreamPaced(peekNext, forceRefresh = false)
+                                        }.getOrNull()
+                                    }
+                                }
+
+                                val dlStart = System.currentTimeMillis()
+                                downloadFastWithChunking(
+                                    trackId = track.id,
+                                    url = outcome.stream.url,
+                                    headers = outcome.stream.headers,
+                                    tmpFile = tmpFile,
+                                    maxWorkers = 6,
+                                )
+                                downloadMs = System.currentTimeMillis() - dlStart
+                            }
+
+                            if (attemptResult.isSuccess) {
+                                success = true
+                            } else {
+                                val err = attemptResult.exceptionOrNull()
+                                if (err is kotlinx.coroutines.CancellationException) {
+                                    runCatching { tmpFile.delete() }
+                                    throw err
+                                }
+                                runCatching { tmpFile.delete() }
+                                val errMsg = err?.message.orEmpty()
+                                val isCircuitOrLimit = errMsg.contains("Circuit", ignoreCase = true) ||
+                                    errMsg.contains("429") ||
+                                    errMsg.contains("403")
+                                if (isCircuitOrLimit) {
+                                    delay(3_200L)
+                                    providerRegistry.resetCircuitBreakers()
+                                }
+                                attempt++
+                            }
                         }
-                        val coverPath = coverDeferred.await()
-                        val record = OfflineTrackRecord(
-                            id = track.id,
-                            title = track.title,
-                            artistName = track.artistName,
-                            albumTitle = track.albumTitle,
-                            durationMs = track.durationMs,
-                            remoteArtworkUrl = track.artworkUrl,
-                            localCoverPath = coverPath,
-                            audioFilePath = targetFile.absolutePath,
-                            fileSizeBytes = targetFile.length(),
-                            downloadedAtMs = System.currentTimeMillis(),
-                        )
-                        synchronized(lock) {
-                            recordsById[track.id] = record
-                            publishAndPersistLocked()
-                        }
-                        if (showFeedback) showToast("Tersimpan offline: ${track.title}")
-                        if (eagerLyricsJob != null) {
-                            runCatching { withTimeoutOrNull(750L) { eagerLyricsJob.join() } }
-                        } else {
-                            // Batch mode: antrekan unduh lirik + terjemahan/romaji offline secara terkendali di background
-                            ioScope.launch {
-                                lyricsBackfillSemaphore.withPermit {
-                                    runCatching {
-                                        lyricsRepository.fetchBestLyricsForOffline(track, timeoutMs = 6_500L)
+
+                        if (success) {
+                            if (targetFile.exists()) targetFile.delete()
+                            if (!tmpFile.renameTo(targetFile)) {
+                                tmpFile.copyTo(targetFile, overwrite = true)
+                                tmpFile.delete()
+                            }
+                            finalBytes = targetFile.length()
+                            val coverPath = coverDeferred.await()
+                            val record = OfflineTrackRecord(
+                                id = track.id,
+                                title = track.title,
+                                artistName = track.artistName,
+                                albumTitle = track.albumTitle,
+                                durationMs = track.durationMs,
+                                remoteArtworkUrl = track.artworkUrl,
+                                localCoverPath = coverPath,
+                                audioFilePath = targetFile.absolutePath,
+                                fileSizeBytes = finalBytes,
+                                downloadedAtMs = System.currentTimeMillis(),
+                            )
+                            synchronized(lock) {
+                                recordsById[track.id] = record
+                                publishAndPersistLocked()
+                            }
+                            trackOk = true
+                            if (nextItem.showFeedback) showToast("Tersimpan offline: ${track.title}")
+                            if (eagerLyricsJob != null) {
+                                runCatching { withTimeoutOrNull(750L) { eagerLyricsJob.join() } }
+                            } else {
+                                ioScope.launch {
+                                    lyricsBackfillSemaphore.withPermit {
+                                        runCatching {
+                                            lyricsRepository.fetchBestLyricsForOffline(track, timeoutMs = 6_500L)
+                                        }
                                     }
                                 }
                             }
+                        } else {
+                            coverDeferred.cancel()
+                            eagerLyricsJob?.cancel()
+                            runCatching { tmpFile.delete() }
+                            _failedDownloads.update { list ->
+                                (list.filterNot { it.id == track.id } + track).takeLast(100)
+                            }
+                            if (nextItem.showFeedback) showToast("Gagal mengunduh \"${track.title}\" — cek koneksi")
                         }
-                    } else {
-                        coverDeferred.cancel()
-                        eagerLyricsJob?.cancel()
-                        runCatching { tmpFile.delete() }
-                        _failedDownloads.update { list ->
-                            (list.filterNot { it.id == track.id } + track).takeLast(100)
-                        }
-                        if (showFeedback) showToast("Gagal mengunduh \"${track.title}\" — cek koneksi")
+                    } finally {
+                        if (tmpFile.exists()) runCatching { tmpFile.delete() }
                     }
                 }
-            } finally {
-                pendingQueueCount.decrementAndGet().coerceAtLeast(0)
-                val thisJob = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
-                if (thisJob == null || activeJobs.remove(track.id, thisJob)) {
+
+                currentActiveTrackJob = singleJob
+                activeJobs[track.id] = singleJob
+                try {
+                    singleJob.join()
+                } finally {
+                    activeJobs.remove(track.id, singleJob)
+                    if (currentActiveTrackJob === singleJob) currentActiveTrackJob = null
                     updateProgress(track.id, null)
                 }
+
+                val totalMs = System.currentTimeMillis() - trackStartMs
+                if (trackOk) {
+                    batchOk++
+                    android.util.Log.i(
+                        "MupaDownloadBench",
+                        "TRACK_OK #$batchOk \"${track.title}\" size=${finalBytes / 1024}KB resolve=${resolveMs}ms dl=${downloadMs}ms total=${totalMs}ms",
+                    )
+                } else {
+                    batchFail++
+                    android.util.Log.w(
+                        "MupaDownloadBench",
+                        "TRACK_FAIL \"${track.title}\" total=${totalMs}ms",
+                    )
+                }
+            }
+        } finally {
+            preResolvedDeferred?.cancel()
+            val totalCount = batchOk + batchFail
+            if (totalCount > 0) {
+                val batchSec = (System.currentTimeMillis() - batchStartMs) / 1000.0
+                val avgSec = batchSec / totalCount.toDouble()
+                android.util.Log.i(
+                    "MupaDownloadBench",
+                    "BATCH_DONE ok=$batchOk fail=$batchFail total=${"%.2f".format(batchSec)}s avg=${"%.2f".format(avgSec)}s/track",
+                )
             }
         }
-        activeJobs[track.id] = job
-        return DownloadStartResult.STARTED
+    }
+
+    private suspend fun resolveTrackStreamPaced(
+        track: Track,
+        forceRefresh: Boolean,
+    ): ProviderRegistry.ResolutionOutcome {
+        val elapsed = System.currentTimeMillis() - lastResolveEpochMs.get()
+        if (elapsed in 0L..249L) delay(250L - elapsed)
+        lastResolveEpochMs.set(System.currentTimeMillis())
+        return providerRegistry.resolve(
+            StreamLookupRequest(
+                trackId = track.id,
+                title = track.title,
+                artistName = track.artistName,
+                durationMs = track.durationMs,
+            ),
+            forceRefresh = forceRefresh,
+        ).getOrThrow()
     }
 
     fun cancelDownload(trackId: String) {
+        synchronized(queueLock) {
+            downloadQueue.removeAll { it.track.id == trackId }
+            if (currentActiveTrackId == trackId) {
+                currentActiveTrackJob?.cancel()
+            }
+        }
         activeJobs.remove(trackId)?.cancel()
         updateProgress(trackId, null)
     }
@@ -498,13 +617,13 @@ class OfflineDownloadRepository @Inject constructor(
             if (tmpFile.exists()) tmpFile.delete()
             RandomAccessFile(tmpFile, "rw").use { it.setLength(totalBytes) }
 
-            val chunkSize = if (totalBytes <= 4L * ONE_MB) {
-                ((totalBytes + 3L) / 4L).coerceAtLeast(128 * 1024L)
+            val chunkSize = if (totalBytes <= 6L * ONE_MB) {
+                ((totalBytes + 5L) / 6L).coerceAtLeast(128 * 1024L)
             } else {
                 ONE_MB
             }
             val totalChunks = ((totalBytes + chunkSize - 1L) / chunkSize).toInt().coerceAtLeast(1)
-            val workerCount = minOf(maxWorkers.coerceIn(1, 4), totalChunks)
+            val workerCount = minOf(maxWorkers.coerceIn(1, 6), totalChunks)
             val nextChunkIdx = AtomicInteger(0)
             val writtenTotal = AtomicLong(0L)
             val lastReportMs = AtomicLong(0L)
