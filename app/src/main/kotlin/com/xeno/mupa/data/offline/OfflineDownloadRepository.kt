@@ -972,14 +972,19 @@ class OfflineDownloadRepository @Inject constructor(
         private val dashSepRegex = Regex("""\s+[-–—|]\s+""")
         private val nonAlphaNumRegex = Regex("""[^\p{L}\p{N}]""")
 
+        private val versionPreservingRegex = Regex(
+            """(?i)\b(?:slowed|sped\s*up|speed\s*up|nightcore|remix|reverb|live|acoustic|instrumental|inst|karaoke|stripped|demo|cover|orchestral|japanese|english|chinese|korean|ver\.?|version|edit|mix|extended|short|8d|bass\s*boost)\b""",
+        )
+
         /**
          * Menghasilkan kunci duplikat presisi lintas-provider (Spotify <-> YouTube Music <-> Deezer <-> Lokal):
          * - Menormalisasi sufiks kanal YouTube ("Red Velvet - Topic", "Red Velvet (레드벨벳)", "Red Velvet 레드벨벳")
-         *   sehingga favorit Spotify ("Day 1" · "Red Velvet") 100% sinkron dengan hasil pencarian!
+         *   dan judul dwibahasa/subjudul non-versi (mis. "Day 1 (하루)") sehingga favorit Spotify
+         *   ("Day 1" · "Red Velvet") 100% sinkron dengan hasil pencarian!
          * - Versi berbeda (mis. "PROS BANDIDO - ULTRA SLOWED" vs "PROS BANDIDO" asli) TIDAK saling memblokir!
          */
         fun buildDuplicateKeys(track: Track): Set<String> {
-            val out = HashSet<String>(10)
+            val out = HashSet<String>(12)
             val rawTitleClean = stripBenignClutter(track.title)
             val primaryArtistRaw = artistSplitRegex.split(track.artistName.trim()).firstOrNull().orEmpty().trim()
             val strippedArtistChannel = artistChannelSuffixRegex.replace(primaryArtistRaw, "").trim()
@@ -996,8 +1001,19 @@ class OfflineDownloadRepository @Inject constructor(
             }
 
             val cleanRawTitle = compactUnicode(rawTitleClean)
-            val titleVariants = LinkedHashSet<String>(4)
+            val titleVariants = LinkedHashSet<String>(6)
             if (cleanRawTitle.length >= 2) titleVariants.add(cleanRawTitle)
+
+            // Jika judul mengandung kurung non-versi (mis. "Day 1 (하루)" / "Day 1 (Remastered)"), tambahkan versi bersihnya
+            if (parensContentRegex.containsMatchIn(rawTitleClean) && !versionPreservingRegex.containsMatchIn(rawTitleClean)) {
+                val noParensTitle = compactUnicode(parensContentRegex.replace(rawTitleClean, " "))
+                if (noParensTitle.length >= 2) titleVariants.add(noParensTitle)
+            }
+            // Jika judul dwibahasa tanpa penanda versi (mis. "Day 1 하루"), tambahkan varian Latin saja
+            if (!versionPreservingRegex.containsMatchIn(rawTitleClean)) {
+                val latinTitle = compactUnicode(nonLatinScriptRegex.replace(rawTitleClean, " "))
+                if (latinTitle.length >= 3) titleVariants.add(latinTitle)
+            }
 
             if (artistVariants.isNotEmpty() && dashSepRegex.containsMatchIn(rawTitleClean)) {
                 val parts = dashSepRegex.split(rawTitleClean).map { it.trim() }.filter { it.isNotEmpty() }

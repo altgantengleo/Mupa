@@ -153,6 +153,13 @@ class MupaPlayerViewModel @Inject constructor(
     private var lastSponsorSkipElapsedMs: Long = 0L
     private var sponsorBannerClearJob: Job? = null
 
+    private fun Track.withFavoriteStatus(): Track {
+        val fav = favoritesRepository.isTrackFavorited(this)
+        return if (isFavorite == fav) this else copy(isFavorite = fav)
+    }
+
+    private fun List<Track>.withFavoriteStatuses(): List<Track> = map { it.withFavoriteStatus() }
+
     private fun resetListenBrainzSession(track: Track) {
         // Laporkan sesi lagu sebelumnya ke Mupa Brain jika belum dilaporkan (seek-immune wall-clock fraction)
         val prevTrack = activeListenTrack
@@ -263,7 +270,7 @@ class MupaPlayerViewModel @Inject constructor(
             val idx = ctrl.currentMediaItemIndex
             val queue = _uiState.value.queue
             if (idx in queue.indices) {
-                val track = queue[idx]
+                val track = queue[idx].withFavoriteStatus()
                 val realDur = ctrl.duration.takeIf { it > 0L } ?: track.durationMs.coerceAtLeast(0L)
                 _uiState.update {
                     val updatedRecent = (it.recentPlayedIds.filterNot { id -> id == track.id } + track.id)
@@ -963,7 +970,8 @@ class MupaPlayerViewModel @Inject constructor(
             effectiveTracks = tracks
             safeIndex = requestedSafeIndex
         }
-        val track = effectiveTracks[safeIndex]
+        val hydratedTracks = effectiveTracks.withFavoriteStatuses()
+        val track = hydratedTracks[safeIndex]
         val resolvedSource = source ?: if (track.sourceType == AudioSourceType.LOCAL || isCurrentlyOffline) {
             QueueSource.Local()
         } else {
@@ -993,7 +1001,7 @@ class MupaPlayerViewModel @Inject constructor(
         _playbackProgress.value = PlaybackProgressState(positionMs = 0L, bufferedPositionMs = 0L, durationMs = newDur)
         _uiState.update {
             it.copy(
-                queue = effectiveTracks,
+                queue = hydratedTracks,
                 currentIndex = safeIndex,
                 currentTrack = track,
                 queueSource = resolvedSource,
@@ -1006,7 +1014,7 @@ class MupaPlayerViewModel @Inject constructor(
                 isSmartPickerLoading = false,
                 isShuffleEnabled = false,
                 shuffleSeed = 0L,
-                originalQueueOrder = effectiveTracks,
+                originalQueueOrder = hydratedTracks,
                 recentPlayedIds = updatedRecent,
                 positionMs = 0L,
                 bufferedPositionMs = 0L,
@@ -1251,16 +1259,17 @@ class MupaPlayerViewModel @Inject constructor(
                     limit = 6,
                 )
                 if (picked.isEmpty()) return@launch
-                val newOriginal = curState.originalQueueOrder + picked
+                val pickedHydrated = picked.withFavoriteStatuses()
+                val newOriginal = curState.originalQueueOrder + pickedHydrated
                 val newQueue = if (curState.isShuffleEnabled) {
                     SmartShuffleEngine.insertShuffledContinuation(
                         currentQueue = curState.queue,
                         currentIndex = curState.currentIndex,
-                        incoming = picked,
+                        incoming = pickedHydrated,
                         seed = curState.shuffleSeed.takeIf { it != 0L } ?: System.nanoTime(),
                     )
                 } else {
-                    curState.queue + picked
+                    curState.queue + pickedHydrated
                 }
                 _uiState.update {
                     it.copy(
@@ -1339,16 +1348,17 @@ class MupaPlayerViewModel @Inject constructor(
                 trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
             )
             if (filtered.isNotEmpty()) {
-                val newOriginal = current.originalQueueOrder + filtered
+                val filteredHydrated = filtered.withFavoriteStatuses()
+                val newOriginal = current.originalQueueOrder + filteredHydrated
                 val newQueue = if (current.isShuffleEnabled) {
                     SmartShuffleEngine.insertShuffledContinuation(
                         currentQueue = current.queue,
                         currentIndex = current.currentIndex,
-                        incoming = filtered,
+                        incoming = filteredHydrated,
                         seed = current.shuffleSeed.takeIf { it != 0L } ?: System.nanoTime(),
                     )
                 } else {
-                    current.queue + filtered
+                    current.queue + filteredHydrated
                 }
                 _uiState.update {
                     it.copy(
@@ -1468,16 +1478,17 @@ class MupaPlayerViewModel @Inject constructor(
      *   SEBELUM sisa playlist/radio, sehingga lagu yang kamu antrekan pasti diputar duluan!
      */
     fun playNext(track: Track) {
+        val hydratedTrack = track.withFavoriteStatus()
         val state = _uiState.value
         if (state.queue.isEmpty() || state.currentTrack == null) {
-            playQueue(listOf(track), 0)
+            playQueue(listOf(hydratedTrack), 0)
             return
         }
         val insertIdx = (state.currentIndex + 1).coerceIn(0, state.queue.size)
-        val newQueue = state.queue.toMutableList().apply { add(insertIdx, track) }
+        val newQueue = state.queue.toMutableList().apply { add(insertIdx, hydratedTrack) }
         val newOrig = state.originalQueueOrder.toMutableList().apply {
             val idx = indexOfFirst { it.id == state.currentTrack.id }
-            if (idx >= 0) add(idx + 1, track) else add(track)
+            if (idx >= 0) add(idx + 1, hydratedTrack) else add(hydratedTrack)
         }
         _uiState.update {
             it.copy(
@@ -1493,19 +1504,20 @@ class MupaPlayerViewModel @Inject constructor(
     }
 
     fun addToQueue(track: Track) {
+        val hydratedTrack = track.withFavoriteStatus()
         val state = _uiState.value
         if (state.queue.isEmpty() || state.currentTrack == null) {
-            playQueue(listOf(track), 0)
+            playQueue(listOf(hydratedTrack), 0)
             return
         }
         val insertIdx = (state.currentIndex + 1 + state.manualQueueCount).coerceIn(0, state.queue.size)
-        val newQueue = state.queue.toMutableList().apply { add(insertIdx, track) }
+        val newQueue = state.queue.toMutableList().apply { add(insertIdx, hydratedTrack) }
         val newOrig = state.originalQueueOrder.toMutableList().apply {
             val idx = indexOfFirst { it.id == state.currentTrack.id }
             if (idx >= 0) {
-                add((idx + 1 + state.manualQueueCount).coerceIn(0, size), track)
+                add((idx + 1 + state.manualQueueCount).coerceIn(0, size), hydratedTrack)
             } else {
-                add(track)
+                add(hydratedTrack)
             }
         }
         _uiState.update {
@@ -1724,7 +1736,7 @@ class MupaPlayerViewModel @Inject constructor(
         }
 
         // 2. Jika berada di awal antrean baru (mis. habis ganti pencarian), kembali ke lagu yang benar-benar diputar sebelumnya!
-        val historyTrack = backwardHistory.removeLastOrNull()
+        val historyTrack = backwardHistory.removeLastOrNull()?.withFavoriteStatus()
         if (historyTrack != null && historyTrack.id != state.currentTrack?.id) {
             val prepended = listOf(historyTrack) + state.queue.filterNot { it.id == historyTrack.id }
             _uiState.update {
@@ -1769,7 +1781,7 @@ class MupaPlayerViewModel @Inject constructor(
     fun selectQueueIndex(index: Int, autoPlay: Boolean = true) {
         val state = _uiState.value
         if (index !in state.queue.indices) return
-        val track = state.queue[index]
+        val track = state.queue[index].withFavoriteStatus()
         _uiState.update {
             it.copy(
                 currentIndex = index,

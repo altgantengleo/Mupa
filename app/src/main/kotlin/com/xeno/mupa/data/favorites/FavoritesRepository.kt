@@ -62,28 +62,24 @@ class FavoritesRepository internal constructor(
     private val _favorites = MutableStateFlow<List<Track>>(emptyList())
     val favorites: StateFlow<List<Track>> = _favorites.asStateFlow()
 
-    val favoriteIds: StateFlow<Set<String>> = MutableStateFlow<Set<String>>(emptySet()).also { idsFlow ->
-        ioScope.launch {
-            _favorites.collect { list ->
-                idsFlow.value = list.mapTo(HashSet(list.size)) { it.id }
-            }
-        }
-    }
+    private val _favoriteIds = MutableStateFlow<Set<String>>(emptySet())
+    val favoriteIds: StateFlow<Set<String>> = _favoriteIds.asStateFlow()
 
     /**
      * Kunci normalisasi lintas-ID & lintas-sumber (judul + artis) agar lagu favorit lama
      * tetap terdeteksi sebagai favorit di Now Playing, Beranda, Cari, & Antrean meski ID provider berbeda.
      */
-    val favoriteMatchKeys: StateFlow<Set<String>> = MutableStateFlow<Set<String>>(emptySet()).also { keysFlow ->
-        ioScope.launch {
-            _favorites.collect { list ->
-                val keys = HashSet<String>(list.size * 2)
-                for (t in list) {
-                    keys.addAll(OfflineDownloadRepository.buildDuplicateKeys(t))
-                }
-                keysFlow.value = keys
-            }
+    private val _favoriteMatchKeys = MutableStateFlow<Set<String>>(emptySet())
+    val favoriteMatchKeys: StateFlow<Set<String>> = _favoriteMatchKeys.asStateFlow()
+
+    private fun publishFavoritesLocked(list: List<Track>) {
+        _favorites.value = list
+        _favoriteIds.value = list.mapTo(HashSet(list.size)) { it.id }
+        val keys = HashSet<String>(list.size * 3)
+        for (t in list) {
+            keys.addAll(OfflineDownloadRepository.buildDuplicateKeys(t))
         }
+        _favoriteMatchKeys.value = keys
     }
 
     fun favoritesForSource(source: AudioSourceType): Flow<List<Track>> =
@@ -115,7 +111,7 @@ class FavoritesRepository internal constructor(
                             }
                         }
                         if (changed) {
-                            _favorites.value = current
+                            publishFavoritesLocked(current.toList())
                             persistLocked(current)
                         }
                     }
@@ -178,7 +174,7 @@ class FavoritesRepository internal constructor(
                 nowFavorite = true
             }
             updatedList = current.toList()
-            _favorites.value = updatedList
+            publishFavoritesLocked(updatedList)
             persistLocked(updatedList)
         }
 
@@ -223,7 +219,7 @@ class FavoritesRepository internal constructor(
                 }
             }
             if (removedCount > 0) {
-                _favorites.value = remaining
+                publishFavoritesLocked(remaining)
                 persistLocked(remaining)
             }
         }
@@ -271,7 +267,7 @@ class FavoritesRepository internal constructor(
             }
             if (fresh.isNotEmpty()) {
                 val updated = fresh + current
-                _favorites.value = updated
+                publishFavoritesLocked(updated)
                 persistLocked(updated)
             }
         }
@@ -312,7 +308,7 @@ class FavoritesRepository internal constructor(
                 }
             }
             synchronized(lock) {
-                _favorites.value = deduped
+                publishFavoritesLocked(deduped)
                 if (hadDuplicates) {
                     persistLocked(deduped)
                 }

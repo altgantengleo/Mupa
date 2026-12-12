@@ -112,4 +112,44 @@ class MupaV58ResilienceAndFavoritesTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun spotifyFavoriteDay1RedVelvetMatchesYouTubeAndBilingualVariants() {
+        val tmpFile = File.createTempFile("mupa_fav_rv", ".json")
+        try {
+            val repo = FavoritesRepository(tmpFile, localLibraryRepository = null)
+            val spotifyFav = Track(
+                id = "sp_rv_day1",
+                title = "Day 1",
+                artistName = "Red Velvet",
+                sourceType = AudioSourceType.STREAMING,
+            )
+            assertEquals(1, repo.addFavoritesBatch(listOf(spotifyFav)))
+
+            val ytmTopic = Track(
+                id = "yt_abc123",
+                title = "Day 1",
+                artistName = "Red Velvet - Topic",
+                sourceType = AudioSourceType.STREAMING,
+            )
+            val bilingual = Track(
+                id = "dz_98765",
+                title = "Day 1 (하루)",
+                artistName = "Red Velvet (레드벨벳)",
+                sourceType = AudioSourceType.STREAMING,
+            )
+            val slowed = Track(
+                id = "yt_slowed",
+                title = "Day 1 (Slowed)",
+                artistName = "Red Velvet",
+                sourceType = AudioSourceType.STREAMING,
+            )
+
+            assertTrue(repo.isTrackFavorited(ytmTopic))
+            assertTrue(repo.isTrackFavorited(bilingual))
+            assertFalse("Versi slowed tidak boleh dianggap favorit lagu asli", repo.isTrackFavorited(slowed))
+        } finally {
+            tmpFile.delete()
+        }
+    }
 }
