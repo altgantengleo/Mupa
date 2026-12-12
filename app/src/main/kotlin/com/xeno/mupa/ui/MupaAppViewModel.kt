@@ -107,6 +107,10 @@ class MupaAppViewModel @Inject constructor(
     @Volatile
     private var autoSwitchedToLocalByOffline: Boolean = false
     private var lastCacheBytesComputedMs: Long = 0L
+    private var lastLoadedFavArtistIds: Set<String>? = null
+    private var lastLoadedFollowedArtistIds: Set<String>? = null
+    private var cachedFavArtists: List<Artist> = emptyList()
+    private var cachedFollowedArtists: List<Artist> = emptyList()
 
     private fun postConnectivityNotice(message: String, durationMs: Long = 3_800L) {
         _uiState.update { it.copy(connectivityNotice = message) }
@@ -194,17 +198,34 @@ class MupaAppViewModel @Inject constructor(
                 MupaCrossfadeConfig.setDurationSeconds(prefs.crossfadeSeconds)
                 MupaCrossfadeConfig.setSuperCrossfadeEnabled(prefs.superCrossfadeEnabled)
                 // Segera pancarkan preferensi terbaru tanpa tertahan I/O disk agar tombol Hapus/Sembunyikan/Toggle instan 0ms!
-                _uiState.update {
-                    it.copy(
-                        isReady = true,
-                        preferences = prefs,
-                        connectedFoldersCount = folders.size,
-                        hardwareProfile = FlagshipHyperEngine.currentProfile(),
-                    )
+                val prevUi = _uiState.value
+                if (!prevUi.isReady || prevUi.preferences != prefs || prevUi.connectedFoldersCount != folders.size) {
+                    _uiState.update {
+                        it.copy(
+                            isReady = true,
+                            preferences = prefs,
+                            connectedFoldersCount = folders.size,
+                            hardwareProfile = FlagshipHyperEngine.currentProfile(),
+                        )
+                    }
                 }
                 val computed = withContext(Dispatchers.Default) {
-                    val artists = artistRepository.getArtistsByIds(prefs.favoriteArtistIds).getOrDefault(emptyList())
-                    val followed = artistRepository.getArtistsByIds(prefs.followedArtistIds).getOrDefault(emptyList())
+                    val artists = if (prefs.favoriteArtistIds == lastLoadedFavArtistIds) {
+                        cachedFavArtists
+                    } else {
+                        artistRepository.getArtistsByIds(prefs.favoriteArtistIds).getOrDefault(emptyList()).also {
+                            lastLoadedFavArtistIds = prefs.favoriteArtistIds
+                            cachedFavArtists = it
+                        }
+                    }
+                    val followed = if (prefs.followedArtistIds == lastLoadedFollowedArtistIds) {
+                        cachedFollowedArtists
+                    } else {
+                        artistRepository.getArtistsByIds(prefs.followedArtistIds).getOrDefault(emptyList()).also {
+                            lastLoadedFollowedArtistIds = prefs.followedArtistIds
+                            cachedFollowedArtists = it
+                        }
+                    }
                     val sourceFavs = allFavs.filter { it.sourceType == prefs.activeSource }
                     val favIdSet = sourceFavs.mapTo(HashSet()) { it.id }
                     val activeTracks = if (prefs.activeSource == AudioSourceType.LOCAL) {
@@ -227,15 +248,23 @@ class MupaAppViewModel @Inject constructor(
                 } else {
                     _uiState.value.audioCacheBytes
                 }
-                _uiState.update {
-                    it.copy(
-                        favoriteArtists = computed.first.first,
-                        followedArtists = computed.first.second,
-                        totalTracksCount = computed.second,
-                        favoriteTracksCount = computed.third,
-                        audioCacheBytes = cacheBytes,
-                        hardwareProfile = FlagshipHyperEngine.currentProfile(),
-                    )
+                val cur = _uiState.value
+                if (cur.favoriteArtists != computed.first.first ||
+                    cur.followedArtists != computed.first.second ||
+                    cur.totalTracksCount != computed.second ||
+                    cur.favoriteTracksCount != computed.third ||
+                    cur.audioCacheBytes != cacheBytes
+                ) {
+                    _uiState.update {
+                        it.copy(
+                            favoriteArtists = computed.first.first,
+                            followedArtists = computed.first.second,
+                            totalTracksCount = computed.second,
+                            favoriteTracksCount = computed.third,
+                            audioCacheBytes = cacheBytes,
+                            hardwareProfile = FlagshipHyperEngine.currentProfile(),
+                        )
+                    }
                 }
             }
         }

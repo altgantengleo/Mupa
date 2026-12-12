@@ -320,6 +320,11 @@ class LibraryViewModel @Inject constructor(
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
 
     private var cachedStreamingTracks: List<Track> = emptyList()
+    private var cachedStreamingMergedTracks: List<Track> = emptyList()
+    private var cachedLocalMergedTracks: List<Track> = emptyList()
+    private var cachedStreamingPlaylists: List<MupaUserPlaylist> = emptyList()
+    private var cachedLocalPlaylists: List<MupaUserPlaylist> = emptyList()
+    private val importedLegacySources = java.util.Collections.synchronizedSet(HashSet<AudioSourceType>())
     private var lastLoadedStreaming: Boolean = false
     private var favoriteArtistsCache: List<Artist> = emptyList()
     private var batchArtistSearchJob: kotlinx.coroutines.Job? = null
@@ -414,8 +419,13 @@ class LibraryViewModel @Inject constructor(
                 userPlaylistStore.playlists,
                 preferencesRepository.userPreferences.map { it.activeSource }.distinctUntilChanged(),
             ) { allPlaylists, src ->
-                allPlaylists.filter { it.sourceType == src } to allPlaylists.filter { it.sourceType == AudioSourceType.STREAMING }
-            }.collect { (filtered, streamingPls) ->
+                val localPls = allPlaylists.filter { it.sourceType == AudioSourceType.LOCAL }
+                val streamingPls = allPlaylists.filter { it.sourceType == AudioSourceType.STREAMING }
+                Triple(src, localPls, streamingPls)
+            }.collect { (src, localPls, streamingPls) ->
+                cachedLocalPlaylists = localPls
+                cachedStreamingPlaylists = streamingPls
+                val filtered = if (src == AudioSourceType.LOCAL) localPls else streamingPls
                 _uiState.update { it.copy(userPlaylists = filtered, streamingPlaylists = streamingPls) }
             }
         }
@@ -453,51 +463,78 @@ class LibraryViewModel @Inject constructor(
             ) { source, localTracks, folders, progress, allFavs ->
                 Penta(source, localTracks, folders, progress, allFavs)
             }.collect { (source, localTracks, folders, progress, allFavs) ->
-                val favIdSet = allFavs.mapTo(HashSet()) { it.id }
-                val sourceFavs = allFavs.filter { it.sourceType == source }
-                _uiState.update {
-                    it.copy(
-                        activeSource = source,
-                        connectedFolders = folders,
-                        importProgress = progress,
-                    )
+                // Bangun kedua snapshot (Lokal & Streaming) di Dispatchers.Default agar pindah Awan <-> Lokal 0 ms!
+                val prepared = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    val favIdSet = allFavs.mapTo(HashSet()) { it.id }
+                    val localFavs = allFavs.filter { it.sourceType == AudioSourceType.LOCAL }
+                    val streamingFavs = allFavs.filter { it.sourceType == AudioSourceType.STREAMING }
+                    val mergedLocalMap = LinkedHashMap<String, Track>(localTracks.size + localFavs.size)
+                    localTracks.forEach { t ->
+                        mergedLocalMap[t.id] = t.copy(
+                            isFavorite = t.isFavorite || t.id in favIdSet || favoritesRepository.isTrackFavorited(t),
+                        )
+                    }
+                    localFavs.forEach { fav ->
+                        mergedLocalMap.putIfAbsent(fav.id, fav.copy(isFavorite = true))
+                    }
+                    val mergedLocalList = mergedLocalMap.values.toList()
+                    val mergedStreamingList = if (lastLoadedStreaming) {
+                        buildStreamingTracksWithFavorites(cachedStreamingTracks, streamingFavs, favIdSet)
+                    } else {
+                        null
+                    }
+                    Triple(mergedLocalList, mergedStreamingList, streamingFavs to favIdSet)
+                }
+                val (localMerged, streamingMerged, streamingMeta) = prepared
+                cachedLocalMergedTracks = localMerged
+                if (streamingMerged != null) {
+                    cachedStreamingMergedTracks = streamingMerged
                 }
                 if (source == AudioSourceType.LOCAL) {
-                    val localMerged = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                        val mergedLocal = LinkedHashMap<String, Track>(localTracks.size + sourceFavs.size)
-                        localTracks.forEach { t ->
-                            mergedLocal[t.id] = t.copy(isFavorite = t.isFavorite || t.id in favIdSet || favoritesRepository.isTrackFavorited(t))
-                        }
-                        sourceFavs.forEach { fav ->
-                            mergedLocal.putIfAbsent(fav.id, fav.copy(isFavorite = true))
-                        }
-                        mergedLocal.values.toList()
-                    }
                     _uiState.update {
                         it.copy(
+                            activeSource = AudioSourceType.LOCAL,
+                            connectedFolders = folders,
+                            importProgress = progress,
                             tracks = localMerged,
+                            userPlaylists = cachedLocalPlaylists,
+                            isLoading = false,
+                            errorMessage = null,
+                        )
+                    }
+                } else if (streamingMerged != null) {
+                    _uiState.update {
+                        it.copy(
+                            activeSource = AudioSourceType.STREAMING,
+                            connectedFolders = folders,
+                            importProgress = progress,
+                            tracks = streamingMerged,
+                            userPlaylists = cachedStreamingPlaylists,
                             isLoading = false,
                             errorMessage = null,
                         )
                     }
                 } else {
-                    if (lastLoadedStreaming) {
-                        applyStreamingTracksWithFavorites(cachedStreamingTracks, sourceFavs, favIdSet)
-                    } else {
-                        loadStreamingLibrary(sourceFavs, favIdSet)
+                    _uiState.update {
+                        it.copy(
+                            activeSource = AudioSourceType.STREAMING,
+                            connectedFolders = folders,
+                            importProgress = progress,
+                        )
                     }
+                    loadStreamingLibrary(streamingMeta.first, streamingMeta.second)
                 }
                 observePlaylistsFor(source)
             }
         }
     }
 
-    private fun applyStreamingTracksWithFavorites(
+    private fun buildStreamingTracksWithFavorites(
         baseTracks: List<Track>,
         streamingFavs: List<Track>,
         favIdSet: Set<String>,
-    ) {
-        val merged = LinkedHashMap<String, Track>()
+    ): List<Track> {
+        val merged = LinkedHashMap<String, Track>(baseTracks.size + streamingFavs.size)
         // Pastikan setiap lagu streaming favorit SELALU muncul di Pustaka & Favorit
         streamingFavs.forEach { fav ->
             merged[fav.id] = fav.copy(isFavorite = true)
@@ -505,12 +542,28 @@ class LibraryViewModel @Inject constructor(
         baseTracks.forEach { t ->
             merged.putIfAbsent(t.id, t.copy(isFavorite = t.id in favIdSet || favoritesRepository.isTrackFavorited(t)))
         }
-        _uiState.update {
-            it.copy(
-                tracks = merged.values.toList(),
-                isLoading = false,
-                errorMessage = null,
-            )
+        return merged.values.toList()
+    }
+
+    private fun applyStreamingTracksWithFavorites(
+        baseTracks: List<Track>,
+        streamingFavs: List<Track>,
+        favIdSet: Set<String>,
+    ) {
+        viewModelScope.launch {
+            val list = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                buildStreamingTracksWithFavorites(baseTracks, streamingFavs, favIdSet)
+            }
+            cachedStreamingMergedTracks = list
+            if (_uiState.value.activeSource == AudioSourceType.STREAMING) {
+                _uiState.update {
+                    it.copy(
+                        tracks = list,
+                        isLoading = false,
+                        errorMessage = null,
+                    )
+                }
+            }
         }
     }
 
@@ -521,10 +574,12 @@ class LibraryViewModel @Inject constructor(
         playlistsJob = viewModelScope.launch {
             localLibraryRepository.observePlaylists(source).collect { pls ->
                 _uiState.update { it.copy(playlists = pls) }
-                if (pls.isNotEmpty()) {
-                    userPlaylistStore.ensureLegacyPlaylistsImported(
-                        pls.map { Triple(it.id, it.name, source) },
-                    )
+                if (pls.isNotEmpty() && importedLegacySources.add(source)) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        userPlaylistStore.ensureLegacyPlaylistsImported(
+                            pls.map { Triple(it.id, it.name, source) },
+                        )
+                    }
                 }
             }
         }
@@ -621,8 +676,28 @@ class LibraryViewModel @Inject constructor(
     }
 
     fun switchSource(source: AudioSourceType) {
-        _uiState.update { it.copy(openCategory = null) }
-        viewModelScope.launch { preferencesRepository.setActiveSource(source) }
+        if (_uiState.value.activeSource == source && _uiState.value.openCategory == null) return
+        val instantTracks = if (source == AudioSourceType.LOCAL) {
+            cachedLocalMergedTracks
+        } else {
+            cachedStreamingMergedTracks.ifEmpty { _uiState.value.tracks }
+        }
+        val instantPlaylists = if (source == AudioSourceType.LOCAL) {
+            cachedLocalPlaylists
+        } else {
+            cachedStreamingPlaylists
+        }
+        _uiState.update {
+            it.copy(
+                activeSource = source,
+                openCategory = null,
+                tracks = instantTracks,
+                userPlaylists = instantPlaylists,
+                isLoading = false,
+                errorMessage = null,
+            )
+        }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { preferencesRepository.setActiveSource(source) }
     }
 
     fun openCategory(category: LibraryTileCategory) {

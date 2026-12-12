@@ -521,7 +521,7 @@ fun MupaApp(
             }
             if (showTopStatusBlur) {
                 val topSheetStyle = uiState.preferences.topSheetStyle
-                val topStripHeight = statusBarTop + if (topSheetStyle == TopSheetStyle.BLUR) 10.dp else 14.dp
+                val topStripHeight = statusBarTop + if (topSheetStyle == TopSheetStyle.BLUR) 4.dp else 12.dp
                 MupaProgressiveTopStatusBar(
                     bgColor = bgColor,
                     topSheetStyle = topSheetStyle,

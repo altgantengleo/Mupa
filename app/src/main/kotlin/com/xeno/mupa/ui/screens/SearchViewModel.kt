@@ -270,6 +270,13 @@ class SearchViewModel @Inject constructor(
 
     private var searchJob: Job? = null
     private var detailJob: Job? = null
+    private data class LocalSearchBundle(
+        val tracks: List<Track>,
+        val artists: List<Artist>,
+        val releases: List<CatalogRelease>,
+    )
+    @Volatile
+    private var cachedLocalAllBundle: LocalSearchBundle? = null
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -395,14 +402,20 @@ class SearchViewModel @Inject constructor(
                     val firstEmit = !initializedSource
                     initializedSource = true
                     if (_uiState.value.source != src) {
+                        val instantLocal = if (src == AudioSourceType.LOCAL && _uiState.value.query.isBlank()) cachedLocalAllBundle else null
                         _uiState.update {
                             it.copy(
                                 source = src,
                                 openArtist = if (firstEmit) it.openArtist else null,
                                 openRelease = if (firstEmit) it.openRelease else null,
+                                results = instantLocal?.tracks ?: if (src == AudioSourceType.STREAMING && it.query.isBlank()) emptyList() else it.results,
+                                artists = instantLocal?.artists ?: if (src == AudioSourceType.STREAMING && it.query.isBlank()) emptyList() else it.artists,
+                                releases = instantLocal?.releases ?: if (src == AudioSourceType.STREAMING && it.query.isBlank()) emptyList() else it.releases,
+                                isLoading = false,
                             )
                         }
                         if (_uiState.value.openArtist == null && (_uiState.value.query.isNotBlank() || src == AudioSourceType.LOCAL)) {
+                            kotlinx.coroutines.yield()
                             triggerSearch(_uiState.value.query, _uiState.value.activeScope, src, immediate = true)
                         }
                     }
@@ -492,15 +505,20 @@ class SearchViewModel @Inject constructor(
 
     fun onSwitchSource(next: AudioSourceType) {
         if (_uiState.value.source == next) return
+        val instantLocal = if (next == AudioSourceType.LOCAL && _uiState.value.query.isBlank()) cachedLocalAllBundle else null
         _uiState.update {
             it.copy(
                 source = next,
                 errorMessage = null,
                 openArtist = null,
                 openRelease = null,
+                results = instantLocal?.tracks ?: if (next == AudioSourceType.STREAMING && it.query.isBlank()) emptyList() else it.results,
+                artists = instantLocal?.artists ?: if (next == AudioSourceType.STREAMING && it.query.isBlank()) emptyList() else it.artists,
+                releases = instantLocal?.releases ?: if (next == AudioSourceType.STREAMING && it.query.isBlank()) emptyList() else it.releases,
+                isLoading = false,
             )
         }
-        viewModelScope.launch { preferencesRepository.setActiveSource(next) }
+        viewModelScope.launch(Dispatchers.IO) { preferencesRepository.setActiveSource(next) }
         if (_uiState.value.query.isNotBlank() || next == AudioSourceType.LOCAL) {
             triggerSearch(_uiState.value.query, _uiState.value.activeScope, next, immediate = true)
         } else {
@@ -764,42 +782,48 @@ class SearchViewModel @Inject constructor(
             if (source == AudioSourceType.LOCAL) {
                 musicSource.searchTracks(query, AudioSourceType.LOCAL)
                     .onSuccess { list ->
-                        val localArtists = list
-                            .groupBy { it.artistName.trim().lowercase() }
-                            .values
-                            .mapNotNull { grp ->
-                                val first = grp.firstOrNull() ?: return@mapNotNull null
-                                Artist(
-                                    id = "local_artist_${first.artistName.lowercase().hashCode()}",
-                                    name = first.artistName,
-                                    artworkUrl = grp.firstNotNullOfOrNull { it.artworkUrl },
-                                    sourceType = AudioSourceType.LOCAL,
-                                )
-                            }
-                        val localReleases = list
-                            .filter { !it.albumTitle.isNullOrBlank() }
-                            .groupBy { "${it.albumTitle!!.trim().lowercase()}|${it.artistName.lowercase()}" }
-                            .values
-                            .map { grp ->
-                                val first = grp.first()
-                                CatalogRelease(
-                                    id = "local_album_${first.albumTitle.hashCode()}",
-                                    title = first.albumTitle ?: "Album",
-                                    artistName = first.artistName,
-                                    artworkUrl = grp.firstNotNullOfOrNull { it.artworkUrl },
-                                    releaseType = if (grp.size <= 1) "Single" else "Album",
-                                    trackCount = grp.size,
-                                    cachedTracks = grp,
-                                )
-                            }
+                        val bundle = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                            val localArtists = list
+                                .groupBy { it.artistName.trim().lowercase() }
+                                .values
+                                .mapNotNull { grp ->
+                                    val first = grp.firstOrNull() ?: return@mapNotNull null
+                                    Artist(
+                                        id = "local_artist_${first.artistName.lowercase().hashCode()}",
+                                        name = first.artistName,
+                                        artworkUrl = grp.firstNotNullOfOrNull { it.artworkUrl },
+                                        sourceType = AudioSourceType.LOCAL,
+                                    )
+                                }
+                            val localReleases = list
+                                .filter { !it.albumTitle.isNullOrBlank() }
+                                .groupBy { "${it.albumTitle!!.trim().lowercase()}|${it.artistName.lowercase()}" }
+                                .values
+                                .map { grp ->
+                                    val first = grp.first()
+                                    CatalogRelease(
+                                        id = "local_album_${first.albumTitle.hashCode()}",
+                                        title = first.albumTitle ?: "Album",
+                                        artistName = first.artistName,
+                                        artworkUrl = grp.firstNotNullOfOrNull { it.artworkUrl },
+                                        releaseType = if (grp.size <= 1) "Single" else "Album",
+                                        trackCount = grp.size,
+                                        cachedTracks = grp,
+                                    )
+                                }
+                            LocalSearchBundle(list, localArtists, localReleases)
+                        }
+                        if (query.isBlank()) {
+                            cachedLocalAllBundle = bundle
+                        }
                         _uiState.update {
                             it.copy(
-                                results = list,
+                                results = bundle.tracks,
                                 topArtist = null,
-                                topTrack = list.firstOrNull()?.takeIf { query.trim().length >= 2 },
+                                topTrack = bundle.tracks.firstOrNull()?.takeIf { query.trim().length >= 2 },
                                 smartSuggestions = emptyList(),
-                                artists = localArtists,
-                                releases = localReleases,
+                                artists = bundle.artists,
+                                releases = bundle.releases,
                                 isLoading = false,
                                 isMaxSearchMode = false,
                                 isLoadingMaxSearch = false,

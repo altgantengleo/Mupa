@@ -893,7 +893,7 @@ fun LibraryScreen(
                 }
             }
             val artistGroups = remember(activeFilter, sortedTracks, uiState.offlineTracks, uiState.activeSource, uiState.sort) {
-                if (activeFilter != LibraryFilterChip.ARTISTS && activeFilter != LibraryFilterChip.ALL) {
+                if (activeFilter != LibraryFilterChip.ARTISTS) {
                     return@remember emptyList()
                 }
                 val pool = if (uiState.activeSource == AudioSourceType.LOCAL) {
@@ -1028,9 +1028,12 @@ fun LibraryScreen(
                     LibrarySort.RECENT -> uiState.userPlaylists
                 }
             }
-            val recentPool = remember(uiState.recentlyPlayedTracks, uiState.recentlyAddedTracks, uiState.activeSource) {
+            val recentPool = remember(uiState.recentlyPlayedTracks, uiState.tracks, uiState.activeSource) {
                 val playedForSource = uiState.recentlyPlayedTracks.filter { it.sourceType == uiState.activeSource }
-                playedForSource.ifEmpty { uiState.recentlyAddedTracks }
+                playedForSource.ifEmpty { uiState.tracks.sortedByDescending { it.dateAddedEpochMs }.take(30) }
+            }
+            val cachedFavoriteTracks = remember(uiState.tracks) {
+                uiState.tracks.filter { it.isFavorite }
             }
             val hasRecentPlayed = remember(uiState.recentlyPlayedTracks, uiState.activeSource) {
                 uiState.recentlyPlayedTracks.any { it.sourceType == uiState.activeSource }
@@ -1271,19 +1274,19 @@ fun LibraryScreen(
                                         )
                                     }
                                     Text(
-                                        text = "${uiState.favoriteTracks.size} lagu tersimpan",
+                                        text = "${cachedFavoriteTracks.size} lagu tersimpan",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MupaPalette.LogoCream.copy(alpha = 0.82f),
                                     )
                                 }
-                                if (uiState.favoriteTracks.isNotEmpty()) {
+                                if (cachedFavoriteTracks.isNotEmpty()) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.BottomEnd)
                                             .size(38.dp)
                                             .clip(CircleShape)
                                             .background(MupaPalette.LogoCream)
-                                            .clickable { onPlayTrack(uiState.favoriteTracks, 0) },
+                                            .clickable { onPlayTrack(cachedFavoriteTracks, 0) },
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(

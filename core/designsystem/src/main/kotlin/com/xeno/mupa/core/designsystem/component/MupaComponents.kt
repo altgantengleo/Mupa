@@ -200,9 +200,16 @@ fun MupaArtworkBox(
             modifier = Modifier.size(iconSize),
         )
         if (!artworkUrl.isNullOrBlank()) {
-            val dataModel: Any = if (artworkUrl.startsWith("/")) File(artworkUrl) else artworkUrl
-            AsyncImage(
-                model = ImageRequest.Builder(context)
+            val imageRequest = remember(
+                context,
+                artworkUrl,
+                decodePx,
+                memoryCacheKey,
+                enableCrossfade,
+                crossfadeDuration,
+            ) {
+                val dataModel: Any = if (artworkUrl.startsWith("/")) File(artworkUrl) else artworkUrl
+                ImageRequest.Builder(context)
                     .data(dataModel)
                     .size(decodePx)
                     .apply {
@@ -216,7 +223,10 @@ fun MupaArtworkBox(
                             crossfade(false)
                         }
                     }
-                    .build(),
+                    .build()
+            }
+            AsyncImage(
+                model = imageRequest,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -661,7 +671,7 @@ fun MupaSourceSwitch(
     val dragPhysics = rememberMupaLiquidDragPhysics(
         initialValue = selectedIndex.toFloat(),
         valueRange = 0f..1f,
-        pressedScale = 1.12f,
+        pressedScale = 1.06f,
     )
     LaunchedEffect(selectedIndex) {
         if (kotlin.math.abs(dragPhysics.targetValue - selectedIndex.toFloat()) > 0.01f) {
@@ -669,6 +679,8 @@ fun MupaSourceSwitch(
         }
     }
 
+    val latestActiveSource by androidx.compose.runtime.rememberUpdatedState(activeSource)
+    val latestOnSwitch by androidx.compose.runtime.rememberUpdatedState(onSwitch)
     val travelPx = with(density) { 46.dp.toPx() }
     val dragSlopPx = with(density) { 5.dp.toPx() }
     val useLiquidThumb = appearance.glassStyle == GlassStyle.LIQUID_PLUS && !isThermalSaver
@@ -680,7 +692,7 @@ fun MupaSourceSwitch(
             .clip(CircleShape)
             .background(containerBg)
             .border(1.dp, containerBorder, CircleShape)
-            .pointerInput(activeSource, travelPx) {
+            .pointerInput(travelPx) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val startX = down.position.x
@@ -704,9 +716,9 @@ fun MupaSourceSwitch(
                                 }
                                 val targetIdx = if (targetSource == AudioSourceType.STREAMING) 0f else 1f
                                 dragPhysics.onRelease(targetIdx)
-                                if (targetSource != activeSource) {
+                                if (targetSource != latestActiveSource) {
                                     haptics.tick()
-                                    onSwitch(targetSource)
+                                    latestOnSwitch(targetSource)
                                 }
                                 break
                             }
@@ -721,7 +733,7 @@ fun MupaSourceSwitch(
                             }
                         }
                     } catch (_: Throwable) {
-                        dragPhysics.onRelease(if (activeSource == AudioSourceType.STREAMING) 0f else 1f)
+                        dragPhysics.onRelease(if (latestActiveSource == AudioSourceType.STREAMING) 0f else 1f)
                     }
                 }
             }
