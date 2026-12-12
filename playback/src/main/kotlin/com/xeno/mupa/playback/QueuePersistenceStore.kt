@@ -54,6 +54,10 @@ object MupaMediaSessionBridge {
     @Volatile
     var onCycleRepeatCommand: (() -> Unit)? = null
 
+    /** Direct in-process fast-path untuk Speed & Pitch Studio (0ms tanpa antrean Binder IPC MediaController). */
+    @Volatile
+    var onApplyPlaybackParameters: ((speed: Float, pitch: Float) -> Unit)? = null
+
     /** Metrik stream ExoPlayer terbaru untuk Stats for Nerds (v3.8.0). */
     data class StreamAudioStats(
         val mediaId: String = "",
@@ -166,6 +170,12 @@ object MupaMediaSessionBridge {
     fun dispatchCycleRepeat(): Boolean {
         val handler = onCycleRepeatCommand ?: return false
         handler.invoke()
+        return true
+    }
+
+    fun dispatchPlaybackParameters(speed: Float, pitch: Float): Boolean {
+        val handler = onApplyPlaybackParameters ?: return false
+        handler.invoke(speed, pitch)
         return true
     }
 }

@@ -1113,6 +1113,22 @@ class MupaPlaybackService : MediaLibraryService() {
                 refreshSessionCustomLayout()
             },
         ).also { it.attach() }
+        MupaMediaSessionBridge.onApplyPlaybackParameters = { spd, pt ->
+            val applyNow = {
+                val engine = crossfadeEngine
+                if (engine != null) {
+                    engine.applyPlaybackParametersDirect(spd, pt)
+                } else {
+                    MupaCrossfadeConfig.setUserPlaybackParameters(spd, pt)
+                    player?.playbackParameters = MupaCrossfadeConfig.getUserPlaybackParameters()
+                }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                applyNow()
+            } else {
+                mainHandler.post(applyNow)
+            }
+        }
     }
 
     /**
@@ -1217,6 +1233,7 @@ class MupaPlaybackService : MediaLibraryService() {
         unregisterServiceNetworkCallback()
         serviceScope.cancel()
         runCatching { player?.removeListener(serviceRecoveryListener) }
+        MupaMediaSessionBridge.onApplyPlaybackParameters = null
         MupaMediaSessionBridge.attachSessionRefresher(null)
         mediaLibrarySession?.release()
         mediaLibrarySession = null

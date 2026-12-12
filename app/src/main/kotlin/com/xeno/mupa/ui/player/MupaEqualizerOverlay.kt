@@ -37,6 +37,13 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -315,9 +322,21 @@ fun MupaEqualizerOverlay(
             }
         }
 
-        // v6.0.1: Kartu Studio Kecepatan & Nada (rapi, simetris, bebas tumpukan chip duplikat)
-        val isCustomSpeedOrPitch = kotlin.math.abs(playbackSpeed - 1.0f) > 0.01f ||
-            kotlin.math.abs(playbackPitch - 1.0f) > 0.01f
+        // v6.0.0: Kartu Studio Kecepatan & Nada (instan ~80ms + slider 120Hz bebas flooding Sonic)
+        var draftSpeed by remember { androidx.compose.runtime.mutableFloatStateOf(playbackSpeed) }
+        var draftPitch by remember { androidx.compose.runtime.mutableFloatStateOf(playbackPitch) }
+        var isDraggingSpeed by remember { mutableStateOf(false) }
+        var isDraggingPitch by remember { mutableStateOf(false) }
+        var lastSpeedDispatchMs by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+        var lastPitchDispatchMs by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+        androidx.compose.runtime.LaunchedEffect(playbackSpeed) {
+            if (!isDraggingSpeed) draftSpeed = playbackSpeed
+        }
+        androidx.compose.runtime.LaunchedEffect(playbackPitch) {
+            if (!isDraggingPitch) draftPitch = playbackPitch
+        }
+        val isCustomSpeedOrPitch = kotlin.math.abs(draftSpeed - 1.0f) > 0.01f ||
+            kotlin.math.abs(draftPitch - 1.0f) > 0.01f
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -352,7 +371,11 @@ fun MupaEqualizerOverlay(
                         modifier = Modifier
                             .clip(MupaRadii.Pill)
                             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
-                            .clickable { onApplySpeedAndPitch(1.0f, 1.0f) }
+                            .clickable {
+                                draftSpeed = 1.0f
+                                draftPitch = 1.0f
+                                onApplySpeedAndPitch(1.0f, 1.0f)
+                            }
                             .padding(horizontal = 10.dp, vertical = 5.dp),
                     )
                 }
@@ -365,8 +388,8 @@ fun MupaEqualizerOverlay(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 AudioSpeedPitchPreset.entries.forEach { preset ->
-                    val isSelected = kotlin.math.abs(playbackSpeed - preset.speed) < 0.02f &&
-                        kotlin.math.abs(playbackPitch - preset.pitch) < 0.02f
+                    val isSelected = kotlin.math.abs(draftSpeed - preset.speed) < 0.02f &&
+                        kotlin.math.abs(draftPitch - preset.pitch) < 0.02f
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -377,6 +400,8 @@ fun MupaEqualizerOverlay(
                             )
                             .clickable {
                                 speedHaptics.confirm()
+                                draftSpeed = preset.speed
+                                draftPitch = preset.pitch
                                 onApplySpeedAndPitch(preset.speed, preset.pitch)
                             }
                             .padding(vertical = 8.dp),
@@ -394,7 +419,7 @@ fun MupaEqualizerOverlay(
                 }
             }
 
-            // Slider Kecepatan
+            // Slider Kecepatan (120Hz draft lokal + coalescing 55ms -> instan & bebas stutter)
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -407,9 +432,9 @@ fun MupaEqualizerOverlay(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = String.format(java.util.Locale.US, "%.2f×", playbackSpeed),
+                        text = String.format(java.util.Locale.US, "%.2f×", draftSpeed),
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (kotlin.math.abs(playbackSpeed - 1.0f) > 0.01f) {
+                        color = if (kotlin.math.abs(draftSpeed - 1.0f) > 0.01f) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurface
@@ -417,13 +442,24 @@ fun MupaEqualizerOverlay(
                     )
                 }
                 Slider(
-                    value = playbackSpeed,
+                    value = draftSpeed.coerceIn(0.50f, 2.00f),
                     onValueChange = { raw ->
+                        isDraggingSpeed = true
                         val stepped = ((raw * 20f).roundToInt() / 20f).coerceIn(0.50f, 2.0f)
-                        if (stepped != playbackSpeed) {
+                        if (stepped != draftSpeed) {
+                            draftSpeed = stepped
                             if (stepped == 1.0f) speedHaptics.confirm() else speedHaptics.tick()
-                            onPlaybackSpeedChange(stepped)
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (now - lastSpeedDispatchMs >= 55L) {
+                                lastSpeedDispatchMs = now
+                                onPlaybackSpeedChange(stepped)
+                            }
                         }
+                    },
+                    onValueChangeFinished = {
+                        isDraggingSpeed = false
+                        lastSpeedDispatchMs = android.os.SystemClock.elapsedRealtime()
+                        onPlaybackSpeedChange(draftSpeed)
                     },
                     valueRange = 0.50f..2.00f,
                     colors = SliderDefaults.colors(
@@ -434,7 +470,7 @@ fun MupaEqualizerOverlay(
                 )
             }
 
-            // Slider Nada / Pitch
+            // Slider Nada / Pitch (120Hz draft lokal + coalescing 55ms -> instan & bebas stutter)
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -447,9 +483,9 @@ fun MupaEqualizerOverlay(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = String.format(java.util.Locale.US, "%.2f×", playbackPitch),
+                        text = String.format(java.util.Locale.US, "%.2f×", draftPitch),
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (kotlin.math.abs(playbackPitch - 1.0f) > 0.01f) {
+                        color = if (kotlin.math.abs(draftPitch - 1.0f) > 0.01f) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurface
@@ -457,13 +493,24 @@ fun MupaEqualizerOverlay(
                     )
                 }
                 Slider(
-                    value = playbackPitch.coerceIn(0.75f, 1.25f),
+                    value = draftPitch.coerceIn(0.75f, 1.25f),
                     onValueChange = { raw ->
+                        isDraggingPitch = true
                         val stepped = ((raw * 100f).roundToInt() / 100f).coerceIn(0.75f, 1.25f)
-                        if (kotlin.math.abs(stepped - playbackPitch) >= 0.01f) {
+                        if (kotlin.math.abs(stepped - draftPitch) >= 0.01f) {
+                            draftPitch = stepped
                             if (kotlin.math.abs(stepped - 1.0f) < 0.01f) speedHaptics.confirm() else speedHaptics.tick()
-                            onPlaybackPitchChange(stepped)
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (now - lastPitchDispatchMs >= 55L) {
+                                lastPitchDispatchMs = now
+                                onPlaybackPitchChange(stepped)
+                            }
                         }
+                    },
+                    onValueChangeFinished = {
+                        isDraggingPitch = false
+                        lastPitchDispatchMs = android.os.SystemClock.elapsedRealtime()
+                        onPlaybackPitchChange(draftPitch)
                     },
                     valueRange = 0.75f..1.25f,
                     colors = SliderDefaults.colors(
@@ -510,10 +557,39 @@ fun MupaEqualizerOverlay(
                     )
                 }
             }
+            val connectedSuggestions = remember(activeAudioProfileLabel, activeOutputRouteName) {
+                com.xeno.mupa.data.audio.AutoEqRepository.findCuratedSuggestionsForDevice(activeOutputRouteName)
+                    .ifEmpty { com.xeno.mupa.data.audio.AutoEqRepository.findCuratedSuggestionsForDevice(activeAudioProfileLabel) }
+            }
+            if (connectedSuggestions.isNotEmpty() && autoEqQuery.isBlank()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Terdeteksi di perangkat aktif — ketuk 1× untuk terapkan:",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        connectedSuggestions.take(3).forEach { entry ->
+                            FilterChip(
+                                selected = activeAutoEqName == entry.name,
+                                onClick = { onApplyAutoEqEntry(entry) },
+                                label = { Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MupaPalette.LogoCharcoal,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
             OutlinedTextField(
                 value = autoEqQuery,
                 onValueChange = onAutoEqQueryChange,
-                placeholder = { Text("mis. WH-1000XM5, Redmi Buds, AirPods...") },
+                placeholder = { Text("mis. OPPO Enco Buds 3 Pro, Redmi Buds, WH-1000XM5...") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (autoEqQuery.isNotEmpty()) {

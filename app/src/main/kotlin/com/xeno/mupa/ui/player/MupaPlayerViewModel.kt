@@ -798,9 +798,11 @@ class MupaPlayerViewModel @Inject constructor(
         val speed = st.playbackSpeed.coerceIn(0.50f, 2.0f)
         val pitch = st.playbackPitch.coerceIn(0.75f, 1.25f)
         MupaCrossfadeConfig.setUserPlaybackParameters(speed, pitch)
-        val desired = androidx.media3.common.PlaybackParameters(speed, pitch)
-        if (ctrl.playbackParameters != desired) {
-            ctrl.playbackParameters = desired
+        if (!MupaMediaSessionBridge.dispatchPlaybackParameters(speed, pitch)) {
+            val desired = androidx.media3.common.PlaybackParameters(speed, pitch)
+            if (ctrl.playbackParameters != desired) {
+                ctrl.playbackParameters = desired
+            }
         }
     }
 
@@ -2366,8 +2368,10 @@ class MupaPlayerViewModel @Inject constructor(
                     .apply()
             }
         }
-        withController { ctrl ->
-            ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(clamped, pitchNow)
+        if (!MupaMediaSessionBridge.dispatchPlaybackParameters(clamped, pitchNow)) {
+            withController { ctrl ->
+                ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(clamped, pitchNow)
+            }
         }
     }
 
@@ -2397,8 +2401,10 @@ class MupaPlayerViewModel @Inject constructor(
                     .apply()
             }
         }
-        withController { ctrl ->
-            ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(speedNow, clamped)
+        if (!MupaMediaSessionBridge.dispatchPlaybackParameters(speedNow, clamped)) {
+            withController { ctrl ->
+                ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(speedNow, clamped)
+            }
         }
     }
 
@@ -2428,8 +2434,10 @@ class MupaPlayerViewModel @Inject constructor(
                     .apply()
             }
         }
-        withController { ctrl ->
-            ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(clampedSpeed, clampedPitch)
+        if (!MupaMediaSessionBridge.dispatchPlaybackParameters(clampedSpeed, clampedPitch)) {
+            withController { ctrl ->
+                ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(clampedSpeed, clampedPitch)
+            }
         }
     }
 

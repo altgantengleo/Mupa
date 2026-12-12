@@ -68,4 +68,13 @@ class MupaV60LyricsCardAndSpeedTest {
         assertEquals(1, filtered.artists.size)
         assertEquals("sp_art_1", filtered.artists[0].id)
     }
+
+    @Test
+    fun curatedAutoEqContainsOppoEncoBuds3ProAndMatchesBluetoothName() {
+        val suggestions = com.xeno.mupa.data.audio.AutoEqRepository
+            .findCuratedSuggestionsForDevice("OPPO Enco Buds3 Pro")
+        assertEquals(3, suggestions.size)
+        assertTrue(suggestions.any { it.name.contains("OPPO Enco Buds 3 Pro", ignoreCase = true) })
+        assertTrue(suggestions.all { it.relativePath.startsWith("curated/") })
+    }
 }

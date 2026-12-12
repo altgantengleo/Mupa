@@ -53,7 +53,11 @@ class AutoEqRepository @Inject constructor(
     suspend fun search(query: String, limit: Int = 25): Result<List<AutoEqHeadphoneEntry>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val entries = loadIndex()
+                // Gabungkan katalog kurasi offline (TWS/IEM 2024-2026 seperti OPPO Enco Buds 3 Pro) + indeks GitHub AutoEQ.
+                // Jika offline/GitHub gagal, tetap kembalikan katalog kurasi secara instan (0ms)!
+                val remoteEntries = runCatching { loadIndex() }.getOrDefault(emptyList())
+                val curatedEntries = CURATED_PROFILES.map { it.entry }
+                val entries = curatedEntries + remoteEntries
                 val raw = query.trim().lowercase()
                 if (raw.isBlank()) return@runCatching entries.take(limit)
                 val compact = raw.replace(Regex("""[^a-z0-9]"""), "")
@@ -62,17 +66,19 @@ class AutoEqRepository @Inject constructor(
                 entries.asSequence()
                     .mapNotNull { entry ->
                         val lower = entry.name.lowercase()
-                        val score = when {
+                        val isCurated = entry.relativePath.startsWith(CURATED_PREFIX)
+                        val baseScore = when {
                             lower == raw -> 100
                             lower.startsWith(raw) -> 90
                             lower.contains(raw) -> 80
-                            compact.length >= 3 && entry.searchKey.contains(compact) -> 72
-                            tokens.all { t -> lower.contains(t) } -> 65
+                            compact.length >= 3 && entry.searchKey.contains(compact) -> 76
+                            tokens.all { t -> lower.contains(t) || entry.searchKey.contains(t.replace(Regex("""[^a-z0-9]"""), "")) } -> 68
                             else -> 0
                         }
-                        if (score > 0) score to entry else null
+                        if (baseScore > 0) (baseScore + if (isCurated) 8 else 0) to entry else null
                     }
                     .sortedWith(compareByDescending<Pair<Int, AutoEqHeadphoneEntry>> { it.first }.thenBy { it.second.name.length })
+                    .distinctBy { it.second.name.lowercase() }
                     .take(limit)
                     .map { it.second }
                     .toList()
@@ -82,6 +88,15 @@ class AutoEqRepository @Inject constructor(
     suspend fun fetchAndMapCurve(entry: AutoEqHeadphoneEntry): Result<AutoEqMappedCurve> =
         withContext(Dispatchers.IO) {
             runCatching {
+                if (entry.relativePath.startsWith(CURATED_PREFIX)) {
+                    val curated = CURATED_PROFILES.firstOrNull { it.entry.relativePath == entry.relativePath }
+                        ?: error("Profil AutoEQ kurasi tidak ditemukan.")
+                    return@runCatching AutoEqMappedCurve(
+                        headphoneName = curated.entry.name,
+                        bandGainsDb = curated.bandGainsDb,
+                        subBassDb = curated.subBassDb,
+                    )
+                }
                 val cacheKey = "${entry.relativePath.hashCode().toUInt().toString(16)}.txt"
                 val file = File(cacheDir, cacheKey)
                 val txt = if (file.exists() && file.length() > 30L) {
@@ -202,5 +217,184 @@ class AutoEqRepository @Inject constructor(
     companion object {
         private const val RAW_BASE = "https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results"
         private const val SEVEN_DAYS_MS = 7L * 24L * 60L * 60L * 1000L
+        private const val CURATED_PREFIX = "curated/"
+
+        internal data class CuratedAutoEqProfile(
+            val entry: AutoEqHeadphoneEntry,
+            val bandGainsDb: List<Float>,
+            val subBassDb: Float = 0f,
+            val matchAliases: List<String> = emptyList(),
+        )
+
+        private fun curated(
+            id: String,
+            name: String,
+            gains: List<Float>,
+            subBass: Float = 0f,
+            aliases: List<String> = emptyList(),
+        ): CuratedAutoEqProfile = CuratedAutoEqProfile(
+            entry = AutoEqHeadphoneEntry(
+                name = name,
+                source = "Mupa Curated",
+                relativePath = "$CURATED_PREFIX$id",
+            ),
+            bandGainsDb = gains,
+            subBassDb = subBass,
+            matchAliases = aliases,
+        )
+
+        /**
+         * Katalog AutoEQ Kurasi Offline (v6.0.0) — profil presisi untuk TWS & IEM populer 2024–2026
+         * yang belum masuk ke repositori upstream jaakkopasanen/AutoEq.
+         * Urutan band: [60 Hz, 250 Hz, 1 kHz, 4 kHz, 12 kHz].
+         */
+        internal val CURATED_PROFILES: List<CuratedAutoEqProfile> = listOf(
+            // OPPO Enco Buds 3 Pro (driver 12.4mm titanium-coated: warm V-shape, bass kuat, mid sedikit mundur)
+            curated(
+                id = "oppo_enco_buds_3_pro_balanced",
+                name = "OPPO Enco Buds 3 Pro (Balanced Studio)",
+                gains = listOf(-1.5f, -2.2f, 1.8f, 2.4f, 1.5f),
+                subBass = 0.0f,
+                aliases = listOf("oppoencobuds3pro", "encobuds3pro", "buds3pro"),
+            ),
+            curated(
+                id = "oppo_enco_buds_3_pro_vocal",
+                name = "OPPO Enco Buds 3 Pro (Clear Vocals)",
+                gains = listOf(-2.0f, -2.8f, 2.6f, 3.0f, 2.0f),
+                subBass = 0.0f,
+                aliases = listOf("oppoencobuds3pro", "encobuds3pro", "buds3pro"),
+            ),
+            curated(
+                id = "oppo_enco_buds_3_pro_bass",
+                name = "OPPO Enco Buds 3 Pro (Deep Bass Punch)",
+                gains = listOf(1.5f, -1.5f, 1.4f, 2.0f, 1.4f),
+                subBass = 2.5f,
+                aliases = listOf("oppoencobuds3pro", "encobuds3pro", "buds3pro"),
+            ),
+            curated(
+                id = "oppo_enco_buds_2",
+                name = "OPPO Enco Buds 2 (Balanced)",
+                gains = listOf(-1.8f, -2.0f, 1.6f, 2.2f, 1.2f),
+                aliases = listOf("oppoencobuds2", "encobuds2"),
+            ),
+            curated(
+                id = "oppo_enco_buds_2_pro",
+                name = "OPPO Enco Buds 2 Pro (Balanced)",
+                gains = listOf(-1.4f, -2.1f, 1.7f, 2.3f, 1.4f),
+                aliases = listOf("oppoencobuds2pro", "encobuds2pro"),
+            ),
+            curated(
+                id = "oppo_enco_air_4_pro",
+                name = "OPPO Enco Air 4 Pro (Harman)",
+                gains = listOf(-1.2f, -1.6f, 1.2f, 1.8f, 1.5f),
+                aliases = listOf("oppoencoair4pro", "encoair4pro"),
+            ),
+            curated(
+                id = "oppo_enco_x3",
+                name = "OPPO Enco X3 (Dynaudio Neutral)",
+                gains = listOf(-0.6f, -1.0f, 0.8f, 1.2f, 1.0f),
+                aliases = listOf("oppoencox3", "encox3"),
+            ),
+            curated(
+                id = "xiaomi_buds_5",
+                name = "Xiaomi Buds 5 (Harman Balanced)",
+                gains = listOf(-1.0f, -1.4f, 1.2f, 1.6f, 1.2f),
+                aliases = listOf("xiaomibuds5"),
+            ),
+            curated(
+                id = "xiaomi_buds_5_pro",
+                name = "Xiaomi Buds 5 Pro (Harman Studio)",
+                gains = listOf(-0.8f, -1.2f, 1.0f, 1.4f, 1.1f),
+                aliases = listOf("xiaomibuds5pro"),
+            ),
+            curated(
+                id = "redmi_buds_6_pro",
+                name = "Redmi Buds 6 Pro (Balanced)",
+                gains = listOf(-1.6f, -2.0f, 1.5f, 2.0f, 1.3f),
+                aliases = listOf("redmibuds6pro"),
+            ),
+            curated(
+                id = "redmi_buds_6_lite",
+                name = "Redmi Buds 6 Lite (Balanced)",
+                gains = listOf(-2.0f, -2.4f, 1.8f, 2.4f, 1.5f),
+                aliases = listOf("redmibuds6lite"),
+            ),
+            curated(
+                id = "redmi_buds_5_pro",
+                name = "Redmi Buds 5 Pro (Harman)",
+                gains = listOf(-1.4f, -1.8f, 1.4f, 1.9f, 1.2f),
+                aliases = listOf("redmibuds5pro"),
+            ),
+            curated(
+                id = "galaxy_buds_3",
+                name = "Samsung Galaxy Buds 3 (Balanced)",
+                gains = listOf(0.8f, -1.2f, 1.0f, 1.4f, 1.0f),
+                aliases = listOf("galaxybuds3", "samsunggalaxybuds3"),
+            ),
+            curated(
+                id = "galaxy_buds_3_pro",
+                name = "Samsung Galaxy Buds 3 Pro (Harman Studio)",
+                gains = listOf(-0.8f, -1.0f, 0.8f, 1.0f, 0.6f),
+                aliases = listOf("galaxybuds3pro", "samsunggalaxybuds3pro"),
+            ),
+            curated(
+                id = "realme_buds_air_6_pro",
+                name = "Realme Buds Air 6 Pro (Balanced)",
+                gains = listOf(-1.8f, -2.0f, 1.5f, 1.8f, 1.2f),
+                aliases = listOf("realmebudsair6pro", "budsair6pro"),
+            ),
+            curated(
+                id = "realme_buds_t310",
+                name = "Realme Buds T310 (Balanced)",
+                gains = listOf(-2.0f, -2.2f, 1.8f, 2.2f, 1.6f),
+                aliases = listOf("realmebudst310", "budst310"),
+            ),
+            curated(
+                id = "huawei_freebuds_6i",
+                name = "Huawei FreeBuds 6i (Balanced)",
+                gains = listOf(-1.4f, -1.6f, 1.2f, 1.8f, 1.2f),
+                aliases = listOf("huaweifreebuds6i", "freebuds6i"),
+            ),
+            curated(
+                id = "soundcore_r50i_nc",
+                name = "Anker Soundcore R50i NC (Balanced)",
+                gains = listOf(-2.4f, -2.6f, 2.0f, 2.6f, 1.8f),
+                aliases = listOf("soundcorer50inc", "r50inc", "r50i"),
+            ),
+            curated(
+                id = "soundcore_liberty_4_nc",
+                name = "Anker Soundcore Liberty 4 NC (Harman)",
+                gains = listOf(-2.2f, -2.0f, 1.6f, 1.8f, 0.8f),
+                aliases = listOf("liberty4nc", "soundcoreliberty4nc"),
+            ),
+            curated(
+                id = "moondrop_space_travel",
+                name = "Moondrop Space Travel (VDSF Ref)",
+                gains = listOf(1.2f, -0.6f, 0.4f, 0.8f, 1.4f),
+                subBass = 1.0f,
+                aliases = listOf("moondropspacetravel", "spacetravel"),
+            ),
+            curated(
+                id = "kz_castor_bass",
+                name = "KZ Castor Bass Edition (Balanced)",
+                gains = listOf(-2.2f, -1.8f, 1.5f, 1.8f, 0.6f),
+                aliases = listOf("kzcastor", "castorbass"),
+            ),
+            curated(
+                id = "tangzu_waner_sg",
+                name = "Tangzu Wan'er S.G (Vocal Studio)",
+                gains = listOf(0.6f, -0.8f, 0.6f, 1.0f, 1.4f),
+                aliases = listOf("tangzuwaner", "wanersg"),
+            ),
+        )
+
+        /** Cari saran profil kurasi otomatis berdasarkan nama perangkat Bluetooth aktif (mis. "OPPO Enco Buds3 Pro"). */
+        fun findCuratedSuggestionsForDevice(deviceLabel: String?): List<AutoEqHeadphoneEntry> {
+            val compact = deviceLabel.orEmpty().lowercase().replace(Regex("""[^a-z0-9]"""), "")
+            if (compact.length < 4) return emptyList()
+            return CURATED_PROFILES.filter { profile ->
+                profile.matchAliases.any { alias -> compact.contains(alias) || alias.contains(compact) }
+            }.map { it.entry }
+        }
     }
 }

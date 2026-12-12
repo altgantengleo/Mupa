@@ -599,6 +599,28 @@ class MupaCrossfadeEngine(
 
     fun currentActiveMixDsp(): MupaMixDspProcessor? = activeMixDsp
 
+    /** Terapkan Speed & Pitch Studio langsung ke dek aktif & standby dalam 0ms (tanpa menunggu MediaController IPC). */
+    fun applyPlaybackParametersDirect(speed: Float, pitch: Float) {
+        MupaCrossfadeConfig.setUserPlaybackParameters(speed, pitch)
+        val userParams = MupaCrossfadeConfig.getUserPlaybackParameters()
+        handler.removeCallbacks(tempoRecoveryRunnable)
+        isTempoRecoveryActive = false
+        currentPostSwapSpeed = userParams.speed
+        if (activePlayer.playbackParameters != userParams) {
+            activePlayer.playbackParameters = userParams
+        }
+        standbyPlayer?.let { standby ->
+            val desiredStandby = if (isCrossfading && abs(activeTempoLockRatio - 1f) >= 0.008f) {
+                PlaybackParameters((userParams.speed * activeTempoLockRatio).coerceIn(0.50f, 2.0f), userParams.pitch)
+            } else {
+                userParams
+            }
+            if (standby.playbackParameters != desiredStandby) {
+                standby.playbackParameters = desiredStandby
+            }
+        }
+    }
+
     fun release() {
         handler.removeCallbacksAndMessages(null)
         runCatching { activePlayer.removeListener(activeListener) }
