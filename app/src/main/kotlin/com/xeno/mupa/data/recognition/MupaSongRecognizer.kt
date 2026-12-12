@@ -73,10 +73,11 @@ object MupaSongRecognizer {
     private const val FFT_OUT = FFT_SIZE / 2 + 1
     private const val RING_SIZE = 256
     private const val MAX_PEAKS = 255
-    private const val SKIP_INITIAL_SAMPLES = (TARGET_SAMPLE_RATE * 0.35).toInt()
-    private const val WINDOW_1_SEC = 4.0
-    private const val WINDOW_2_SEC = 7.0
-    private const val MAX_RECORD_SEC = 10.2
+    private const val SKIP_INITIAL_SAMPLES = (TARGET_SAMPLE_RATE * 0.30).toInt()
+    private const val WINDOW_1_SEC = 3.2
+    private const val WINDOW_2_SEC = 5.6
+    private const val WINDOW_3_SEC = 8.2
+    private const val MAX_RECORD_SEC = 10.6
 
     private val HANNING = DoubleArray(FFT_SIZE) { i ->
         0.5 * (1.0 - cos(2.0 * PI * (i + 1).toDouble() / 2049.0))
@@ -122,6 +123,7 @@ object MupaSongRecognizer {
         val readBuf = ShortArray((minBuf / 2).coerceAtLeast(1024))
         var triedWindow1 = false
         var triedWindow2 = false
+        var triedWindow3 = false
         var maxPeakSeen = 0
         val startMs = System.currentTimeMillis()
 
@@ -154,13 +156,15 @@ object MupaSongRecognizer {
                 appendResampledTo16k(readBuf, read, sampleRate, collected16k)
                 val elapsedSec = (System.currentTimeMillis() - startMs) / 1000f
                 val statusMsg = when {
-                    elapsedSec < 3.2f -> "Mendengarkan musik di sekitar..."
-                    elapsedSec < 6.5f -> "Mencocokkan sidik jari frekuensi..."
+                    elapsedSec > 1.2f && normAmp < 0.13f -> "Suara agak pelan, dekatkan ke speaker..."
+                    elapsedSec < 3.0f -> "Mendengarkan musik di sekitar..."
+                    elapsedSec < 5.5f -> "Sinyal jernih · mencocokkan sidik jari audio..."
+                    elapsedSec < 8.0f -> "Memindai puncak melodi & vokal..."
                     else -> "Analisis mendalam (coba lebih dekat ke speaker)..."
                 }
                 onPhase(SongRecognitionPhase.Listening(normAmp, elapsedSec, statusMsg))
 
-                // Window 1 (~4 dtk): deteksi cepat untuk lagu jelas
+                // Window 1 (~3.2 dtk): deteksi kilat untuk musik jernih
                 if (!triedWindow1 && collected16k.size >= (TARGET_SAMPLE_RATE * WINDOW_1_SEC).toInt()) {
                     triedWindow1 = true
                     val slice = prepareCleanSlice(collected16k, fromIndex = SKIP_INITIAL_SAMPLES)
@@ -173,9 +177,21 @@ object MupaSongRecognizer {
                     }
                 }
 
-                // Window 2 (~7 dtk): ambil 5 detik terbaru (saat bagian vokal/chorus baru masuk)
+                // Window 2 (~5.6 dtk): 4.5 detik terbaru saat chorus/vokal masuk
                 if (!triedWindow2 && collected16k.size >= (TARGET_SAMPLE_RATE * WINDOW_2_SEC).toInt()) {
                     triedWindow2 = true
+                    val startIdx = (collected16k.size - (TARGET_SAMPLE_RATE * 4.5).toInt()).coerceAtLeast(SKIP_INITIAL_SAMPLES)
+                    val slice = prepareCleanSlice(collected16k, fromIndex = startIdx)
+                    val hit = runCatching { matchPcm16k(slice) }.getOrNull()
+                    if (hit != null) {
+                        onPhase(SongRecognitionPhase.Matched(hit))
+                        return@withContext hit
+                    }
+                }
+
+                // Window 3 (~8.2 dtk): 5 detik terbaru untuk lagu dengan intro panjang
+                if (!triedWindow3 && collected16k.size >= (TARGET_SAMPLE_RATE * WINDOW_3_SEC).toInt()) {
+                    triedWindow3 = true
                     val startIdx = (collected16k.size - TARGET_SAMPLE_RATE * 5).coerceAtLeast(SKIP_INITIAL_SAMPLES)
                     val slice = prepareCleanSlice(collected16k, fromIndex = startIdx)
                     val hit = runCatching { matchPcm16k(slice) }.getOrNull()
@@ -259,29 +275,112 @@ object MupaSongRecognizer {
     }
 
     /**
-     * Membuang DC-offset & menormalkan volume puncak rekaman ke ~-3 dBFS agar speaker pelan/jauh
-     * tetap menghasilkan spectral peak yang kuat pada RFFT 2048-pt.
+     * DSP pra-FFT v6.1.0:
+     * 1. High-Pass Filter ~85 Hz (1-pole IIR) membuang gemuruh ruangan/AC/getaran tangan.
+     * 2. DC-offset removal + Auto-Gain peak normalization (~-3 dBFS) + soft-clipping ringan
+     *    agar spektrum 250 Hz–5 kHz tetap tajam meski sumber suara pelan/jauh.
      */
     private fun prepareCleanSlice(samples: ArrayList<Short>, fromIndex: Int): ShortArray {
         val start = fromIndex.coerceIn(0, samples.size)
         val len = samples.size - start
         if (len <= 0) return ShortArray(0)
+
+        // 1-pole High-Pass Filter (~85 Hz @ 16 kHz, alpha = 0.967)
+        val hp = DoubleArray(len)
+        var prevIn = samples[start].toDouble()
+        var prevOut = 0.0
         var sum = 0.0
-        for (i in start until samples.size) {
-            sum += samples[i].toDouble()
+        for (i in 0 until len) {
+            val x = samples[start + i].toDouble()
+            val y = 0.967 * (prevOut + x - prevIn)
+            prevIn = x
+            prevOut = y
+            hp[i] = y
+            sum += y
         }
         val mean = sum / len
         var peak = 1.0
-        for (i in start until samples.size) {
-            val v = abs(samples[i].toDouble() - mean)
+        for (i in 0 until len) {
+            val v = abs(hp[i] - mean)
             if (v > peak) peak = v
         }
-        val targetPeak = 23_500.0
-        val gain = if (peak in 120.0..targetPeak) (targetPeak / peak).coerceAtMost(8.0) else 1.0
+        val targetPeak = 24_000.0
+        val gain = if (peak in 90.0..targetPeak) (targetPeak / peak).coerceAtMost(9.5) else 1.0
         return ShortArray(len) { idx ->
-            val centered = (samples[start + idx].toDouble() - mean) * gain
+            val centered = (hp[idx] - mean) * gain
             centered.toInt().coerceIn(-32768, 32767).toShort()
         }
+    }
+
+    /**
+     * Resolusi potongan lirik / nyanyian suara ke Judul + Artis lewat LRCLIB publik (0 API key, shared OkHttpClient).
+     * Mengembalikan null jika input lebih cocok dicari langsung sebagai judul/artis.
+     */
+    suspend fun resolveSpokenLyricsToSong(spokenText: String): RecognizedSongMatch? = withContext(Dispatchers.IO) {
+        val cleaned = spokenText.trim().replace(Regex("\\s+"), " ")
+        val words = cleaned.split(' ').filter { it.length >= 2 }
+        if (words.size < 3) return@withContext null
+
+        val encoded = java.net.URLEncoder.encode(cleaned, "UTF-8")
+        val url = "https://lrclib.net/api/search?q=$encoded"
+        val body = runCatching {
+            val client = sharedHttpClient
+            if (client != null) {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "Mupa/6.1.0 (Android)")
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@runCatching null
+                    resp.body?.string()
+                }
+            } else {
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 3_000
+                    readTimeout = 3_000
+                    setRequestProperty("User-Agent", "Mupa/6.1.0 (Android)")
+                }
+                try {
+                    if (conn.responseCode !in 200..299) null else conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                } finally {
+                    conn.disconnect()
+                }
+            }
+        }.getOrNull() ?: return@withContext null
+
+        val arr = runCatching { org.json.JSONArray(body) }.getOrNull() ?: return@withContext null
+        if (arr.length() == 0) return@withContext null
+
+        val queryTokens = words.map { it.lowercase() }.toSet()
+        var bestObj: JSONObject? = null
+        var bestScore = 0
+        val scanLimit = minOf(arr.length(), 8)
+        for (i in 0 until scanLimit) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val trackName = obj.optString("trackName").trim()
+            val artistName = obj.optString("artistName").trim()
+            if (trackName.isBlank() || artistName.isBlank()) continue
+            val plain = obj.optString("plainLyrics").lowercase()
+            val titleLower = trackName.lowercase()
+            var score = 0
+            if (plain.contains(cleaned.lowercase())) score += 8
+            if (titleLower.contains(cleaned.lowercase())) score += 6
+            for (tok in queryTokens) {
+                if (plain.contains(tok)) score += 2
+                if (titleLower.contains(tok)) score += 2
+            }
+            if (score > bestScore) {
+                bestScore = score
+                bestObj = obj
+            }
+        }
+        val winner = bestObj?.takeIf { bestScore >= 4 } ?: return@withContext null
+        RecognizedSongMatch(
+            title = winner.optString("trackName").trim(),
+            artist = winner.optString("artistName").trim(),
+            albumTitle = winner.optString("albumName").takeIf { it.isNotBlank() },
+        )
     }
 
     private fun appendResampledTo16k(

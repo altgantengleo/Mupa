@@ -30,27 +30,28 @@ class MupaLiquidDragPhysics(
     private val velocityAnim = Animatable(0f)
     private val velocityTracker = VelocityTracker()
 
-    private val valueSpec = spring<Float>(dampingRatio = 0.95f, stiffness = 900f, visibilityThreshold = 0.001f)
-    private val pressSpec = spring<Float>(dampingRatio = 1f, stiffness = 950f, visibilityThreshold = 0.001f)
-    private val scaleXSpec = spring<Float>(dampingRatio = 0.65f, stiffness = 280f, visibilityThreshold = 0.001f)
-    private val scaleYSpec = spring<Float>(dampingRatio = 0.72f, stiffness = 280f, visibilityThreshold = 0.001f)
-    private val velocitySpec = spring<Float>(dampingRatio = 0.6f, stiffness = 320f, visibilityThreshold = 0.01f)
+    // Critically-damped silky springs (selaras MupaMotion: 0 overshoot, halus & seimbang di 120 Hz)
+    private val valueSpec = spring<Float>(dampingRatio = 1.0f, stiffness = 540f, visibilityThreshold = 0.001f)
+    private val pressSpec = spring<Float>(dampingRatio = 1.0f, stiffness = 560f, visibilityThreshold = 0.001f)
+    private val scaleXSpec = spring<Float>(dampingRatio = 0.96f, stiffness = 420f, visibilityThreshold = 0.001f)
+    private val scaleYSpec = spring<Float>(dampingRatio = 0.98f, stiffness = 440f, visibilityThreshold = 0.001f)
+    private val velocitySpec = spring<Float>(dampingRatio = 0.96f, stiffness = 380f, visibilityThreshold = 0.01f)
 
     val value: Float get() = valueAnim.value
     val targetValue: Float get() = valueAnim.targetValue
     val pressProgress: Float get() = pressAnim.value
     val velocity: Float get() = velocityAnim.value
 
-    /** Skala horizontal dengan efek memanjang (gel-stretch) saat digeser cepat. */
-    fun squishedScaleX(maxStretch: Float = 0.18f): Float {
-        val v = (velocity / 48f).coerceIn(-maxStretch, maxStretch)
-        return scaleXAnim.value / (1f - v * 0.72f)
+    /** Skala horizontal dengan efek memanjang halus (gel-stretch) saat digeser cepat. */
+    fun squishedScaleX(maxStretch: Float = 0.10f): Float {
+        val v = (velocity / 56f).coerceIn(-maxStretch, maxStretch)
+        return scaleXAnim.value / (1f - kotlin.math.abs(v) * 0.45f)
     }
 
     /** Skala vertikal dengan efek menyusut halus (konservasi volume gel) saat digeser cepat. */
-    fun squishedScaleY(maxSquish: Float = 0.16f): Float {
-        val v = (velocity / 48f).coerceIn(-maxSquish, maxSquish)
-        return scaleYAnim.value * (1f - kotlin.math.abs(v) * 0.28f)
+    fun squishedScaleY(maxSquish: Float = 0.08f): Float {
+        val v = (velocity / 56f).coerceIn(-maxSquish, maxSquish)
+        return scaleYAnim.value * (1f - kotlin.math.abs(v) * 0.22f)
     }
 
     fun onPressStart() {

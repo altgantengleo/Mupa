@@ -294,7 +294,9 @@ fun SearchScreen(
 
     contextTrack?.let { tr ->
         val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
-        val isFav = tr.isFavorite || tr.id in uiState.favoriteTrackIds
+        val isFav = tr.isFavorite ||
+            tr.id in uiState.favoriteTrackIds ||
+            com.xeno.mupa.data.offline.OfflineDownloadRepository.buildDuplicateKeys(tr).any { it in uiState.favoriteMatchKeys }
         MupaTrackContextSheet(
             visible = true,
             title = disp.title,

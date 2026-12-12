@@ -520,12 +520,12 @@ class MupaPlayerViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            favoritesRepository.favoriteIds.collect { favIds ->
+            favoritesRepository.favorites.collect {
                 _uiState.update { state ->
                     val cur = state.currentTrack
-                    val updatedCur = cur?.copy(isFavorite = cur.id in favIds)
+                    val updatedCur = cur?.copy(isFavorite = favoritesRepository.isTrackFavorited(cur))
                     val updatedQueue = state.queue.map { t ->
-                        val fav = t.id in favIds
+                        val fav = favoritesRepository.isTrackFavorited(t)
                         if (t.isFavorite == fav) t else t.copy(isFavorite = fav)
                     }
                     state.copy(currentTrack = updatedCur, queue = updatedQueue)
@@ -742,7 +742,7 @@ class MupaPlayerViewModel @Inject constructor(
             val restored = queueStore.load() ?: return@launch
             if (restored.items.isNotEmpty()) {
                 val restoredTracks = restored.items.map { item ->
-                    Track(
+                    val base = Track(
                         id = item.id,
                         title = item.title,
                         artistName = item.artistName,
@@ -751,8 +751,9 @@ class MupaPlayerViewModel @Inject constructor(
                         artworkUrl = item.artworkUrl,
                         sourceType = runCatching { AudioSourceType.valueOf(item.sourceType) }
                             .getOrDefault(AudioSourceType.STREAMING),
-                        isFavorite = favoritesRepository.isFavorite(item.id),
+                        isFavorite = false,
                     )
+                    base.copy(isFavorite = favoritesRepository.isTrackFavorited(base))
                 }.filter { track ->
                     // Pastikan URI lokal yang dipulihkan masih terbaca
                     track.sourceType != AudioSourceType.LOCAL ||
@@ -1913,6 +1914,9 @@ class MupaPlayerViewModel @Inject constructor(
     fun toggleFavoriteCurrent() {
         val current = _uiState.value.currentTrack ?: return
         val newFavorite = favoritesRepository.toggleFavorite(current)
+        if (newFavorite) {
+            brainEngine.onExplicitFavoriteAsync(current)
+        }
         _uiState.update { state ->
             val cur = state.currentTrack ?: return@update state
             val updated = cur.copy(isFavorite = newFavorite)

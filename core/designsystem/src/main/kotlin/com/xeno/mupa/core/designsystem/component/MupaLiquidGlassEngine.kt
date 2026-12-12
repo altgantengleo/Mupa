@@ -212,10 +212,10 @@ internal object MupaOpticalGlassShaderApi33 {
             }
         }
 
-        // Kurva lensa sirkular optik murni: 0 di tengah, naik curam halus di bibir kaca
-        float circleMap(float x) {
-            float xc = clamp(x, 0.0, 0.999);
-            return 1.0 - sqrt(1.0 - xc * xc);
+        // Kurva lensa halus C2 (tanpa puncak tajam di tepi agar bilah lebar seperti nav bawah tetap lurus & presisi)
+        float smoothLensCurve(float x) {
+            float xc = clamp(x, 0.0, 1.0);
+            return xc * xc * (0.65 + 0.35 * xc);
         }
 
         float2 clampUv(float2 p, float2 sz) {
@@ -251,23 +251,23 @@ internal object MupaOpticalGlassShaderApi33 {
             if (distFromEdge >= safeBezel && touchFalloff < 0.002) {
                 col = uBackdrop.eval(clampUv(fragCoord, uSize)).rgb;
             } else {
-                float gradRadius = min(r * 1.45, min(halfSize.x, halfSize.y));
+                float gradRadius = min(r * 1.15, min(halfSize.x, halfSize.y));
                 float2 baseGrad = gradSdRoundRect(p, halfSize, gradRadius);
                 float2 radial = p / max(length(p), 0.0001);
-                float2 combinedGrad = baseGrad + radial * (uDepthEffect * 0.45);
+                float2 combinedGrad = baseGrad + radial * (uDepthEffect * 0.25);
                 dir = combinedGrad / max(length(combinedGrad), 0.0001);
 
                 float edgeFactor = clamp(1.0 - distFromEdge / safeBezel, 0.0, 1.0);
-                rimCurve = circleMap(edgeFactor);
-                nz = sqrt(clamp(1.0 - rimCurve * 0.78, 0.10, 1.0));
+                rimCurve = smoothLensCurve(edgeFactor);
+                nz = sqrt(clamp(1.0 - rimCurve * 0.72, 0.12, 1.0));
 
-                float refractPx = uRefractStrength * (1.0 + uPress * 0.38);
+                float refractPx = uRefractStrength * (1.0 + uPress * 0.30);
                 float2 refractOffset = -dir * (rimCurve * refractPx) + touchRefract;
                 float2 sampleBase = fragCoord + refractOffset;
 
-                // 7-Band Spectral Prismatic Dispersion hanya di tepi refraksi aktif
-                float quadMod = 0.55 + 0.45 * abs((p.x * p.y) / max(halfSize.x * halfSize.y, 1.0));
-                float disp = uDispersion * rimCurve * quadMod * (1.0 + uPress * 0.85);
+                // 7-Band Spectral Prismatic Dispersion halus pada tepi refraksi aktif
+                float quadMod = 0.45 + 0.55 * abs((p.x * p.y) / max(halfSize.x * halfSize.y, 1.0));
+                float disp = uDispersion * rimCurve * quadMod * (1.0 + uPress * 0.65);
                 if (disp > 0.18) {
                     float2 dVec = dir * disp;
                     half3 cR = uBackdrop.eval(clampUv(sampleBase - dVec, uSize)).rgb;
@@ -337,7 +337,7 @@ internal object MupaOpticalGlassShaderApi33 {
         bezelWidthPx: Float,
         refractStrengthPx: Float,
         dispersionPx: Float,
-        depthEffect: Float = 0.28f,
+        depthEffect: Float = 0.0f,
         luminance: Float,
         accentColor: Color,
         touchPos: Offset,

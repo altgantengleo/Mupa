@@ -465,7 +465,7 @@ class LibraryViewModel @Inject constructor(
                 if (source == AudioSourceType.LOCAL) {
                     val mergedLocal = LinkedHashMap<String, Track>()
                     localTracks.forEach { t ->
-                        mergedLocal[t.id] = t.copy(isFavorite = t.isFavorite || t.id in favIdSet)
+                        mergedLocal[t.id] = t.copy(isFavorite = t.isFavorite || t.id in favIdSet || favoritesRepository.isTrackFavorited(t))
                     }
                     sourceFavs.forEach { fav ->
                         mergedLocal.putIfAbsent(fav.id, fav.copy(isFavorite = true))
@@ -500,7 +500,7 @@ class LibraryViewModel @Inject constructor(
             merged[fav.id] = fav.copy(isFavorite = true)
         }
         baseTracks.forEach { t ->
-            merged.putIfAbsent(t.id, t.copy(isFavorite = t.id in favIdSet))
+            merged.putIfAbsent(t.id, t.copy(isFavorite = t.id in favIdSet || favoritesRepository.isTrackFavorited(t)))
         }
         _uiState.update {
             it.copy(

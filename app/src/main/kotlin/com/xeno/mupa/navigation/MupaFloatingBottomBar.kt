@@ -242,8 +242,8 @@ fun MupaFloatingBottomBar(
                             )
                             translationX = clampedCenter - halfLensPx
                             alpha = lensAlpha
-                            scaleX = lensScale * dragPhysics.squishedScaleX(maxStretch = 0.14f)
-                            scaleY = lensScale * dragPhysics.squishedScaleY(maxSquish = 0.10f)
+                            scaleX = lensScale * dragPhysics.squishedScaleX(maxStretch = 0.08f)
+                            scaleY = lensScale * dragPhysics.squishedScaleY(maxSquish = 0.05f)
                             shape = MupaRadii.Pill
                         }
                         .clip(MupaRadii.Pill)

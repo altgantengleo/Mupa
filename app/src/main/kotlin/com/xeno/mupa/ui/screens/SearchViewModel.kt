@@ -214,6 +214,7 @@ data class SearchUiState(
     val trendingTracks: List<Track> = emptyList(),
     val trendingArtists: List<Artist> = emptyList(),
     val favoriteTrackIds: Set<String> = emptySet(),
+    val favoriteMatchKeys: Set<String> = emptySet(),
     val savedCollectionIds: Set<String> = emptySet(),
     val offlineTrackIds: Set<String> = emptySet(),
     val localImportTrackKeys: Set<String> = emptySet(),
@@ -287,6 +288,11 @@ class SearchViewModel @Inject constructor(
         viewModelScope.launch {
             favoritesRepository.favoriteIds.collect { ids ->
                 _uiState.update { it.copy(favoriteTrackIds = ids) }
+            }
+        }
+        viewModelScope.launch {
+            favoritesRepository.favoriteMatchKeys.collect { keys ->
+                _uiState.update { it.copy(favoriteMatchKeys = keys) }
             }
         }
         viewModelScope.launch {

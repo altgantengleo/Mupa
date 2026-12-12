@@ -70,6 +70,22 @@ class FavoritesRepository internal constructor(
         }
     }
 
+    /**
+     * Kunci normalisasi lintas-ID & lintas-sumber (judul + artis) agar lagu favorit lama
+     * tetap terdeteksi sebagai favorit di Now Playing, Beranda, Cari, & Antrean meski ID provider berbeda.
+     */
+    val favoriteMatchKeys: StateFlow<Set<String>> = MutableStateFlow<Set<String>>(emptySet()).also { keysFlow ->
+        ioScope.launch {
+            _favorites.collect { list ->
+                val keys = HashSet<String>(list.size * 2)
+                for (t in list) {
+                    keys.addAll(OfflineDownloadRepository.buildDuplicateKeys(t))
+                }
+                keysFlow.value = keys
+            }
+        }
+    }
+
     fun favoritesForSource(source: AudioSourceType): Flow<List<Track>> =
         _favorites.map { list -> list.filter { it.sourceType == source } }
 
@@ -116,9 +132,10 @@ class FavoritesRepository internal constructor(
         if (current.any { it.id == track.id }) return true
         val keys = OfflineDownloadRepository.buildDuplicateKeys(track)
         if (keys.isEmpty()) return false
+        val cachedKeys = favoriteMatchKeys.value
+        if (cachedKeys.isNotEmpty() && keys.any { it in cachedKeys }) return true
         return current.any { existing ->
-            existing.sourceType == track.sourceType &&
-                OfflineDownloadRepository.buildDuplicateKeys(existing).any { it in keys }
+            OfflineDownloadRepository.buildDuplicateKeys(existing).any { it in keys }
         }
     }
 
@@ -127,9 +144,14 @@ class FavoritesRepository internal constructor(
         if (exactIdx >= 0) return exactIdx
         val targetKeys = OfflineDownloadRepository.buildDuplicateKeys(track)
         if (targetKeys.isEmpty()) return -1
-        return list.indexOfFirst { existing ->
+        // Prioritaskan sumber yang sama, lalu cocokkan lintas-sumber agar unfavorite/dedup selalu konsisten
+        val sameSourceIdx = list.indexOfFirst { existing ->
             existing.sourceType == track.sourceType &&
                 OfflineDownloadRepository.buildDuplicateKeys(existing).any { it in targetKeys }
+        }
+        if (sameSourceIdx >= 0) return sameSourceIdx
+        return list.indexOfFirst { existing ->
+            OfflineDownloadRepository.buildDuplicateKeys(existing).any { it in targetKeys }
         }
     }
 

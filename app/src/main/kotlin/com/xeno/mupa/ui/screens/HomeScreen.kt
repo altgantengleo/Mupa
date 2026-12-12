@@ -206,6 +206,7 @@ data class HomeUiState(
     val mixSeed: Int = 0,
     val refreshNonce: Int = 0,
     val favoriteTrackIds: Set<String> = emptySet(),
+    val favoriteMatchKeys: Set<String> = emptySet(),
     val offlineTrackIds: Set<String> = emptySet(),
     val userPlaylists: List<com.xeno.mupa.data.playlists.MupaUserPlaylist> = emptyList(),
     val spotifyRecentlyPlayed: List<Track> = emptyList(),
@@ -253,12 +254,22 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             combine(
                 favoritesRepository.favoriteIds,
+                favoritesRepository.favoriteMatchKeys,
                 offlineDownloadRepository.offlineTrackIds,
                 userPlaylistStore.playlists,
-            ) { favs, offIds, pls -> Triple(favs, offIds, pls) }.collect { (favs, offIds, pls) ->
+            ) { favs, favKeys, offIds, pls -> arrayOf<Any>(favs, favKeys, offIds, pls) }.collect { arr ->
+                @Suppress("UNCHECKED_CAST")
+                val favs = arr[0] as Set<String>
+                @Suppress("UNCHECKED_CAST")
+                val favKeys = arr[1] as Set<String>
+                @Suppress("UNCHECKED_CAST")
+                val offIds = arr[2] as Set<String>
+                @Suppress("UNCHECKED_CAST")
+                val pls = arr[3] as List<com.xeno.mupa.data.playlists.MupaUserPlaylist>
                 _uiState.update {
                     it.copy(
                         favoriteTrackIds = favs,
+                        favoriteMatchKeys = favKeys,
                         offlineTrackIds = offIds,
                         userPlaylists = pls,
                     )
@@ -858,7 +869,9 @@ fun HomeScreen(
     // v5.3.0: Menu aksi lagu saat menahan (long-press) sampul lagu di Beranda (Favorit, Putar Berikutnya, Antrean, Playlist, Unduh)
     contextTrack?.let { tr ->
         val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
-        val isFav = tr.isFavorite || tr.id in uiState.favoriteTrackIds
+        val isFav = tr.isFavorite ||
+            tr.id in uiState.favoriteTrackIds ||
+            OfflineDownloadRepository.buildDuplicateKeys(tr).any { it in uiState.favoriteMatchKeys }
         com.xeno.mupa.core.designsystem.component.MupaTrackContextSheet(
             visible = true,
             title = disp.title,
