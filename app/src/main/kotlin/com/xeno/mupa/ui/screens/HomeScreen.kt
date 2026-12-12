@@ -210,6 +210,7 @@ data class HomeUiState(
     val userPlaylists: List<com.xeno.mupa.data.playlists.MupaUserPlaylist> = emptyList(),
     val spotifyRecentlyPlayed: List<Track> = emptyList(),
     val spotifyTopTracks: List<Track> = emptyList(),
+    val dailyMixes: List<com.xeno.mupa.data.brain.MupaDailyMixCluster> = emptyList(),
 )
 
 @HiltViewModel
@@ -224,6 +225,7 @@ class HomeViewModel @Inject constructor(
     private val favoritesRepository: com.xeno.mupa.data.favorites.FavoritesRepository,
     private val userPlaylistStore: com.xeno.mupa.data.playlists.UserPlaylistStore,
     private val spotifyPersonalRepository: com.xeno.mupa.data.spotify.MupaSpotifyPersonalRepository,
+    private val brainEngine: com.xeno.mupa.data.brain.MupaBrainEngine,
 ) : ViewModel() {
 
     private val initialSlot = Calendar.getInstance().get(Calendar.HOUR_OF_DAY) / 3
@@ -242,6 +244,12 @@ class HomeViewModel @Inject constructor(
     private var loadJob: Job? = null
 
     init {
+        viewModelScope.launch {
+            brainEngine.ensureInitialized()
+            brainEngine.dailyMixes.collect { mixes ->
+                _uiState.update { it.copy(dailyMixes = mixes) }
+            }
+        }
         viewModelScope.launch {
             combine(
                 favoritesRepository.favoriteIds,
@@ -665,14 +673,24 @@ class HomeViewModel @Inject constructor(
                         rawHero.copy(tracks = rawHero.tracks.drop(shift) + rawHero.tracks.take(shift))
                     } else {
                         rawHero
+                    }?.let { hero ->
+                        val rerankedHero = brainEngine.rerankTracks(
+                            tracks = hero.tracks,
+                            surface = com.xeno.mupa.data.brain.MupaBrainSurface.HOME_PICKS,
+                        )
+                        hero.copy(tracks = rerankedHero.ifEmpty { hero.tracks })
                     }
                     // Mupa v3.6.0: Rak adaptif berbasis Taste Profile on-device ("Sesuai Seleramu · [Top Genre]")
                     val topTaste = listeningStatsRepository.stats.value.tasteProfile.topGenres.firstOrNull()
                     val tasteShelf = if (source == AudioSourceType.STREAMING && topTaste != null && mood == HomeMood.FOR_YOU) {
                         val tasteTracks = runCatching {
-                            musicSource.searchTracks(topTaste.scene.searchQuery, AudioSourceType.STREAMING)
+                            val rawTaste = musicSource.searchTracks(topTaste.scene.searchQuery, AudioSourceType.STREAMING)
                                 .getOrDefault(emptyList())
-                                .take(14)
+                                .take(18)
+                            brainEngine.rerankTracks(
+                                tracks = rawTaste,
+                                surface = com.xeno.mupa.data.brain.MupaBrainSurface.DISCOVER,
+                            ).take(14)
                         }.getOrDefault(emptyList())
                         if (tasteTracks.size >= 3) {
                             Playlist(
@@ -1519,6 +1537,55 @@ fun HomeScreen(
                                                 }
                                             },
                                             onLongClick = { contextTrack = track },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Mupa v6.1.0: Daily Mix otomatis 100% on-device dari graf co-listening Mupa Brain
+                    if (uiState.activeSource == AudioSourceType.STREAMING && uiState.dailyMixes.isNotEmpty()) {
+                        item(key = "home_mupa_daily_mixes") {
+                            val allKnownTracks = remember(
+                                uiState.recentlyPlayedTracks,
+                                uiState.onRepeatTracks,
+                                uiState.shelves,
+                                uiState.mixHero,
+                            ) {
+                                buildList {
+                                    addAll(uiState.recentlyPlayedTracks)
+                                    addAll(uiState.onRepeatTracks)
+                                    uiState.mixHero?.tracks?.let { addAll(it) }
+                                    uiState.shelves.forEach { addAll(it.tracks) }
+                                }.associateBy { it.id }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                MupaSectionHeader(
+                                    title = "Daily Mix Untukmu",
+                                    subtitle = "Diracik otomatis on-device dari pola dengar akhirmu",
+                                    modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    itemsIndexed(
+                                        items = uiState.dailyMixes,
+                                        key = { _, mix -> mix.id },
+                                    ) { _, mix ->
+                                        MupaCoverCard(
+                                            title = mix.title,
+                                            subtitle = mix.subtitle,
+                                            artworkUrl = mix.coverArtworkUrls.firstOrNull(),
+                                            onClick = {
+                                                val seedTracks = mix.seedTrackIds.mapNotNull { allKnownTracks[it] }
+                                                when {
+                                                    seedTracks.size >= 2 -> onPlayTrack(seedTracks, 0)
+                                                    seedTracks.size == 1 && onPlaySingleRadio != null -> onPlaySingleRadio(seedTracks.first())
+                                                    seedTracks.size == 1 -> onPlayTrack(seedTracks, 0)
+                                                }
+                                            },
                                         )
                                     }
                                 }

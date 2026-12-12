@@ -94,6 +94,7 @@ class MupaPlayerViewModel @Inject constructor(
     private val listenBrainzClient: com.xeno.mupa.data.streaming.ListenBrainzClient,
     private val sponsorBlockRepository: com.xeno.mupa.data.playback.MupaSponsorBlockRepository,
     private val animatedArtworkRepository: com.xeno.mupa.data.artwork.AppleMusicAnimatedArtworkRepository,
+    private val brainEngine: com.xeno.mupa.data.brain.MupaBrainEngine,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MupaPlayerUiState())
@@ -140,8 +141,10 @@ class MupaPlayerViewModel @Inject constructor(
     private var lastListenTickElapsedMs: Long = 0L
     private var pendingListenedMs: Long = 0L
     private var activeListenTrackId: String? = null
+    private var activeListenTrack: Track? = null
     private var activeListenAccumulatedSec: Int = 0
     private var activeListenScrobbled: Boolean = false
+    private var activeListenBrainReported: Boolean = false
     private var activeListenStartedEpochSec: Long = 0L
     private var activeSponsorTrackId: String? = null
     @Volatile
@@ -151,9 +154,18 @@ class MupaPlayerViewModel @Inject constructor(
     private var sponsorBannerClearJob: Job? = null
 
     private fun resetListenBrainzSession(track: Track) {
+        // Laporkan sesi lagu sebelumnya ke Mupa Brain jika belum dilaporkan (seek-immune wall-clock fraction)
+        val prevTrack = activeListenTrack
+        if (prevTrack != null && prevTrack.id != track.id && !activeListenBrainReported && activeListenAccumulatedSec > 0) {
+            val prevDurSec = ((prevTrack.durationMs.takeIf { it > 0L } ?: 180_000L) / 1000L).coerceAtLeast(30L)
+            val fraction = (activeListenAccumulatedSec.toDouble() / prevDurSec.toDouble()).coerceIn(0.0, 1.0)
+            brainEngine.onListenSessionAsync(prevTrack, fraction)
+        }
         activeListenTrackId = track.id
+        activeListenTrack = track
         activeListenAccumulatedSec = 0
         activeListenScrobbled = false
+        activeListenBrainReported = false
         activeListenStartedEpochSec = System.currentTimeMillis() / 1000L
         viewModelScope.launch(Dispatchers.IO) {
             val prefs = runCatching { preferencesRepository.userPreferences.firstOrNull() }.getOrNull() ?: return@launch
@@ -176,6 +188,11 @@ class MupaPlayerViewModel @Inject constructor(
                     val thresholdSec = if (durSec > 0) (durSec / 2).coerceIn(30, 240) else 60
                     if (activeListenAccumulatedSec >= thresholdSec) {
                         activeListenScrobbled = true
+                        if (!activeListenBrainReported) {
+                            activeListenBrainReported = true
+                            val frac = if (durSec > 0) (activeListenAccumulatedSec.toDouble() / durSec.toDouble()).coerceIn(0.5, 1.0) else 0.75
+                            brainEngine.onListenSessionAsync(target, frac)
+                        }
                         val startedSec = activeListenStartedEpochSec.takeIf { it > 0L } ?: (System.currentTimeMillis() / 1000L)
                         viewModelScope.launch(Dispatchers.IO) {
                             val prefs = runCatching { preferencesRepository.userPreferences.firstOrNull() }.getOrNull() ?: return@launch
@@ -1593,13 +1610,17 @@ class MupaPlayerViewModel @Inject constructor(
                 val rawCandidates = (relatedFromCatalog + ytNext)
                     .filterNot { it.id in dismissedSmartPickIds }
 
-                SmartQueueFilter.filterAndOrderRadioCandidates(
+                val filteredRadio = SmartQueueFilter.filterAndOrderRadioCandidates(
                     seed = snapshot.currentTrack ?: seed,
                     candidates = rawCandidates,
                     existingQueue = snapshot.queue,
                     recentTrackIds = snapshot.recentPlayedIds.toSet(),
                     skippedTrackIds = quickSkippedTrackIds.toSet() + listeningStatsRepository.stats.value.tasteProfile.skippedTrackIds,
                     trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
+                )
+                brainEngine.rerankTracks(
+                    tracks = filteredRadio,
+                    surface = com.xeno.mupa.data.brain.MupaBrainSurface.AUTO_QUEUE,
                 ).take(5).ifEmpty {
                     // Fallback cerdas ke kolam offline jika jaringan sedang tersendat
                     OfflineSmartQueueEngine.pickSmartOfflineTracks(

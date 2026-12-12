@@ -187,6 +187,7 @@ internal object MupaOpticalGlassShaderApi33 {
         uniform float uBezelWidth;
         uniform float uRefractStrength;
         uniform float uDispersion;
+        uniform float uDepthEffect;
         uniform float uLuminance;
         uniform float3 uAccentRgb;
         uniform float2 uTouchPos;
@@ -194,8 +195,27 @@ internal object MupaOpticalGlassShaderApi33 {
         uniform float uIsOled;
 
         float sdRoundRect(float2 p, float2 b, float r) {
-            float2 q = abs(p) - b + float2(r);
-            return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+            float2 q = abs(p) - (b - float2(r));
+            return length(max(q, 0.0)) - r + min(max(q.x, q.y), 0.0);
+        }
+
+        // Gradien SDF analitik 1-shot (lebih tajam di sudut & 4x lebih hemat daripada finite-difference)
+        float2 gradSdRoundRect(float2 p, float2 b, float r) {
+            float2 q = abs(p) - (b - float2(r));
+            if (q.x >= 0.0 || q.y >= 0.0) {
+                float2 m = max(q, 0.0);
+                float len = max(length(m), 0.0001);
+                return sign(p) * (m / len);
+            } else {
+                float gx = step(q.y, q.x);
+                return sign(p) * float2(gx, 1.0 - gx);
+            }
+        }
+
+        // Kurva lensa sirkular optik murni: 0 di tengah, naik curam halus di bibir kaca
+        float circleMap(float x) {
+            float xc = clamp(x, 0.0, 0.999);
+            return 1.0 - sqrt(1.0 - xc * xc);
         }
 
         float2 clampUv(float2 p, float2 sz) {
@@ -209,41 +229,64 @@ internal object MupaOpticalGlassShaderApi33 {
 
             float d = sdRoundRect(p, halfSize, r);
             float distFromEdge = max(-d, 0.0);
-
-            // Gradien SDF halus menunjuk ke tepi luar
-            float2 grad = float2(
-                sdRoundRect(p + float2(1.0, 0.0), halfSize, r) - sdRoundRect(p - float2(1.0, 0.0), halfSize, r),
-                sdRoundRect(p + float2(0.0, 1.0), halfSize, r) - sdRoundRect(p - float2(0.0, 1.0), halfSize, r)
-            );
-            float2 dir = grad / max(length(grad), 0.0001);
-
-            // Profil kelengkungan lensa C1: 0 di tengah, melengkung halus di bibir (0 garis medial!)
-            float safeBezel = clamp(uBezelWidth, 4.0, min(uSize.x, uSize.y) * 0.42);
-            float t = clamp(distFromEdge / safeBezel, 0.0, 1.0);
-            float rimCurve = (1.0 - t) * (1.0 - t);
-            float nz = sqrt(clamp(1.0 - rimCurve * 0.74, 0.10, 1.0));
-
-            // Pembiasan Snell di bibir kaca
-            float refractPx = uRefractStrength * (1.0 + uPress * 0.35);
-            float2 refractOffset = -dir * rimCurve * refractPx;
+            float safeBezel = clamp(uBezelWidth, 4.0, min(uSize.x, uSize.y) * 0.44);
 
             // Lensa sentuh interaktif mengikuti jari langsung di GPU
             float touchFalloff = 0.0;
+            float2 touchRefract = float2(0.0);
             if (uPress > 0.001 && uTouchPos.x >= 0.0) {
                 float2 toTouch = fragCoord - uTouchPos;
                 float touchRad = max(min(uSize.x, uSize.y) * 0.95, 42.0);
                 touchFalloff = exp(-dot(toTouch, toTouch) / (touchRad * touchRad));
                 float2 touchDir = toTouch / max(length(toTouch), 1.0);
-                refractOffset -= touchDir * (touchFalloff * uPress * 4.5);
+                touchRefract = -touchDir * (touchFalloff * uPress * 4.8);
             }
 
-            // Dispersi kromatik prismatik RGB pada tepi lengkung
-            float disp = uDispersion * rimCurve * (1.0 + uPress * 0.85);
-            float2 sampleBase = fragCoord + refractOffset;
-            half4 sampleR = uBackdrop.eval(clampUv(sampleBase - dir * disp, uSize));
-            half4 sampleG = uBackdrop.eval(clampUv(sampleBase, uSize));
-            half4 sampleB = uBackdrop.eval(clampUv(sampleBase + dir * disp, uSize));
-            half3 col = half3(sampleR.r, sampleG.g, sampleB.b);
+            // Fast-path interior: di luar zona bezel & tanpa sentuhan, cukup 1-tap lookup + vibrancy + veil
+            half3 col;
+            float rimCurve = 0.0;
+            float nz = 1.0;
+            float2 dir = float2(0.0, -1.0);
+
+            if (distFromEdge >= safeBezel && touchFalloff < 0.002) {
+                col = uBackdrop.eval(clampUv(fragCoord, uSize)).rgb;
+            } else {
+                float gradRadius = min(r * 1.45, min(halfSize.x, halfSize.y));
+                float2 baseGrad = gradSdRoundRect(p, halfSize, gradRadius);
+                float2 radial = p / max(length(p), 0.0001);
+                float2 combinedGrad = baseGrad + radial * (uDepthEffect * 0.45);
+                dir = combinedGrad / max(length(combinedGrad), 0.0001);
+
+                float edgeFactor = clamp(1.0 - distFromEdge / safeBezel, 0.0, 1.0);
+                rimCurve = circleMap(edgeFactor);
+                nz = sqrt(clamp(1.0 - rimCurve * 0.78, 0.10, 1.0));
+
+                float refractPx = uRefractStrength * (1.0 + uPress * 0.38);
+                float2 refractOffset = -dir * (rimCurve * refractPx) + touchRefract;
+                float2 sampleBase = fragCoord + refractOffset;
+
+                // 7-Band Spectral Prismatic Dispersion hanya di tepi refraksi aktif
+                float quadMod = 0.55 + 0.45 * abs((p.x * p.y) / max(halfSize.x * halfSize.y, 1.0));
+                float disp = uDispersion * rimCurve * quadMod * (1.0 + uPress * 0.85);
+                if (disp > 0.18) {
+                    float2 dVec = dir * disp;
+                    half3 cR = uBackdrop.eval(clampUv(sampleBase - dVec, uSize)).rgb;
+                    half3 cO = uBackdrop.eval(clampUv(sampleBase - dVec * 0.667, uSize)).rgb;
+                    half3 cY = uBackdrop.eval(clampUv(sampleBase - dVec * 0.333, uSize)).rgb;
+                    half3 cG = uBackdrop.eval(clampUv(sampleBase, uSize)).rgb;
+                    half3 cC = uBackdrop.eval(clampUv(sampleBase + dVec * 0.333, uSize)).rgb;
+                    half3 cB = uBackdrop.eval(clampUv(sampleBase + dVec * 0.667, uSize)).rgb;
+                    half3 cP = uBackdrop.eval(clampUv(sampleBase + dVec, uSize)).rgb;
+
+                    col = half3(
+                        cR.r * half(0.286) + cO.r * half(0.286) + cY.r * half(0.286) + cP.r * half(0.142),
+                        cO.g * half(0.143) + cY.g * half(0.286) + cG.g * half(0.286) + cC.g * half(0.285),
+                        cC.b * half(0.333) + cB.b * half(0.333) + cP.b * half(0.334)
+                    );
+                } else {
+                    col = uBackdrop.eval(clampUv(sampleBase, uSize)).rgb;
+                }
+            }
 
             // Vibrancy optik kaca (+18% saturasi agar warna sampul di balik kaca tetap hidup)
             half luma = dot(col, half3(0.2126, 0.7152, 0.0722));
@@ -258,18 +301,18 @@ internal object MupaOpticalGlassShaderApi33 {
             col = mix(col, obsidianTint, half(veilAlpha));
 
             // Schlick Fresnel Rim + dual directional specular caustic
-            float fresnel = pow(clamp(1.0 - nz, 0.0, 1.0), 2.15);
-            float keyLight = clamp(dot(dir, float2(-0.68, -0.73)) * 0.5 + 0.5, 0.0, 1.0);
-            float bounceLight = clamp(dot(dir, float2(0.68, 0.73)) * 0.5 + 0.5, 0.0, 1.0);
+            float fresnel = pow(clamp(1.0 - nz, 0.0, 1.0), 2.10);
+            float keyLight = pow(clamp(abs(dot(dir, float2(-0.68, -0.73))), 0.0, 1.0), 1.6);
+            float bounceLight = pow(clamp(abs(dot(dir, float2(0.68, 0.73))), 0.0, 1.0), 1.8);
             float rimLine = smoothstep(2.4, 0.0, distFromEdge);
 
-            half3 specular = half3(1.0) * half(fresnel * (0.20 + 0.26 * keyLight) + rimLine * (0.14 + 0.22 * keyLight));
-            half3 causticAccent = half3(uAccentRgb) * half(fresnel * 0.24 * bounceLight + rimLine * 0.16 * bounceLight);
-            half3 touchGlow = (half3(0.85, 0.93, 1.0) * half(0.65) + half3(uAccentRgb) * half(0.35)) * half(touchFalloff * uPress * 0.22);
+            half3 specular = half3(1.0) * half(fresnel * (0.22 + 0.28 * keyLight) + rimLine * (0.14 + 0.24 * keyLight));
+            half3 causticAccent = half3(uAccentRgb) * half(fresnel * 0.26 * bounceLight + rimLine * 0.16 * bounceLight);
+            half3 touchGlow = (half3(0.85, 0.93, 1.0) * half(0.65) + half3(uAccentRgb) * half(0.35)) * half(touchFalloff * uPress * 0.24);
 
             // Kedalaman ketebalan optik halus tepat di dalam bibir atas
             float innerDepth = smoothstep(safeBezel * 0.36, 0.0, distFromEdge) * smoothstep(0.0, 3.0, distFromEdge);
-            col *= half(1.0 - innerDepth * 0.11);
+            col *= half(1.0 - innerDepth * 0.10);
 
             half3 finalRgb = col + specular + causticAccent + touchGlow;
 
@@ -294,6 +337,7 @@ internal object MupaOpticalGlassShaderApi33 {
         bezelWidthPx: Float,
         refractStrengthPx: Float,
         dispersionPx: Float,
+        depthEffect: Float = 0.28f,
         luminance: Float,
         accentColor: Color,
         touchPos: Offset,
@@ -308,6 +352,7 @@ internal object MupaOpticalGlassShaderApi33 {
         shader.setFloatUniform("uBezelWidth", bezelWidthPx.coerceAtLeast(4f))
         shader.setFloatUniform("uRefractStrength", refractStrengthPx.coerceAtLeast(0f))
         shader.setFloatUniform("uDispersion", dispersionPx.coerceAtLeast(0f))
+        shader.setFloatUniform("uDepthEffect", depthEffect.coerceIn(0f, 1f))
         shader.setFloatUniform("uLuminance", luminance.coerceIn(0f, 1f))
         shader.setFloatUniform("uAccentRgb", accentColor.red, accentColor.green, accentColor.blue)
         if (touchPos == Offset.Unspecified) {

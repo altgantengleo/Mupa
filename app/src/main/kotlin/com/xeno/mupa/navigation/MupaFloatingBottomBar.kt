@@ -65,6 +65,7 @@ import com.xeno.mupa.R
 import com.xeno.mupa.core.designsystem.component.MupaGlassLuminance
 import com.xeno.mupa.core.designsystem.component.MupaGlassSurface
 import com.xeno.mupa.core.designsystem.component.mupaOpticalLiquidGlass
+import com.xeno.mupa.core.designsystem.component.rememberMupaLiquidDragPhysics
 import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.LocalMupaBackdropState
@@ -115,6 +116,11 @@ fun MupaFloatingBottomBar(
     // State Liquid Lens saat pengguna menahan & menggeser di atas nav bar
     var isLensActive by remember { mutableStateOf(false) }
     var lensCenterXPx by remember { mutableFloatStateOf(0f) }
+    val dragPhysics = rememberMupaLiquidDragPhysics(
+        initialValue = selectedIndex.toFloat(),
+        valueRange = 0f..(destinations.size - 1).toFloat(),
+        pressedScale = 1.05f,
+    )
 
     val lensScale by animateFloatAsState(
         targetValue = if (isLensActive) 1.04f else 1f,
@@ -236,8 +242,8 @@ fun MupaFloatingBottomBar(
                             )
                             translationX = clampedCenter - halfLensPx
                             alpha = lensAlpha
-                            scaleX = lensScale
-                            scaleY = lensScale
+                            scaleX = lensScale * dragPhysics.squishedScaleX(maxStretch = 0.14f)
+                            scaleY = lensScale * dragPhysics.squishedScaleY(maxSquish = 0.10f)
                             shape = MupaRadii.Pill
                         }
                         .clip(MupaRadii.Pill)
@@ -346,6 +352,7 @@ fun MupaFloatingBottomBar(
                                     lensTriggered = true
                                     lensCenterXPx = startX.coerceIn(0f, totalWidthPx)
                                     isLensActive = true
+                                    dragPhysics.onPressStart()
                                     haptics.confirm()
                                 }
                             }
@@ -368,6 +375,7 @@ fun MupaFloatingBottomBar(
                                                 .coerceIn(0, destinations.lastIndex)
                                         }
                                         isLensActive = false
+                                        dragPhysics.onRelease(finalIndex.toFloat())
                                         val targetDest = destinations[finalIndex]
                                         if (targetDest == latestCurrent) {
                                             latestOnReselect(targetDest)
@@ -384,12 +392,17 @@ fun MupaFloatingBottomBar(
                                         lensTriggered = true
                                         lensCenterXPx = curX
                                         isLensActive = true
+                                        dragPhysics.onPressStart()
                                         haptics.confirm()
                                     }
 
                                     if (lensTriggered) {
                                         change.consume()
                                         lensCenterXPx = curX
+                                        dragPhysics.onDragTo(
+                                            (curX / slotWidthPx).coerceIn(0f, (destinations.size - 1).toFloat()),
+                                            change.uptimeMillis,
+                                        )
                                         val newHover = (curX / slotWidthPx)
                                             .toInt()
                                             .coerceIn(0, destinations.lastIndex)
@@ -402,6 +415,7 @@ fun MupaFloatingBottomBar(
                             } finally {
                                 holdJob.cancel()
                                 isLensActive = false
+                                dragPhysics.onRelease(selectedIndex.toFloat())
                             }
                         }
                     },

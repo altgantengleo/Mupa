@@ -1,5 +1,6 @@
 package com.xeno.mupa.core.designsystem.component
 
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -16,7 +17,15 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
+import com.xeno.mupa.core.designsystem.theme.LocalMupaBackdropState
+import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
+import com.xeno.mupa.core.model.GlassStyle
+import kotlin.math.abs
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -630,6 +639,11 @@ fun MupaSourceSwitch(
     modifier: Modifier = Modifier,
     onDarkOverlay: Boolean = false,
 ) {
+    val appearance = LocalMupaAppearance.current
+    val isThermalSaver = LocalMupaThermalSaver.current
+    val haptics = LocalMupaHaptics.current
+    val density = LocalDensity.current
+
     val containerBg = if (onDarkOverlay) {
         MupaPalette.Background.copy(alpha = 0.62f)
     } else {
@@ -641,11 +655,22 @@ fun MupaSourceSwitch(
         MaterialTheme.colorScheme.outlineVariant
     }
     val selectedIndex = if (activeSource == AudioSourceType.STREAMING) 0 else 1
-    val indicatorOffsetX by animateDpAsState(
-        targetValue = if (selectedIndex == 0) 0.dp else 46.dp,
-        animationSpec = MupaMotion.emphasizedTween(260),
-        label = "mupaSourceFluidOffset",
+    val dragPhysics = rememberMupaLiquidDragPhysics(
+        initialValue = selectedIndex.toFloat(),
+        valueRange = 0f..1f,
+        pressedScale = 1.16f,
     )
+    LaunchedEffect(selectedIndex) {
+        dragPhysics.animateTo(selectedIndex.toFloat(), withPulse = true)
+    }
+
+    val travelPx = with(density) { 46.dp.toPx() }
+    val dragSlopPx = with(density) { 5.dp.toPx() }
+    // MupaSourceSwitch berada di dalam subtree HomeScreen (child dari mupaBackdropSource),
+    // sehingga dilarang menggambar backdropState.layer (mencegah RenderNode feedback-loop stack overflow).
+    // Gunakan fisika gel-squish + kaca spekular self-contained 120 Hz.
+    val useLiquidThumb = appearance.glassStyle == GlassStyle.LIQUID_PLUS && !isThermalSaver
+    val primaryColor = MaterialTheme.colorScheme.primary
 
     Box(
         modifier = modifier
@@ -653,15 +678,88 @@ fun MupaSourceSwitch(
             .clip(CircleShape)
             .background(containerBg)
             .border(1.dp, containerBorder, CircleShape)
+            .pointerInput(activeSource, travelPx) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startX = down.position.x
+                    val startFraction = dragPhysics.value
+                    var didDrag = false
+                    var latestFraction = startFraction
+                    dragPhysics.onPressStart()
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull()
+                                ?: break
+                            if (!change.pressed) {
+                                val targetSource = if (didDrag) {
+                                    if (latestFraction >= 0.5f) AudioSourceType.LOCAL else AudioSourceType.STREAMING
+                                } else {
+                                    val halfW = size.width / 2f
+                                    if (change.position.x >= halfW) AudioSourceType.LOCAL else AudioSourceType.STREAMING
+                                }
+                                val targetIdx = if (targetSource == AudioSourceType.STREAMING) 0f else 1f
+                                dragPhysics.onRelease(targetIdx)
+                                if (targetSource != activeSource) {
+                                    haptics.tick()
+                                    onSwitch(targetSource)
+                                }
+                                break
+                            }
+                            val dx = change.position.x - startX
+                            if (!didDrag && abs(dx) >= dragSlopPx) {
+                                didDrag = true
+                            }
+                            if (didDrag) {
+                                change.consume()
+                                latestFraction = (startFraction + dx / travelPx).coerceIn(0f, 1f)
+                                dragPhysics.onDragTo(latestFraction, change.uptimeMillis)
+                            }
+                        }
+                    } catch (_: Throwable) {
+                        dragPhysics.onRelease(if (activeSource == AudioSourceType.STREAMING) 0f else 1f)
+                    }
+                }
+            }
             .padding(3.dp),
     ) {
-        // Indikator pil geser fluid
+        // Indikator pil kaca cair dengan fisika gel-squish & kilau Fresnel saat ditekan/digeser (0 cycle)
+        val pressP = dragPhysics.pressProgress
         Box(
             modifier = Modifier
-                .offset(x = indicatorOffsetX)
+                .graphicsLayer {
+                    translationX = dragPhysics.value * travelPx
+                    scaleX = dragPhysics.squishedScaleX(maxStretch = 0.16f)
+                    scaleY = dragPhysics.squishedScaleY(maxSquish = 0.14f)
+                }
                 .size(width = 44.dp, height = 36.dp)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary),
+                .background(
+                    if (useLiquidThumb && pressP > 0.02f) {
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.White.copy(alpha = (0.34f + 0.50f * (1f - pressP)).coerceIn(0f, 1f)),
+                                0.45f to primaryColor.copy(alpha = (1f - pressP * 0.68f).coerceIn(0.28f, 1f)),
+                                1.0f to Color(0xFFC6EEFF).copy(alpha = (0.28f + 0.40f * (1f - pressP)).coerceIn(0f, 1f)),
+                            ),
+                        )
+                    } else {
+                        Brush.verticalGradient(listOf(primaryColor, primaryColor))
+                    },
+                )
+                .border(
+                    width = if (useLiquidThumb && pressP > 0.05f) 1.dp else 0.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.88f * pressP),
+                            primaryColor.copy(alpha = 0.35f * pressP),
+                            Color(0xFFC6EEFF).copy(alpha = 0.45f * pressP),
+                        ),
+                    ),
+                    shape = CircleShape,
+                ),
         )
 
         Row(
@@ -676,6 +774,7 @@ fun MupaSourceSwitch(
                 val isSelected = activeSource == source
                 val tint by animateColorAsState(
                     targetValue = when {
+                        isSelected && useLiquidThumb && pressP > 0.45f -> Color.White
                         isSelected -> MupaPalette.LogoCharcoal
                         onDarkOverlay -> MupaPalette.TextPrimary.copy(alpha = 0.78f)
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
