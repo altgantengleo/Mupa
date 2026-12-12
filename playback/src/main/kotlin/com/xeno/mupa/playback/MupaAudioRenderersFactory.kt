@@ -9,7 +9,6 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.metadata.MetadataOutput
 import androidx.media3.exoplayer.text.TextOutput
@@ -40,15 +39,6 @@ class MupaAudioRenderersFactory(
     ): AudioSink = DefaultAudioSink.Builder(context)
         .setEnableFloatOutput(enableFloatOutput || forceFloatOutput)
         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-        .setAudioTrackBufferSizeProvider(
-            // v6.0.0 Low-Latency Studio Buffer: pangkas antrean PCM AudioTrack dari 250-750ms x4 -> 60-120ms
-            // sehingga perubahan Speed/Pitch Studio, EQ 5-Band, Sub-Bass, & Boost langsung terdengar instan!
-            DefaultAudioTrackBufferSizeProvider.Builder()
-                .setMinPcmBufferDurationUs(60_000)
-                .setMaxPcmBufferDurationUs(120_000)
-                .setPcmBufferMultiplicationFactor(2)
-                .build(),
-        )
         .setAudioProcessors(audioProcessors)
         .build()
 

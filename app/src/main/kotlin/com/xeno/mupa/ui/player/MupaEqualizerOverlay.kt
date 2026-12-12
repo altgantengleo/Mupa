@@ -322,17 +322,15 @@ fun MupaEqualizerOverlay(
             }
         }
 
-        // v6.0.0: Kartu Studio Kecepatan & Nada (instan ~80ms + slider 120Hz bebas flooding Sonic)
-        var draftSpeed by remember { androidx.compose.runtime.mutableFloatStateOf(playbackSpeed) }
-        var draftPitch by remember { androidx.compose.runtime.mutableFloatStateOf(playbackPitch) }
+        // v6.0.0: Kartu Studio Kecepatan & Nada (slider 120Hz mulus + commit 1x bersih saat lepas jari -> 0 patah-patah!)
+        var draftSpeed by remember { mutableFloatStateOf(playbackSpeed) }
+        var draftPitch by remember { mutableFloatStateOf(playbackPitch) }
         var isDraggingSpeed by remember { mutableStateOf(false) }
         var isDraggingPitch by remember { mutableStateOf(false) }
-        var lastSpeedDispatchMs by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
-        var lastPitchDispatchMs by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
-        androidx.compose.runtime.LaunchedEffect(playbackSpeed) {
+        LaunchedEffect(playbackSpeed) {
             if (!isDraggingSpeed) draftSpeed = playbackSpeed
         }
-        androidx.compose.runtime.LaunchedEffect(playbackPitch) {
+        LaunchedEffect(playbackPitch) {
             if (!isDraggingPitch) draftPitch = playbackPitch
         }
         val isCustomSpeedOrPitch = kotlin.math.abs(draftSpeed - 1.0f) > 0.01f ||
@@ -449,16 +447,10 @@ fun MupaEqualizerOverlay(
                         if (stepped != draftSpeed) {
                             draftSpeed = stepped
                             if (stepped == 1.0f) speedHaptics.confirm() else speedHaptics.tick()
-                            val now = android.os.SystemClock.elapsedRealtime()
-                            if (now - lastSpeedDispatchMs >= 55L) {
-                                lastSpeedDispatchMs = now
-                                onPlaybackSpeedChange(stepped)
-                            }
                         }
                     },
                     onValueChangeFinished = {
                         isDraggingSpeed = false
-                        lastSpeedDispatchMs = android.os.SystemClock.elapsedRealtime()
                         onPlaybackSpeedChange(draftSpeed)
                     },
                     valueRange = 0.50f..2.00f,
@@ -500,16 +492,10 @@ fun MupaEqualizerOverlay(
                         if (kotlin.math.abs(stepped - draftPitch) >= 0.01f) {
                             draftPitch = stepped
                             if (kotlin.math.abs(stepped - 1.0f) < 0.01f) speedHaptics.confirm() else speedHaptics.tick()
-                            val now = android.os.SystemClock.elapsedRealtime()
-                            if (now - lastPitchDispatchMs >= 55L) {
-                                lastPitchDispatchMs = now
-                                onPlaybackPitchChange(stepped)
-                            }
                         }
                     },
                     onValueChangeFinished = {
                         isDraggingPitch = false
-                        lastPitchDispatchMs = android.os.SystemClock.elapsedRealtime()
                         onPlaybackPitchChange(draftPitch)
                     },
                     valueRange = 0.75f..1.25f,
