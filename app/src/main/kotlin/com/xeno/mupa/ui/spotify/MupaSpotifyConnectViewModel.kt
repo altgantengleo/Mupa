@@ -3,13 +3,22 @@ package com.xeno.mupa.ui.spotify
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.xeno.mupa.core.domain.PreferencesRepository
+import com.xeno.mupa.data.playlists.MupaSavedCollection
+import com.xeno.mupa.data.playlists.UserPlaylistStore
+import com.xeno.mupa.data.spotify.MupaSpotifyAuthStore
 import com.xeno.mupa.data.spotify.MupaSpotifyImporter
+import com.xeno.mupa.data.spotify.MupaSpotifyPersonalRepository
 import com.xeno.mupa.data.spotify.SpotifyAccountLibrary
+import com.xeno.mupa.data.spotify.SpotifyAuthUiState
 import com.xeno.mupa.data.spotify.SpotifyCapturedSession
 import com.xeno.mupa.data.spotify.SpotifyImportSummary
 import com.xeno.mupa.data.spotify.SpotifyLikedImportTarget
 import com.xeno.mupa.data.spotify.SpotifyRemotePlaylist
+import com.xeno.mupa.streaming.aggregator.providers.SpotifyCatalogProvider
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,11 +79,24 @@ sealed interface SpotifyConnectUiState {
 
 @HiltViewModel
 class MupaSpotifyConnectViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val importer: MupaSpotifyImporter,
+    private val personalRepository: MupaSpotifyPersonalRepository,
+    private val userPlaylistStore: UserPlaylistStore,
+    private val preferencesRepository: PreferencesRepository,
+    private val spotifyCatalogProvider: SpotifyCatalogProvider,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<SpotifyConnectUiState>(SpotifyConnectUiState.Idle)
     val state: StateFlow<SpotifyConnectUiState> = _state.asStateFlow()
+
+    val authState: StateFlow<SpotifyAuthUiState> = MupaSpotifyAuthStore.state
+
+    private val _quickSyncMessage = MutableStateFlow<String?>(null)
+    val quickSyncMessage: StateFlow<String?> = _quickSyncMessage.asStateFlow()
+
+    private val _isQuickSyncing = MutableStateFlow(false)
+    val isQuickSyncing: StateFlow<Boolean> = _isQuickSyncing.asStateFlow()
 
     private val session = SpotifyCapturedSession()
     private var activeLibrary: SpotifyAccountLibrary? = null
@@ -86,6 +108,7 @@ class MupaSpotifyConnectViewModel @Inject constructor(
         connectPollerJob?.cancel()
         activeLibrary = null
         session.clear()
+        _quickSyncMessage.value = null
         _state.value = SpotifyConnectUiState.SigningInWebView
 
         connectPollerJob = viewModelScope.launch {
@@ -94,11 +117,103 @@ class MupaSpotifyConnectViewModel @Inject constructor(
                 val connected = runCatching { importer.tryConnectAccount(session) }.getOrNull()
                 if (connected != null) {
                     activeLibrary = connected
+                    // v5.9.0: Simpan sesi Spotify terenkripsi AES-256-GCM agar Search, Beranda & Sync 1-Ketuk aktif permanen!
+                    MupaSpotifyAuthStore.saveFromCapturedSession(appContext, session, connected.accountName)
+                    viewModelScope.launch { runCatching { personalRepository.refreshIfStale(force = true) } }
                     loadAccountPlaylists(connected)
                     break
                 }
             }
         }
+    }
+
+    /** v5.9.0: Masuk langsung ke pemilihan Playlist / Liked Songs pakai sesi tersimpan (0 login ulang!). */
+    fun connectFromSavedSession() {
+        importJob?.cancel()
+        connectPollerJob?.cancel()
+        activeLibrary = null
+        session.clear()
+        _quickSyncMessage.value = null
+        if (!MupaSpotifyAuthStore.populateCapturedSession(session)) {
+            startAccountSignIn()
+            return
+        }
+        _state.value = SpotifyConnectUiState.Loading("Menyambungkan sesi Spotify tersimpan…")
+        connectPollerJob = viewModelScope.launch {
+            val connected = runCatching { importer.tryConnectAccount(session) }.getOrNull()
+            if (connected != null) {
+                activeLibrary = connected
+                loadAccountPlaylists(connected)
+            } else {
+                _state.value = SpotifyConnectUiState.Error(
+                    "Sesi Spotify sudah kadaluwarsa. Ketuk Perbarui Sesi untuk menyambungkan ulang.",
+                )
+            }
+        }
+    }
+
+    /** v5.9.0: Sync 1-Ketuk Album Tersimpan, Artis Diikuti, & Beranda Personal Spotify tanpa buka WebView. */
+    fun syncSavedAlbumsAndFollowedArtists() {
+        if (_isQuickSyncing.value) return
+        _isQuickSyncing.value = true
+        _quickSyncMessage.value = null
+        viewModelScope.launch {
+            try {
+                personalRepository.refreshIfStale(force = true)
+                val albums = personalRepository.fetchSavedAlbums(limit = 25)
+                val artists = personalRepository.fetchFollowedArtists(limit = 40)
+
+                val savedCollections = albums.mapNotNull { alb ->
+                    val tracks = spotifyCatalogProvider.getRemoteAlbumTracks(
+                        albumId = alb.id,
+                        fallbackTitle = alb.title,
+                        fallbackArtworkUrl = alb.artworkUrl,
+                    ).getOrDefault(emptyList())
+                    if (tracks.isEmpty()) return@mapNotNull null
+                    MupaSavedCollection(
+                        id = alb.id,
+                        title = alb.title,
+                        subtitle = alb.artistName,
+                        artworkUrl = alb.artworkUrl,
+                        collectionType = alb.releaseType,
+                        releaseYear = alb.releaseYear,
+                        savedAtEpochMs = System.currentTimeMillis(),
+                        isPinned = false,
+                        tracks = tracks,
+                    )
+                }
+                if (savedCollections.isNotEmpty()) {
+                    userPlaylistStore.restoreSavedCollectionsFromBackup(savedCollections)
+                }
+                if (artists.isNotEmpty()) {
+                    val curIds = preferencesRepository.userPreferences.firstOrNull()?.followedArtistIds.orEmpty()
+                    val mergedIds = curIds + artists.map { it.id }
+                    preferencesRepository.updateFollowedArtists(mergedIds)
+                }
+
+                _quickSyncMessage.value = when {
+                    savedCollections.isEmpty() && artists.isEmpty() ->
+                        "Sesi perlu disegarkan atau belum ada Album/Artis baru di akun Spotify-mu."
+                    else ->
+                        "Tersinkron: ${savedCollections.size} album & ${artists.size} artis diikuti + Beranda Spotify diperbarui!"
+                }
+            } catch (e: Throwable) {
+                _quickSyncMessage.value = "Gagal sinkron: ${e.message ?: "cek koneksi / perbarui sesi"}"
+            } finally {
+                _isQuickSyncing.value = false
+            }
+        }
+    }
+
+    fun disconnectSpotifyAccount() {
+        connectPollerJob?.cancel()
+        importJob?.cancel()
+        activeLibrary = null
+        session.clear()
+        MupaSpotifyAuthStore.clearSession(appContext)
+        personalRepository.clearCache()
+        _quickSyncMessage.value = "Akun Spotify berhasil diputuskan."
+        _state.value = SpotifyConnectUiState.Idle
     }
 
     fun onWebViewHeaderCaptured(name: String, value: String) {

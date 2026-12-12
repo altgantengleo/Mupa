@@ -208,6 +208,8 @@ data class HomeUiState(
     val favoriteTrackIds: Set<String> = emptySet(),
     val offlineTrackIds: Set<String> = emptySet(),
     val userPlaylists: List<com.xeno.mupa.data.playlists.MupaUserPlaylist> = emptyList(),
+    val spotifyRecentlyPlayed: List<Track> = emptyList(),
+    val spotifyTopTracks: List<Track> = emptyList(),
 )
 
 @HiltViewModel
@@ -221,6 +223,7 @@ class HomeViewModel @Inject constructor(
     private val networkMonitor: NetworkConnectivityMonitor,
     private val favoritesRepository: com.xeno.mupa.data.favorites.FavoritesRepository,
     private val userPlaylistStore: com.xeno.mupa.data.playlists.UserPlaylistStore,
+    private val spotifyPersonalRepository: com.xeno.mupa.data.spotify.MupaSpotifyPersonalRepository,
 ) : ViewModel() {
 
     private val initialSlot = Calendar.getInstance().get(Calendar.HOUR_OF_DAY) / 3
@@ -251,6 +254,25 @@ class HomeViewModel @Inject constructor(
                         offlineTrackIds = offIds,
                         userPlaylists = pls,
                     )
+                }
+            }
+        }
+        viewModelScope.launch {
+            spotifyPersonalRepository.snapshot.collect { spSnap ->
+                _uiState.update {
+                    it.copy(
+                        spotifyRecentlyPlayed = spSnap.recentlyPlayed,
+                        spotifyTopTracks = spSnap.topTracks,
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            com.xeno.mupa.data.spotify.MupaSpotifyAuthStore.state.collect { auth ->
+                if (auth.isSignedIn && !auth.isTokenExpired && latestSource == AudioSourceType.STREAMING && !_uiState.value.isOffline) {
+                    spotifyPersonalRepository.refreshIfStale(force = false)
+                } else if (!auth.isSignedIn) {
+                    spotifyPersonalRepository.clearCache()
                 }
             }
         }
@@ -1532,6 +1554,73 @@ fun HomeScreen(
                                                 } else {
                                                     onPlayTrack(uiState.onRepeatTracks, index)
                                                 }
+                                            },
+                                            onLongClick = { contextTrack = track },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // v5.9.0: Rak Personal Spotify ("Lanjut dari Spotify" & "Favoritmu di Spotify", hanya saat Streaming & login aktif)
+                    if (uiState.activeSource == AudioSourceType.STREAMING && uiState.spotifyRecentlyPlayed.isNotEmpty()) {
+                        item(key = "home_spotify_recent") {
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                MupaSectionHeader(
+                                    title = "Lanjut dari Spotify",
+                                    subtitle = "Baru diputar di akun Spotify-mu · putar instan di Mupa",
+                                    modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    itemsIndexed(
+                                        items = uiState.spotifyRecentlyPlayed,
+                                        key = { _, track -> "home_sp_rec_${track.id}" },
+                                    ) { index, track ->
+                                        val display = TrackDisplayRules.formatTrack(track, stripArtistName)
+                                        MupaCoverCard(
+                                            title = display.title,
+                                            subtitle = display.subtitle,
+                                            artworkUrl = track.artworkUrl,
+                                            onClick = {
+                                                if (onPlaySingleRadio != null) onPlaySingleRadio(track)
+                                                else onPlayTrack(uiState.spotifyRecentlyPlayed, index)
+                                            },
+                                            onLongClick = { contextTrack = track },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (uiState.activeSource == AudioSourceType.STREAMING && uiState.spotifyTopTracks.isNotEmpty()) {
+                        item(key = "home_spotify_top") {
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                MupaSectionHeader(
+                                    title = "Favoritmu di Spotify",
+                                    subtitle = "Top Tracks pilihan dari riwayat dengarmu di Spotify",
+                                    modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    itemsIndexed(
+                                        items = uiState.spotifyTopTracks,
+                                        key = { _, track -> "home_sp_top_${track.id}" },
+                                    ) { index, track ->
+                                        val display = TrackDisplayRules.formatTrack(track, stripArtistName)
+                                        MupaCoverCard(
+                                            title = display.title,
+                                            subtitle = display.subtitle,
+                                            artworkUrl = track.artworkUrl,
+                                            onClick = {
+                                                if (onPlaySingleRadio != null) onPlaySingleRadio(track)
+                                                else onPlayTrack(uiState.spotifyTopTracks, index)
                                             },
                                             onLongClick = { contextTrack = track },
                                         )

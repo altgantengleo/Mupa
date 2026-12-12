@@ -34,6 +34,7 @@ import com.xeno.mupa.streaming.aggregator.ProviderRegistry
 import com.xeno.mupa.streaming.aggregator.providers.AudiusCatalogProvider
 import com.xeno.mupa.streaming.aggregator.providers.DeezerCatalogProvider
 import com.xeno.mupa.streaming.aggregator.providers.ItunesCatalogProvider
+import com.xeno.mupa.streaming.aggregator.providers.SpotifyCatalogProvider
 import com.xeno.mupa.streaming.aggregator.providers.MonochromeLosslessProvider
 import com.xeno.mupa.streaming.aggregator.providers.PipedInvidiousStreamProvider
 import com.xeno.mupa.streaming.api.StreamingLyricsProvider
@@ -141,14 +142,20 @@ object AppInfrastructureModule {
 
     @Provides
     @Singleton
+    fun provideSpotifyCatalogProvider(client: OkHttpClient): SpotifyCatalogProvider =
+        SpotifyCatalogProvider(client)
+
+    @Provides
+    @Singleton
     fun provideMultiProviderCatalogAggregator(
+        spotify: SpotifyCatalogProvider,
         deezer: DeezerCatalogProvider,
         itunes: ItunesCatalogProvider,
         innerTube: InnerTubeProvider,
         audius: AudiusCatalogProvider,
         okHttpClient: OkHttpClient,
     ): MultiProviderCatalogAggregator = MultiProviderCatalogAggregator(
-        providers = listOf(deezer, itunes, innerTube, audius),
+        providers = listOf(spotify, deezer, itunes, innerTube, audius),
         maxConcurrentRequests = MupaHyperEngineConfig.searchConcurrency,
         suggestHttpClient = okHttpClient,
     )

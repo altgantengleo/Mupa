@@ -92,6 +92,9 @@ fun MupaSpotifyConnectDialog(
     viewModel: MupaSpotifyConnectViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val authState by viewModel.authState.collectAsStateWithLifecycle()
+    val quickSyncMessage by viewModel.quickSyncMessage.collectAsStateWithLifecycle()
+    val isQuickSyncing by viewModel.isQuickSyncing.collectAsStateWithLifecycle()
     var activeTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Akun Spotify, 1 = Link Publik
     var linkDraft by rememberSaveable { mutableStateOf("") }
 
@@ -193,7 +196,7 @@ fun MupaSpotifyConnectDialog(
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.CloudSync,
+                                                imageVector = if (authState.isSignedIn) Icons.Rounded.CheckCircle else Icons.Rounded.CloudSync,
                                                 contentDescription = null,
                                                 tint = SpotifyAccent,
                                                 modifier = Modifier.size(24.dp),
@@ -201,39 +204,105 @@ fun MupaSpotifyConnectDialog(
                                         }
                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
-                                                text = "Login Web Spotify (Publik & Privat)",
+                                                text = if (authState.isSignedIn) {
+                                                    authState.accountName.ifBlank { "Akun Spotify Tersambung" }
+                                                } else {
+                                                    "Login Web Spotify (Publik & Privat)"
+                                                },
                                                 style = MaterialTheme.typography.titleMedium,
                                                 color = MaterialTheme.colorScheme.onSurface,
                                             )
                                             Text(
-                                                text = "Bisa membaca Liked Songs dan seluruh playlist privatmu tanpa API key.",
+                                                text = when {
+                                                    authState.isSignedIn && authState.isTokenExpired ->
+                                                        "Sesi token perlu disegarkan · ketuk Perbarui Sesi"
+                                                    authState.isSignedIn ->
+                                                        "Aktif untuk Search Spotify, Beranda Personal & Sync 1-Ketuk"
+                                                    else ->
+                                                        "Aktifkan Search katalog Spotify, Beranda personal, & Sync Playlist/Liked Songs."
+                                                },
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = if (authState.isTokenExpired) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
                                     }
 
                                     Text(
-                                        text = "• Sesi login hanya dipakai sementara di perangkat untuk membaca daftar lagu.\n" +
-                                            "• Setiap lagu akan dicocokkan otomatis ke katalog streaming Mupa berdasarkan judul, artis, & durasi.\n" +
-                                            "• Audio tetap diputar 100% lewat mesin streaming Mupa.",
+                                        text = "• Sesi disimpan terenkripsi lokal (AES-256-GCM) tanpa API key.\n" +
+                                            "• Search Spotify berjalan paralel (timeout 2,5 dtk) dengan metadata bersih & cover HD.\n" +
+                                            "• Audio tetap diputar 100% lewat mesin audio Mupa (Offline-First / InnerTube / FLAC).",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
 
-                                    Button(
-                                        onClick = { viewModel.startAccountSignIn() },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = SpotifyAccent,
-                                            contentColor = Color.Black,
-                                        ),
-                                        shape = MupaRadii.Pill,
-                                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                                    ) {
+                                    if (!quickSyncMessage.isNullOrBlank()) {
                                         Text(
-                                            text = "Masuk & Hubungkan Akun Spotify",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            text = quickSyncMessage.orEmpty(),
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = SpotifyAccent,
                                         )
+                                    }
+
+                                    if (authState.isSignedIn) {
+                                        Button(
+                                            onClick = { viewModel.connectFromSavedSession() },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = SpotifyAccent,
+                                                contentColor = Color.Black,
+                                            ),
+                                            shape = MupaRadii.Pill,
+                                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                                        ) {
+                                            Text(
+                                                text = "Sync 1-Ketuk Playlist & Liked Songs",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = { viewModel.syncSavedAlbumsAndFollowedArtists() },
+                                            enabled = !isQuickSyncing,
+                                            shape = MupaRadii.Pill,
+                                            modifier = Modifier.fillMaxWidth().height(44.dp),
+                                        ) {
+                                            Text(
+                                                text = if (isQuickSyncing) "Menyinkronkan Album & Artis…" else "Sync Album Tersimpan & Artis Diikuti",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { viewModel.startAccountSignIn() },
+                                                shape = MupaRadii.Pill,
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                Text("Perbarui Sesi", maxLines = 1)
+                                            }
+                                            OutlinedButton(
+                                                onClick = { viewModel.disconnectSpotifyAccount() },
+                                                shape = MupaRadii.Pill,
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                Text("Putuskan", color = MaterialTheme.colorScheme.error, maxLines = 1)
+                                            }
+                                        }
+                                    } else {
+                                        Button(
+                                            onClick = { viewModel.startAccountSignIn() },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = SpotifyAccent,
+                                                contentColor = Color.Black,
+                                            ),
+                                            shape = MupaRadii.Pill,
+                                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                                        ) {
+                                            Text(
+                                                text = "Masuk & Hubungkan Akun Spotify",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            )
+                                        }
                                     }
                                 }
                             } else {
