@@ -1578,21 +1578,18 @@ fun MupaPlayerOverlayHost(
                         },
                     )
 
-                    val speedLabel = when (playerState.playbackSpeed) {
-                        in 0.95f..1.05f -> "1.0×"
-                        in 1.20f..1.30f -> "1.25×"
-                        in 1.45f..1.55f -> "1.5×"
-                        in 1.95f..2.05f -> "2.0×"
-                        else -> "0.75×"
-                    }
+                    val studioBadge = formatStudioSpeedPitchBadge(
+                        speed = playerState.playbackSpeed,
+                        pitch = playerState.playbackPitch,
+                    )
                     FullPlayerMenuActionRow(
                         icon = Icons.Rounded.Speed,
-                        title = "Kecepatan putar",
-                        badgeText = speedLabel,
-                        active = playerState.playbackSpeed !in 0.95f..1.05f,
+                        title = "Kecepatan & Nada",
+                        badgeText = studioBadge ?: "1.0×",
+                        active = studioBadge != null,
                         onClick = {
                             topMenuOpen = false
-                            onCyclePlaybackSpeed()
+                            onOpenOverlay(PlayerOverlayPane.EQUALIZER)
                         },
                     )
 

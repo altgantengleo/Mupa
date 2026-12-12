@@ -365,26 +365,24 @@ internal fun MupaLandscapeNowPlayingContent(
                     )
                 }
 
-                if (playerState.playbackSpeed !in 0.95f..1.05f) {
-                    val activeSpeedLabel = when (playerState.playbackSpeed) {
-                        in 1.20f..1.30f -> "1.25×"
-                        in 1.45f..1.55f -> "1.5×"
-                        in 1.95f..2.05f -> "2.0×"
-                        else -> "0.75×"
-                    }
+                val studioBadge = formatStudioSpeedPitchBadge(
+                    speed = playerState.playbackSpeed,
+                    pitch = playerState.playbackPitch,
+                )
+                if (studioBadge != null) {
                     Box(
                         modifier = Modifier
                             .clip(MupaRadii.Pill)
                             .background(if (showBleedVisual) Color.Black.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.14f))
                             .clickable {
                                 haptics.tick()
-                                onCyclePlaybackSpeed()
+                                onOpenEqualizer()
                             }
                             .padding(horizontal = 9.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = activeSpeedLabel,
+                            text = studioBadge,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = MupaPalette.LogoCream,
                             maxLines = 1,

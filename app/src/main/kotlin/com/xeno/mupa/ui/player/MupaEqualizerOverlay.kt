@@ -74,6 +74,25 @@ enum class AudioSpeedPitchPreset(
     NIGHTCORE("Nightcore", 1.20f, 1.15f),
 }
 
+/** Label indikator nyata untuk pil header Full Player & menu ⋮ (null saat Normal 1.0× / 1.0×). */
+fun formatStudioSpeedPitchBadge(speed: Float, pitch: Float): String? {
+    val speedActive = kotlin.math.abs(speed - 1.0f) > 0.015f
+    val pitchActive = kotlin.math.abs(pitch - 1.0f) > 0.015f
+    if (!speedActive && !pitchActive) return null
+    val preset = AudioSpeedPitchPreset.entries.firstOrNull { p ->
+        p != AudioSpeedPitchPreset.NORMAL &&
+            kotlin.math.abs(speed - p.speed) < 0.02f &&
+            kotlin.math.abs(pitch - p.pitch) < 0.02f
+    }
+    if (preset != null) return preset.label
+    return if (speedActive) {
+        val raw = String.format(java.util.Locale.US, "%.2f", speed).trimEnd('0').trimEnd('.')
+        if (raw.contains('.')) "${raw}×" else "${raw}.0×"
+    } else {
+        String.format(java.util.Locale.US, "Nada %.2f×", pitch)
+    }
+}
+
 /**
  * Overlay Equalizer 5-Band profesional (Mupa Fase 2R) + Studio Kecepatan & Pitch (v6.0.0)
  * dengan 5 preset standar (Flat, Vocal, Bass, Treble, Warm) + Kustom.

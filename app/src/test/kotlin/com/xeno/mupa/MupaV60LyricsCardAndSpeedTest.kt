@@ -77,4 +77,14 @@ class MupaV60LyricsCardAndSpeedTest {
         assertTrue(suggestions.any { it.name.contains("OPPO Enco Buds 3 Pro", ignoreCase = true) })
         assertTrue(suggestions.all { it.relativePath.startsWith("curated/") })
     }
+
+    @Test
+    fun studioSpeedPitchBadgeMatchesPresetsAndCustomValues() {
+        assertEquals(null, com.xeno.mupa.ui.player.formatStudioSpeedPitchBadge(1.0f, 1.0f))
+        assertEquals("Slowed", com.xeno.mupa.ui.player.formatStudioSpeedPitchBadge(0.85f, 0.88f))
+        assertEquals("Dreamy", com.xeno.mupa.ui.player.formatStudioSpeedPitchBadge(0.92f, 0.94f))
+        assertEquals("Nightcore", com.xeno.mupa.ui.player.formatStudioSpeedPitchBadge(1.20f, 1.15f))
+        assertEquals("1.25×", com.xeno.mupa.ui.player.formatStudioSpeedPitchBadge(1.25f, 1.0f))
+        assertEquals("Nada 0.88×", com.xeno.mupa.ui.player.formatStudioSpeedPitchBadge(1.0f, 0.88f))
+    }
 }
