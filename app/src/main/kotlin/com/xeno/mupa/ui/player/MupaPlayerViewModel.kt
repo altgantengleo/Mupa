@@ -956,14 +956,19 @@ class MupaPlayerViewModel @Inject constructor(
         val effectiveTracks: List<Track>
         val safeIndex: Int
         if (isCurrentlyOffline) {
-            if (!OfflineSmartQueueEngine.isPlayableOffline(requestedTrack, downloadedIds)) {
+            val playableOnly = OfflineSmartQueueEngine.filterPlayableOffline(tracks, downloadedIds)
+            if (playableOnly.isEmpty()) {
                 _uiState.update {
                     it.copy(errorMessage = "Lagu \"${requestedTrack.title}\" belum diunduh untuk mode offline.")
                 }
                 return
             }
-            val playableOnly = OfflineSmartQueueEngine.filterPlayableOffline(tracks, downloadedIds)
-            if (playableOnly.isEmpty()) return
+            if (!OfflineSmartQueueEngine.isPlayableOffline(requestedTrack, downloadedIds) && startIndex > 0) {
+                _uiState.update {
+                    it.copy(errorMessage = "Lagu \"${requestedTrack.title}\" belum diunduh untuk mode offline.")
+                }
+                return
+            }
             effectiveTracks = playableOnly
             safeIndex = playableOnly.indexOfFirst { it.id == requestedTrack.id }.coerceAtLeast(0)
         } else {

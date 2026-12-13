@@ -1475,14 +1475,20 @@ fun HomeScreen(
                                             items = offlinePlaylists,
                                             key = { "home_off_pl_${it.id}" },
                                         ) { pl ->
+                                            val offlineReadyTracks = remember(pl.tracks, uiState.offlineTrackIds) {
+                                                pl.tracks.filter {
+                                                    it.sourceType == AudioSourceType.LOCAL || it.id in uiState.offlineTrackIds
+                                                }
+                                            }
+                                            val tracksToPlay = offlineReadyTracks.ifEmpty { pl.tracks }
                                             Column(
                                                 modifier = Modifier
                                                     .width(136.dp)
                                                     .clip(MupaRadii.ArtworkMedium)
                                                     .background(MaterialTheme.colorScheme.surfaceContainer)
                                                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.ArtworkMedium)
-                                                    .clickable(enabled = pl.tracks.isNotEmpty()) {
-                                                        onPlayTrack(pl.tracks, 0)
+                                                    .clickable(enabled = tracksToPlay.isNotEmpty()) {
+                                                        onPlayTrack(tracksToPlay, 0)
                                                     }
                                                     .padding(10.dp),
                                                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1496,7 +1502,7 @@ fun HomeScreen(
                                                     )
                                                 } else {
                                                     com.xeno.mupa.core.designsystem.component.MupaCollageCover(
-                                                        artworkUrls = pl.tracks.map { it.artworkUrl },
+                                                        artworkUrls = tracksToPlay.map { it.artworkUrl },
                                                         size = 116.dp,
                                                         shape = MupaRadii.ArtworkSmall,
                                                     )
@@ -1510,7 +1516,7 @@ fun HomeScreen(
                                                         overflow = TextOverflow.Ellipsis,
                                                     )
                                                     Text(
-                                                        text = "${pl.tracks.size} lagu · Offline",
+                                                        text = "${offlineReadyTracks.size.takeIf { it > 0 } ?: pl.tracks.size} lagu · Offline",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.primary,
                                                         maxLines = 1,
