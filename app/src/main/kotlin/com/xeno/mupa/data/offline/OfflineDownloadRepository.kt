@@ -130,7 +130,7 @@ class OfflineDownloadRepository @Inject constructor(
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
-            .callTimeout(0, TimeUnit.SECONDS)
+            .callTimeout(35, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
     }
@@ -291,14 +291,17 @@ class OfflineDownloadRepository @Inject constructor(
             return DownloadStartResult.UNSUPPORTED_LOCAL
         }
         if (isDownloaded(track.id)) {
+            android.util.Log.i("MupaDownloadBench", "SKIP_ALREADY_DL \"${track.title}\"")
             if (showFeedback) showToast("\"${track.title}\" sudah tersimpan offline")
             return DownloadStartResult.ALREADY_DOWNLOADED
         }
         if (isAlreadyInLocalImports(track)) {
+            android.util.Log.i("MupaDownloadBench", "SKIP_LOCAL_IMPORT \"${track.title}\"")
             if (showFeedback) showToast("\"${track.title}\" sudah ada di perangkat (Impor Lokal)")
             return DownloadStartResult.ALREADY_IN_LOCAL_IMPORTS
         }
         if (isAlreadyOnDevice(track)) {
+            android.util.Log.i("MupaDownloadBench", "SKIP_ON_DEVICE \"${track.title}\"")
             if (showFeedback) showToast("\"${track.title}\" sudah tersimpan offline")
             return DownloadStartResult.ALREADY_DOWNLOADED
         }
@@ -409,7 +412,8 @@ class OfflineDownloadRepository @Inject constructor(
                             val attemptResult = runCatching {
                                 val resStart = System.currentTimeMillis()
                                 val outcome = if (!forceRefresh && preDeferredForCurrent != null) {
-                                    preDeferredForCurrent.await() ?: resolveTrackStreamPaced(track, forceRefresh = false)
+                                    withTimeoutOrNull(8_000L) { preDeferredForCurrent.await() }
+                                        ?: resolveTrackStreamPaced(track, forceRefresh = false)
                                 } else {
                                     resolveTrackStreamPaced(track, forceRefresh = forceRefresh)
                                 }
@@ -467,7 +471,7 @@ class OfflineDownloadRepository @Inject constructor(
                                 tmpFile.delete()
                             }
                             finalBytes = targetFile.length()
-                            val coverPath = coverDeferred.await()
+                            val coverPath = withTimeoutOrNull(3_500L) { coverDeferred.await() }
                             val record = OfflineTrackRecord(
                                 id = track.id,
                                 title = track.title,
@@ -511,8 +515,9 @@ class OfflineDownloadRepository @Inject constructor(
                     }
                 }
 
-                // Smart 4-Second Stall Watchdog: jika progress tak bergerak >= 4.2 dtk & masih ada lagu lain,
-                // geser lagu ini ke belakang antrean (sampingan/nanti) agar lagu cepat lain tidak terhambat!
+                // Smart Stall Watchdog:
+                // 1) Jika masih ada lagu lain & macet >= 4.2 dtk -> geser ke ujung antrean (hingga 2x).
+                // 2) Jika lagu tunggal (atau defer habis) & macet >= 16 dtk -> batalkan agar runner tidak pernah hang!
                 val stallWatchdogJob = ioScope.launch {
                     while (singleJob.isActive) {
                         delay(600L)
@@ -520,6 +525,11 @@ class OfflineDownloadRepository @Inject constructor(
                         val stalledMs = System.currentTimeMillis() - lastProgressAdvanceMs.get()
                         if (hasWaitingSongs && stalledMs >= 4_200L && nextItem.deferCount < 2) {
                             deferredByStall.set(true)
+                            singleJob.cancel()
+                            break
+                        }
+                        if (stalledMs >= 16_000L) {
+                            android.util.Log.w("MupaDownloadBench", "TRACK_HARD_STALL \"${track.title}\" (${stalledMs}ms)")
                             singleJob.cancel()
                             break
                         }

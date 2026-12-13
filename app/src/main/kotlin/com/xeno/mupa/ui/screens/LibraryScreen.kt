@@ -952,7 +952,6 @@ fun LibraryScreen(
             }
             val downloadArtistBuckets = remember(
                 activeFilter,
-                downloadsSubTab,
                 uiState.offlineTracks,
                 uiState.offlineTrackIds,
                 uiState.offlineLyricsTrackIds,
@@ -960,7 +959,7 @@ fun LibraryScreen(
                 offlineSearchQuery,
                 uiState.sort,
             ) {
-                if (activeFilter != LibraryFilterChip.DOWNLOADS || downloadsSubTab != 1) {
+                if (activeFilter != LibraryFilterChip.DOWNLOADS) {
                     return@remember emptyList()
                 }
                 val q = offlineSearchQuery.trim().lowercase()
@@ -1436,7 +1435,7 @@ fun LibraryScreen(
                                     LibraryFilterChip.DOWNLOADS -> "Unduhan Offline (${uiState.offlineTracks.size})"
                                     LibraryFilterChip.FOLDERS -> "Folder Perangkat (${uiState.connectedFolders.size})"
                                     LibraryFilterChip.PLAYLISTS -> "Playlist (${uiState.userPlaylists.size + uiState.savedPublicPlaylists.size})"
-                                    LibraryFilterChip.ARTISTS -> "Artis (${artistGroups.size})"
+                                    LibraryFilterChip.ARTISTS -> "Artis (${if (uiState.activeSource == AudioSourceType.LOCAL) offlineOriginArtistBuckets.size else artistGroups.size})"
                                     LibraryFilterChip.ALBUMS -> "Album (${albumGroups.size + uiState.savedAlbums.size})"
                                     LibraryFilterChip.SONGS -> "Semua Lagu (${sortedTracks.size})"
                                 },
