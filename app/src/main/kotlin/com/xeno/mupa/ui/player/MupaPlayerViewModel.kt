@@ -1234,6 +1234,88 @@ class MupaPlayerViewModel @Inject constructor(
         return _uiState.value.queueSource is QueueSource.Local
     }
 
+    /**
+     * Memulai Radio Se-DNA dari sheet DNA Lagu tanpa me-reset lagu yang sedang diputar!
+     * Lagu aktif tetap berlanjut dari posisi saat ini, sementara antrean berikutnya diisi lagu se-DNA.
+     */
+    fun startSimilarRadioFromCurrent(seedTrack: Track) {
+        val state = _uiState.value
+        val curTrack = state.currentTrack
+        if (curTrack == null || curTrack.id != seedTrack.id) {
+            playFromSearch(seedTrack)
+            return
+        }
+        radioLoadJob?.cancel()
+        radioLoadJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMoreQueue = true) }
+            val offlineContext = isOfflinePlaybackContext(curTrack)
+            val picked = if (offlineContext) {
+                OfflineSmartQueueEngine.pickSmartOfflineTracks(
+                    seed = curTrack,
+                    offlinePool = buildOfflinePlayablePool(),
+                    existingQueue = listOf(curTrack),
+                    recentTrackIds = state.recentPlayedIds.toSet(),
+                    skippedTrackIds = quickSkippedTrackIds.toSet() + listeningStatsRepository.stats.value.tasteProfile.skippedTrackIds,
+                    favoriteTrackIds = favoritesRepository.favoriteIds.value,
+                    trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
+                    limit = 12,
+                )
+            } else {
+                val relatedFromCatalog = runCatching {
+                    catalogAggregator.getSeedRelatedRadioTracks(curTrack, limit = 16)
+                }.getOrDefault(emptyList())
+                val ytNext = runCatching {
+                    radioProvider.getRadioNext(seedTrack = curTrack, continuationToken = null, playlistId = null).getOrNull()?.tracks.orEmpty()
+                }.getOrDefault(emptyList())
+                val filtered = SmartQueueFilter.filterAndOrderRadioCandidates(
+                    seed = curTrack,
+                    candidates = relatedFromCatalog + ytNext,
+                    existingQueue = listOf(curTrack),
+                    recentTrackIds = state.recentPlayedIds.toSet(),
+                    skippedTrackIds = quickSkippedTrackIds.toSet() + listeningStatsRepository.stats.value.tasteProfile.skippedTrackIds,
+                    trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
+                )
+                brainEngine.rerankTracks(
+                    tracks = filtered,
+                    surface = com.xeno.mupa.data.brain.MupaBrainSurface.AUTO_QUEUE,
+                ).take(14).ifEmpty {
+                    OfflineSmartQueueEngine.pickSmartOfflineTracks(
+                        seed = curTrack,
+                        offlinePool = buildOfflinePlayablePool(),
+                        existingQueue = listOf(curTrack),
+                        recentTrackIds = state.recentPlayedIds.toSet(),
+                        skippedTrackIds = quickSkippedTrackIds.toSet() + listeningStatsRepository.stats.value.tasteProfile.skippedTrackIds,
+                        favoriteTrackIds = favoritesRepository.favoriteIds.value,
+                        trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
+                        limit = 10,
+                    )
+                }
+            }
+            val latest = _uiState.value
+            if (latest.currentTrack?.id != curTrack.id || picked.isEmpty()) {
+                _uiState.update { it.copy(isLoadingMoreQueue = false) }
+                return@launch
+            }
+            val curIdx = latest.currentIndex.coerceIn(0, (latest.queue.size - 1).coerceAtLeast(0))
+            val prefix = latest.queue.take(curIdx + 1)
+            val hydratedPicked = picked.withFavoriteStatuses()
+            val newQueue = prefix + hydratedPicked
+            _uiState.update {
+                it.copy(
+                    queue = newQueue,
+                    originalQueueOrder = newQueue,
+                    manualQueueCount = 0,
+                    queueSource = if (offlineContext) QueueSource.Local("Radio Se-DNA") else QueueSource.MixMupa("Radio Se-DNA"),
+                    isLoadingMoreQueue = false,
+                )
+            }
+            withController { ctrl ->
+                syncUpcomingControllerItems(ctrl, newQueue, curIdx)
+            }
+            persistCurrentQueue()
+        }
+    }
+
     /** Muat lanjutan radio otomatis saat sisa antrean <= 3 (Online Radio + Offline Endless Smart Queue v5.7.0). */
     fun maybeLoadMoreRadioQueue() {
         val state = _uiState.value

@@ -97,6 +97,7 @@ fun MupaApp(
     onExitApp: () -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
     onPlayFromSearch: (Track) -> Unit = { onPlayTracks(listOf(it), 0) },
+    onStartSimilarRadio: (Track) -> Unit = onPlayFromSearch,
     onPlayShuffled: (List<Track>, com.xeno.mupa.core.model.QueueSource) -> Unit = { tracks, _ -> onPlayTracks(tracks, 0) },
     onActiveSourceChange: (com.xeno.mupa.core.model.AudioSourceType) -> Unit = {},
     onImportLocalFiles: (List<android.net.Uri>) -> Unit = {},
@@ -643,7 +644,7 @@ fun MupaApp(
                         },
                         listeningStats = uiState.listeningStats,
                         onStartSimilarRadio = { seedTrack ->
-                            onPlayFromSearch(seedTrack)
+                            onStartSimilarRadio(seedTrack)
                         },
                         swipeSensitivity = uiState.preferences.playerSwipeSensitivity,
                         fullPlayerStyle = uiState.preferences.fullPlayerStyle,

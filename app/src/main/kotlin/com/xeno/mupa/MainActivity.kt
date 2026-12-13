@@ -293,6 +293,7 @@ class MainActivity : ComponentActivity() {
                     onExitApp = { finish() },
                     onPlayTracks = playerViewModel::playQueue,
                     onPlayFromSearch = playerViewModel::playFromSearch,
+                    onStartSimilarRadio = playerViewModel::startSimilarRadioFromCurrent,
                     onPlayShuffled = playerViewModel::playShuffled,
                     onActiveSourceChange = appViewModel::setActiveSource,
                     onImportLocalFiles = appViewModel::importLocalFiles,

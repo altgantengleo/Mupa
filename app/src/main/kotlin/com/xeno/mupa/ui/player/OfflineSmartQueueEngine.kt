@@ -47,15 +47,31 @@ object OfflineSmartQueueEngine {
         val seedArtistTokens = artistTokens(seed.artistName)
         val seedAlbum = normalizeKey(seed.albumTitle.orEmpty())
         val seedBpm = trackBpms[seed.id]
+        val seedVibe = classifyVibe(seed, seedBpm)
 
         val seenCandidates = HashSet<String>()
-        val scored = ArrayList<Pair<Track, Double>>(offlinePool.size)
-
+        val rawCandidates = ArrayList<Track>(offlinePool.size)
         for (candidate in offlinePool) {
             if (candidate.id in existingIds) continue
             val fp = trackFingerprint(candidate)
             if (fp in existingFingerprints || !seenCandidates.add(fp)) continue
+            rawCandidates.add(candidate)
+        }
+        if (rawCandidates.isEmpty()) return emptyList()
 
+        // Penghalang vibe keras: saat lagu mellow/normal/pop diputar, JANGAN campurkan Phonk/Montagem/Hardstyle
+        // kecuali seluruh kolam memang hanya berisi Phonk.
+        val filteredPool = if (seedVibe != OfflineVibe.PHONK_HARD) {
+            val nonPhonk = rawCandidates.filter { classifyVibe(it, trackBpms[it.id]) != OfflineVibe.PHONK_HARD }
+            if (nonPhonk.isNotEmpty()) nonPhonk else rawCandidates
+        } else {
+            val samePhonk = rawCandidates.filter { classifyVibe(it, trackBpms[it.id]) == OfflineVibe.PHONK_HARD }
+            if (samePhonk.size >= minOf(limit, 3)) samePhonk else rawCandidates
+        }
+
+        val scored = ArrayList<Pair<Track, Double>>(filteredPool.size)
+
+        for (candidate in filteredPool) {
             var score = 1.0
             val candPrimaryArtist = normalizeKey(primaryArtist(candidate.artistName))
             val candArtistTokens = artistTokens(candidate.artistName)
@@ -72,14 +88,29 @@ object OfflineSmartQueueEngine {
             }
 
             val candBpm = trackBpms[candidate.id]
+            val candVibe = classifyVibe(candidate, candBpm)
+            score += when {
+                seedVibe == OfflineVibe.PHONK_HARD && candVibe == OfflineVibe.PHONK_HARD -> 4.2
+                seedVibe == OfflineVibe.PHONK_HARD && candVibe == OfflineVibe.MELLOW_CHILL -> -8.0
+                seedVibe == OfflineVibe.MELLOW_CHILL && candVibe == OfflineVibe.MELLOW_CHILL -> 3.0
+                seedVibe == OfflineVibe.MELLOW_CHILL && candVibe == OfflineVibe.STANDARD -> 1.2
+                seedVibe == OfflineVibe.MELLOW_CHILL && candVibe == OfflineVibe.ENERGETIC_POP -> -1.6
+                seedVibe != OfflineVibe.PHONK_HARD && candVibe == OfflineVibe.PHONK_HARD -> -18.0
+                seedVibe == candVibe -> 1.8
+                else -> 0.0
+            }
+
             if (seedBpm != null && candBpm != null) {
                 val diff = abs(seedBpm - candBpm)
                 score += when {
-                    diff <= 10f -> 2.0
-                    diff <= 22f -> 1.0
-                    diff > 45f -> -0.6
+                    diff <= 10f -> 2.4
+                    diff <= 20f -> 1.2
+                    diff > 55f -> -3.5
+                    diff > 35f -> -1.8
                     else -> 0.0
                 }
+            } else if (seedVibe == OfflineVibe.MELLOW_CHILL && candBpm != null && candBpm > 130f) {
+                score -= 2.5
             }
 
             if (candidate.isFavorite || candidate.id in favoriteTrackIds) {
@@ -133,6 +164,31 @@ object OfflineSmartQueueEngine {
 
     private fun trackFingerprint(track: Track): String {
         return "${normalizeKey(track.title)}|${normalizeKey(primaryArtist(track.artistName))}"
+    }
+
+    private enum class OfflineVibe {
+        PHONK_HARD,
+        MELLOW_CHILL,
+        ENERGETIC_POP,
+        STANDARD,
+    }
+
+    private val phonkRegex = Regex(
+        """(?i)\b(?:phonk|montagem|automotivo|krushfunk|funk\s+br|brazilian\s+funk|funk\s+do|drift\s+phonk|hardstyle|jumpstyle|speedcore|memphis\s+cult|kordhell|interworld|dxrk|hensonn|sxmpra|slay|bibi\s+fogosa|slava\s+funk|passa\s+passa)\b""",
+    )
+    private val mellowRegex = Regex(
+        """(?i)\b(?:acoustic|ballad|piano|lo-?fi|lofi|chill|ambient|unplugged|stripped|lullaby|sad|galau|akustik|melow|mellow|sleep|piano\s+ver)\b""",
+    )
+
+    private fun classifyVibe(track: Track, bpm: Float?): OfflineVibe {
+        val hay = "${track.title} ${track.artistName} ${track.albumTitle.orEmpty()}"
+        if (phonkRegex.containsMatchIn(hay)) return OfflineVibe.PHONK_HARD
+        if (mellowRegex.containsMatchIn(hay)) return OfflineVibe.MELLOW_CHILL
+        if (bpm != null) {
+            if (bpm <= 95f) return OfflineVibe.MELLOW_CHILL
+            if (bpm >= 122f) return OfflineVibe.ENERGETIC_POP
+        }
+        return OfflineVibe.STANDARD
     }
 
     private fun normalizeKey(raw: String): String {
