@@ -964,6 +964,7 @@ fun HomeScreen(
     val bottomInset = contentPadding.calculateBottomPadding()
     val listState = rememberLazyListState()
     var openOfflineArtist by remember { mutableStateOf<OfflineArtistGroup?>(null) }
+    var openOfflinePlaylist by remember { mutableStateOf<com.xeno.mupa.data.playlists.MupaUserPlaylist?>(null) }
     var showOfflinePlaylistBuilder by remember { mutableStateOf(false) }
     var contextTrack by remember { mutableStateOf<Track?>(null) }
     var trackForPlaylistSheet by remember { mutableStateOf<Track?>(null) }
@@ -1036,6 +1037,123 @@ fun HomeScreen(
         onSelectPlaylist = onAddTrackToPlaylist,
         onCreatePlaylistWithTrack = onCreatePlaylistWithTrack,
     )
+
+    // Sheet detail "Playlist Offline Kamu" — ketuk kartu di Beranda membuka daftar lagu (bukan langsung memutar)
+    openOfflinePlaylist?.let { pl ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val offlineReadyTracks = remember(pl.tracks, uiState.offlineTrackIds) {
+            pl.tracks.filter {
+                it.sourceType == AudioSourceType.LOCAL || it.id in uiState.offlineTrackIds
+            }
+        }
+        val displayTracks = offlineReadyTracks.ifEmpty { pl.tracks }
+        ModalBottomSheet(
+            onDismissRequest = { openOfflinePlaylist = null },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    if (!pl.customCoverPath.isNullOrBlank()) {
+                        MupaArtworkBox(
+                            artworkUrl = pl.customCoverPath,
+                            contentDescription = pl.name,
+                            size = 64.dp,
+                            shape = MupaRadii.ArtworkSmall,
+                        )
+                    } else {
+                        com.xeno.mupa.core.designsystem.component.MupaCollageCover(
+                            artworkUrls = displayTracks.map { it.artworkUrl },
+                            size = 64.dp,
+                            shape = MupaRadii.ArtworkSmall,
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = "PLAYLIST OFFLINE · ${displayTracks.size} LAGU",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = pl.name,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "Siap diputar tanpa koneksi internet",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (displayTracks.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        MupaPrimaryButton(
+                            text = "Putar Semua",
+                            icon = Icons.Rounded.PlayArrow,
+                            onClick = {
+                                onPlayTrack(displayTracks, 0)
+                                openOfflinePlaylist = null
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        MupaSecondaryButton(
+                            text = "Acak",
+                            icon = Icons.Rounded.Shuffle,
+                            onClick = {
+                                onPlayTrack(displayTracks.shuffled(), 0)
+                                openOfflinePlaylist = null
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().height(340.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        itemsIndexed(
+                            items = displayTracks,
+                            key = { idx, tr -> "off_pl_trk_${pl.id}_${tr.id}_$idx" },
+                        ) { idx, tr ->
+                            val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
+                            val tag = if (tr.sourceType == AudioSourceType.LOCAL) "Lokal" else "Offline"
+                            MupaTrackRow(
+                                title = disp.title,
+                                subtitle = "$tag · ${disp.subtitle}",
+                                durationText = disp.durationText,
+                                artworkUrl = tr.artworkUrl,
+                                onClick = {
+                                    onPlayTrack(displayTracks, idx)
+                                    openOfflinePlaylist = null
+                                },
+                                onMoreClick = { contextTrack = tr },
+                            )
+                        }
+                    }
+                } else {
+                    MupaEmptyState(
+                        icon = Icons.Rounded.LibraryMusic,
+                        title = "Playlist belum memiliki lagu offline",
+                        subtitle = "Unduh lagu atau tambahkan file lokal ke playlist ini.",
+                    )
+                }
+            }
+        }
+    }
 
     // Sheet detail "Artis di Perangkatmu" — hanya menampilkan lagu milik artis tsb yang tersimpan di perangkat (bukan katalog resmi online)
     openOfflineArtist?.let { group ->
@@ -1414,7 +1532,7 @@ fun HomeScreen(
                         }
                     }
 
-                    // Bar Aksi Cepat Mode Offline/Lokal (Acak Semua Offline · Import Lagu · Import Folder)
+                    // Bar Aksi Cepat / Mood atas (proporsi identik di Awan & Offline tepat di bawah Hero)
                     if (uiState.activeSource == AudioSourceType.LOCAL) {
                         item(key = "home_offline_quick_bar", contentType = "chip_bar") {
                             LazyRow(
@@ -1457,168 +1575,7 @@ fun HomeScreen(
                                 }
                             }
                         }
-
-                        // v5.7.0: Strip "Playlist Offline Kamu" khusus Mode Offline
-                        if (offlinePlaylists.isNotEmpty()) {
-                            item(key = "home_offline_playlists", contentType = "playlist_row") {
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    MupaSectionHeader(
-                                        title = "Playlist Offline Kamu",
-                                        subtitle = "${offlinePlaylists.size} playlist siap diputar tanpa internet",
-                                        modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
-                                    )
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        items(
-                                            items = offlinePlaylists,
-                                            key = { "home_off_pl_${it.id}" },
-                                        ) { pl ->
-                                            val offlineReadyTracks = remember(pl.tracks, uiState.offlineTrackIds) {
-                                                pl.tracks.filter {
-                                                    it.sourceType == AudioSourceType.LOCAL || it.id in uiState.offlineTrackIds
-                                                }
-                                            }
-                                            val tracksToPlay = offlineReadyTracks.ifEmpty { pl.tracks }
-                                            Column(
-                                                modifier = Modifier
-                                                    .width(136.dp)
-                                                    .clip(MupaRadii.ArtworkMedium)
-                                                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.ArtworkMedium)
-                                                    .clickable(enabled = tracksToPlay.isNotEmpty()) {
-                                                        onPlayTrack(tracksToPlay, 0)
-                                                    }
-                                                    .padding(10.dp),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                            ) {
-                                                if (!pl.customCoverPath.isNullOrBlank()) {
-                                                    MupaArtworkBox(
-                                                        artworkUrl = pl.customCoverPath,
-                                                        contentDescription = pl.name,
-                                                        size = 116.dp,
-                                                        shape = MupaRadii.ArtworkSmall,
-                                                    )
-                                                } else {
-                                                    com.xeno.mupa.core.designsystem.component.MupaCollageCover(
-                                                        artworkUrls = tracksToPlay.map { it.artworkUrl },
-                                                        size = 116.dp,
-                                                        shape = MupaRadii.ArtworkSmall,
-                                                    )
-                                                }
-                                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                    Text(
-                                                        text = pl.name,
-                                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                        color = MaterialTheme.colorScheme.onSurface,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                    Text(
-                                                        text = "${offlineReadyTracks.size.takeIf { it > 0 } ?: pl.tracks.size} lagu · Offline",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.primary,
-                                                        maxLines = 1,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Strip Cerdas "Semua Artis Offline" (v5.0.0: filter cepat Semua · Unduhan · Folder!)
-                        if (uiState.offlineArtists.isNotEmpty()) {
-                            item(key = "home_offline_artists", contentType = "artist_row") {
-                                var homeOfflineOrigin by remember { mutableStateOf(com.xeno.mupa.data.offline.OfflineArtistOriginFilter.ALL) }
-                                val filteredHomeArtists = remember(uiState.offlineArtists, homeOfflineOrigin) {
-                                    when (homeOfflineOrigin) {
-                                        com.xeno.mupa.data.offline.OfflineArtistOriginFilter.ALL -> uiState.offlineArtists
-                                        com.xeno.mupa.data.offline.OfflineArtistOriginFilter.DOWNLOADS -> uiState.offlineArtists.mapNotNull { grp ->
-                                            val dlOnly = grp.tracks.filter { it.sourceType == AudioSourceType.STREAMING }
-                                            if (dlOnly.isEmpty()) null else grp.copy(tracks = dlOnly)
-                                        }
-                                        com.xeno.mupa.data.offline.OfflineArtistOriginFilter.FOLDERS -> uiState.offlineArtists.mapNotNull { grp ->
-                                            val localOnly = grp.tracks.filter { it.sourceType == AudioSourceType.LOCAL }
-                                            if (localOnly.isEmpty()) null else grp.copy(tracks = localOnly)
-                                        }
-                                    }
-                                }
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    MupaSectionHeader(
-                                        title = "Artis di Perangkatmu",
-                                        subtitle = "${filteredHomeArtists.size} artis siap offline · Ketuk untuk lihat lagunya",
-                                        modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
-                                    )
-                                    Box(modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal)) {
-                                        MupaSegmentedTabs(
-                                            items = com.xeno.mupa.data.offline.OfflineArtistOriginFilter.entries.map { it.label },
-                                            selectedIndex = homeOfflineOrigin.ordinal,
-                                            onSelect = { idx ->
-                                                com.xeno.mupa.data.offline.OfflineArtistOriginFilter.entries.getOrNull(idx)?.let { homeOfflineOrigin = it }
-                                            },
-                                            minimal = true,
-                                        )
-                                    }
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
-                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                    ) {
-                                        items(
-                                            items = filteredHomeArtists,
-                                            key = { "home_off_art_${homeOfflineOrigin.name}_${it.artist.id}" },
-                                        ) { group ->
-                                            val hasDl = group.tracks.any { it.sourceType == AudioSourceType.STREAMING }
-                                            val hasLocal = group.tracks.any { it.sourceType == AudioSourceType.LOCAL }
-                                            val originTag = when {
-                                                hasDl && hasLocal -> "Unduhan · Folder"
-                                                hasDl -> "Unduhan"
-                                                else -> "Folder"
-                                            }
-                                            Column(
-                                                modifier = Modifier
-                                                    .width(92.dp)
-                                                    .clip(MupaRadii.ArtworkSmall)
-                                                    .clickable { openOfflineArtist = group }
-                                                    .padding(vertical = 4.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.spacedBy(5.dp),
-                                            ) {
-                                                MupaArtworkBox(
-                                                    artworkUrl = group.artist.artworkUrl,
-                                                    contentDescription = group.artist.name,
-                                                    size = 78.dp,
-                                                    shape = CircleShape,
-                                                    iconSize = 26.dp,
-                                                )
-                                                Text(
-                                                    text = group.artist.name,
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    textAlign = TextAlign.Center,
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                )
-                                                Text(
-                                                    text = "${group.tracks.size} · $originTag",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Bar Mood/Vibe bersih & lapang dengan indikator geser fluid + tombol segarkan ringkas
-                    if (uiState.activeSource == AudioSourceType.STREAMING) {
+                    } else {
                         item(key = "home_mood_bar", contentType = "chip_bar") {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(
@@ -1674,7 +1631,7 @@ fun HomeScreen(
                         }
                     }
 
-                    // Mupa v6.1.0: Grid Lompat Cepat 2-kolom ala flagship (stabil 2–6 kartu, tidak pernah hilang tiba-tiba)
+                    // Mupa v6.1.0: Grid Lompat Cepat 2-kolom ala flagship (posisi konsisten tepat di bawah chip bar untuk Awan & Offline!)
                     if (quickAccessTracks.size >= 2) {
                         item(key = "home_quick_access_grid", contentType = "quick_grid") {
                             HomeQuickAccessGrid(
@@ -1729,6 +1686,75 @@ fun HomeScreen(
                                             },
                                             onLongClick = { contextTrack = track },
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Koleksi Utama: Daily Mix (Awan) / Playlist Offline Kamu (Lokal) — ritme proporsional sejajar!
+                    if (uiState.activeSource == AudioSourceType.LOCAL && offlinePlaylists.isNotEmpty()) {
+                        item(key = "home_offline_playlists", contentType = "playlist_row") {
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                MupaSectionHeader(
+                                    title = "Playlist Offline Kamu",
+                                    subtitle = "${offlinePlaylists.size} playlist siap diputar · Ketuk untuk buka daftar lagu",
+                                    modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    items(
+                                        items = offlinePlaylists,
+                                        key = { "home_off_pl_${it.id}" },
+                                    ) { pl ->
+                                        val offlineReadyTracks = remember(pl.tracks, uiState.offlineTrackIds) {
+                                            pl.tracks.filter {
+                                                it.sourceType == AudioSourceType.LOCAL || it.id in uiState.offlineTrackIds
+                                            }
+                                        }
+                                        val previewTracks = offlineReadyTracks.ifEmpty { pl.tracks }
+                                        Column(
+                                            modifier = Modifier
+                                                .width(136.dp)
+                                                .clip(MupaRadii.ArtworkMedium)
+                                                .background(MaterialTheme.colorScheme.surfaceContainer)
+                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.ArtworkMedium)
+                                                .clickable { openOfflinePlaylist = pl }
+                                                .padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            if (!pl.customCoverPath.isNullOrBlank()) {
+                                                MupaArtworkBox(
+                                                    artworkUrl = pl.customCoverPath,
+                                                    contentDescription = pl.name,
+                                                    size = 116.dp,
+                                                    shape = MupaRadii.ArtworkSmall,
+                                                )
+                                            } else {
+                                                com.xeno.mupa.core.designsystem.component.MupaCollageCover(
+                                                    artworkUrls = previewTracks.map { it.artworkUrl },
+                                                    size = 116.dp,
+                                                    shape = MupaRadii.ArtworkSmall,
+                                                )
+                                            }
+                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(
+                                                    text = pl.name,
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = "${offlineReadyTracks.size.takeIf { it > 0 } ?: pl.tracks.size} lagu · Offline",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1814,6 +1840,93 @@ fun HomeScreen(
                                             },
                                             onLongClick = { contextTrack = track },
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Strip Cerdas "Semua Artis Offline" (sejajar dengan Artis & Rak di Mode Awan, dengan proporsi ringkas)
+                    if (uiState.activeSource == AudioSourceType.LOCAL && uiState.offlineArtists.isNotEmpty()) {
+                        item(key = "home_offline_artists", contentType = "artist_row") {
+                            var homeOfflineOrigin by remember { mutableStateOf(com.xeno.mupa.data.offline.OfflineArtistOriginFilter.ALL) }
+                            val filteredHomeArtists = remember(uiState.offlineArtists, homeOfflineOrigin) {
+                                when (homeOfflineOrigin) {
+                                    com.xeno.mupa.data.offline.OfflineArtistOriginFilter.ALL -> uiState.offlineArtists
+                                    com.xeno.mupa.data.offline.OfflineArtistOriginFilter.DOWNLOADS -> uiState.offlineArtists.mapNotNull { grp ->
+                                        val dlOnly = grp.tracks.filter { it.sourceType == AudioSourceType.STREAMING }
+                                        if (dlOnly.isEmpty()) null else grp.copy(tracks = dlOnly)
+                                    }
+                                    com.xeno.mupa.data.offline.OfflineArtistOriginFilter.FOLDERS -> uiState.offlineArtists.mapNotNull { grp ->
+                                        val localOnly = grp.tracks.filter { it.sourceType == AudioSourceType.LOCAL }
+                                        if (localOnly.isEmpty()) null else grp.copy(tracks = localOnly)
+                                    }
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                MupaSectionHeader(
+                                    title = "Artis di Perangkatmu",
+                                    subtitle = "${filteredHomeArtists.size} artis siap offline · Ketuk untuk lihat lagunya",
+                                    modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
+                                )
+                                Box(modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal)) {
+                                    MupaSegmentedTabs(
+                                        items = com.xeno.mupa.data.offline.OfflineArtistOriginFilter.entries.map { it.label },
+                                        selectedIndex = homeOfflineOrigin.ordinal,
+                                        onSelect = { idx ->
+                                            com.xeno.mupa.data.offline.OfflineArtistOriginFilter.entries.getOrNull(idx)?.let { homeOfflineOrigin = it }
+                                        },
+                                        minimal = true,
+                                    )
+                                }
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    items(
+                                        items = filteredHomeArtists,
+                                        key = { "home_off_art_${homeOfflineOrigin.name}_${it.artist.id}" },
+                                    ) { group ->
+                                        val hasDl = group.tracks.any { it.sourceType == AudioSourceType.STREAMING }
+                                        val hasLocal = group.tracks.any { it.sourceType == AudioSourceType.LOCAL }
+                                        val originTag = when {
+                                            hasDl && hasLocal -> "Unduhan · Folder"
+                                            hasDl -> "Unduhan"
+                                            else -> "Folder"
+                                        }
+                                        Column(
+                                            modifier = Modifier
+                                                .width(88.dp)
+                                                .clip(MupaRadii.ArtworkSmall)
+                                                .clickable { openOfflineArtist = group }
+                                                .padding(vertical = 4.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            MupaArtworkBox(
+                                                artworkUrl = group.artist.artworkUrl,
+                                                contentDescription = group.artist.name,
+                                                size = 78.dp,
+                                                shape = CircleShape,
+                                                iconSize = 26.dp,
+                                            )
+                                            Text(
+                                                text = group.artist.name,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                            Text(
+                                                text = "${group.tracks.size} · $originTag",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
                                 }
                             }

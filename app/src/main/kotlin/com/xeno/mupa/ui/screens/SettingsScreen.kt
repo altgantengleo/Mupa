@@ -1655,7 +1655,7 @@ fun SettingsScreen(
                                 }
                                 MupaSettingRow(
                                     title = "SponsorBlock (Lewati Non-Musik MV)",
-                                    subtitle = "Otomatis melewati bagian intro panjang, outro, sponsor, & dialog non-musik pada video musik YouTube",
+                                    subtitle = "Opsional: lewati segmen sponsor/non-musik di video musik YouTube (lagu mulai dari 0:00 secara default)",
                                     checked = sbEnabled,
                                     onCheckedChange = { enabled ->
                                         sbEnabled = enabled

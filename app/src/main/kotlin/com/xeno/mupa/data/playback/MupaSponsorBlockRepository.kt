@@ -21,7 +21,8 @@ import javax.inject.Singleton
 /**
  * Konfigurasi ringan SponsorBlock (v5.1.0):
  * - Menyimpan toggle aktif & kategori skip di SharedPreferences dengan pembacaan @Volatile O(1).
- * - Default aktif untuk melewati bagian non-musik pada MV YouTube (music_offtopic, sponsor, intro, outro).
+ * - Default nonaktif agar lagu dengan intro musik panjang (mis. Hymn for the Weekend) selalu mulai dari 0:00;
+ *   pengguna dapat menyalakannya secara opsional di Pengaturan -> Pemutar.
  */
 object SponsorBlockConfig {
     private const val PREFS_NAME = "mupa_sponsorblock_prefs"
@@ -31,12 +32,10 @@ object SponsorBlockConfig {
     val DEFAULT_CATEGORIES: Set<String> = linkedSetOf(
         "music_offtopic",
         "sponsor",
-        "intro",
-        "outro",
     )
 
     @Volatile
-    var isEnabled: Boolean = true
+    var isEnabled: Boolean = false
         private set
 
     @Volatile
@@ -45,7 +44,7 @@ object SponsorBlockConfig {
 
     fun init(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        isEnabled = prefs.getBoolean(KEY_ENABLED, true)
+        isEnabled = prefs.getBoolean(KEY_ENABLED, false)
         enabledCategories = prefs.getStringSet(KEY_CATEGORIES, null)
             ?.takeIf { it.isNotEmpty() }
             ?: DEFAULT_CATEGORIES
