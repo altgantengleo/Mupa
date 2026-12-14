@@ -104,6 +104,8 @@ fun MupaApp(
     onImportLocalFolder: (android.net.Uri) -> Unit = {},
     onGlassStyleChange: (GlassStyle) -> Unit,
     onThemePresetChange: (com.xeno.mupa.core.model.MupaThemePreset) -> Unit = {},
+    onMascotEnabledChange: (Boolean) -> Unit = {},
+    onAppIconStyleChange: (com.xeno.mupa.core.model.MupaAppIconStyle) -> Unit = {},
     onFullPlayerStyleChange: (com.xeno.mupa.core.model.FullPlayerStyle) -> Unit = {},
     onTopSheetStyleChange: (TopSheetStyle) -> Unit = {},
     onSearchRegionChange: (com.xeno.mupa.core.model.SearchRegion) -> Unit = {},
@@ -331,6 +333,8 @@ fun MupaApp(
                     onImportLocalFolder = onImportLocalFolder,
                     onGlassStyleChange = onGlassStyleChange,
                     onThemePresetChange = onThemePresetChange,
+                    onMascotEnabledChange = onMascotEnabledChange,
+                    onAppIconStyleChange = onAppIconStyleChange,
                     onFullPlayerStyleChange = onFullPlayerStyleChange,
                     onTopSheetStyleChange = onTopSheetStyleChange,
                     onSearchRegionChange = onSearchRegionChange,
@@ -726,6 +730,12 @@ fun MupaApp(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+
+            // Whole-App Look Texture Overlay (CRT Scanlines / Manga Halftone / Analog Grain — 120 Hz draw-phase)
+            com.xeno.mupa.core.designsystem.component.MupaScreenLookOverlay(
+                lookSpec = com.xeno.mupa.core.designsystem.theme.LocalMupaLookSpec.current,
+                modifier = Modifier.fillMaxSize(),
+            )
 
             // Splash screen animasi halus (Icon Mupa -> morph ke sampul lagu terakhir + progress bar terakhir)
             if (showSplashIntro && uiState.preferences.splashScreenEnabled) {

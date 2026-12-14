@@ -44,8 +44,7 @@ class DataStorePreferencesRepository @Inject constructor(
             val glassStyle = GlassStyle.entries.firstOrNull { it.name == glassStyleName }
                 ?: GlassStyle.SOLID
             val themeName = prefs[KEY_THEME_PRESET] ?: MupaThemePreset.AMBER.name
-            val themePreset = MupaThemePreset.entries.firstOrNull { it.name == themeName }
-                ?: MupaThemePreset.AMBER
+            val themePreset = MupaThemePreset.fromPersistedName(themeName)
             val fullStyleName = prefs[KEY_FULL_PLAYER_STYLE] ?: FullPlayerStyle.MUPA_AURA.name
             val fullPlayerStyle = FullPlayerStyle.fromPersistedName(fullStyleName)
             val topSheetStyle = TopSheetStyle.fromPersistedName(prefs[KEY_TOP_SHEET_STYLE])
@@ -94,6 +93,8 @@ class DataStorePreferencesRepository @Inject constructor(
                 listenBrainzToken = prefs[KEY_LISTENBRAINZ_TOKEN]?.trim().orEmpty(),
                 listenBrainzUsername = prefs[KEY_LISTENBRAINZ_USERNAME]?.trim().orEmpty(),
                 listenBrainzScrobbleEnabled = prefs[KEY_LISTENBRAINZ_SCROBBLE] ?: true,
+                mascotEnabled = prefs[KEY_MASCOT_ENABLED] ?: true,
+                appIconStyle = com.xeno.mupa.core.model.MupaAppIconStyle.fromPersistedName(prefs[KEY_APP_ICON_STYLE]),
             )
         }
 
@@ -125,6 +126,18 @@ class DataStorePreferencesRepository @Inject constructor(
     override suspend fun setThemePreset(preset: MupaThemePreset) {
         dataStore.edit { prefs ->
             prefs[KEY_THEME_PRESET] = preset.name
+        }
+    }
+
+    override suspend fun setMascotEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_MASCOT_ENABLED] = enabled
+        }
+    }
+
+    override suspend fun setAppIconStyle(style: com.xeno.mupa.core.model.MupaAppIconStyle) {
+        dataStore.edit { prefs ->
+            prefs[KEY_APP_ICON_STYLE] = style.name
         }
     }
 
@@ -331,5 +344,7 @@ class DataStorePreferencesRepository @Inject constructor(
         val KEY_LISTENBRAINZ_TOKEN = stringPreferencesKey("listenbrainz_token")
         val KEY_LISTENBRAINZ_USERNAME = stringPreferencesKey("listenbrainz_username")
         val KEY_LISTENBRAINZ_SCROBBLE = booleanPreferencesKey("listenbrainz_scrobble_enabled")
+        val KEY_MASCOT_ENABLED = booleanPreferencesKey("mascot_enabled")
+        val KEY_APP_ICON_STYLE = stringPreferencesKey("app_icon_style")
     }
 }

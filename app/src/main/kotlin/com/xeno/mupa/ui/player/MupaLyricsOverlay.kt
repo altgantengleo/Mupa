@@ -737,7 +737,9 @@ fun MupaSyncedLyricsList(
         isLandscapeMode -> 32.sp
         else -> 32.sp
     }
-    val textAlign = if (isCinemaScale) TextAlign.Center else TextAlign.Start
+    val lookSpec = com.xeno.mupa.core.designsystem.theme.LocalMupaLookSpec.current
+    val isTerminalLyrics = lookSpec.terminalLyrics
+    val textAlign = if (isCinemaScale && !isTerminalLyrics) TextAlign.Center else TextAlign.Start
     // v5.6.0 Big Optimize: hoist TextStyle & Shadow keluar dari loop itemsIndexed -> 0 alokasi per baris di 120 Hz!
     val baseTitleLarge = MaterialTheme.typography.titleLarge
     val activeMainTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
@@ -861,6 +863,20 @@ fun MupaSyncedLyricsList(
                         centered = isCinemaScale,
                         progress = introProg,
                         isPlaying = isPlaying,
+                    )
+                }
+            }
+
+            if (isTerminalLyrics) {
+                item(key = "tty_lyrics_header") {
+                    Text(
+                        text = "LYRICS://TTY0 · SYNC=${if (isPlain) "PLAIN" else "LIVE"}",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                        modifier = Modifier.padding(bottom = 6.dp),
                     )
                 }
             }
@@ -1028,7 +1044,30 @@ fun MupaSyncedLyricsList(
                             ),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        if (isActive) {
+                        if (isTerminalLyrics) {
+                            val totalSec = (line.timestampMs / 1000L).coerceAtLeast(0L)
+                            val mm = (totalSec / 60L).toString().padStart(2, '0')
+                            val ss = (totalSec % 60L).toString().padStart(2, '0')
+                            val ttyLine = if (isActive) {
+                                "> [$mm:$ss] ${line.text} █"
+                            } else {
+                                "  [$mm:$ss] ${line.text}"
+                            }
+                            Text(
+                                text = ttyLine,
+                                style = (if (isActive) rowActiveTextStyle else rowInactiveTextStyle).copy(
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                    fontSize = (textSize * 0.78f),
+                                    lineHeight = (lineHeight * 0.84f),
+                                ),
+                                color = if (isActive) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = animAlpha * 0.62f)
+                                },
+                                textAlign = TextAlign.Start,
+                            )
+                        } else if (isActive) {
                             MupaKaraokeSweepText(
                                 line = line,
                                 nextLineTimestampMs = nextLineTs,

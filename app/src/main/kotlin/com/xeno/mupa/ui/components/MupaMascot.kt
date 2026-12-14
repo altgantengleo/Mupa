@@ -1,0 +1,278 @@
+package com.xeno.mupa.ui.components
+
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.xeno.mupa.R
+import com.xeno.mupa.core.designsystem.haptic.rememberMupaHaptics
+import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
+import com.xeno.mupa.core.designsystem.theme.LocalMupaLookSpec
+import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+enum class MiyuPose(@DrawableRes val drawableRes: Int, val label: String) {
+    CHIBI_SMUG(R.drawable.miyu_chibi_smug, "Miyu :3"),
+    CHIBI_BOX(R.drawable.miyu_chibi_box, "Miyu Box"),
+    HERO_PHONE(R.drawable.miyu_hero_phone, "Miyu Hero"),
+    HERO_VINYL(R.drawable.miyu_hero_vinyl, "Miyu Vinyl"),
+}
+
+private val MIYU_QUIPS = listOf(
+    ":3",
+    "120 Hz gas!",
+    "Lagu enak nih~",
+    "Offline aman!",
+    "Mupa by KOVA!",
+)
+
+/**
+ * Maskot anime asli Mupa ("Miyu") bergaya PoppingMascot (terinspirasi Mochy):
+ * - 100% animasi draw-phase (`graphicsLayer`) — 0 rekomposisi di 120 Hz.
+ * - Bernapas lembut otomatis (nonaktif saat Performance/Thermal Saver).
+ * - Bisa diketuk untuk micro-bounce + balon dialog singkat.
+ */
+@Composable
+fun MupaPoppingMascot(
+    pose: MiyuPose,
+    modifier: Modifier = Modifier,
+    size: Dp = 112.dp,
+    interactive: Boolean = true,
+) {
+    val appearance = LocalMupaAppearance.current
+    val isThermalSaver = LocalMupaThermalSaver.current
+    val haptics = rememberMupaHaptics(
+        enabled = true,
+        intensity = com.xeno.mupa.core.model.HapticIntensity.MID,
+    )
+    val scope = rememberCoroutineScope()
+
+    val allowIdleMotion = !appearance.isPerformanceMode && !isThermalSaver
+    val entranceScale = remember { Animatable(0.86f) }
+    val tapBounce = remember { Animatable(1f) }
+    var quipIndex by remember { mutableIntStateOf(0) }
+    var showQuip by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        entranceScale.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = 0.72f,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+        )
+    }
+
+    val idleBreath = if (allowIdleMotion) {
+        val infinite = rememberInfiniteTransition(label = "miyuBreath")
+        infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "miyuBreathVal",
+        )
+    } else {
+        null
+    }
+
+    LaunchedEffect(showQuip, quipIndex) {
+        if (showQuip) {
+            delay(1_800L)
+            showQuip = false
+        }
+    }
+
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Image(
+            painter = painterResource(id = pose.drawableRes),
+            contentDescription = pose.label,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .size(size)
+                .graphicsLayer {
+                    val b = idleBreath?.value ?: 0f
+                    val s = entranceScale.value * tapBounce.value * (1f + b * 0.018f)
+                    scaleX = s
+                    scaleY = s
+                    rotationZ = (b - 0.5f) * 1.4f
+                    transformOrigin = TransformOrigin(0.5f, 0.92f)
+                }
+                .then(
+                    if (interactive) {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            haptics.tick()
+                            quipIndex = (quipIndex + 1) % MIYU_QUIPS.size
+                            showQuip = true
+                            scope.launch {
+                                tapBounce.snapTo(0.90f)
+                                tapBounce.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.45f,
+                                        stiffness = Spring.StiffnessMedium,
+                                    ),
+                                )
+                            }
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
+        )
+
+        AnimatedVisibility(
+            visible = showQuip,
+            enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.85f),
+            exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.85f),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = 4.dp, y = (-4).dp),
+        ) {
+            val bubbleShape = RoundedCornerShape(10.dp)
+            Box(
+                modifier = Modifier
+                    .clip(bubbleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.96f))
+                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), bubbleShape)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = MIYU_QUIPS[quipIndex],
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    }
+}
+
+/** Kartu banner maskot Miyu di Pengaturan Tampilan / Edisi Miyu. */
+@Composable
+fun MiyuShowcaseBanner(
+    mascotEnabled: Boolean,
+    onToggleMascot: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val lookSpec = LocalMupaLookSpec.current
+    val shape = RoundedCornerShape(lookSpec.cardCornerDp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.surfaceContainerHigh,
+                        MaterialTheme.colorScheme.surfaceContainer,
+                    ),
+                ),
+            )
+            .border(
+                width = if (lookSpec.outlineWidth > 0.dp) lookSpec.outlineWidth else 1.dp,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.36f),
+                shape = shape,
+            )
+            .clickable { onToggleMascot() }
+            .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        MupaPoppingMascot(
+            pose = MiyuPose.CHIBI_SMUG,
+            size = 76.dp,
+            interactive = true,
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                text = "Maskot Miyu :3",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = if (mascotEnabled) {
+                    "Aktif di Pengaturan, Empty State & Offline · Ketuk Miyu!"
+                } else {
+                    "Nonaktif · Ketuk kartu untuk menampilkan kembali Miyu"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(lookSpec.chipCornerDp))
+                .background(
+                    if (mascotEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                )
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+        ) {
+            Text(
+                text = if (mascotEnabled) "ON" else "OFF",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = if (mascotEnabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}

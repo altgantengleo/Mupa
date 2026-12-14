@@ -31,13 +31,13 @@ data class MupaAppearance(
     // v3.2 OLED Mode 3.0: OLED hanya mengubah latar dasar menjadi hitam pekat #000000
     // tanpa mematikan Liquid Glass, Haze blur, maupun warna dinamis Ultra Dynamic.
     val shouldRenderUltraDynamic: Boolean
-        get() = isUltraDynamicEnabled
+        get() = isUltraDynamicEnabled && !themePreset.lookSpec().disableCoverTint
 
     val shouldRenderAurora: Boolean
-        get() = isUltraDynamicEnabled && !isPerformanceMode
+        get() = shouldRenderUltraDynamic && !isPerformanceMode
 
     val shouldUseBlurEffect: Boolean
-        get() = glassStyle != GlassStyle.SOLID && !isPerformanceMode
+        get() = glassStyle != GlassStyle.SOLID && !isPerformanceMode && !themePreset.lookSpec().disableBlur
 
     val effectiveUltraDynamicPalette: UltraDynamicPalette
         get() = when {
@@ -89,12 +89,16 @@ fun MupaTheme(
     content: @Composable () -> Unit,
 ) {
     val colorScheme = appearance.themePreset.toColorScheme(isOled = appearance.isOledMode)
+    val lookSpec = appearance.themePreset.lookSpec()
 
-    CompositionLocalProvider(LocalMupaAppearance provides appearance) {
+    CompositionLocalProvider(
+        LocalMupaAppearance provides appearance,
+        LocalMupaLookSpec provides lookSpec,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = MupaTypography,
-            shapes = MupaShapes,
+            typography = lookSpec.toTypography(),
+            shapes = lookSpec.toShapes(),
             content = content,
         )
     }

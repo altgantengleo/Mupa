@@ -300,6 +300,11 @@ class MainActivity : ComponentActivity() {
                     onImportLocalFolder = appViewModel::importLocalFolder,
                     onGlassStyleChange = appViewModel::setGlassStyle,
                     onThemePresetChange = appViewModel::setThemePreset,
+                    onMascotEnabledChange = appViewModel::setMascotEnabled,
+                    onAppIconStyleChange = { style ->
+                        appViewModel.setAppIconStyle(style)
+                        com.xeno.mupa.ui.theme.MupaAppIconSwitcher.applyIcon(applicationContext, style)
+                    },
                     onFullPlayerStyleChange = appViewModel::setFullPlayerStyle,
                     onTopSheetStyleChange = appViewModel::setTopSheetStyle,
                     onSearchRegionChange = appViewModel::setSearchRegion,

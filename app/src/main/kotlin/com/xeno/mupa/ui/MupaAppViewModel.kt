@@ -282,10 +282,36 @@ class MupaAppViewModel @Inject constructor(
     fun setThemePreset(preset: MupaThemePreset) {
         _uiState.update {
             it.copy(
-                preferences = it.preferences.copy(themePreset = preset),
+                preferences = it.preferences.copy(
+                    themePreset = preset,
+                    mascotEnabled = if (preset == MupaThemePreset.MIYU_EDITION) true else it.preferences.mascotEnabled,
+                ),
             )
         }
-        viewModelScope.launch { preferencesRepository.setThemePreset(preset) }
+        viewModelScope.launch {
+            preferencesRepository.setThemePreset(preset)
+            if (preset == MupaThemePreset.MIYU_EDITION) {
+                preferencesRepository.setMascotEnabled(true)
+            }
+        }
+    }
+
+    fun setMascotEnabled(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(mascotEnabled = enabled),
+            )
+        }
+        viewModelScope.launch { preferencesRepository.setMascotEnabled(enabled) }
+    }
+
+    fun setAppIconStyle(style: com.xeno.mupa.core.model.MupaAppIconStyle) {
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(appIconStyle = style),
+            )
+        }
+        viewModelScope.launch { preferencesRepository.setAppIconStyle(style) }
     }
 
     fun setFullPlayerStyle(style: FullPlayerStyle) {
@@ -919,6 +945,8 @@ class MupaAppViewModel @Inject constructor(
             preferencesRepository.setSplashScreenEnabled(p.splashScreenEnabled)
             preferencesRepository.setDataSaverEnabled(p.dataSaverEnabled)
             preferencesRepository.setProfileIdentity(p.profileDisplayName, p.profileAccentIndex)
+            preferencesRepository.setMascotEnabled(p.mascotEnabled)
+            preferencesRepository.setAppIconStyle(p.appIconStyle)
             if (p.favoriteArtistIds.size >= 2) {
                 preferencesRepository.setOnboardingCompleted(p.favoriteArtistIds)
             } else if (p.favoriteArtistIds.isNotEmpty()) {

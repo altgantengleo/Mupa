@@ -1864,11 +1864,21 @@ fun LibraryScreen(
                             }
                             if (downloadPlaylists.isEmpty()) {
                                 item(key = "lib_downloads_playlists_empty") {
-                                    MupaEmptyState(
-                                        icon = Icons.Rounded.LibraryMusic,
-                                        title = "Belum ada playlist unduhan",
-                                        subtitle = "Susun sendiri playlist offline manual dari lagu unduhan & folder lokalmu di sini.",
-                                    )
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        com.xeno.mupa.ui.components.MupaPoppingMascot(
+                                            pose = com.xeno.mupa.ui.components.MiyuPose.CHIBI_BOX,
+                                            size = 118.dp,
+                                        )
+                                        MupaEmptyState(
+                                            icon = Icons.Rounded.LibraryMusic,
+                                            title = "Belum ada playlist unduhan",
+                                            subtitle = "Susun sendiri playlist offline manual dari lagu unduhan & folder lokalmu di sini.",
+                                        )
+                                    }
                                 }
                             } else {
                                 items(

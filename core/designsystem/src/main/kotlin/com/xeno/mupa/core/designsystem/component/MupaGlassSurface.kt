@@ -430,33 +430,68 @@ fun Modifier.mupaThemeCardSurface(
                 ),
                 shape = shape,
             )
-        MupaThemePreset.PURE_INK -> this
-            .clip(shape)
-            .background(spec.surface1)
-            .border(
-                width = 1.dp,
-                color = Color.White.copy(alpha = 0.42f),
-                shape = shape,
-            )
-        MupaThemePreset.SAKURA_DUSK,
-        MupaThemePreset.NEON_MATCHA,
-        MupaThemePreset.MIDNIGHT_INDIGO,
-        MupaThemePreset.CRIMSON_VINYL -> this
+        MupaThemePreset.TERMINAL_CRT -> {
+            val sharp = androidx.compose.foundation.shape.RoundedCornerShape(2.dp)
+            this
+                .clip(sharp)
+                .background(spec.background)
+                .border(
+                    width = 1.dp,
+                    color = spec.primary.copy(alpha = 0.62f),
+                    shape = sharp,
+                )
+        }
+        MupaThemePreset.MANGA_INK -> {
+            val comic = androidx.compose.foundation.shape.RoundedCornerShape(4.dp)
+            this
+                .clip(comic)
+                .background(spec.surface1)
+                .border(
+                    width = 1.5.dp,
+                    color = Color.White.copy(alpha = 0.78f),
+                    shape = comic,
+                )
+        }
+        MupaThemePreset.ANALOG_WALKMAN -> {
+            val bezel = androidx.compose.foundation.shape.RoundedCornerShape(6.dp)
+            this
+                .clip(bezel)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            spec.solidGlassTop.copy(alpha = 0.94f),
+                            spec.surface1.copy(alpha = 0.98f),
+                        ),
+                    ),
+                )
+                .border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            spec.primary.copy(alpha = 0.45f),
+                            Color.White.copy(alpha = 0.12f),
+                        ),
+                    ),
+                    shape = bezel,
+                )
+        }
+        MupaThemePreset.MIYU_EDITION -> this
             .clip(shape)
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        spec.crystalGlassTint.copy(alpha = 0.80f),
-                        spec.surface1.copy(alpha = 0.92f),
+                        spec.crystalGlassTint.copy(alpha = 0.84f),
+                        spec.surface1.copy(alpha = 0.94f),
                     ),
                 ),
             )
             .border(
                 width = 1.dp,
-                brush = Brush.verticalGradient(
+                brush = Brush.linearGradient(
                     colors = listOf(
-                        spec.liquidRimAccent.copy(alpha = 0.34f),
-                        spec.primary.copy(alpha = 0.10f),
+                        spec.secondary.copy(alpha = 0.42f),
+                        spec.primary.copy(alpha = 0.30f),
+                        Color.White.copy(alpha = 0.12f),
                     ),
                 ),
                 shape = shape,

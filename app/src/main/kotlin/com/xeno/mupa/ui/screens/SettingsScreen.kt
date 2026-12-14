@@ -132,6 +132,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaSpacing
 import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
+import com.xeno.mupa.core.designsystem.theme.lookSpec
 import com.xeno.mupa.core.designsystem.theme.paletteSpec
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
@@ -179,6 +180,8 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onGlassStyleChange: (GlassStyle) -> Unit,
     onThemePresetChange: (MupaThemePreset) -> Unit = {},
+    onMascotEnabledChange: (Boolean) -> Unit = {},
+    onAppIconStyleChange: (com.xeno.mupa.core.model.MupaAppIconStyle) -> Unit = {},
     onFullPlayerStyleChange: (FullPlayerStyle) -> Unit = {},
     onTopSheetStyleChange: (TopSheetStyle) -> Unit = {},
     onSearchRegionChange: (SearchRegion) -> Unit = {},
@@ -1091,7 +1094,7 @@ fun SettingsScreen(
                                     )
                                 }
 
-                                // 8 Tema Warna v6.1.0 (Grid 2 kolom agar ringkas & ekspresif)
+                                // 7 Whole-App Look Themes (Grid 2 kolom dengan pratinjau geometri & karakter nyata)
                                 val themeRows = remember { MupaThemePreset.entries.chunked(2) }
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     themeRows.forEach { rowPresets ->
@@ -1101,15 +1104,29 @@ fun SettingsScreen(
                                         ) {
                                             rowPresets.forEach { preset ->
                                                 val spec = preset.paletteSpec()
+                                                val presetLook = preset.lookSpec()
                                                 val isSelected = preferences.themePreset == preset
                                                 val isLiquidPreset = preset == MupaThemePreset.LIQUID
-                                                val isInkPreset = preset == MupaThemePreset.PURE_INK
+                                                val isTerminal = preset == MupaThemePreset.TERMINAL_CRT
+                                                val isManga = preset == MupaThemePreset.MANGA_INK
+                                                val isWalkman = preset == MupaThemePreset.ANALOG_WALKMAN
+                                                val isMiyu = preset == MupaThemePreset.MIYU_EDITION
+                                                val cardShape = RoundedCornerShape(
+                                                    when {
+                                                        isTerminal -> 3.dp
+                                                        isManga -> 5.dp
+                                                        isWalkman -> 7.dp
+                                                        else -> 14.dp
+                                                    },
+                                                )
                                                 Row(
                                                     modifier = Modifier
                                                         .weight(1f)
-                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .clip(cardShape)
                                                         .background(
                                                             when {
+                                                                isTerminal -> Brush.verticalGradient(listOf(spec.background, spec.surface1))
+                                                                isManga -> Brush.verticalGradient(listOf(spec.surface1, spec.background))
                                                                 isLiquidPreset && isSelected -> Brush.verticalGradient(
                                                                     listOf(
                                                                         Color.White.copy(alpha = 0.16f),
@@ -1120,14 +1137,18 @@ fun SettingsScreen(
                                                                 isSelected -> Brush.verticalGradient(listOf(spec.surface2, spec.surface1))
                                                                 else -> Brush.verticalGradient(
                                                                     listOf(
-                                                                        spec.surface1.copy(alpha = 0.55f),
+                                                                        spec.surface1.copy(alpha = 0.70f),
                                                                         MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
                                                                     ),
                                                                 )
                                                             },
                                                         )
                                                         .border(
-                                                            width = if (isSelected) 1.5.dp else 1.dp,
+                                                            width = when {
+                                                                isSelected -> 1.6.dp
+                                                                isManga -> 1.3.dp
+                                                                else -> 1.dp
+                                                            },
                                                             brush = if (isLiquidPreset && isSelected) {
                                                                 Brush.linearGradient(
                                                                     listOf(
@@ -1140,61 +1161,194 @@ fun SettingsScreen(
                                                             } else {
                                                                 val borderColor = when {
                                                                     isSelected -> spec.primary
-                                                                    isInkPreset -> Color.White.copy(alpha = 0.34f)
+                                                                    isTerminal -> spec.primary.copy(alpha = 0.52f)
+                                                                    isManga -> Color.White.copy(alpha = 0.58f)
+                                                                    isWalkman -> spec.primary.copy(alpha = 0.36f)
                                                                     else -> MaterialTheme.colorScheme.outlineVariant
                                                                 }
                                                                 Brush.linearGradient(listOf(borderColor, borderColor))
                                                             },
-                                                            shape = RoundedCornerShape(14.dp),
+                                                            shape = cardShape,
                                                         )
                                                         .clickable { onThemePresetChange(preset) }
-                                                        .padding(horizontal = 11.dp, vertical = 10.dp),
+                                                        .padding(horizontal = 10.dp, vertical = 10.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(9.dp),
                                                 ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(24.dp)
-                                                            .clip(CircleShape)
-                                                            .background(
-                                                                if (isLiquidPreset) {
-                                                                    Brush.linearGradient(
-                                                                        listOf(
-                                                                            Color.White.copy(alpha = 0.92f),
-                                                                            Color(0xFFAADFFF).copy(alpha = 0.72f),
-                                                                            Color(0xFF283244),
-                                                                        ),
-                                                                    )
-                                                                } else {
-                                                                    Brush.linearGradient(listOf(spec.primary, spec.secondary))
-                                                                },
-                                                            )
-                                                            .border(1.dp, spec.liquidRimAccent.copy(alpha = 0.70f), CircleShape),
-                                                        contentAlignment = Alignment.Center,
-                                                    ) {
-                                                        if (isSelected) {
-                                                            Icon(
-                                                                imageVector = Icons.Rounded.Check,
-                                                                contentDescription = null,
-                                                                tint = MupaPalette.LogoCharcoal,
-                                                                modifier = Modifier.size(14.dp),
-                                                            )
+                                                    if (isMiyu) {
+                                                        androidx.compose.foundation.Image(
+                                                            painter = androidx.compose.ui.res.painterResource(id = com.xeno.mupa.R.drawable.miyu_chibi_smug),
+                                                            contentDescription = "Miyu",
+                                                            modifier = Modifier
+                                                                .size(28.dp)
+                                                                .clip(CircleShape)
+                                                                .background(spec.surface2)
+                                                                .border(1.dp, spec.primary.copy(alpha = 0.7f), CircleShape),
+                                                        )
+                                                    } else {
+                                                        val swatchShape = if (presetLook.usesSharpGeometry) RoundedCornerShape(3.dp) else CircleShape
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(26.dp)
+                                                                .clip(swatchShape)
+                                                                .background(
+                                                                    when {
+                                                                        isTerminal -> Brush.verticalGradient(listOf(spec.background, spec.surface2))
+                                                                        isManga -> Brush.linearGradient(listOf(Color.Black, Color(0xFF1A1A20)))
+                                                                        isLiquidPreset -> Brush.linearGradient(
+                                                                            listOf(
+                                                                                Color.White.copy(alpha = 0.92f),
+                                                                                Color(0xFFAADFFF).copy(alpha = 0.72f),
+                                                                                Color(0xFF283244),
+                                                                            ),
+                                                                        )
+                                                                        else -> Brush.linearGradient(listOf(spec.primary, spec.secondary))
+                                                                    },
+                                                                )
+                                                                .border(
+                                                                    width = if (isManga || isTerminal) 1.2.dp else 1.dp,
+                                                                    color = if (isTerminal) spec.primary else spec.liquidRimAccent.copy(alpha = 0.75f),
+                                                                    shape = swatchShape,
+                                                                ),
+                                                            contentAlignment = Alignment.Center,
+                                                        ) {
+                                                            when {
+                                                                isSelected -> Icon(
+                                                                    imageVector = Icons.Rounded.Check,
+                                                                    contentDescription = null,
+                                                                    tint = if (isTerminal || isManga) spec.primary else MupaPalette.LogoCharcoal,
+                                                                    modifier = Modifier.size(14.dp),
+                                                                )
+                                                                isTerminal -> Text(
+                                                                    text = ">_",
+                                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                    ),
+                                                                    color = spec.primary,
+                                                                )
+                                                                isManga -> Box(
+                                                                    modifier = Modifier
+                                                                        .size(8.dp)
+                                                                        .clip(CircleShape)
+                                                                        .background(spec.secondary),
+                                                                )
+                                                            }
                                                         }
                                                     }
-                                                    Text(
-                                                        text = preset.displayName,
-                                                        style = MaterialTheme.typography.labelLarge.copy(
-                                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                                        ),
-                                                        color = MaterialTheme.colorScheme.onSurface,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f),
-                                                    )
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = preset.displayName,
+                                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                                fontFamily = if (isTerminal) androidx.compose.ui.text.font.FontFamily.Monospace else MaterialTheme.typography.labelLarge.fontFamily,
+                                                            ),
+                                                            color = if (isTerminal) spec.primary else MaterialTheme.colorScheme.onSurface,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        val tagLabel = when (preset) {
+                                                            MupaThemePreset.TERMINAL_CRT -> "Mono · TTY0"
+                                                            MupaThemePreset.MANGA_INK -> "Komik · 1.5dp"
+                                                            MupaThemePreset.ANALOG_WALKMAN -> "Hi-Fi · Grain"
+                                                            MupaThemePreset.MIYU_EDITION -> "Maskot :3"
+                                                            MupaThemePreset.LIQUID -> "Glass iOS"
+                                                            MupaThemePreset.FROSTED -> "Slate Sejuk"
+                                                            MupaThemePreset.AMBER -> "Flagship"
+                                                        }
+                                                        Text(
+                                                            text = tagLabel,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                        )
+                                                    }
                                                 }
                                             }
                                             if (rowPresets.size == 1) {
                                                 Spacer(modifier = Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(6.dp))
+
+                                // Maskot Anime Miyu & Pilihan Ikon Aplikasi
+                                com.xeno.mupa.ui.components.MiyuShowcaseBanner(
+                                    mascotEnabled = preferences.mascotEnabled,
+                                    onToggleMascot = { onMascotEnabledChange(!preferences.mascotEnabled) },
+                                )
+
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Ikon Aplikasi",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        com.xeno.mupa.core.model.MupaAppIconStyle.entries.forEach { iconStyle ->
+                                            val isIconSelected = preferences.appIconStyle == iconStyle
+                                            val tileShape = RoundedCornerShape(12.dp)
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(tileShape)
+                                                    .background(
+                                                        if (isIconSelected) {
+                                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                                        } else {
+                                                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
+                                                        },
+                                                    )
+                                                    .border(
+                                                        width = if (isIconSelected) 1.5.dp else 1.dp,
+                                                        color = if (isIconSelected) {
+                                                            MaterialTheme.colorScheme.primary
+                                                        } else {
+                                                            MaterialTheme.colorScheme.outlineVariant
+                                                        },
+                                                        shape = tileShape,
+                                                    )
+                                                    .clickable { onAppIconStyleChange(iconStyle) }
+                                                    .padding(vertical = 10.dp, horizontal = 6.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                val previewBg = when (iconStyle) {
+                                                    com.xeno.mupa.core.model.MupaAppIconStyle.MIYU_CORAL -> Color(0xFFFF5A3C)
+                                                    else -> Color(0xFF16161A)
+                                                }
+                                                val previewDrawable = when (iconStyle) {
+                                                    com.xeno.mupa.core.model.MupaAppIconStyle.CLASSIC -> com.xeno.mupa.R.drawable.ic_launcher_foreground
+                                                    else -> com.xeno.mupa.R.drawable.ic_launcher_miyu_foreground
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(40.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(previewBg)
+                                                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp)),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    androidx.compose.foundation.Image(
+                                                        painter = androidx.compose.ui.res.painterResource(id = previewDrawable),
+                                                        contentDescription = iconStyle.displayName,
+                                                        modifier = Modifier.size(36.dp),
+                                                    )
+                                                }
+                                                Text(
+                                                    text = iconStyle.displayName,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontWeight = if (isIconSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    ),
+                                                    color = if (isIconSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
                                             }
                                         }
                                     }

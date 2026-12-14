@@ -48,13 +48,37 @@ enum class MupaThemePreset(
     val description: String,
 ) {
     AMBER("Amber", "Warna utama Mupa — koral hangat & arang obsidian"),
-    FROSTED("Frosted", "Nuansa salju sejuk, slate & kaca buram"),
     LIQUID("Liquid", "Estetika iOS obsidian & kilau kristal jernih"),
-    SAKURA_DUSK("Sakura Dusk", "Rose sakura lembut & plum senja yang hangat"),
-    NEON_MATCHA("Neon Matcha", "Mint elektrik & dark slate bergaya Y2K"),
-    MIDNIGHT_INDIGO("Midnight Indigo", "Ungu kosmik malam & lavender lembut"),
-    CRIMSON_VINYL("Crimson Vinyl", "Merah maroon beludru & aksen emas klasik"),
-    PURE_INK("Pure Ink", "Hitam-putih kontras tinggi dengan garis outline tegas"),
+    FROSTED("Frosted", "Nuansa salju sejuk, slate & kaca buram"),
+    TERMINAL_CRT("TTY://CRT", "Terminal fosfor hijau, sudut tajam, font monospace & lirik TTY0"),
+    MANGA_INK("Manga Ink", "Panel komik hitam-putih tegas, border 1.5dp & halftone"),
+    ANALOG_WALKMAN("Walkman", "Titanium brushed, aksen LCD amber & film grain Hi-Fi"),
+    MIYU_EDITION("Miyu Edition", "Edisi resmi maskot Miyu — obsidian, silver & koral"),
+    ;
+
+    companion object {
+        fun fromPersistedName(name: String?): MupaThemePreset = when (name) {
+            "PURE_INK" -> MANGA_INK
+            "NEON_MATCHA" -> TERMINAL_CRT
+            "SAKURA_DUSK", "MIDNIGHT_INDIGO", "CRIMSON_VINYL" -> MIYU_EDITION
+            else -> entries.firstOrNull { it.name == name } ?: AMBER
+        }
+    }
+}
+
+enum class MupaAppIconStyle(
+    val displayName: String,
+    val description: String,
+) {
+    CLASSIC("Mupa Klasik", "Ikon 'm' ikonik berlatar obsidian"),
+    MIYU_DARK("Miyu Dark", "Maskot anime Miyu ':3' berlatar gelap"),
+    MIYU_CORAL("Miyu Coral", "Maskot anime Miyu ':3' berlatar koral"),
+    ;
+
+    companion object {
+        fun fromPersistedName(name: String?): MupaAppIconStyle =
+            entries.firstOrNull { it.name == name } ?: CLASSIC
+    }
 }
 
 enum class FullPlayerStyle(
@@ -189,4 +213,6 @@ data class UserPreferences(
     val listenBrainzToken: String = "",
     val listenBrainzUsername: String = "",
     val listenBrainzScrobbleEnabled: Boolean = true,
+    val mascotEnabled: Boolean = true,
+    val appIconStyle: MupaAppIconStyle = MupaAppIconStyle.CLASSIC,
 )

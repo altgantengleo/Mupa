@@ -197,90 +197,73 @@ fun MupaThemePreset.paletteSpec(): MupaThemePaletteSpec = when (this) {
         previewBgMid = Color(0xFF6B2A1E),
         previewBgEnd = Color(0xFF1D1D22),
     )
-    MupaThemePreset.SAKURA_DUSK -> MupaThemePaletteSpec(
+    MupaThemePreset.TERMINAL_CRT -> MupaThemePaletteSpec(
         preset = this,
-        primary = Color(0xFFFF85B3),
-        secondary = Color(0xFFFFD1E3),
-        background = Color(0xFF140E15),
-        surface1 = Color(0xFF1D1520),
-        surface2 = Color(0xFF261C29),
-        surface3 = Color(0xFF332537),
-        solidGlassTop = Color(0xFF2B1F2E),
-        solidGlassBase = Color(0xFF1B131E),
-        crystalGlassTint = Color(0xFF281C2C),
-        liquidGlassTint = Color(0xFF1E1522),
-        liquidRimAccent = Color(0xFFFFB3D1),
-        previewBgStart = Color(0xFF421A30),
-        previewBgMid = Color(0xFF702D4F),
-        previewBgEnd = Color(0xFF1D1520),
+        primary = Color(0xFF39FF88),
+        secondary = Color(0xFF9BFFBF),
+        background = Color(0xFF030604),
+        surface1 = Color(0xFF060C08),
+        surface2 = Color(0xFF0B150E),
+        surface3 = Color(0xFF112116),
+        solidGlassTop = Color(0xFF0A140D),
+        solidGlassBase = Color(0xFF040805),
+        crystalGlassTint = Color(0xFF08110B),
+        liquidGlassTint = Color(0xFF050A07),
+        liquidRimAccent = Color(0xFF39FF88),
+        previewBgStart = Color(0xFF072112),
+        previewBgMid = Color(0xFF0D3D22),
+        previewBgEnd = Color(0xFF030805),
     )
-    MupaThemePreset.NEON_MATCHA -> MupaThemePaletteSpec(
+    MupaThemePreset.MANGA_INK -> MupaThemePaletteSpec(
         preset = this,
-        primary = Color(0xFF34E89E),
-        secondary = Color(0xFF7AF5D0),
-        background = Color(0xFF0C1412),
-        surface1 = Color(0xFF121E1B),
-        surface2 = Color(0xFF1A2925),
-        surface3 = Color(0xFF233631),
-        solidGlassTop = Color(0xFF1D2E29),
-        solidGlassBase = Color(0xFF121E1B),
-        crystalGlassTint = Color(0xFF1A2B26),
-        liquidGlassTint = Color(0xFF13201C),
-        liquidRimAccent = Color(0xFF8CFFDA),
-        previewBgStart = Color(0xFF12382B),
-        previewBgMid = Color(0xFF1E5C45),
-        previewBgEnd = Color(0xFF0E1815),
-    )
-    MupaThemePreset.MIDNIGHT_INDIGO -> MupaThemePaletteSpec(
-        preset = this,
-        primary = Color(0xFFA78BFA),
-        secondary = Color(0xFFD8CCFF),
-        background = Color(0xFF0D0E1B),
-        surface1 = Color(0xFF141628),
-        surface2 = Color(0xFF1D2038),
-        surface3 = Color(0xFF272B4A),
-        solidGlassTop = Color(0xFF212440),
-        solidGlassBase = Color(0xFF141628),
-        crystalGlassTint = Color(0xFF1E213B),
-        liquidGlassTint = Color(0xFF15172B),
-        liquidRimAccent = Color(0xFFC4B5FD),
-        previewBgStart = Color(0xFF221D4A),
-        previewBgMid = Color(0xFF3A317A),
-        previewBgEnd = Color(0xFF121426),
-    )
-    MupaThemePreset.CRIMSON_VINYL -> MupaThemePaletteSpec(
-        preset = this,
-        primary = Color(0xFFFF4D6D),
-        secondary = Color(0xFFFFD166),
-        background = Color(0xFF160B0E),
-        surface1 = Color(0xFF211116),
-        surface2 = Color(0xFF2D171E),
-        surface3 = Color(0xFF3C1E27),
-        solidGlassTop = Color(0xFF301820),
-        solidGlassBase = Color(0xFF1F1015),
-        crystalGlassTint = Color(0xFF2C161D),
-        liquidGlassTint = Color(0xFF201015),
-        liquidRimAccent = Color(0xFFFF99AC),
-        previewBgStart = Color(0xFF4A1320),
-        previewBgMid = Color(0xFF7A1E34),
-        previewBgEnd = Color(0xFF1C0D12),
-    )
-    MupaThemePreset.PURE_INK -> MupaThemePaletteSpec(
-        preset = this,
-        primary = Color(0xFFFFFFFF),
-        secondary = Color(0xFFB8BCC6),
-        background = Color(0xFF000000),
-        surface1 = Color(0xFF070709),
-        surface2 = Color(0xFF101014),
-        surface3 = Color(0xFF191920),
-        solidGlassTop = Color(0xFF121216),
-        solidGlassBase = Color(0xFF060608),
-        crystalGlassTint = Color(0xFF0E0E12),
-        liquidGlassTint = Color(0xFF08080A),
+        primary = Color(0xFFF6F4EF),
+        secondary = Color(0xFFFF5A3C),
+        background = Color(0xFF050507),
+        surface1 = Color(0xFF0B0B0F),
+        surface2 = Color(0xFF14141B),
+        surface3 = Color(0xFF1E1E27),
+        solidGlassTop = Color(0xFF13131A),
+        solidGlassBase = Color(0xFF08080B),
+        crystalGlassTint = Color(0xFF101016),
+        liquidGlassTint = Color(0xFF07070A),
         liquidRimAccent = Color(0xFFFFFFFF),
-        previewBgStart = Color(0xFF18181D),
-        previewBgMid = Color(0xFF2A2A32),
-        previewBgEnd = Color(0xFF050507),
+        previewBgStart = Color(0xFF1C1C22),
+        previewBgMid = Color(0xFF341816),
+        previewBgEnd = Color(0xFF060608),
+    )
+    MupaThemePreset.ANALOG_WALKMAN -> MupaThemePaletteSpec(
+        preset = this,
+        primary = Color(0xFFFFB020),
+        secondary = Color(0xFFFF5A3C),
+        background = Color(0xFF11100E),
+        surface1 = Color(0xFF191714),
+        surface2 = Color(0xFF23201C),
+        surface3 = Color(0xFF2F2B25),
+        solidGlassTop = Color(0xFF27231E),
+        solidGlassBase = Color(0xFF171512),
+        crystalGlassTint = Color(0xFF24201B),
+        liquidGlassTint = Color(0xFF1A1814),
+        liquidRimAccent = Color(0xFFFFCE73),
+        previewBgStart = Color(0xFF382814),
+        previewBgMid = Color(0xFF63431B),
+        previewBgEnd = Color(0xFF151310),
+    )
+    MupaThemePreset.MIYU_EDITION -> MupaThemePaletteSpec(
+        preset = this,
+        primary = Color(0xFFFF6B4A),
+        secondary = Color(0xFFE2E6F0),
+        background = Color(0xFF101116),
+        surface1 = Color(0xFF171922),
+        surface2 = Color(0xFF202330),
+        surface3 = Color(0xFF2B2F40),
+        solidGlassTop = Color(0xFF242836),
+        solidGlassBase = Color(0xFF161820),
+        crystalGlassTint = Color(0xFF202432),
+        liquidGlassTint = Color(0xFF171923),
+        liquidRimAccent = Color(0xFFE6EAF5),
+        previewBgStart = Color(0xFF2E1E26),
+        previewBgMid = Color(0xFF5A2C2A),
+        previewBgEnd = Color(0xFF141722),
     )
 }
 
@@ -295,9 +278,22 @@ fun MupaThemePreset.toColorScheme(isOled: Boolean): ColorScheme {
     if (this == MupaThemePreset.AMBER) {
         return MupaEmberColorScheme
     }
-    val onPrimaryColor = if (this == MupaThemePreset.PURE_INK) Color.Black else MupaPalette.LogoCharcoal
-    val outlineAlpha = if (this == MupaThemePreset.PURE_INK) 0.55f else 0.28f
-    val outlineVariantAlpha = if (this == MupaThemePreset.PURE_INK) 0.34f else 0.14f
+    val onPrimaryColor = when (this) {
+        MupaThemePreset.TERMINAL_CRT, MupaThemePreset.MANGA_INK -> Color.Black
+        else -> MupaPalette.LogoCharcoal
+    }
+    val outlineAlpha = when (this) {
+        MupaThemePreset.TERMINAL_CRT -> 0.72f
+        MupaThemePreset.MANGA_INK -> 0.68f
+        MupaThemePreset.ANALOG_WALKMAN -> 0.42f
+        else -> 0.28f
+    }
+    val outlineVariantAlpha = when (this) {
+        MupaThemePreset.TERMINAL_CRT -> 0.42f
+        MupaThemePreset.MANGA_INK -> 0.44f
+        MupaThemePreset.ANALOG_WALKMAN -> 0.24f
+        else -> 0.14f
+    }
     return MupaEmberColorScheme.copy(
         primary = spec.primary,
         onPrimary = onPrimaryColor,

@@ -80,6 +80,8 @@ data class MupaBackupPayload(
     val listeningEvents: List<BackupPlayEventRecord> = emptyList(),
     val statsOnlyImport: Boolean = false,
     val replaceExistingStats: Boolean = false,
+    val mascotEnabled: Boolean = true,
+    val appIconStyle: String = com.xeno.mupa.core.model.MupaAppIconStyle.CLASSIC.name,
 )
 
 /**
@@ -155,6 +157,8 @@ object MupaBackupCodec {
                 )
             },
             listeningEvents = listeningEvents,
+            mascotEnabled = preferences.mascotEnabled,
+            appIconStyle = preferences.appIconStyle.name,
         )
         return json.encodeToString(payload)
     }
@@ -193,8 +197,7 @@ object MupaBackupCodec {
         }
 
         val glass = GlassStyle.entries.firstOrNull { it.name == payload.glassStyle } ?: GlassStyle.LIQUID_PLUS
-        val themePreset = MupaThemePreset.entries.firstOrNull { it.name == payload.themePreset }
-            ?: MupaThemePreset.AMBER
+        val themePreset = MupaThemePreset.fromPersistedName(payload.themePreset)
         val fullPlayerStyle = FullPlayerStyle.fromPersistedName(payload.fullPlayerStyle)
         val topSheetStyle = TopSheetStyle.fromPersistedName(payload.topSheetStyle)
         val searchRegion = SearchRegion.entries.firstOrNull { it.name == payload.searchRegion }
@@ -249,6 +252,8 @@ object MupaBackupCodec {
                     dataSaverEnabled = payload.dataSaverEnabled,
                     profileDisplayName = payload.profileDisplayName.takeIf { it.isNotBlank() } ?: "Pendengar Mupa",
                     profileAccentIndex = payload.profileAccentIndex.coerceIn(0, 4),
+                    mascotEnabled = payload.mascotEnabled,
+                    appIconStyle = com.xeno.mupa.core.model.MupaAppIconStyle.fromPersistedName(payload.appIconStyle),
                 ),
                 eqPreset = preset,
                 eqGainsDb = gains,
