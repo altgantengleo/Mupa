@@ -75,4 +75,26 @@ class MupaLookThemeAndMascotTest {
         assertFalse(restored.preferences.mascotEnabled)
         assertEquals(MupaAppIconStyle.MIYU_CORAL, restored.preferences.appIconStyle)
     }
+
+    @Test
+    fun miniPlayerBlurRemainsEnabledAcrossAllThemesWhenGlassStyleActive() {
+        MupaThemePreset.entries.forEach { preset ->
+            val liquid = com.xeno.mupa.core.designsystem.theme.MupaAppearance(
+                glassStyle = com.xeno.mupa.core.model.GlassStyle.LIQUID_PLUS,
+                themePreset = preset,
+                isPerformanceMode = false,
+            )
+            val frosted = liquid.copy(glassStyle = com.xeno.mupa.core.model.GlassStyle.CRYSTAL)
+            assertTrue("Expected LIQUID_PLUS blur active on $preset", liquid.shouldUseBlurEffect)
+            assertTrue("Expected CRYSTAL blur active on $preset", frosted.shouldUseBlurEffect)
+        }
+    }
+
+    @Test
+    fun oledModePreservesHighContrastOnPrimaryForCrtAndManga() {
+        val crtOled = MupaThemePreset.TERMINAL_CRT.toColorScheme(isOled = true)
+        val mangaOled = MupaThemePreset.MANGA_INK.toColorScheme(isOled = true)
+        assertEquals(androidx.compose.ui.graphics.Color.Black, crtOled.onPrimary)
+        assertEquals(androidx.compose.ui.graphics.Color.Black, mangaOled.onPrimary)
+    }
 }

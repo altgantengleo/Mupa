@@ -489,6 +489,11 @@ fun AccountScreen(
                         )
                     }
                 }
+                com.xeno.mupa.ui.components.MupaPoppingMascot(
+                    pose = com.xeno.mupa.ui.components.MiyuPose.HERO_VINYL,
+                    size = 82.dp,
+                    quips = listOf("Selera musikmu top! :3", "Cek Wrapped kamu~", "Vinyl vibes!"),
+                )
                 Box(
                     modifier = Modifier
                         .size(36.dp)

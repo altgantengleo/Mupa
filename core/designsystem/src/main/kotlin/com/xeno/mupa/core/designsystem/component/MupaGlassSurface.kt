@@ -434,7 +434,7 @@ fun Modifier.mupaThemeCardSurface(
             val sharp = androidx.compose.foundation.shape.RoundedCornerShape(2.dp)
             this
                 .clip(sharp)
-                .background(spec.background)
+                .background(if (isOled) MupaPalette.OledCard else spec.background)
                 .border(
                     width = 1.dp,
                     color = spec.primary.copy(alpha = 0.62f),
@@ -445,10 +445,10 @@ fun Modifier.mupaThemeCardSurface(
             val comic = androidx.compose.foundation.shape.RoundedCornerShape(4.dp)
             this
                 .clip(comic)
-                .background(spec.surface1)
+                .background(if (isOled) MupaPalette.OledCard else spec.surface1)
                 .border(
                     width = 1.5.dp,
-                    color = Color.White.copy(alpha = 0.78f),
+                    color = Color.White.copy(alpha = 0.80f),
                     shape = comic,
                 )
         }
@@ -457,12 +457,16 @@ fun Modifier.mupaThemeCardSurface(
             this
                 .clip(bezel)
                 .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            spec.solidGlassTop.copy(alpha = 0.94f),
-                            spec.surface1.copy(alpha = 0.98f),
-                        ),
-                    ),
+                    if (isOled) {
+                        Brush.verticalGradient(listOf(MupaPalette.OledCard, MupaPalette.OledBackground))
+                    } else {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                spec.solidGlassTop.copy(alpha = 0.94f),
+                                spec.surface1.copy(alpha = 0.98f),
+                            ),
+                        )
+                    },
                 )
                 .border(
                     width = 1.dp,
@@ -478,20 +482,24 @@ fun Modifier.mupaThemeCardSurface(
         MupaThemePreset.MIYU_EDITION -> this
             .clip(shape)
             .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        spec.crystalGlassTint.copy(alpha = 0.84f),
-                        spec.surface1.copy(alpha = 0.94f),
-                    ),
-                ),
+                if (isOled) {
+                    Brush.verticalGradient(listOf(MupaPalette.OledCard, MupaPalette.OledBackground))
+                } else {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            spec.crystalGlassTint.copy(alpha = 0.84f),
+                            spec.surface1.copy(alpha = 0.94f),
+                        ),
+                    )
+                },
             )
             .border(
                 width = 1.dp,
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        spec.secondary.copy(alpha = 0.42f),
-                        spec.primary.copy(alpha = 0.30f),
-                        Color.White.copy(alpha = 0.12f),
+                        spec.secondary.copy(alpha = 0.48f),
+                        spec.primary.copy(alpha = 0.36f),
+                        Color(0xFF8CD3FF).copy(alpha = 0.24f),
                     ),
                 ),
                 shape = shape,

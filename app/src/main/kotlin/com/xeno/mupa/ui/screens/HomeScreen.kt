@@ -1532,6 +1532,58 @@ fun HomeScreen(
                         }
                     }
 
+                    // Maskot Miyu Companion Strip (hanya tampil saat mascotEnabled = true; 0 overlap dengan Hero art)
+                    item(key = "home_miyu_companion", contentType = "miyu_companion") {
+                        if (com.xeno.mupa.core.designsystem.theme.LocalMupaMascotEnabled.current) {
+                            val homeQuips = remember(uiState.greeting) {
+                                listOf(
+                                    "${uiState.greeting}~ :3",
+                                    "120 Hz mulus!",
+                                    "Putar lagu favoritmu!",
+                                    "Mupa by KOVA!",
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = MupaSpacing.ScreenHorizontal)
+                                    .mupaThemeCardSurface(shape = MupaRadii.Tile)
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "${uiState.greeting}, Pendengar Mupa",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = if (uiState.activeSource == AudioSourceType.LOCAL) {
+                                            "Mode Ponsel siap · Ketuk Miyu :3"
+                                        } else {
+                                            "Siap memutar musik · Ketuk Miyu :3"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                com.xeno.mupa.ui.components.MupaPoppingMascot(
+                                    pose = com.xeno.mupa.ui.components.MiyuPose.HERO_PHONE,
+                                    size = 76.dp,
+                                    quips = homeQuips,
+                                )
+                            }
+                        }
+                    }
+
                     // Bar Aksi Cepat / Mood atas (proporsi identik di Awan & Offline tepat di bawah Hero)
                     if (uiState.activeSource == AudioSourceType.LOCAL) {
                         item(key = "home_offline_quick_bar", contentType = "chip_bar") {
@@ -2356,20 +2408,28 @@ private fun HomeNoInternetNotice(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFFEF4444).copy(alpha = 0.14f))
-                    .border(1.dp, Color(0xFFF87171).copy(alpha = 0.34f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.WifiOff,
-                    contentDescription = "Tidak ada internet",
-                    tint = Color(0xFFFCA5A5),
-                    modifier = Modifier.size(22.dp),
+            if (com.xeno.mupa.core.designsystem.theme.LocalMupaMascotEnabled.current) {
+                com.xeno.mupa.ui.components.MupaPoppingMascot(
+                    pose = com.xeno.mupa.ui.components.MiyuPose.CHIBI_BOX,
+                    size = 74.dp,
+                    quips = listOf("Offline aman! :3", "Putar unduhanmu~", "Sinyal lagi istirahat"),
                 )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFEF4444).copy(alpha = 0.14f))
+                        .border(1.dp, Color(0xFFF87171).copy(alpha = 0.34f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WifiOff,
+                        contentDescription = "Tidak ada internet",
+                        tint = Color(0xFFFCA5A5),
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
             }
             Column(
                 modifier = Modifier.weight(1f),

@@ -194,11 +194,18 @@ fun MiniPlayerBar(
 ) {
     val disp = remember(track, stripArtistName) { TrackDisplayRules.formatTrack(track, stripArtistName) }
     val appearance = LocalMupaAppearance.current
+    val lookSpec = com.xeno.mupa.core.designsystem.theme.LocalMupaLookSpec.current
     val udPalette = appearance.effectiveUltraDynamicPalette
+    val miniCornerDp = if (lookSpec.usesSharpGeometry) {
+        (lookSpec.cardCornerDp + 2.dp).coerceIn(4.dp, 10.dp)
+    } else {
+        22.dp
+    }
+    val miniShape = if (lookSpec.usesSharpGeometry) RoundedCornerShape(miniCornerDp) else MupaRadii.MiniPlayer
 
     MupaGlassSurface(
-        shape = MupaRadii.MiniPlayer,
-        cornerRadiusDp = 22.dp,
+        shape = miniShape,
+        cornerRadiusDp = miniCornerDp,
         interactive = true,
         pressedScale = 1.0f,
         modifier = modifier
@@ -342,19 +349,50 @@ fun MiniPlayerBar(
                 } else {
                     MaterialTheme.colorScheme.primary
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(effectiveFraction.coerceIn(0f, 1f))
-                        .height(2.4.dp)
-                        .clip(RoundedCornerShape(topEnd = 2.dp, bottomEnd = 2.dp))
-                        .background(
-                            Brush.horizontalGradient(
-                                0.0f to hairlineAccent.copy(alpha = 0.85f),
-                                0.82f to hairlineAccent,
-                                1.0f to MupaPalette.LogoCream,
+                if (appearance.themePreset == com.xeno.mupa.core.model.MupaThemePreset.ANALOG_WALKMAN) {
+                    // Walkman Hi-Fi: Segmented Amber VU-Meter progress bar (120 Hz drawBehind)
+                    val progressClamped = effectiveFraction.coerceIn(0f, 1f)
+                    val amberColor = MaterialTheme.colorScheme.primary
+                    val peakColor = MaterialTheme.colorScheme.tertiary
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .drawBehind {
+                                val segments = 32
+                                val gap = 2.dp.toPx()
+                                val segW = ((size.width - gap * (segments - 1)) / segments).coerceAtLeast(1f)
+                                val litCount = (progressClamped * segments).toInt()
+                                for (i in 0 until segments) {
+                                    val x = i * (segW + gap)
+                                    val segColor = when {
+                                        i >= litCount -> amberColor.copy(alpha = 0.14f)
+                                        i >= (segments * 0.82f).toInt() -> peakColor
+                                        else -> amberColor
+                                    }
+                                    drawRect(
+                                        color = segColor,
+                                        topLeft = Offset(x, 0f),
+                                        size = androidx.compose.ui.geometry.Size(segW, size.height),
+                                    )
+                                }
+                            },
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(effectiveFraction.coerceIn(0f, 1f))
+                            .height(2.4.dp)
+                            .clip(RoundedCornerShape(topEnd = 2.dp, bottomEnd = 2.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    0.0f to hairlineAccent.copy(alpha = 0.85f),
+                                    0.82f to hairlineAccent,
+                                    1.0f to MupaPalette.LogoCream,
+                                ),
                             ),
-                        ),
-                )
+                    )
+                }
             }
         }
     }

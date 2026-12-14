@@ -37,7 +37,7 @@ data class MupaAppearance(
         get() = shouldRenderUltraDynamic && !isPerformanceMode
 
     val shouldUseBlurEffect: Boolean
-        get() = glassStyle != GlassStyle.SOLID && !isPerformanceMode && !themePreset.lookSpec().disableBlur
+        get() = glassStyle != GlassStyle.SOLID && !isPerformanceMode
 
     val effectiveUltraDynamicPalette: UltraDynamicPalette
         get() = when {
@@ -82,6 +82,8 @@ val LocalMupaHazeState = compositionLocalOf<HazeState?> { null }
 val LocalMupaBackdropState = compositionLocalOf<MupaBackdropState?> { null }
 val LocalMupaThermalSaver = compositionLocalOf { false }
 val LocalMupaHomeTopBlurAlpha = compositionLocalOf<MutableFloatState?> { null }
+val LocalMupaMascotEnabled = compositionLocalOf { true }
+val LocalMupaHapticEnabled = compositionLocalOf { true }
 
 @Composable
 fun MupaTheme(

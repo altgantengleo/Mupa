@@ -234,6 +234,8 @@ class MainActivity : ComponentActivity() {
 
             androidx.compose.runtime.CompositionLocalProvider(
                 com.xeno.mupa.ui.player.LocalPlaybackProgressFlow provides playerViewModel.playbackProgress,
+                com.xeno.mupa.core.designsystem.theme.LocalMupaMascotEnabled provides uiState.preferences.mascotEnabled,
+                com.xeno.mupa.core.designsystem.theme.LocalMupaHapticEnabled provides uiState.preferences.hapticEnabled,
             ) {
             MupaTheme(appearance = resolvedAppearance) {
                 // v2.8 Laptop Keyboard Shortcuts (hanya menangkap tombol yang tidak dipakai TextField/Search!)

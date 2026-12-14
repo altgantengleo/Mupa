@@ -585,15 +585,26 @@ fun MupaInlineLyricsPanel(
                 }
 
                 playerState.lyrics.isEmpty() -> {
-                    MupaEmptyState(
-                        icon = Icons.Rounded.Lyrics,
-                        title = "Lirik tidak tersedia",
-                        subtitle = "Belum ada lirik yang cocok untuk lagu ini.",
-                        actionLabel = "Cari ulang",
-                        onAction = onRetry,
-                        secondaryActionLabel = "Impor File",
-                        onSecondaryAction = onOpenSourcesSheet,
-                    )
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        com.xeno.mupa.ui.components.MupaPoppingMascot(
+                            pose = com.xeno.mupa.ui.components.MiyuPose.HERO_VINYL,
+                            size = 104.dp,
+                            quips = listOf("Nikmati musiknya aja~", "Lirik lagi dicari :3", "Instrumental vibes!"),
+                        )
+                        MupaEmptyState(
+                            icon = Icons.Rounded.Lyrics,
+                            title = "Lirik tidak tersedia",
+                            subtitle = "Belum ada lirik yang cocok untuk lagu ini.",
+                            actionLabel = "Cari ulang",
+                            onAction = onRetry,
+                            secondaryActionLabel = "Impor File",
+                            onSecondaryAction = onOpenSourcesSheet,
+                        )
+                    }
                 }
 
                 else -> {

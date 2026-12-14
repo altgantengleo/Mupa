@@ -88,14 +88,21 @@ fun MupaPoppingMascot(
     modifier: Modifier = Modifier,
     size: Dp = 112.dp,
     interactive: Boolean = true,
+    quips: List<String> = MIYU_QUIPS,
+    ignoreGlobalToggle: Boolean = false,
 ) {
+    val mascotEnabled = com.xeno.mupa.core.designsystem.theme.LocalMupaMascotEnabled.current
+    if (!ignoreGlobalToggle && !mascotEnabled) return
+
     val appearance = LocalMupaAppearance.current
     val isThermalSaver = LocalMupaThermalSaver.current
+    val hapticEnabled = com.xeno.mupa.core.designsystem.theme.LocalMupaHapticEnabled.current
     val haptics = rememberMupaHaptics(
-        enabled = true,
+        enabled = hapticEnabled,
         intensity = com.xeno.mupa.core.model.HapticIntensity.MID,
     )
     val scope = rememberCoroutineScope()
+    val effectiveQuips = if (quips.isEmpty()) MIYU_QUIPS else quips
 
     val allowIdleMotion = !appearance.isPerformanceMode && !isThermalSaver
     val entranceScale = remember { Animatable(0.86f) }
@@ -160,7 +167,7 @@ fun MupaPoppingMascot(
                             indication = null,
                         ) {
                             haptics.tick()
-                            quipIndex = (quipIndex + 1) % MIYU_QUIPS.size
+                            quipIndex = (quipIndex + 1) % effectiveQuips.size
                             showQuip = true
                             scope.launch {
                                 tapBounce.snapTo(0.90f)
@@ -196,7 +203,7 @@ fun MupaPoppingMascot(
                     .padding(horizontal = 8.dp, vertical = 3.dp),
             ) {
                 Text(
-                    text = MIYU_QUIPS[quipIndex],
+                    text = effectiveQuips[quipIndex % effectiveQuips.size],
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -205,7 +212,7 @@ fun MupaPoppingMascot(
     }
 }
 
-/** Kartu banner maskot Miyu di Pengaturan Tampilan / Edisi Miyu. */
+/** Kartu banner maskot Miyu di Pengaturan Tampilan — mendukung Interactive 4-Pose Switcher! */
 @Composable
 fun MiyuShowcaseBanner(
     mascotEnabled: Boolean,
@@ -214,6 +221,10 @@ fun MiyuShowcaseBanner(
 ) {
     val lookSpec = LocalMupaLookSpec.current
     val shape = RoundedCornerShape(lookSpec.cardCornerDp)
+    var previewPoseIdx by remember { mutableIntStateOf(0) }
+    val allPoses = remember { MiyuPose.entries }
+    val activePose = allPoses[previewPoseIdx % allPoses.size]
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -236,14 +247,17 @@ fun MiyuShowcaseBanner(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        MupaPoppingMascot(
-            pose = MiyuPose.CHIBI_SMUG,
-            size = 76.dp,
-            interactive = true,
-        )
+        if (mascotEnabled) {
+            MupaPoppingMascot(
+                pose = activePose,
+                size = 78.dp,
+                interactive = true,
+                ignoreGlobalToggle = true,
+            )
+        }
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
                 text = "Maskot Miyu :3",
@@ -252,13 +266,44 @@ fun MiyuShowcaseBanner(
             )
             Text(
                 text = if (mascotEnabled) {
-                    "Aktif di Pengaturan, Empty State & Offline · Ketuk Miyu!"
+                    "Aktif di Beranda, Akun, Cari, Pustaka & Lirik · Pose: ${activePose.label}"
                 } else {
-                    "Nonaktif · Ketuk kartu untuk menampilkan kembali Miyu"
+                    "Nonaktif · Ketuk untuk menampilkan kembali Miyu"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (mascotEnabled) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    allPoses.forEachIndexed { idx, pose ->
+                        val selected = idx == previewPoseIdx
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (selected) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f)
+                                    },
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                    shape = RoundedCornerShape(8.dp),
+                                )
+                                .clickable { previewPoseIdx = idx }
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                text = "${idx + 1}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
         }
         Box(
             modifier = Modifier

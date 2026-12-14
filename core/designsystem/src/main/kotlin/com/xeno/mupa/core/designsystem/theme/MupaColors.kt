@@ -269,15 +269,6 @@ fun MupaThemePreset.paletteSpec(): MupaThemePaletteSpec = when (this) {
 
 fun MupaThemePreset.toColorScheme(isOled: Boolean): ColorScheme {
     val spec = paletteSpec()
-    if (isOled) {
-        return MupaOledColorScheme.copy(
-            primary = spec.primary,
-            tertiary = spec.secondary,
-        )
-    }
-    if (this == MupaThemePreset.AMBER) {
-        return MupaEmberColorScheme
-    }
     val onPrimaryColor = when (this) {
         MupaThemePreset.TERMINAL_CRT, MupaThemePreset.MANGA_INK -> Color.Black
         else -> MupaPalette.LogoCharcoal
@@ -293,6 +284,18 @@ fun MupaThemePreset.toColorScheme(isOled: Boolean): ColorScheme {
         MupaThemePreset.MANGA_INK -> 0.44f
         MupaThemePreset.ANALOG_WALKMAN -> 0.24f
         else -> 0.14f
+    }
+    if (isOled) {
+        return MupaOledColorScheme.copy(
+            primary = spec.primary,
+            onPrimary = onPrimaryColor,
+            tertiary = spec.secondary,
+            outline = spec.primary.copy(alpha = outlineAlpha),
+            outlineVariant = spec.primary.copy(alpha = outlineVariantAlpha),
+        )
+    }
+    if (this == MupaThemePreset.AMBER) {
+        return MupaEmberColorScheme
     }
     return MupaEmberColorScheme.copy(
         primary = spec.primary,
