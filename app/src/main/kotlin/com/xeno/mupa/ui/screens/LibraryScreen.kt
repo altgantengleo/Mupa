@@ -1,6 +1,7 @@
 package com.xeno.mupa.ui.screens
 
 import android.net.Uri
+import com.xeno.mupa.core.designsystem.theme.paletteSpec
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -1231,14 +1232,13 @@ fun LibraryScreen(
                 if (activeFilter == LibraryFilterChip.ALL) {
                     item(key = "lib_pinned_hero_row") {
                         val libAppearance = com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance.current
+                        val favHeroSpec = libAppearance.themePreset.paletteSpec()
                         val favHeroGradient = when {
                             libAppearance.isOledMode -> listOf(Color(0xFF15151C), Color(0xFF0A0A0E))
-                            libAppearance.themePreset == com.xeno.mupa.core.model.MupaThemePreset.FROSTED ->
-                                listOf(Color(0xFF21425E), Color(0xFF172C40), Color(0xFF111D2B))
-                            libAppearance.themePreset == com.xeno.mupa.core.model.MupaThemePreset.LIQUID ->
-                                listOf(Color(0xFF232B3A), Color(0xFF151A25), Color(0xFF0D1018))
-                            else ->
+                            libAppearance.themePreset == com.xeno.mupa.core.model.MupaThemePreset.AMBER ->
                                 listOf(Color(0xFFA63A27), Color(0xFF5E221D), Color(0xFF28161A))
+                            else ->
+                                listOf(favHeroSpec.previewBgMid, favHeroSpec.previewBgStart, favHeroSpec.previewBgEnd)
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),

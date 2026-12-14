@@ -47,9 +47,14 @@ enum class MupaThemePreset(
     val displayName: String,
     val description: String,
 ) {
+    AMBER("Amber", "Warna utama Mupa — koral hangat & arang obsidian"),
     FROSTED("Frosted", "Nuansa salju sejuk, slate & kaca buram"),
     LIQUID("Liquid", "Estetika iOS obsidian & kilau kristal jernih"),
-    AMBER("Amber", "Warna utama Mupa 2.1 — koral khas & arang hangat"),
+    SAKURA_DUSK("Sakura Dusk", "Rose sakura lembut & plum senja yang hangat"),
+    NEON_MATCHA("Neon Matcha", "Mint elektrik & dark slate bergaya Y2K"),
+    MIDNIGHT_INDIGO("Midnight Indigo", "Ungu kosmik malam & lavender lembut"),
+    CRIMSON_VINYL("Crimson Vinyl", "Merah maroon beludru & aksen emas klasik"),
+    PURE_INK("Pure Ink", "Hitam-putih kontras tinggi dengan garis outline tegas"),
 }
 
 enum class FullPlayerStyle(

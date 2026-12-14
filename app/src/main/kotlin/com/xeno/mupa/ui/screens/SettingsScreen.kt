@@ -1091,103 +1091,110 @@ fun SettingsScreen(
                                     )
                                 }
 
-                                // 3 Tema v2.2: Frosted, Liquid, Amber
+                                // 8 Tema Warna v6.1.0 (Grid 2 kolom agar ringkas & ekspresif)
+                                val themeRows = remember { MupaThemePreset.entries.chunked(2) }
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    MupaThemePreset.entries.forEach { preset ->
-                                        val spec = preset.paletteSpec()
-                                        val isSelected = preferences.themePreset == preset
-                                        val isLiquidPreset = preset == MupaThemePreset.LIQUID
+                                    themeRows.forEach { rowPresets ->
                                         Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(
-                                                    when {
-                                                        isLiquidPreset && isSelected -> Brush.verticalGradient(
-                                                            listOf(
-                                                                Color.White.copy(alpha = 0.16f),
-                                                                Color(0xFF171B26).copy(alpha = 0.62f),
-                                                                Color.White.copy(alpha = 0.08f),
-                                                            ),
-                                                        )
-                                                        isSelected -> Brush.verticalGradient(listOf(spec.surface2, spec.surface1))
-                                                        else -> Brush.verticalGradient(
-                                                            listOf(
-                                                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.62f),
-                                                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.62f),
-                                                            ),
-                                                        )
-                                                    },
-                                                )
-                                                .border(
-                                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                                    brush = if (isLiquidPreset && isSelected) {
-                                                        Brush.linearGradient(
-                                                            listOf(
-                                                                Color.White.copy(alpha = 0.80f),
-                                                                Color.White.copy(alpha = 0.18f),
-                                                                Color(0xFFDDF4FF).copy(alpha = 0.45f),
-                                                                Color.White.copy(alpha = 0.60f),
-                                                            ),
-                                                        )
-                                                    } else {
-                                                        val borderColor = if (isSelected) spec.primary else MaterialTheme.colorScheme.outlineVariant
-                                                        Brush.linearGradient(listOf(borderColor, borderColor))
-                                                    },
-                                                    shape = RoundedCornerShape(14.dp),
-                                                )
-                                                .clickable { onThemePresetChange(preset) }
-                                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(28.dp)
-                                                    .clip(CircleShape)
-                                                    .background(
-                                                        if (isLiquidPreset) {
-                                                            Brush.linearGradient(
-                                                                listOf(
-                                                                    Color.White.copy(alpha = 0.92f),
-                                                                    Color(0xFFAADFFF).copy(alpha = 0.72f),
-                                                                    Color(0xFF283244),
-                                                                ),
+                                            rowPresets.forEach { preset ->
+                                                val spec = preset.paletteSpec()
+                                                val isSelected = preferences.themePreset == preset
+                                                val isLiquidPreset = preset == MupaThemePreset.LIQUID
+                                                val isInkPreset = preset == MupaThemePreset.PURE_INK
+                                                Row(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .background(
+                                                            when {
+                                                                isLiquidPreset && isSelected -> Brush.verticalGradient(
+                                                                    listOf(
+                                                                        Color.White.copy(alpha = 0.16f),
+                                                                        Color(0xFF171B26).copy(alpha = 0.62f),
+                                                                        Color.White.copy(alpha = 0.08f),
+                                                                    ),
+                                                                )
+                                                                isSelected -> Brush.verticalGradient(listOf(spec.surface2, spec.surface1))
+                                                                else -> Brush.verticalGradient(
+                                                                    listOf(
+                                                                        spec.surface1.copy(alpha = 0.55f),
+                                                                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
+                                                                    ),
+                                                                )
+                                                            },
+                                                        )
+                                                        .border(
+                                                            width = if (isSelected) 1.5.dp else 1.dp,
+                                                            brush = if (isLiquidPreset && isSelected) {
+                                                                Brush.linearGradient(
+                                                                    listOf(
+                                                                        Color.White.copy(alpha = 0.80f),
+                                                                        Color.White.copy(alpha = 0.18f),
+                                                                        Color(0xFFDDF4FF).copy(alpha = 0.45f),
+                                                                        Color.White.copy(alpha = 0.60f),
+                                                                    ),
+                                                                )
+                                                            } else {
+                                                                val borderColor = when {
+                                                                    isSelected -> spec.primary
+                                                                    isInkPreset -> Color.White.copy(alpha = 0.34f)
+                                                                    else -> MaterialTheme.colorScheme.outlineVariant
+                                                                }
+                                                                Brush.linearGradient(listOf(borderColor, borderColor))
+                                                            },
+                                                            shape = RoundedCornerShape(14.dp),
+                                                        )
+                                                        .clickable { onThemePresetChange(preset) }
+                                                        .padding(horizontal = 11.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(24.dp)
+                                                            .clip(CircleShape)
+                                                            .background(
+                                                                if (isLiquidPreset) {
+                                                                    Brush.linearGradient(
+                                                                        listOf(
+                                                                            Color.White.copy(alpha = 0.92f),
+                                                                            Color(0xFFAADFFF).copy(alpha = 0.72f),
+                                                                            Color(0xFF283244),
+                                                                        ),
+                                                                    )
+                                                                } else {
+                                                                    Brush.linearGradient(listOf(spec.primary, spec.secondary))
+                                                                },
                                                             )
-                                                        } else {
-                                                            Brush.linearGradient(listOf(spec.primary, spec.secondary))
-                                                        },
-                                                    )
-                                                    .border(1.dp, spec.liquidRimAccent.copy(alpha = 0.70f), CircleShape),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                if (isSelected) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Check,
-                                                        contentDescription = null,
-                                                        tint = MupaPalette.LogoCharcoal,
-                                                        modifier = Modifier.size(16.dp),
+                                                            .border(1.dp, spec.liquidRimAccent.copy(alpha = 0.70f), CircleShape),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        if (isSelected) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Check,
+                                                                contentDescription = null,
+                                                                tint = MupaPalette.LogoCharcoal,
+                                                                modifier = Modifier.size(14.dp),
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = preset.displayName,
+                                                        style = MaterialTheme.typography.labelLarge.copy(
+                                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                        ),
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f),
                                                     )
                                                 }
                                             }
-                                            Column(
-                                                modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                                            ) {
-                                                Text(
-                                                    text = preset.displayName,
-                                                    style = MaterialTheme.typography.titleSmall.copy(
-                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                                    ),
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                )
-                                                Text(
-                                                    text = preset.description,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
+                                            if (rowPresets.size == 1) {
+                                                Spacer(modifier = Modifier.weight(1f))
                                             }
                                         }
                                     }

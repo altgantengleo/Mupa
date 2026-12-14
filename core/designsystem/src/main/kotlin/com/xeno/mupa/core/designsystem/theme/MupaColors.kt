@@ -197,6 +197,91 @@ fun MupaThemePreset.paletteSpec(): MupaThemePaletteSpec = when (this) {
         previewBgMid = Color(0xFF6B2A1E),
         previewBgEnd = Color(0xFF1D1D22),
     )
+    MupaThemePreset.SAKURA_DUSK -> MupaThemePaletteSpec(
+        preset = this,
+        primary = Color(0xFFFF85B3),
+        secondary = Color(0xFFFFD1E3),
+        background = Color(0xFF140E15),
+        surface1 = Color(0xFF1D1520),
+        surface2 = Color(0xFF261C29),
+        surface3 = Color(0xFF332537),
+        solidGlassTop = Color(0xFF2B1F2E),
+        solidGlassBase = Color(0xFF1B131E),
+        crystalGlassTint = Color(0xFF281C2C),
+        liquidGlassTint = Color(0xFF1E1522),
+        liquidRimAccent = Color(0xFFFFB3D1),
+        previewBgStart = Color(0xFF421A30),
+        previewBgMid = Color(0xFF702D4F),
+        previewBgEnd = Color(0xFF1D1520),
+    )
+    MupaThemePreset.NEON_MATCHA -> MupaThemePaletteSpec(
+        preset = this,
+        primary = Color(0xFF34E89E),
+        secondary = Color(0xFF7AF5D0),
+        background = Color(0xFF0C1412),
+        surface1 = Color(0xFF121E1B),
+        surface2 = Color(0xFF1A2925),
+        surface3 = Color(0xFF233631),
+        solidGlassTop = Color(0xFF1D2E29),
+        solidGlassBase = Color(0xFF121E1B),
+        crystalGlassTint = Color(0xFF1A2B26),
+        liquidGlassTint = Color(0xFF13201C),
+        liquidRimAccent = Color(0xFF8CFFDA),
+        previewBgStart = Color(0xFF12382B),
+        previewBgMid = Color(0xFF1E5C45),
+        previewBgEnd = Color(0xFF0E1815),
+    )
+    MupaThemePreset.MIDNIGHT_INDIGO -> MupaThemePaletteSpec(
+        preset = this,
+        primary = Color(0xFFA78BFA),
+        secondary = Color(0xFFD8CCFF),
+        background = Color(0xFF0D0E1B),
+        surface1 = Color(0xFF141628),
+        surface2 = Color(0xFF1D2038),
+        surface3 = Color(0xFF272B4A),
+        solidGlassTop = Color(0xFF212440),
+        solidGlassBase = Color(0xFF141628),
+        crystalGlassTint = Color(0xFF1E213B),
+        liquidGlassTint = Color(0xFF15172B),
+        liquidRimAccent = Color(0xFFC4B5FD),
+        previewBgStart = Color(0xFF221D4A),
+        previewBgMid = Color(0xFF3A317A),
+        previewBgEnd = Color(0xFF121426),
+    )
+    MupaThemePreset.CRIMSON_VINYL -> MupaThemePaletteSpec(
+        preset = this,
+        primary = Color(0xFFFF4D6D),
+        secondary = Color(0xFFFFD166),
+        background = Color(0xFF160B0E),
+        surface1 = Color(0xFF211116),
+        surface2 = Color(0xFF2D171E),
+        surface3 = Color(0xFF3C1E27),
+        solidGlassTop = Color(0xFF301820),
+        solidGlassBase = Color(0xFF1F1015),
+        crystalGlassTint = Color(0xFF2C161D),
+        liquidGlassTint = Color(0xFF201015),
+        liquidRimAccent = Color(0xFFFF99AC),
+        previewBgStart = Color(0xFF4A1320),
+        previewBgMid = Color(0xFF7A1E34),
+        previewBgEnd = Color(0xFF1C0D12),
+    )
+    MupaThemePreset.PURE_INK -> MupaThemePaletteSpec(
+        preset = this,
+        primary = Color(0xFFFFFFFF),
+        secondary = Color(0xFFB8BCC6),
+        background = Color(0xFF000000),
+        surface1 = Color(0xFF070709),
+        surface2 = Color(0xFF101014),
+        surface3 = Color(0xFF191920),
+        solidGlassTop = Color(0xFF121216),
+        solidGlassBase = Color(0xFF060608),
+        crystalGlassTint = Color(0xFF0E0E12),
+        liquidGlassTint = Color(0xFF08080A),
+        liquidRimAccent = Color(0xFFFFFFFF),
+        previewBgStart = Color(0xFF18181D),
+        previewBgMid = Color(0xFF2A2A32),
+        previewBgEnd = Color(0xFF050507),
+    )
 }
 
 fun MupaThemePreset.toColorScheme(isOled: Boolean): ColorScheme {
@@ -210,9 +295,12 @@ fun MupaThemePreset.toColorScheme(isOled: Boolean): ColorScheme {
     if (this == MupaThemePreset.AMBER) {
         return MupaEmberColorScheme
     }
+    val onPrimaryColor = if (this == MupaThemePreset.PURE_INK) Color.Black else MupaPalette.LogoCharcoal
+    val outlineAlpha = if (this == MupaThemePreset.PURE_INK) 0.55f else 0.28f
+    val outlineVariantAlpha = if (this == MupaThemePreset.PURE_INK) 0.34f else 0.14f
     return MupaEmberColorScheme.copy(
         primary = spec.primary,
-        onPrimary = MupaPalette.LogoCharcoal,
+        onPrimary = onPrimaryColor,
         primaryContainer = spec.surface2,
         onPrimaryContainer = MupaPalette.LogoCream,
         secondary = spec.surface2,
@@ -226,7 +314,7 @@ fun MupaThemePreset.toColorScheme(isOled: Boolean): ColorScheme {
         surfaceContainer = spec.surface1,
         surfaceContainerHigh = spec.surface2,
         surfaceContainerHighest = spec.surface3,
-        outline = spec.primary.copy(alpha = 0.28f),
-        outlineVariant = spec.primary.copy(alpha = 0.14f),
+        outline = spec.primary.copy(alpha = outlineAlpha),
+        outlineVariant = spec.primary.copy(alpha = outlineVariantAlpha),
     )
 }

@@ -430,6 +430,37 @@ fun Modifier.mupaThemeCardSurface(
                 ),
                 shape = shape,
             )
+        MupaThemePreset.PURE_INK -> this
+            .clip(shape)
+            .background(spec.surface1)
+            .border(
+                width = 1.dp,
+                color = Color.White.copy(alpha = 0.42f),
+                shape = shape,
+            )
+        MupaThemePreset.SAKURA_DUSK,
+        MupaThemePreset.NEON_MATCHA,
+        MupaThemePreset.MIDNIGHT_INDIGO,
+        MupaThemePreset.CRIMSON_VINYL -> this
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        spec.crystalGlassTint.copy(alpha = 0.80f),
+                        spec.surface1.copy(alpha = 0.92f),
+                    ),
+                ),
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        spec.liquidRimAccent.copy(alpha = 0.34f),
+                        spec.primary.copy(alpha = 0.10f),
+                    ),
+                ),
+                shape = shape,
+            )
     }
 }
 
