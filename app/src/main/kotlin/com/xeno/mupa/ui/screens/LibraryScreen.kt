@@ -1074,11 +1074,6 @@ fun LibraryScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                com.xeno.mupa.ui.components.MupaPoppingMascot(
-                    pose = com.xeno.mupa.ui.components.MiyuPose.CHIBI_SMUG,
-                    size = 46.dp,
-                    quips = listOf("Koleksimu rapi! :3", "Offline siap putar!", "Favoritmu di sini~"),
-                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),

@@ -881,26 +881,13 @@ private fun SearchMainResultsView(
                         }
                     }
 
-                    // 3. Grid Jelajahi Mood & Genre (2 kolom bergaya Ember Editorial + Miyu idle peek)
+                    // 3. Grid Jelajahi Mood & Genre (2 kolom bergaya Ember Editorial)
                     item(key = "explore_genres_header") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 12.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            MupaSectionHeader(
-                                title = "Jelajahi Mood & Genre",
-                                subtitle = "Temukan suasana baru dengan satu ketukan",
-                                modifier = Modifier.weight(1f),
-                            )
-                            com.xeno.mupa.ui.components.MupaPoppingMascot(
-                                pose = com.xeno.mupa.ui.components.MiyuPose.CHIBI_SMUG,
-                                size = 58.dp,
-                                quips = listOf("Cari lagu apa? :3", "Coba genre baru~", "Gas explore!"),
-                            )
-                        }
+                        MupaSectionHeader(
+                            title = "Jelajahi Mood & Genre",
+                            subtitle = "Temukan suasana baru dengan satu ketukan",
+                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                        )
                     }
                     item(key = "explore_genres_grid") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

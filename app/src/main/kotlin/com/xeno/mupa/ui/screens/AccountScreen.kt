@@ -489,11 +489,6 @@ fun AccountScreen(
                         )
                     }
                 }
-                com.xeno.mupa.ui.components.MupaPoppingMascot(
-                    pose = com.xeno.mupa.ui.components.MiyuPose.HERO_VINYL,
-                    size = 82.dp,
-                    quips = listOf("Selera musikmu top! :3", "Cek Wrapped kamu~", "Vinyl vibes!"),
-                )
                 Box(
                     modifier = Modifier
                         .size(36.dp)
@@ -519,6 +514,17 @@ fun AccountScreen(
                     onOpenWrapped = { showMupaWrappedStory = true },
                 )
             }
+        }
+
+        // 2.6. Kartu Maskot Miyu bergaya Mochy (duduk rata di tepi bawah kartu, lega, 0 overlap)
+        item(key = "acc_miyu_banner_card") {
+            com.xeno.mupa.ui.components.MiyuBannerCard(
+                pose = com.xeno.mupa.ui.components.MiyuPose.HERO_VINYL,
+                eyebrow = "Mupa by KOVA · Edisi Miyu",
+                title = "Tampilan & Maskot",
+                subtitle = "Ganti 7 Whole-App Look Themes, pose Miyu, atau ikon aplikasi anime.",
+                onClick = onOpenSettings,
+            )
         }
 
         if (showAdminShortcut) {
