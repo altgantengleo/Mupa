@@ -552,6 +552,12 @@ fun MupaPlayerOverlayHost(
         val latestPrevPreview by rememberUpdatedState(prevPreviewTrack)
         val latestTrackId by rememberUpdatedState(track.id)
         val latestTrackArtUrl by rememberUpdatedState(track.artworkUrl)
+        val latestPlayerIsPlaying by rememberUpdatedState(playerState.isPlaying)
+        val latestPlayerDurationMs by rememberUpdatedState(playerState.durationMs)
+        val latestPlayerProgressFraction by rememberUpdatedState(playerState.progressFraction)
+        val latestOnSeekTo by rememberUpdatedState(onSeekTo)
+        var gestureZoneOffsetX by remember { mutableFloatStateOf(0f) }
+        var gestureZoneOffsetY by remember { mutableFloatStateOf(0f) }
         val vinylDiscAngle = remember { mutableFloatStateOf(0f) }
         var vinylCollapseStartDeg by remember { mutableFloatStateOf(0f) }
         val vinylCarouselState = remember(coverScope) { MupaVinylCarouselState(coverScope) }
@@ -614,23 +620,98 @@ fun MupaPlayerOverlayHost(
             }
         }
 
-        val fullCoverGestureModifier = Modifier.pointerInput(
-            sheetState,
-            fullWidthPx,
-            fullHeightPx,
-            fullCoverSizePx,
-            isLandscapeLayout,
-            sheetOverlayVisible,
-            playerState.isCinemaMode,
-            showInlineLyrics,
-            swipeSensitivity,
-        ) {
-            val velocityTracker = VelocityTracker()
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                if (down.isConsumed || sheetState.progress < 0.5f || playerState.isCinemaMode || sheetOverlayVisible || showInlineLyrics || styleSelectorState.isVisible) {
-                    return@awaitEachGesture
-                }
+        val fullCoverGestureModifier = Modifier
+            .onGloballyPositioned { coords ->
+                val pos = coords.positionInRoot()
+                gestureZoneOffsetX = pos.x - hostOriginX
+                gestureZoneOffsetY = pos.y - hostOriginY
+            }
+            .pointerInput(
+                sheetState,
+                fullWidthPx,
+                fullHeightPx,
+                fullCoverSizePx,
+                isLandscapeLayout,
+                sheetOverlayVisible,
+                playerState.isCinemaMode,
+                showInlineLyrics,
+                swipeSensitivity,
+            ) {
+                val velocityTracker = VelocityTracker()
+                val topBarClearancePx = with(density) { 104.dp.toPx() }
+                val tonearmGrabRadiusPx = with(density) { 26.dp.toPx() }
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (down.isConsumed || sheetState.progress < 0.5f || playerState.isCinemaMode || sheetOverlayVisible || showInlineLyrics || styleSelectorState.isVisible) {
+                        return@awaitEachGesture
+                    }
+                    // Cek dulu: apakah jari langsung menyentuh batang/headshell tonearm di mode Vinyl?
+                    val isPortraitVinylAtDown = latestActiveFullPlayerStyle == FullPlayerStyle.VINYL_TURNTABLE && !isLandscapeLayout
+                    if (isPortraitVinylAtDown && sheetState.progress >= 0.92f && latestPlayerDurationMs > 0L) {
+                        val rootDownPos = Offset(down.position.x + gestureZoneOffsetX, down.position.y + gestureZoneOffsetY)
+                        val metrics = computeVinylStageMetrics(
+                            maxWidthPx = fullWidthPx,
+                            maxHeightPx = fullHeightPx,
+                            statusBarTopPx = statusTopPx,
+                            topBarClearancePx = topBarClearancePx,
+                        )
+                        val curArmAngle = if (latestPlayerIsPlaying) {
+                            metrics.leadInAngle + (metrics.leadOutAngle - metrics.leadInAngle) * latestPlayerProgressFraction.coerceIn(0f, 1f)
+                        } else {
+                            -14f
+                        }
+                        if (isPointOnVinylTonearm(rootDownPos, metrics, curArmAngle, tonearmGrabRadiusPx)) {
+                            down.consume()
+                            val dur = latestPlayerDurationMs
+                            val startAngle = curArmAngle.coerceIn(metrics.leadInAngle, metrics.leadOutAngle)
+                            val initialFingerAngle = tonearmPointerAngleDeg(rootDownPos, metrics.pivotOffset)
+                            val grabOffset = startAngle - initialFingerAngle
+                            val span = (metrics.leadOutAngle - metrics.leadInAngle).coerceAtLeast(1f)
+                            var lastTickBucket = -1L
+                            vinylCarouselState.isTonearmScrubbing = true
+                            vinylCarouselState.tonearmScrubAngleDeg = startAngle
+                            vinylCarouselState.tonearmScrubMs = (((startAngle - metrics.leadInAngle) / span).coerceIn(0f, 1f) * dur).toLong()
+                            haptics.confirm()
+                            val heldAnimJob = coverScope.launch {
+                                val anim = Animatable(vinylCarouselState.tonearmScrubHeld)
+                                anim.animateTo(1f, tween(160)) { vinylCarouselState.tonearmScrubHeld = value }
+                            }
+                            try {
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!ch.pressed) break
+                                    ch.consume()
+                                    val pt = Offset(ch.position.x + gestureZoneOffsetX, ch.position.y + gestureZoneOffsetY)
+                                    val nextAngle = (tonearmPointerAngleDeg(pt, metrics.pivotOffset) + grabOffset)
+                                        .coerceIn(metrics.leadInAngle, metrics.leadOutAngle)
+                                    vinylCarouselState.tonearmScrubAngleDeg = nextAngle
+                                    val frac = ((nextAngle - metrics.leadInAngle) / span).coerceIn(0f, 1f)
+                                    val ms = (frac * dur).toLong()
+                                    vinylCarouselState.tonearmScrubMs = ms
+                                    val bucket = ms / 10_000L
+                                    if (bucket != lastTickBucket) {
+                                        if (lastTickBucket >= 0L) haptics.tick()
+                                        lastTickBucket = bucket
+                                    }
+                                }
+                            } finally {
+                                heldAnimJob.cancel()
+                                val finalMs = vinylCarouselState.tonearmScrubMs.coerceIn(0L, dur)
+                                latestOnSeekTo(finalMs)
+                                vinylCarouselState.isTonearmScrubbing = false
+                                coverScope.launch {
+                                    delay(360L)
+                                    val anim = Animatable(vinylCarouselState.tonearmScrubHeld)
+                                    anim.animateTo(0f, tween(280)) { vinylCarouselState.tonearmScrubHeld = value }
+                                    if (!vinylCarouselState.isTonearmScrubbing) {
+                                        vinylCarouselState.tonearmScrubMs = -1L
+                                    }
+                                }
+                            }
+                            return@awaitEachGesture
+                        }
+                    }
                 val startX = down.position.x
                 val startY = down.position.y
                 val downUptimeMs = down.uptimeMillis
@@ -1424,12 +1505,10 @@ fun MupaPlayerOverlayHost(
                                 } else if (isPortraitVinylMode) {
                                     // Label aktif terkunci 1:1 (0.0px) ke piringan Vinyl aktif pada timeline kontinu + morph C2 Circle -> 12dp ke Mini!
                                     val offsetSteps = vinylCarouselState.offsetOf(vinylCarouselState.settledStep)
-                                    val distFrac = kotlin.math.abs(offsetSteps).coerceIn(0f, 1f)
                                     translationX = offsetSteps * vinylDiscSpacingPx * m
-                                    translationY = (distFrac * distFrac) * vinylDiscRadiusPx * 0.045f * m
-                                    val s = 1f - 0.025f * distFrac * m
-                                    scaleX = s
-                                    scaleY = s
+                                    translationY = 0f
+                                    scaleX = 1f
+                                    scaleY = 1f
                                     alpha = 1f
                                     val currentSizePx = miniSizePx + (vinylLabelSizePx - miniSizePx) * m
                                     val miniCornerPx = 12.dp.toPx()
@@ -1596,13 +1675,11 @@ fun MupaPlayerOverlayHost(
                                     if (isPortraitVinylMode) {
                                         val offsetSteps = vinylCarouselState.offsetOf(vinylCarouselState.settledStep + 1)
                                         val visible = m > 0.60f && kotlin.math.abs(offsetSteps) < 1.25f
-                                        val distFrac = kotlin.math.abs(offsetSteps).coerceIn(0f, 1f)
                                         alpha = if (!visible) 0f else ((m - 0.60f) / 0.35f).coerceIn(0f, 1f)
                                         translationX = offsetSteps * vinylDiscSpacingPx * m
-                                        translationY = (distFrac * distFrac) * vinylDiscRadiusPx * 0.045f * m
-                                        val s = 1f - 0.025f * distFrac * m
-                                        scaleX = s
-                                        scaleY = s
+                                        translationY = 0f
+                                        scaleX = 1f
+                                        scaleY = 1f
                                         shadowElevation = 0f
                                         shape = CircleShape
                                         clip = true
@@ -1733,13 +1810,11 @@ fun MupaPlayerOverlayHost(
                                     if (isPortraitVinylMode) {
                                         val offsetSteps = vinylCarouselState.offsetOf(vinylCarouselState.settledStep - 1)
                                         val visible = m > 0.60f && kotlin.math.abs(offsetSteps) < 1.25f
-                                        val distFrac = kotlin.math.abs(offsetSteps).coerceIn(0f, 1f)
                                         alpha = if (!visible) 0f else ((m - 0.60f) / 0.35f).coerceIn(0f, 1f)
                                         translationX = offsetSteps * vinylDiscSpacingPx * m
-                                        translationY = (distFrac * distFrac) * vinylDiscRadiusPx * 0.045f * m
-                                        val s = 1f - 0.025f * distFrac * m
-                                        scaleX = s
-                                        scaleY = s
+                                        translationY = 0f
+                                        scaleX = 1f
+                                        scaleY = 1f
                                         shadowElevation = 0f
                                         shape = CircleShape
                                         clip = true
@@ -2454,23 +2529,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawVinylLabelFinis
     val r = size.minDimension * 0.5f
     if (r <= 1f) return
     val c = Offset(r, r)
-    // Stationary soft studio paper sheen over the rotating printed label
-    drawCircle(
-        brush = Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.10f),
-                Color.Transparent,
-                Color.Black.copy(alpha = 0.14f),
-            ),
-            start = Offset(0f, 0f),
-            end = Offset(size.width, size.height),
-        ),
-        radius = r,
-        center = c,
-    )
     // Rim tepi halus label
     drawCircle(
-        color = Color.White.copy(alpha = 0.22f),
+        color = Color.White.copy(alpha = 0.20f),
         radius = (r - 0.5.dp.toPx()).coerceAtLeast(1f),
         center = c,
         style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
