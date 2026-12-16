@@ -9,6 +9,8 @@ import com.xeno.mupa.playback.eq.EqPreset
 import com.xeno.mupa.ui.player.MupaLyricsStagger
 import com.xeno.mupa.ui.player.canonicalDisplayText
 import com.xeno.mupa.ui.player.computeCascadeOffsetDp
+import com.xeno.mupa.ui.player.computeVinylDiscSpacingPx
+import com.xeno.mupa.ui.player.stepCriticallyDampedCarousel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -92,5 +94,44 @@ class MupaV62PlayerStylesAndLyricsTest {
             ),
         )
         assertEquals("Don't stop!", attachedWordsLine.canonicalDisplayText())
+    }
+
+    @Test
+    fun vinylCarouselCriticallyDampedSpringConvergesWithoutOvershootAndCapsHitchDt() {
+        var pos = 0f
+        var vel = 0f
+        val target = 1f
+        // Simulate 60 frames at 120 Hz (0.5 sec): must converge cleanly to 1.0f with 0 overshoot
+        repeat(60) {
+            val (nextPos, nextVel) = stepCriticallyDampedCarousel(
+                position = pos,
+                velocity = vel,
+                target = target,
+                dtSec = 1f / 120f,
+            )
+            assertTrue("Vinyl carousel must not overshoot target ($nextPos)", nextPos <= target + 0.0005f)
+            pos = nextPos
+            vel = nextVel
+        }
+        assertEquals(1f, pos, 0.01f)
+
+        // Long GC hitch frame (0.5s) must be clamped to max frame step so record never teleports
+        val (hitchPos, _) = stepCriticallyDampedCarousel(
+            position = 0f,
+            velocity = 0f,
+            target = 1f,
+            dtSec = 0.5f,
+        )
+        assertTrue("Long hitch frame must clamp step instead of teleporting ($hitchPos)", hitchPos in 0.03f..0.25f)
+    }
+
+    @Test
+    fun vinylDiscSpacingClearsViewportEdgesCleanly() {
+        val viewportW = 1080f
+        val centerX = viewportW * 0.14f
+        val radius = viewportW * 1.24f * 0.5f
+        val spacing = computeVinylDiscSpacingPx(viewportW, centerX, radius)
+        // Neighbor disc at centerX + spacing must have its left edge past viewportW
+        assertTrue("Right neighbor disc must rest off-screen (spacing=$spacing)", (centerX + spacing - radius) > viewportW)
     }
 }

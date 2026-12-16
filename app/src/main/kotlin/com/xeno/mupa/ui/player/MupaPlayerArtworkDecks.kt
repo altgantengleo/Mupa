@@ -1,5 +1,6 @@
 package com.xeno.mupa.ui.player
 
+import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
@@ -9,6 +10,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Spacer
@@ -18,14 +22,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -36,40 +44,385 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.pow
+import kotlin.math.roundToLong
 import kotlin.math.sin
 
 private val VinylObsidian = Color(0xFF09090B)
 private val VinylBlack = Color(0xFF0B0B0E)
 private val VinylEdgeHighlight = Color(0xFF282832)
 
+private const val VinylSettleOmega = 16.5f
+private const val VinylMaxFrameSec = 1f / 40f
+private const val VinylRestDistance = 0.0005f
+private const val VinylRestSpeed = 0.01f
+private const val VinylEdgeResistance = 0.28f
+
 /**
- * Flagship full-bleed half-left oversized Vinyl Turntable stage.
+ * Pure closed-form critically-damped spring step for the Vinyl Carousel timeline.
+ * Clamps [dtSec] to [VinylMaxFrameSec] so a 1-frame GC/IPC hitch pauses smoothly instead of teleporting.
+ */
+internal fun stepCriticallyDampedCarousel(
+    position: Float,
+    velocity: Float,
+    target: Float,
+    dtSec: Float,
+    omega: Float = VinylSettleOmega,
+): Pair<Float, Float> {
+    val clampedDt = dtSec.coerceIn(0f, VinylMaxFrameSec)
+    val y = position - target
+    val e = exp(-omega * clampedDt)
+    val tmp = (velocity + omega * y) * clampedDt
+    val nextY = (y + tmp) * e
+    val nextVel = (velocity - omega * tmp) * e
+    return (target + nextY) to nextVel
+}
+
+/**
+ * Computes exact horizontal center-to-center spacing between adjacent LP records so off-screen
+ * neighbors rest cleanly past the viewport edge without colliding.
+ */
+internal fun computeVinylDiscSpacingPx(
+    viewportWidthPx: Float,
+    discCenterX: Float,
+    discRadiusPx: Float,
+): Float {
+    val margin = viewportWidthPx * 0.06f
+    return max(viewportWidthPx - discCenterX + discRadiusPx, discCenterX + discRadiusPx) + margin
+}
+
+/**
+ * Shared geometry metrics for the Half-Left Vinyl Turntable stage, label morphing cover,
+ * and interactive scrubbable tonearm overlay — single source of truth for 0.0px alignment.
+ */
+@Immutable
+internal data class MupaVinylStageMetrics(
+    val discDiameterPx: Float,
+    val discRadiusPx: Float,
+    val centerX: Float,
+    val centerY: Float,
+    val labelDiameterPx: Float,
+    val labelRadiusPx: Float,
+    val discSpacingPx: Float,
+    val pivotOffset: Offset,
+    val shaftLenPx: Float,
+    val headshellLenPx: Float,
+    val headshellBendDeg: Float,
+    val stylusArmRadius: Float,
+    val intrinsicBendOffsetDeg: Float,
+    val leadInAngle: Float,
+    val leadOutAngle: Float,
+)
+
+internal fun computeVinylStageMetrics(
+    maxWidthPx: Float,
+    maxHeightPx: Float,
+    statusBarTopPx: Float,
+    topBarClearancePx: Float,
+): MupaVinylStageMetrics {
+    val discDiameterPx = minOf(maxWidthPx * 1.24f, maxHeightPx * 0.64f).coerceAtLeast(1f)
+    val discRadiusPx = discDiameterPx * 0.5f
+    val centerX = maxWidthPx * 0.14f
+    val centerY = statusBarTopPx + (maxHeightPx - statusBarTopPx) * 0.395f
+    val labelDiameterPx = (discDiameterPx * 0.48f).coerceAtLeast(1f)
+    val labelRadiusPx = labelDiameterPx * 0.5f
+    val discSpacingPx = computeVinylDiscSpacingPx(maxWidthPx, centerX, discRadiusPx)
+
+    val pivotX = minOf(maxWidthPx * 0.875f, centerX + discRadiusPx * 1.18f)
+    val pivotY = statusBarTopPx + topBarClearancePx + minOf(maxWidthPx * 0.04f, discRadiusPx * 0.08f)
+    val pivotOffset = Offset(pivotX, pivotY)
+
+    val pivotToCenterDist = hypot(pivotX - centerX, centerY - pivotY)
+    val effectiveArmLenPx = maxOf(
+        discRadiusPx * 0.96f,
+        (pivotToCenterDist - discRadiusPx * 0.50f),
+    ).coerceAtMost(discRadiusPx * 1.14f)
+
+    val headshellBendDeg = 26f
+    val headshellBendRad = headshellBendDeg * (PI / 180.0)
+    val headshellLenPx = effectiveArmLenPx * 0.21f
+    val shaftLenPx = effectiveArmLenPx * 0.805f
+
+    val unrotatedTipX = -(headshellLenPx * sin(headshellBendRad)).toFloat()
+    val unrotatedTipY = shaftLenPx + (headshellLenPx * cos(headshellBendRad)).toFloat()
+    val stylusArmRadius = hypot(unrotatedTipX, unrotatedTipY)
+    val intrinsicBendOffsetDeg = (atan2(-unrotatedTipX.toDouble(), unrotatedTipY.toDouble()) * (180.0 / PI)).toFloat()
+
+    val (leadInAngle, leadOutAngle) = computeTonearmGrooveAngles(
+        pivotToCenterDist = pivotToCenterDist,
+        angleToCenterDeg = (atan2((pivotX - centerX).toDouble(), (centerY - pivotY).toDouble()) * (180.0 / PI)).toFloat(),
+        stylusArmRadius = stylusArmRadius,
+        intrinsicBendOffsetDeg = intrinsicBendOffsetDeg,
+        outerGrooveRadius = discRadiusPx * 0.88f,
+        innerGrooveRadius = discRadiusPx * 0.545f,
+    )
+
+    return MupaVinylStageMetrics(
+        discDiameterPx = discDiameterPx,
+        discRadiusPx = discRadiusPx,
+        centerX = centerX,
+        centerY = centerY,
+        labelDiameterPx = labelDiameterPx,
+        labelRadiusPx = labelRadiusPx,
+        discSpacingPx = discSpacingPx,
+        pivotOffset = pivotOffset,
+        shaftLenPx = shaftLenPx,
+        headshellLenPx = headshellLenPx,
+        headshellBendDeg = headshellBendDeg,
+        stylusArmRadius = stylusArmRadius,
+        intrinsicBendOffsetDeg = intrinsicBendOffsetDeg,
+        leadInAngle = leadInAngle,
+        leadOutAngle = leadOutAngle,
+    )
+}
+
+/**
+ * Unified 0-delay single-timeline state for Vinyl Turntable 2.0.
  *
- * Features a giant obsidian LP record bleeding off the left edge (~40%), stationary
- * light-responsive cross-groove specular sheen, rotating 33.3 RPM album label and subtle
- * groove glint driven at 120 Hz via `withFrameNanos` inside `graphicsLayer`, and a
- * machined brushed-aluminum progressive tonearm anchored top-right that tracks
- * `progressFraction` across the playing grooves.
+ * Drives all LP platters (Prev / Current / Next), `mupa_morphing_cover` label cards,
+ * and tonearm depth-lift from one continuous `position` in song steps — read strictly inside
+ * `graphicsLayer` / `drawBehind` for 0 recompositions/frame at 120 Hz.
+ */
+@Stable
+class MupaVinylCarouselState(
+    private val scope: CoroutineScope,
+) {
+    /** Continuous timeline position in song steps. At rest, equals [settledStep]. */
+    var position by mutableFloatStateOf(0f)
+        private set
+
+    /** Integer step index of the currently settled active track. */
+    var settledStep by mutableIntStateOf(0)
+        private set
+
+    /** True while the user's finger is actively dragging the LP horizontally. */
+    var isDragging by mutableStateOf(false)
+        private set
+
+    /** Tactile scratch rotation offset (degrees) proportional to horizontal finger drag. */
+    var scratchAngleDeg by mutableFloatStateOf(0f)
+        private set
+
+    /** Optimistic target step currently being glided to before ExoPlayer confirms. */
+    var expectedStep by mutableStateOf<Int?>(null)
+        private set
+
+    /** True if the tonearm is actively being scrubbed by the user. */
+    var isTonearmScrubbing by mutableStateOf(false)
+
+    private var expectedTrackId: String? = null
+    private var velocityStepsPerSec = 0f
+    private var headingTarget = Float.NaN
+    private var dragAnchorPosition = 0f
+    private var glideJob: Job? = null
+    private var confirmJob: Job? = null
+    private var scratchDecayJob: Job? = null
+
+    /** Distance from the resting active step (0 at rest, 1 a full LP away). Drives tonearm lift. */
+    val away: Float
+        get() = abs(position - settledStep.toFloat()).coerceIn(0f, 1.4f)
+
+    /** Signed step offset of a slot relative to the current timeline position (0 = centered). */
+    fun offsetOf(slotStep: Int): Float = slotStep.toFloat() - position
+
+    fun beginDrag() {
+        glideJob?.cancel()
+        scratchDecayJob?.cancel()
+        headingTarget = Float.NaN
+        velocityStepsPerSec = 0f
+        isDragging = true
+        dragAnchorPosition = position
+    }
+
+    fun updateDrag(
+        totalDxPx: Float,
+        stridePx: Float,
+        hasPrev: Boolean,
+        hasNext: Boolean,
+        discDiameterPx: Float,
+    ) {
+        if (!isDragging || stridePx <= 1f) return
+        val rawStepDelta = -totalDxPx / stridePx
+        val resistedDelta = when {
+            rawStepDelta > 0f && !hasNext -> rawStepDelta * VinylEdgeResistance
+            rawStepDelta < 0f && !hasPrev -> rawStepDelta * VinylEdgeResistance
+            else -> rawStepDelta
+        }
+        position = dragAnchorPosition + resistedDelta
+        scratchAngleDeg = (totalDxPx / discDiameterPx.coerceAtLeast(1f)) * 20f
+    }
+
+    /**
+     * Immediately starts a 0 ms optimistic LP glide toward `step + dir` carrying optional finger velocity.
+     * Supports rapid spam-tapping Next/Prev without stalling or snapping back.
+     */
+    fun triggerOptimisticSkip(
+        dir: Int,
+        velocityStepsPerSec: Float = 0f,
+        expectedTrackId: String? = null,
+        confirmTimeoutMs: Long = 1_200L,
+    ) {
+        isDragging = false
+        val stepDir = if (dir >= 0) 1 else -1
+        val baseStep = expectedStep ?: settledStep
+        val target = baseStep + stepDir
+        expectedStep = target
+        this.expectedTrackId = expectedTrackId
+        glideTo(target, initialVelocity = velocityStepsPerSec)
+        decayScratchToZero()
+
+        confirmJob?.cancel()
+        confirmJob = scope.launch {
+            delay(confirmTimeoutMs)
+            // Player rejected or did not advance — glide gracefully back to settled record
+            if (expectedStep == target) {
+                expectedStep = null
+                this@MupaVinylCarouselState.expectedTrackId = null
+                glideTo(settledStep)
+            }
+        }
+    }
+
+    fun cancelDrag(velocityStepsPerSec: Float = 0f) {
+        isDragging = false
+        glideTo(expectedStep ?: settledStep, initialVelocity = velocityStepsPerSec)
+        decayScratchToZero()
+    }
+
+    /**
+     * Synchronizes [settledStep] when ExoPlayer reports a new active track.
+     * If it matches an in-flight optimistic skip, promotes [settledStep] atomically with 0 jump
+     * and lets the running glide continue uninterrupted!
+     */
+    fun onTrackConfirmed(newTrackId: String, dirHint: Int) {
+        val pendingStep = expectedStep
+        if (pendingStep != null) {
+            settledStep = pendingStep
+            expectedStep = null
+            expectedTrackId = null
+            confirmJob?.cancel()
+            // Keep running glide uninterrupted if already heading to settledStep
+            if (headingTarget != settledStep.toFloat() || glideJob?.isActive != true) {
+                glideTo(settledStep)
+            }
+            return
+        }
+        // External track change (auto-advance, notification skip, queue tap)
+        val stepDir = if (dirHint >= 0) 1 else -1
+        settledStep += stepDir
+        glideTo(settledStep)
+    }
+
+    fun snapReset() {
+        glideJob?.cancel()
+        confirmJob?.cancel()
+        scratchDecayJob?.cancel()
+        isDragging = false
+        expectedStep = null
+        expectedTrackId = null
+        velocityStepsPerSec = 0f
+        headingTarget = Float.NaN
+        position = settledStep.toFloat()
+        scratchAngleDeg = 0f
+    }
+
+    private fun decayScratchToZero() {
+        scratchDecayJob?.cancel()
+        if (abs(scratchAngleDeg) < 0.05f) {
+            scratchAngleDeg = 0f
+            return
+        }
+        val start = scratchAngleDeg
+        scratchDecayJob = scope.launch {
+            val anim = Animatable(start)
+            anim.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.94f, stiffness = 320f),
+            ) {
+                scratchAngleDeg = value
+            }
+        }
+    }
+
+    private fun glideTo(target: Int, initialVelocity: Float? = null) {
+        val to = target.toFloat()
+        if (initialVelocity != null) {
+            velocityStepsPerSec = initialVelocity
+        }
+        if (headingTarget == to && glideJob?.isActive == true && initialVelocity == null) return
+        glideJob?.cancel()
+        headingTarget = to
+        glideJob = scope.launch {
+            var lastNanos = 0L
+            var resting = false
+            while (!resting && isActive) {
+                resting = withFrameNanos { now ->
+                    val dt = if (lastNanos == 0L) 1f / 120f else (now - lastNanos) / 1_000_000_000f
+                    lastNanos = now
+                    val (nextPos, nextVel) = stepCriticallyDampedCarousel(
+                        position = position,
+                        velocity = velocityStepsPerSec,
+                        target = to,
+                        dtSec = dt,
+                    )
+                    position = nextPos
+                    velocityStepsPerSec = nextVel
+                    abs(nextPos - to) < VinylRestDistance && abs(nextVel) < VinylRestSpeed
+                }
+            }
+            position = to
+            velocityStepsPerSec = 0f
+            headingTarget = Float.NaN
+        }
+    }
+}
+
+/**
+ * Flagship full-bleed half-left oversized Vinyl Turntable 2.0 stage.
+ *
+ * Features:
+ * - Multi-LP Offscreen-cached vinyl platter stack (Prev / Current / Next) moving 1:1 on [MupaVinylCarouselState]
+ * - Direct-drive motor inertia (smooth spin-up & coast-down via `withFrameNanos`, 0% CPU when parked)
+ * - Procedural pressed LP grooves, organic dynamic bands, strobe-dot rim & stationary studio specular sheen
+ * - Optional embedded tonearm for Style Selector previews (live player mounts [MupaVinylTonearmOverlay] above cover)
  */
 @Composable
 fun MupaVinylTurntableStage(
@@ -81,10 +434,12 @@ fun MupaVinylTurntableStage(
     statusBarTopDp: Dp = 0.dp,
     isPreview: Boolean = false,
     renderCenterLabel: Boolean = true,
+    renderTonearm: Boolean = true,
     trackKey: String = artworkUrl ?: title,
     transitionDir: Int = 1,
-    dragOffsetPxProvider: () -> Float = { 0f },
-    platterDipPxProvider: () -> Float = { 0f },
+    carouselState: MupaVinylCarouselState? = null,
+    hasPrevDisc: Boolean = false,
+    hasNextDisc: Boolean = false,
     morphProgressProvider: () -> Float = { 1f },
     sharedDiscAngle: MutableFloatState? = null,
     isSettledExpanded: Boolean = true,
@@ -95,52 +450,39 @@ fun MupaVinylTurntableStage(
     val allowMotion = !appearance.isPerformanceMode && !isThermalSaver && !isPreview
 
     val discAngle = sharedDiscAngle ?: remember { mutableFloatStateOf(0f) }
+    val angularVelocity = remember { mutableFloatStateOf(if (isPlaying && allowMotion) 28f else 0f) }
+    val isScrubbing = carouselState?.isTonearmScrubbing == true
 
-    // Brief mechanical tonearm lift & smooth spin burst when track changes (never freezes spin dead, never spawns colliding black circle!)
-    var activeTrackKey by remember { mutableStateOf(trackKey) }
-    var isTonearmLiftingForTrackChange by remember { mutableStateOf(false) }
-
-    LaunchedEffect(trackKey, allowMotion, isPreview) {
-        if (trackKey == activeTrackKey) return@LaunchedEffect
-        activeTrackKey = trackKey
-        if (!allowMotion || isPreview) return@LaunchedEffect
-        isTonearmLiftingForTrackChange = true
-        val dir = if (transitionDir < 0) -1f else 1f
-        val spinBurst = Animatable(0f)
-        var lastBurst = 0f
-        spinBurst.animateTo(
-            targetValue = 26f * dir,
-            animationSpec = tween(
-                durationMillis = 320,
-                easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
-            ),
-        ) {
-            val delta = value - lastBurst
-            lastBurst = value
-            discAngle.floatValue = (discAngle.floatValue + delta + 360f) % 360f
+    // Direct-drive motor inertia: smooth spin-up (~340ms) on play & coast-down (~460ms) on pause, 0% CPU when parked
+    LaunchedEffect(isPlaying, allowMotion, isSettledExpanded, isScrubbing) {
+        if (!allowMotion || !isSettledExpanded) {
+            angularVelocity.floatValue = 0f
+            return@LaunchedEffect
         }
-        isTonearmLiftingForTrackChange = false
-    }
-
-    // Only flip boolean on gesture/collapse threshold crossings (0 recompositions during 120 Hz frames)
-    val isTonearmLiftedByGesture by remember(isPreview) {
-        derivedStateOf {
-            !isPreview && (kotlin.math.abs(dragOffsetPxProvider()) > 16f || morphProgressProvider() < 0.94f)
+        val targetVel = if (isPlaying && !isScrubbing) 28f else 0f
+        if (targetVel == 0f && angularVelocity.floatValue < 0.15f) {
+            angularVelocity.floatValue = 0f
+            return@LaunchedEffect
         }
-    }
-
-    LaunchedEffect(isPlaying, allowMotion, isSettledExpanded) {
-        if (!isPlaying || !allowMotion || !isSettledExpanded) return@LaunchedEffect
         var lastNanos = 0L
         while (isActive) {
+            var keepRunning = true
             withFrameNanos { frameNanos ->
                 if (lastNanos != 0L) {
-                    val dtSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.1f)
-                    // 33.3 RPM calibrated visual cadence (28 deg/sec)
-                    discAngle.floatValue = (discAngle.floatValue + dtSec * 28f) % 360f
+                    val dtSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    val curVel = angularVelocity.floatValue
+                    val tau = if (targetVel > curVel) 0.14f else 0.22f
+                    val alpha = 1f - exp(-dtSec / tau)
+                    val nextVel = curVel + (targetVel - curVel) * alpha
+                    angularVelocity.floatValue = if (targetVel == 0f && nextVel < 0.12f) 0f else nextVel
+                    discAngle.floatValue = (discAngle.floatValue + angularVelocity.floatValue * dtSec) % 360f
+                    if (targetVel == 0f && angularVelocity.floatValue == 0f) {
+                        keepRunning = false
+                    }
                 }
                 lastNanos = frameNanos
             }
+            if (!keepRunning) break
         }
     }
 
@@ -154,288 +496,693 @@ fun MupaVinylTurntableStage(
         val maxWidthPx = with(density) { maxWidth.toPx() }
         val maxHeightPx = with(density) { maxHeight.toPx() }
         val statusBarTopPx = with(density) { statusBarTopDp.toPx() }
+        val topBarClearancePx = with(density) { 104.dp.toPx() }
 
-        val discDiameterPx = minOf(maxWidthPx * 1.24f, maxHeightPx * 0.64f)
-        val discRadiusPx = discDiameterPx * 0.5f
-        val centerX = maxWidthPx * 0.14f
-        val centerY = statusBarTopPx + (maxHeightPx - statusBarTopPx) * 0.395f
-        val discCenter = Offset(centerX, centerY)
-
-        val labelDiameterPx = discDiameterPx * 0.48f
-        val labelRadiusPx = labelDiameterPx * 0.5f
-        val discDiameterDp = with(density) { discDiameterPx.toDp() }
-        val labelDiameterDp = with(density) { labelDiameterPx.toDp() }
+        val metrics = remember(maxWidthPx, maxHeightPx, statusBarTopPx, topBarClearancePx) {
+            computeVinylStageMetrics(
+                maxWidthPx = maxWidthPx,
+                maxHeightPx = maxHeightPx,
+                statusBarTopPx = statusBarTopPx,
+                topBarClearancePx = topBarClearancePx,
+            )
+        }
+        val discCenter = Offset(metrics.centerX, metrics.centerY)
+        val discDiameterDp = with(density) { metrics.discDiameterPx.toDp() }
+        val labelDiameterDp = with(density) { metrics.labelDiameterPx.toDp() }
         val discOrigin = if (maxWidthPx > 0f && maxHeightPx > 0f) {
             TransformOrigin(
-                pivotFractionX = (centerX / maxWidthPx).coerceIn(0f, 1f),
-                pivotFractionY = (centerY / maxHeightPx).coerceIn(0f, 1f),
+                pivotFractionX = (metrics.centerX / maxWidthPx).coerceIn(0f, 1f),
+                pivotFractionY = (metrics.centerY / maxHeightPx).coerceIn(0f, 1f),
             )
         } else {
             TransformOrigin.Center
         }
 
-        // Top-right machined tonearm mount pivot positioned cleanly below top bar (`v`, title, Slowed, `⋮`)
-        val topBarClearancePx = with(density) { 104.dp.toPx() }
-        val pivotX = minOf(maxWidthPx * 0.875f, centerX + discRadiusPx * 1.18f)
-        val pivotY = statusBarTopPx + topBarClearancePx + minOf(maxWidthPx * 0.04f, discRadiusPx * 0.08f)
-        val pivotOffset = Offset(pivotX, pivotY)
-
-        // Compute tonearm arm length & exact law-of-cosines groove sweep angles
-        val pivotToCenterDist = hypot(pivotX - centerX, centerY - pivotY)
-        val effectiveArmLenPx = maxOf(
-            discRadiusPx * 0.96f,
-            (pivotToCenterDist - discRadiusPx * 0.50f),
-        ).coerceAtMost(discRadiusPx * 1.14f)
-
-        val headshellBendDeg = 26f
-        val headshellBendRad = headshellBendDeg * (PI / 180.0)
-        val headshellLenPx = effectiveArmLenPx * 0.21f
-        val shaftLenPx = effectiveArmLenPx * 0.805f
-
-        val unrotatedTipX = -(headshellLenPx * sin(headshellBendRad)).toFloat()
-        val unrotatedTipY = shaftLenPx + (headshellLenPx * cos(headshellBendRad)).toFloat()
-        val stylusArmRadius = hypot(unrotatedTipX, unrotatedTipY)
-        val intrinsicBendOffsetDeg = (atan2(-unrotatedTipX.toDouble(), unrotatedTipY.toDouble()) * (180.0 / PI)).toFloat()
-
-        val (leadInAngle, leadOutAngle) = computeTonearmGrooveAngles(
-            pivotToCenterDist = pivotToCenterDist,
-            angleToCenterDeg = (atan2((pivotX - centerX).toDouble(), (centerY - pivotY).toDouble()) * (180.0 / PI)).toFloat(),
-            stylusArmRadius = stylusArmRadius,
-            intrinsicBendOffsetDeg = intrinsicBendOffsetDeg,
-            outerGrooveRadius = discRadiusPx * 0.88f,
-            innerGrooveRadius = discRadiusPx * 0.545f,
-        )
-
-        val clampedProgress = progressFraction.coerceIn(0f, 1f)
-        val tonearmEngaged = (isPlaying && !isTonearmLiftingForTrackChange && !isTonearmLiftedByGesture) || isPreview
-        val targetTonearmAngle = if (tonearmEngaged) {
-            leadInAngle + (leadOutAngle - leadInAngle) * clampedProgress
-        } else {
-            -14f
-        }
-
-        // Critically-damped weighted tonearm physics (0 wobble, smooth counterweight feel)
-        val tonearmAngleState = animateFloatAsState(
-            targetValue = targetTonearmAngle,
-            animationSpec = if (allowMotion) {
-                spring(
-                    dampingRatio = 0.92f,
-                    stiffness = 220f,
-                )
-            } else {
-                snap()
-            },
-            label = "mupaVinylStageTonearmAngle",
-        )
-
-        // 1-4. Single Continuous Weighted Vinyl Platter (C2 continuous collapse from m=1..0, 0 threshold kink!)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val m = morphProgressProvider().coerceIn(0f, 1f)
-                    val retract = (1f - m).coerceIn(0f, 1f)
-                    val retractEase = retract * retract * (3f - 2f * retract)
-                    val morphSlideX = -retractEase * discDiameterPx * 0.42f
-                    val morphScale = 1f - 0.12f * retractEase
-                    val morphAlpha = (1f - retractEase).coerceIn(0f, 1f)
-
-                    val dragPx = dragOffsetPxProvider() * m
-                    val dipPx = platterDipPxProvider() * m
-                    val dragFollowX = dragPx * 0.30f + dipPx
-                    val dragFrac = (kotlin.math.abs(dragPx) / discDiameterPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-
-                    alpha = morphAlpha
-                    translationX = morphSlideX + dragFollowX
-                    translationY = 0f
-                    val s = morphScale * (1f - 0.03f * dragFrac)
-                    scaleX = s
-                    scaleY = s
-                    rotationZ = (dragPx / discDiameterPx.coerceAtLeast(1f)) * 14f
-                    transformOrigin = discOrigin
-                },
+        // Reusable Offscreen-cached LP platter composable (0 gradient redraws during 120 Hz horizontal slide!)
+        @Composable
+        fun VinylPlatterDisc(
+            slotOffsetProvider: () -> Float,
+            isPrimaryDisc: Boolean,
         ) {
-            // 1. Stationary plinth drop shadow, subtle playing aura, obsidian vinyl base & concentric micro-grooves
-            Spacer(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .drawBehind {
-                        drawStageVinylSurface(
-                            center = discCenter,
-                            radius = discRadiusPx,
-                            labelRadius = labelRadiusPx,
-                            isPlaying = isPlaying,
-                            accentColor = accentColor,
-                        )
-                    },
-            )
+                    .graphicsLayer {
+                        val m = morphProgressProvider().coerceIn(0f, 1f)
+                        val offsetSteps = slotOffsetProvider()
+                        if (!isPrimaryDisc && (abs(offsetSteps) > 1.25f || m < 0.60f)) {
+                            alpha = 0f
+                            return@graphicsLayer
+                        }
+                        val retract = (1f - m).coerceIn(0f, 1f)
+                        val retractEase = retract * retract * (3f - 2f * retract)
+                        val morphSlideX = if (isPrimaryDisc) -retractEase * metrics.discDiameterPx * 0.42f else 0f
+                        val morphScale = if (isPrimaryDisc) 1f - 0.12f * retractEase else 1f
+                        val neighborFade = if (isPrimaryDisc) (1f - retractEase) else ((m - 0.60f) / 0.35f).coerceIn(0f, 1f)
 
-            // 2. Spinning subtle groove micro-glint (rotates underneath stationary specular sheen)
-            if (discDiameterPx > 1f) {
+                        val slideX = offsetSteps * metrics.discSpacingPx * m
+                        val distFrac = abs(offsetSteps).coerceIn(0f, 1f)
+                        val arcDropY = (distFrac * distFrac) * metrics.discRadiusPx * 0.045f * m
+
+                        alpha = neighborFade.coerceIn(0f, 1f)
+                        translationX = morphSlideX + slideX
+                        translationY = arcDropY
+                        val s = morphScale * (1f - 0.025f * distFrac * m)
+                        scaleX = s
+                        scaleY = s
+                        transformOrigin = discOrigin
+                    },
+            ) {
+                // 1. Offscreen-cached obsidian vinyl base, organic groove bands, fine grooves, strobe rim & stationary specular sheen
                 Spacer(
                     modifier = Modifier
-                        .wrapContentSize(align = Alignment.TopStart, unbounded = true)
-                        .size(discDiameterDp)
+                        .fillMaxSize()
                         .graphicsLayer {
-                            translationX = centerX - discRadiusPx
-                            translationY = centerY - discRadiusPx
-                            rotationZ = discAngle.floatValue
+                            compositingStrategy = CompositingStrategy.Offscreen
                         }
                         .drawBehind {
-                            drawSpinningGrooveGlint(
-                                radius = size.minDimension * 0.5f,
-                                labelRatio = 0.48f,
+                            drawStageVinylSurface(
+                                center = discCenter,
+                                radius = metrics.discRadiusPx,
+                                labelRadius = metrics.labelRadiusPx,
+                                isPlaying = isPlaying,
                                 accentColor = accentColor,
+                            )
+                            drawStationaryVinylSpecularSheen(
+                                center = discCenter,
+                                radius = metrics.discRadiusPx,
+                                labelRadius = metrics.labelRadiusPx,
                             )
                         },
                 )
-            }
 
-            // 3. Stationary realistic cross-groove specular sheen (light stays fixed while record spins)
-            Spacer(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawBehind {
-                        drawStationaryVinylSpecularSheen(
-                            center = discCenter,
-                            radius = discRadiusPx,
-                            labelRadius = labelRadiusPx,
-                        )
-                    },
-            )
-
-            // 4. Center label rendered directly inside stage ONLY for preview cards (live player uses unified mupa_morphing_cover -> 0 handoff!)
-            if (renderCenterLabel && labelDiameterPx > 1f) {
-                Box(
-                    modifier = Modifier
-                        .wrapContentSize(align = Alignment.TopStart, unbounded = true)
-                        .size(labelDiameterDp)
-                        .graphicsLayer {
-                            translationX = centerX - labelRadiusPx
-                            translationY = centerY - labelRadiusPx
-                            rotationZ = discAngle.floatValue
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    MupaArtworkBox(
-                        artworkUrl = artworkUrl,
-                        contentDescription = title,
-                        size = labelDiameterDp,
-                        shape = CircleShape,
-                        enableCrossfade = false,
-                        modifier = Modifier.border(
-                            width = 1.dp,
-                            color = Color.White.copy(alpha = 0.20f),
-                            shape = CircleShape,
-                        ),
-                    )
-
+                // 2. Spinning subtle groove micro-glint (rotates underneath stationary specular sheen)
+                if (metrics.discDiameterPx > 1f) {
                     Spacer(
                         modifier = Modifier
-                            .size(labelDiameterDp * 0.28f)
+                            .wrapContentSize(align = Alignment.TopStart, unbounded = true)
+                            .size(discDiameterDp)
+                            .graphicsLayer {
+                                translationX = metrics.centerX - metrics.discRadiusPx
+                                translationY = metrics.centerY - metrics.discRadiusPx
+                                rotationZ = discAngle.floatValue + (carouselState?.scratchAngleDeg ?: 0f)
+                            }
                             .drawBehind {
-                                val r = size.minDimension * 0.5f
-                                val c = Offset(r, r)
-                                drawCircle(
-                                    color = Color.Black.copy(alpha = 0.26f),
-                                    radius = r,
-                                    center = c,
-                                    style = Stroke(width = 1.dp.toPx()),
-                                )
-                                drawCircle(
-                                    color = Color.White.copy(alpha = 0.10f),
-                                    radius = r - 1.dp.toPx(),
-                                    center = c,
-                                    style = Stroke(width = 0.6.dp.toPx()),
+                                drawSpinningGrooveGlint(
+                                    radius = size.minDimension * 0.5f,
+                                    labelRatio = 0.48f,
+                                    accentColor = accentColor,
                                 )
                             },
                     )
+                }
 
-                    val spindleOuterDp = (labelDiameterDp * 0.095f).coerceIn(9.dp, 18.dp)
-                    val spindleInnerDp = spindleOuterDp * 0.44f
+                // 3. Center label rendered directly inside stage ONLY for preview cards (live player uses unified mupa_morphing_cover -> 0 handoff!)
+                if (isPrimaryDisc && renderCenterLabel && metrics.labelDiameterPx > 1f) {
                     Box(
                         modifier = Modifier
-                            .size(spindleOuterDp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.radialGradient(
-                                    colors = listOf(
-                                        Color(0xFFECEDF2),
-                                        Color(0xFF8C909C),
-                                        Color(0xFF32353F),
-                                    ),
-                                ),
-                            )
-                            .border(0.85.dp, Color.White.copy(alpha = 0.42f), CircleShape),
+                            .wrapContentSize(align = Alignment.TopStart, unbounded = true)
+                            .size(labelDiameterDp)
+                            .graphicsLayer {
+                                translationX = metrics.centerX - metrics.labelRadiusPx
+                                translationY = metrics.centerY - metrics.labelRadiusPx
+                                rotationZ = discAngle.floatValue
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
+                        MupaArtworkBox(
+                            artworkUrl = artworkUrl,
+                            contentDescription = title,
+                            size = labelDiameterDp,
+                            shape = CircleShape,
+                            enableCrossfade = false,
+                            modifier = Modifier.border(
+                                width = 1.dp,
+                                color = Color.White.copy(alpha = 0.20f),
+                                shape = CircleShape,
+                            ),
+                        )
+
+                        Spacer(
+                            modifier = Modifier
+                                .size(labelDiameterDp * 0.28f)
+                                .drawBehind {
+                                    val r = size.minDimension * 0.5f
+                                    val c = Offset(r, r)
+                                    drawCircle(
+                                        color = Color.Black.copy(alpha = 0.26f),
+                                        radius = r,
+                                        center = c,
+                                        style = Stroke(width = 1.dp.toPx()),
+                                    )
+                                    drawCircle(
+                                        color = Color.White.copy(alpha = 0.10f),
+                                        radius = r - 1.dp.toPx(),
+                                        center = c,
+                                        style = Stroke(width = 0.6.dp.toPx()),
+                                    )
+                                },
+                        )
+
+                        val spindleOuterDp = (labelDiameterDp * 0.095f).coerceIn(9.dp, 18.dp)
+                        val spindleInnerDp = spindleOuterDp * 0.44f
                         Box(
                             modifier = Modifier
-                                .size(spindleInnerDp)
+                                .size(spindleOuterDp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF070709)),
-                        )
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(
+                                            Color(0xFFECEDF2),
+                                            Color(0xFF8C909C),
+                                            Color(0xFF32353F),
+                                        ),
+                                    ),
+                                )
+                                .border(0.85.dp, Color.White.copy(alpha = 0.42f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(spindleInnerDp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF070709)),
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // 5A. Stationary dark-anodized mounting slab & gimbal plinth in top-right (C2 continuous retract on Mini collapse)
-        Spacer(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val m = morphProgressProvider().coerceIn(0f, 1f)
-                    val retract = (1f - m).coerceIn(0f, 1f)
-                    val retractEase = retract * retract * (3f - 2f * retract)
-                    alpha = (1f - retractEase).coerceIn(0f, 1f)
-                    translationX = retractEase * 44.dp.toPx()
-                }
-                .drawBehind {
-                    drawTonearmMountingSlab(
-                        pivot = pivotOffset,
-                        discRadius = discRadiusPx,
-                        isPlaying = tonearmEngaged,
-                        accentColor = accentColor,
-                    )
-                },
+        // Render Prev, Active, and Next LP discs on the shared continuous timeline
+        if (carouselState != null && !isPreview && hasPrevDisc) {
+            VinylPlatterDisc(
+                slotOffsetProvider = { carouselState.offsetOf(carouselState.settledStep - 1) },
+                isPrimaryDisc = false,
+            )
+        }
+        VinylPlatterDisc(
+            slotOffsetProvider = { carouselState?.offsetOf(carouselState.settledStep) ?: 0f },
+            isPrimaryDisc = true,
+        )
+        if (carouselState != null && !isPreview && hasNextDisc) {
+            VinylPlatterDisc(
+                slotOffsetProvider = { carouselState.offsetOf(carouselState.settledStep + 1) },
+                isPrimaryDisc = false,
+            )
+        }
+
+        // Preview-only embedded tonearm (live player mounts MupaVinylTonearmOverlay above cover so tonearm is physically on top & scrubbable!)
+        if (renderTonearm) {
+            MupaVinylTonearmOverlay(
+                isPlaying = isPlaying,
+                progressFraction = progressFraction,
+                durationMs = 0L,
+                trackKey = trackKey,
+                accentColor = accentColor,
+                statusBarTopDp = statusBarTopDp,
+                isPreview = isPreview,
+                carouselState = carouselState,
+                morphProgressProvider = morphProgressProvider,
+                onSeekTo = {},
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+/**
+ * Interactive 120 Hz Scrubbable Tonearm Overlay for Vinyl Turntable 2.0.
+ *
+ * Mounted above the artwork layer so the machined aluminum tonearm sits physically on top
+ * of the spinning LP and responds to direct finger grabbing to scrub playback position,
+ * while passing all non-tonearm touches straight through to the vinyl swipe & top bar!
+ */
+@Composable
+fun MupaVinylTonearmOverlay(
+    isPlaying: Boolean,
+    progressFraction: Float,
+    durationMs: Long,
+    trackKey: String,
+    accentColor: Color,
+    statusBarTopDp: Dp = 0.dp,
+    isPreview: Boolean = false,
+    carouselState: MupaVinylCarouselState? = null,
+    morphProgressProvider: () -> Float = { 1f },
+    onSeekTo: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val appearance = LocalMupaAppearance.current
+    val isThermalSaver = LocalMupaThermalSaver.current
+    val allowMotion = !appearance.isPerformanceMode && !isThermalSaver && !isPreview
+    val haptics = LocalMupaHaptics.current
+    val scope = rememberCoroutineScope()
+    val measurer = rememberTextMeasurer(cacheSize = 16)
+
+    val latestDurationMs by rememberUpdatedState(durationMs)
+    val latestOnSeekTo by rememberUpdatedState(onSeekTo)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .clipToBounds(),
+        contentAlignment = Alignment.TopStart,
+    ) {
+        val density = LocalDensity.current
+        val maxWidthPx = with(density) { maxWidth.toPx() }
+        val maxHeightPx = with(density) { maxHeight.toPx() }
+        val statusBarTopPx = with(density) { statusBarTopDp.toPx() }
+        val topBarClearancePx = with(density) { 104.dp.toPx() }
+
+        val metrics = remember(maxWidthPx, maxHeightPx, statusBarTopPx, topBarClearancePx) {
+            computeVinylStageMetrics(
+                maxWidthPx = maxWidthPx,
+                maxHeightPx = maxHeightPx,
+                statusBarTopPx = statusBarTopPx,
+                topBarClearancePx = topBarClearancePx,
+            )
+        }
+
+        val clampedProgress = progressFraction.coerceIn(0f, 1f)
+        val tonearmEngaged = isPlaying || isPreview
+        val targetTonearmAngle = if (tonearmEngaged) {
+            metrics.leadInAngle + (metrics.leadOutAngle - metrics.leadInAngle) * clampedProgress
+        } else {
+            -14f
+        }
+
+        // Scrub & Arc Peek states
+        val scrubAngleAnim = remember { Animatable(targetTonearmAngle) }
+        val heldAnim = remember { Animatable(0f) }
+        val peekAlphaAnim = remember { Animatable(0f) }
+        val peekGrowAnim = remember { Animatable(0f) }
+        var isDraggingArm by remember { mutableStateOf(false) }
+        val scrubMsState = remember { mutableLongStateOf(-1L) }
+
+        // Smooth critically-damped tracking when not scrubbing
+        val autoTonearmAngleState = animateFloatAsState(
+            targetValue = targetTonearmAngle,
+            animationSpec = if (allowMotion) {
+                spring(dampingRatio = 0.92f, stiffness = 220f)
+            } else {
+                snap()
+            },
+            label = "mupaVinylTonearm2Angle",
         )
 
-        // 5B. Articulated brushed-aluminum progressive tonearm (0 recompositions during swing)
+        // Subtle Curved Time Arc peek when a new song starts playing
+        LaunchedEffect(trackKey, isPlaying, allowMotion) {
+            if (!allowMotion || !isPlaying || isPreview || latestDurationMs <= 0L) return@LaunchedEffect
+            peekGrowAnim.snapTo(0f)
+            launch { peekAlphaAnim.animateTo(0.88f, tween(220)) }
+            peekGrowAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(680, easing = CubicBezierEasing(0.20f, 0f, 0f, 1f)),
+            )
+            delay(1_700L)
+            peekAlphaAnim.animateTo(0f, tween(380))
+        }
+
+        val softShadow = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        val shadowBlur = remember(density, softShadow) {
+            if (softShadow) with(density) { BlurEffect(5.dp.toPx(), 5.dp.toPx(), TileMode.Clamp) } else null
+        }
+        val arcLabelStyle = remember {
+            TextStyle(
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 11.sp,
+                color = Color.White,
+            )
+        }
+
         val armOrigin = if (maxWidthPx > 0f && maxHeightPx > 0f) {
             TransformOrigin(
-                pivotFractionX = pivotX / maxWidthPx,
-                pivotFractionY = pivotY / maxHeightPx,
+                pivotFractionX = metrics.pivotOffset.x / maxWidthPx,
+                pivotFractionY = metrics.pivotOffset.y / maxHeightPx,
             )
         } else {
             TransformOrigin.Center
         }
 
-        Spacer(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val m = morphProgressProvider().coerceIn(0f, 1f)
-                    val retract = (1f - m).coerceIn(0f, 1f)
-                    val retractEase = retract * retract * (3f - 2f * retract)
-                    alpha = (1f - retractEase).coerceIn(0f, 1f)
-                    translationX = retractEase * 44.dp.toPx()
-                    rotationZ = tonearmAngleState.value
-                    transformOrigin = armOrigin
+        val interactiveModifier = if (isPreview) {
+            Modifier
+        } else {
+            Modifier.pointerInput(metrics, isPreview) {
+                val grabRadiusPx = with(density) { 28.dp.toPx() }
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val m = morphProgressProvider()
+                    val dur = latestDurationMs
+                    if (m < 0.92f || dur <= 0L) return@awaitEachGesture
+                    val curAngle = if (isDraggingArm) scrubAngleAnim.value else autoTonearmAngleState.value
+                    if (!isPointOnVinylTonearm(down.position, metrics, curAngle, grabRadiusPx)) {
+                        return@awaitEachGesture
+                    }
+                    down.consume()
+                    isDraggingArm = true
+                    carouselState?.isTonearmScrubbing = true
+                    haptics.confirm()
+
+                    val startAngle = curAngle.coerceIn(metrics.leadInAngle, metrics.leadOutAngle)
+                    scope.launch { scrubAngleAnim.snapTo(startAngle) }
+                    scope.launch { heldAnim.animateTo(1f, tween(160)) }
+
+                    val initialFingerAngle = tonearmPointerAngleDeg(down.position, metrics.pivotOffset)
+                    val grabAngleOffset = startAngle - initialFingerAngle
+                    val span = (metrics.leadOutAngle - metrics.leadInAngle).coerceAtLeast(1f)
+                    var lastTickBucket = -1L
+                    scrubMsState.longValue = (((startAngle - metrics.leadInAngle) / span).coerceIn(0f, 1f) * dur).roundToLong()
+
+                    try {
+                        drag(down.id) { change ->
+                            change.consume()
+                            val fingerAngle = tonearmPointerAngleDeg(change.position, metrics.pivotOffset)
+                            val nextAngle = (fingerAngle + grabAngleOffset).coerceIn(metrics.leadInAngle, metrics.leadOutAngle)
+                            scope.launch { scrubAngleAnim.snapTo(nextAngle) }
+                            val frac = ((nextAngle - metrics.leadInAngle) / span).coerceIn(0f, 1f)
+                            val ms = (frac * dur).roundToLong()
+                            scrubMsState.longValue = ms
+                            val bucket = ms / 10_000L
+                            if (bucket != lastTickBucket) {
+                                if (lastTickBucket >= 0L) haptics.tick()
+                                lastTickBucket = bucket
+                            }
+                        }
+                    } finally {
+                        val finalMs = scrubMsState.longValue.coerceIn(0L, dur)
+                        latestOnSeekTo(finalMs)
+                        isDraggingArm = false
+                        carouselState?.isTonearmScrubbing = false
+                        scope.launch {
+                            delay(380L)
+                            heldAnim.animateTo(0f, tween(300))
+                            if (!isDraggingArm) scrubMsState.longValue = -1L
+                        }
+                    }
                 }
-                .drawBehind {
-                    drawStageProgressiveTonearm(
-                        pivot = pivotOffset,
-                        shaftLen = shaftLenPx,
-                        headshellLen = headshellLenPx,
-                        headshellBendDeg = headshellBendDeg,
-                        discRadius = discRadiusPx,
-                        isPlaying = tonearmEngaged,
-                        accentColor = accentColor,
-                    )
-                },
+            }
+        }
+
+        Box(modifier = Modifier.fillMaxSize().then(interactiveModifier)) {
+            // 5A. Stationary dark-anodized mounting slab & gimbal plinth (C2 continuous retract on Mini collapse)
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val m = morphProgressProvider().coerceIn(0f, 1f)
+                        val retract = (1f - m).coerceIn(0f, 1f)
+                        val retractEase = retract * retract * (3f - 2f * retract)
+                        alpha = (1f - retractEase).coerceIn(0f, 1f)
+                        translationX = retractEase * 44.dp.toPx()
+                    }
+                    .drawBehind {
+                        drawTonearmMountingSlab(
+                            pivot = metrics.pivotOffset,
+                            discRadius = metrics.discRadiusPx,
+                            isPlaying = tonearmEngaged,
+                            accentColor = accentColor,
+                        )
+                    },
+            )
+
+            // 5B. Soft 3D depth-lift shadow beneath tonearm (shifts further & softens as arm lifts over sliding LPs!)
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val m = morphProgressProvider().coerceIn(0f, 1f)
+                        val retract = (1f - m).coerceIn(0f, 1f)
+                        val retractEase = retract * retract * (3f - 2f * retract)
+                        val awayLift = ((carouselState?.away ?: 0f) * 2.1f).coerceAtMost(0.75f)
+                        val lift = maxOf(heldAnim.value, awayLift)
+                        val depthShiftPx = (3.dp.toPx() + 9.dp.toPx() * lift)
+
+                        alpha = ((1f - retractEase) * ((if (softShadow) 0.56f else 0.34f) - 0.16f * lift)).coerceIn(0f, 1f)
+                        translationX = retractEase * 44.dp.toPx() + depthShiftPx * 0.55f
+                        translationY = depthShiftPx * 1.15f
+                        rotationZ = if (isDraggingArm) scrubAngleAnim.value else autoTonearmAngleState.value
+                        transformOrigin = armOrigin
+                        renderEffect = shadowBlur
+                    }
+                    .drawBehind {
+                        drawStageTonearmSilhouette(
+                            pivot = metrics.pivotOffset,
+                            shaftLen = metrics.shaftLenPx,
+                            headshellLen = metrics.headshellLenPx,
+                            headshellBendDeg = metrics.headshellBendDeg,
+                            discRadius = metrics.discRadiusPx,
+                        )
+                    },
+            )
+
+            // 5C. Articulated brushed-aluminum progressive tonearm (0 recompositions during swing or record swap!)
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val m = morphProgressProvider().coerceIn(0f, 1f)
+                        val retract = (1f - m).coerceIn(0f, 1f)
+                        val retractEase = retract * retract * (3f - 2f * retract)
+                        val awayLift = ((carouselState?.away ?: 0f) * 2.1f).coerceAtMost(0.75f)
+                        val lift = maxOf(heldAnim.value, awayLift)
+                        val s = 1f + 0.015f * lift
+
+                        alpha = (1f - retractEase).coerceIn(0f, 1f)
+                        translationX = retractEase * 44.dp.toPx()
+                        scaleX = s
+                        scaleY = s
+                        rotationZ = if (isDraggingArm) scrubAngleAnim.value else autoTonearmAngleState.value
+                        transformOrigin = armOrigin
+                    }
+                    .drawBehind {
+                        drawStageProgressiveTonearm(
+                            pivot = metrics.pivotOffset,
+                            shaftLen = metrics.shaftLenPx,
+                            headshellLen = metrics.headshellLenPx,
+                            headshellBendDeg = metrics.headshellBendDeg,
+                            discRadius = metrics.discRadiusPx,
+                            isPlaying = tonearmEngaged && heldAnim.value < 0.25f && (carouselState?.away ?: 0f) < 0.12f,
+                            accentColor = accentColor,
+                        )
+                    },
+            )
+
+            // 5D. Curved Time Arc outside headshell path (shows during arm scrub & brief track-start peek)
+            if (!isPreview) {
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            val m = morphProgressProvider().coerceIn(0f, 1f)
+                            val arcAlpha = maxOf(heldAnim.value, peekAlphaAnim.value) * ((m - 0.80f) / 0.20f).coerceIn(0f, 1f)
+                            if (arcAlpha <= 0.004f || latestDurationMs <= 0L) return@drawBehind
+                            val curAngle = if (isDraggingArm) scrubAngleAnim.value else autoTonearmAngleState.value
+                            val grow = if (heldAnim.value >= peekAlphaAnim.value) 1f else peekGrowAnim.value
+                            drawTonearmCurvedTimeArc(
+                                metrics = metrics,
+                                currentAngleDeg = curAngle,
+                                alpha = arcAlpha,
+                                grow = grow,
+                                accentColor = accentColor,
+                                scrubMs = scrubMsState.longValue,
+                                durationMs = latestDurationMs,
+                                progressFraction = clampedProgress,
+                                measurer = measurer,
+                                labelStyle = arcLabelStyle,
+                            )
+                        },
+                )
+            }
+        }
+    }
+}
+
+private fun tonearmPointerAngleDeg(point: Offset, pivot: Offset): Float {
+    // 0 deg = straight down (+y), positive = clockwise toward left (-x)
+    val dx = pivot.x - point.x
+    val dy = point.y - pivot.y
+    return (atan2(dx.toDouble(), dy.toDouble()) * (180.0 / PI)).toFloat()
+}
+
+private fun isPointOnVinylTonearm(
+    point: Offset,
+    metrics: MupaVinylStageMetrics,
+    angleDeg: Float,
+    grabRadiusPx: Float,
+): Boolean {
+    val rad = angleDeg * (PI / 180.0)
+    val cosA = cos(rad).toFloat()
+    val sinA = sin(rad).toFloat()
+    val pivot = metrics.pivotOffset
+
+    // Transform screen point into tonearm local coordinates (origin at pivot, +y along shaft)
+    val relX = point.x - pivot.x
+    val relY = point.y - pivot.y
+    val localX = relX * cosA + relY * sinA
+    val localY = -relX * sinA + relY * cosA
+
+    // Segment 1: shaft (0, 0) -> (0, shaftLenPx)
+    val shaftDist = distancePointToSegment(
+        px = localX,
+        py = localY,
+        ax = 0f,
+        ay = metrics.shaftLenPx * 0.14f,
+        bx = 0f,
+        by = metrics.shaftLenPx,
+    )
+    if (shaftDist <= grabRadiusPx) return true
+
+    // Segment 2: bent headshell
+    val bendRad = metrics.headshellBendDeg * (PI / 180.0)
+    val tipX = -(metrics.headshellLenPx * sin(bendRad)).toFloat()
+    val tipY = metrics.shaftLenPx + (metrics.headshellLenPx * cos(bendRad)).toFloat()
+    val shellDist = distancePointToSegment(
+        px = localX,
+        py = localY,
+        ax = 0f,
+        ay = metrics.shaftLenPx,
+        bx = tipX,
+        by = tipY,
+    )
+    return shellDist <= grabRadiusPx * 1.15f
+}
+
+private fun distancePointToSegment(
+    px: Float,
+    py: Float,
+    ax: Float,
+    ay: Float,
+    bx: Float,
+    by: Float,
+): Float {
+    val abx = bx - ax
+    val aby = by - ay
+    val lenSq = abx * abx + aby * aby
+    if (lenSq <= 1e-4f) return hypot(px - ax, py - ay)
+    val t = (((px - ax) * abx + (py - ay) * aby) / lenSq).coerceIn(0f, 1f)
+    return hypot(px - (ax + t * abx), py - (ay + t * aby))
+}
+
+private fun formatVinylTime(ms: Long): String {
+    val totalSec = (ms / 1_000L).coerceAtLeast(0L)
+    val mins = totalSec / 60L
+    val secs = totalSec % 60L
+    return "$mins:${secs.toString().padStart(2, '0')}"
+}
+
+private fun DrawScope.drawStageTonearmSilhouette(
+    pivot: Offset,
+    shaftLen: Float,
+    headshellLen: Float,
+    headshellBendDeg: Float,
+    discRadius: Float,
+) {
+    if (shaftLen <= 1f || headshellLen <= 1f) return
+    val tubeWidth = (discRadius * 0.024f).coerceIn(2.6.dp.toPx(), 6.8.dp.toPx())
+    val elbow = Offset(pivot.x, pivot.y + shaftLen)
+    val counterweightDist = (discRadius * 0.145f).coerceIn(16.dp.toPx(), 40.dp.toPx())
+    val counterweightTop = Offset(pivot.x, pivot.y - counterweightDist)
+    val bendRad = headshellBendDeg * (PI / 180.0)
+    val headshellEnd = Offset(
+        x = elbow.x - (headshellLen * sin(bendRad)).toFloat(),
+        y = elbow.y + (headshellLen * cos(bendRad)).toFloat(),
+    )
+    drawLine(
+        color = Color.Black,
+        start = counterweightTop,
+        end = elbow,
+        strokeWidth = tubeWidth * 1.30f,
+        cap = StrokeCap.Round,
+    )
+    drawLine(
+        color = Color.Black,
+        start = elbow,
+        end = headshellEnd,
+        strokeWidth = tubeWidth * 2.15f,
+        cap = StrokeCap.Round,
+    )
+}
+
+private fun DrawScope.drawTonearmCurvedTimeArc(
+    metrics: MupaVinylStageMetrics,
+    currentAngleDeg: Float,
+    alpha: Float,
+    grow: Float,
+    accentColor: Color,
+    scrubMs: Long,
+    durationMs: Long,
+    progressFraction: Float,
+    measurer: androidx.compose.ui.text.TextMeasurer,
+    labelStyle: TextStyle,
+) {
+    val arcR = metrics.stylusArmRadius * 1.045f
+    val pivot = metrics.pivotOffset
+    // Screen arc degrees: 0 = right, 90 = straight down (+y).
+    // Our tonearm angleDeg is clockwise from straight down, so screenDeg = 90 + angleDeg + intrinsicBendOffsetDeg.
+    val startScreenDeg = 90f + metrics.leadInAngle + metrics.intrinsicBendOffsetDeg
+    val endScreenDeg = 90f + metrics.leadOutAngle + metrics.intrinsicBendOffsetDeg
+    val fullSweep = (endScreenDeg - startScreenDeg).coerceAtLeast(4f)
+    val clampedCur = currentAngleDeg.coerceIn(metrics.leadInAngle, metrics.leadOutAngle)
+    val curFrac = ((clampedCur - metrics.leadInAngle) / (metrics.leadOutAngle - metrics.leadInAngle).coerceAtLeast(1f)).coerceIn(0f, 1f)
+
+    val topLeft = Offset(pivot.x - arcR, pivot.y - arcR)
+    val arcSize = Size(arcR * 2f, arcR * 2f)
+    val trackStroke = 2.4.dp.toPx()
+
+    // Background guide arc
+    drawArc(
+        color = Color.White.copy(alpha = 0.20f * alpha),
+        startAngle = startScreenDeg,
+        sweepAngle = fullSweep * grow,
+        useCenter = false,
+        topLeft = topLeft,
+        size = arcSize,
+        style = Stroke(width = trackStroke, cap = StrokeCap.Round),
+    )
+
+    // Active elapsed arc
+    val activeSweep = fullSweep * minOf(curFrac, grow)
+    if (activeSweep > 0.3f) {
+        drawArc(
+            color = accentColor.copy(alpha = 0.92f * alpha),
+            startAngle = startScreenDeg,
+            sweepAngle = activeSweep,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = trackStroke * 1.15f, cap = StrokeCap.Round),
         )
     }
+
+    // Live indicator dot on the arc
+    val dotAngleRad = (startScreenDeg + activeSweep) * (PI / 180.0)
+    val dotPos = Offset(
+        x = pivot.x + (arcR * cos(dotAngleRad)).toFloat(),
+        y = pivot.y + (arcR * sin(dotAngleRad)).toFloat(),
+    )
+    drawCircle(
+        color = Color.White.copy(alpha = 0.95f * alpha),
+        radius = 3.2.dp.toPx(),
+        center = dotPos,
+    )
+
+    // Live timestamp label positioned cleanly beside the arc tip
+    val displayMs = if (scrubMs >= 0L) scrubMs else (progressFraction * durationMs).roundToLong()
+    val labelText = "${formatVinylTime(displayMs)} / ${formatVinylTime(durationMs)}"
+    val layout = measurer.measure(
+        text = labelText,
+        style = labelStyle.copy(color = Color.White.copy(alpha = 0.94f * alpha)),
+    )
+    val midArcRad = (startScreenDeg + fullSweep * 0.5f) * (PI / 180.0)
+    val labelR = arcR + 14.dp.toPx()
+    val rawX = pivot.x + (labelR * cos(midArcRad)).toFloat() - layout.size.width * 0.5f
+    val rawY = pivot.y + (labelR * sin(midArcRad)).toFloat() - layout.size.height * 0.5f
+    val clampedX = rawX.coerceIn(16.dp.toPx(), (size.width - layout.size.width - 16.dp.toPx()).coerceAtLeast(16.dp.toPx()))
+    val clampedY = rawY.coerceIn(16.dp.toPx(), (size.height - layout.size.height - 16.dp.toPx()).coerceAtLeast(16.dp.toPx()))
+    drawText(
+        textLayoutResult = layout,
+        topLeft = Offset(clampedX, clampedY),
+    )
 }
 
 private fun computeTonearmGrooveAngles(
@@ -532,25 +1279,61 @@ private fun DrawScope.drawStageVinylSurface(
         style = Stroke(width = 1.dp.toPx()),
     )
 
-    // Concentric micro-grooves across the playing band
+    // Organic dynamic groove bands (simulates loud/quiet pressed passages catching studio light)
     val innerR = labelRadius * 1.07f
     val outerR = radius * 0.965f
-    val grooveCount = 44
-    val step = (outerR - innerR) / grooveCount
-    val microStroke = 0.65.dp.toPx()
+    val bandWidthAll = (outerR - innerR).coerceAtLeast(1f)
+    val midGrooveR = (innerR + outerR) * 0.5f
+    val fromFrac = (innerR / radius).coerceIn(0.45f, 0.92f)
+    val toFrac = (outerR / radius).coerceIn(fromFrac + 0.02f, 0.98f)
+    val bandCount = ((outerR - innerR) / 2.6.dp.toPx()).toInt().coerceIn(18, 96)
+    val bandStops = ArrayList<Pair<Float, Color>>(bandCount + 3)
+    bandStops += 0f to Color.Transparent
+    for (i in 0..bandCount) {
+        val h = sin(i * 12.9898f + 78.233f) * 43758.547f
+        val fine = h - floor(h)
+        val slow = 0.5f + 0.5f * sin(i * 0.25f + 1.5f * sin(i * 0.05f))
+        val shade = (0.04f + 0.16f * fine * fine + 0.12f * slow).coerceAtMost(0.36f)
+        bandStops += (fromFrac + (toFrac - fromFrac) * i / bandCount) to Color.Black.copy(alpha = shade)
+    }
+    bandStops += 1f to Color.Transparent
+    drawCircle(
+        brush = Brush.radialGradient(*bandStops.toTypedArray(), center = center, radius = radius),
+        radius = midGrooveR,
+        center = center,
+        style = Stroke(width = bandWidthAll),
+    )
 
-    for (i in 0..grooveCount) {
-        val r = innerR + step * i
-        val alpha = when {
-            i % 4 == 0 -> 0.052f
-            i % 2 == 0 -> 0.032f
-            else -> 0.018f
-        }
-        drawCircle(
-            color = Color.White.copy(alpha = alpha),
-            radius = r,
+    // Fine repeating micro-grooves (single GPU radial TileMode.Repeated draw instead of 45 circles!)
+    val periodPx = max(2.6f, 1.25.dp.toPx())
+    drawCircle(
+        brush = Brush.radialGradient(
+            0.0f to Color.White.copy(alpha = 0.0f),
+            0.45f to Color.White.copy(alpha = 0.042f),
+            0.55f to Color.Black.copy(alpha = 0.16f),
+            1.0f to Color.White.copy(alpha = 0.0f),
             center = center,
-            style = Stroke(width = microStroke),
+            radius = periodPx,
+            tileMode = TileMode.Repeated,
+        ),
+        radius = midGrooveR,
+        center = center,
+        style = Stroke(width = bandWidthAll),
+    )
+
+    // Machined direct-drive stroboscope dots along outer bevel rim
+    val strobeRadius = radius - 3.6.dp.toPx()
+    val dotCount = 72
+    val dotR = (radius * 0.0042f).coerceIn(0.85.dp.toPx(), 1.5.dp.toPx())
+    val strobeColor = if (isPlaying) accentColor.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.12f)
+    for (i in 0 until dotCount) {
+        val theta = (i * (2.0 * PI / dotCount))
+        val dx = center.x + (strobeRadius * cos(theta)).toFloat()
+        val dy = center.y + (strobeRadius * sin(theta)).toFloat()
+        drawCircle(
+            color = if (i % 3 == 0) strobeColor else Color.White.copy(alpha = 0.09f),
+            radius = if (i % 3 == 0) dotR * 1.15f else dotR * 0.72f,
+            center = Offset(dx, dy),
         )
     }
 
@@ -1028,12 +1811,28 @@ private fun DrawScope.drawStageProgressiveTonearm(
             cap = StrokeCap.Round,
         )
 
-        // Stylus cartridge tip accent marker right at contact point
+        // Stylus cartridge tip accent marker + soft contact micro-glow when needle seats on groove
         val stylusY = elbow.y + headshellLen
+        val stylusPos = Offset(elbow.x, stylusY - tubeWidth * 0.28f)
+        if (isPlaying) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        accentColor.copy(alpha = 0.55f),
+                        accentColor.copy(alpha = 0.14f),
+                        Color.Transparent,
+                    ),
+                    center = stylusPos,
+                    radius = (tubeWidth * 1.45f).coerceAtLeast(5.dp.toPx()),
+                ),
+                radius = (tubeWidth * 1.45f).coerceAtLeast(5.dp.toPx()),
+                center = stylusPos,
+            )
+        }
         drawCircle(
-            color = if (isPlaying) accentColor.copy(alpha = 0.90f) else Color(0xFF8C909C),
+            color = if (isPlaying) accentColor.copy(alpha = 0.95f) else Color(0xFF8C909C),
             radius = (tubeWidth * 0.38f).coerceAtLeast(1.3.dp.toPx()),
-            center = Offset(elbow.x, stylusY - tubeWidth * 0.28f),
+            center = stylusPos,
         )
     }
 }
