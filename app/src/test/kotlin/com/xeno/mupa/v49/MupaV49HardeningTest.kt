@@ -13,11 +13,13 @@ class MupaV49HardeningTest {
 
     @Test
     fun removedMinimalStyleMigratesSafelyToMupaAura() {
-        assertEquals(4, FullPlayerStyle.entries.size)
+        assertEquals(3, FullPlayerStyle.entries.size)
         assertEquals(FullPlayerStyle.MUPA_AURA, FullPlayerStyle.fromPersistedName("MUPA_MINIMAL"))
+        assertEquals(FullPlayerStyle.MUPA_AURA, FullPlayerStyle.fromPersistedName("CASSETTE_DECK"))
         assertEquals(FullPlayerStyle.MUPA_AURA, FullPlayerStyle.fromPersistedName(null))
         assertEquals(FullPlayerStyle.MUPA_AURA, FullPlayerStyle.fromPersistedName("UNKNOWN_LEGACY"))
         assertEquals(FullPlayerStyle.FULL_BLEED, FullPlayerStyle.fromPersistedName("FULL_BLEED"))
+        assertEquals(FullPlayerStyle.VINYL_TURNTABLE, FullPlayerStyle.fromPersistedName("VINYL_TURNTABLE"))
         assertEquals(FullPlayerStyle.MUPA_AURA, FullPlayerStyle.fromPersistedName("MUPA_AURA"))
     }
 

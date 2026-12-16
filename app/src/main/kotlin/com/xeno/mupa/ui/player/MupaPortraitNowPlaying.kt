@@ -690,26 +690,7 @@ internal fun FullNowPlayingContent(
             )
         }
 
-        if (!showInlineLyrics && playerState.lyrics.isNotEmpty() && !playerState.lyricsIsPlain) {
-            Spacer(modifier = Modifier.height(8.dp))
-            MupaMiniLyricsTicker(
-                lines = playerState.lyrics,
-                isPlain = playerState.lyricsIsPlain,
-                positionProvider = positionProvider,
-                offsetMs = playerState.lyricsOffsetMs,
-                accentColor = MaterialTheme.colorScheme.primary,
-                onOpenFullLyrics = onToggleLyrics,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer {
-                        val p = progressProvider()
-                        alpha = MupaPlayerMorphMath.staggeredElementProgress(p, stepIndex = 1)
-                    },
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-        } else {
-            Spacer(modifier = Modifier.height(14.dp))
-        }
+        Spacer(modifier = Modifier.height(14.dp))
 
         // Step 2: Seekbar
         Column(

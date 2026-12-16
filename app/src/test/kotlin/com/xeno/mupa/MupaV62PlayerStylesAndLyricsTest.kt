@@ -2,12 +2,13 @@ package com.xeno.mupa
 
 import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.LyricsLine
+import com.xeno.mupa.core.model.LyricsWord
 import com.xeno.mupa.core.model.UserPreferences
 import com.xeno.mupa.data.backup.MupaBackupCodec
 import com.xeno.mupa.playback.eq.EqPreset
 import com.xeno.mupa.ui.player.MupaLyricsStagger
+import com.xeno.mupa.ui.player.canonicalDisplayText
 import com.xeno.mupa.ui.player.computeCascadeOffsetDp
-import com.xeno.mupa.ui.player.findActiveLyricIndex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,31 +17,39 @@ import kotlin.math.abs
 class MupaV62PlayerStylesAndLyricsTest {
 
     @Test
-    fun fullPlayerStylesIncludeVinylAndCassetteWithSafeMigration() {
-        assertEquals(4, FullPlayerStyle.entries.size)
+    fun fullPlayerStylesIncludeVinylWithSafeMigration() {
+        assertEquals(3, FullPlayerStyle.entries.size)
+        assertEquals(
+            listOf(
+                FullPlayerStyle.MUPA_AURA,
+                FullPlayerStyle.FULL_BLEED,
+                FullPlayerStyle.VINYL_TURNTABLE,
+            ),
+            FullPlayerStyle.entries,
+        )
         assertEquals(FullPlayerStyle.VINYL_TURNTABLE, FullPlayerStyle.fromPersistedName("VINYL_TURNTABLE"))
-        assertEquals(FullPlayerStyle.CASSETTE_DECK, FullPlayerStyle.fromPersistedName("CASSETTE_DECK"))
+        assertEquals(FullPlayerStyle.MUPA_AURA, FullPlayerStyle.fromPersistedName("CASSETTE_DECK"))
         assertEquals(FullPlayerStyle.MUPA_AURA, FullPlayerStyle.fromPersistedName("MUPA_MINIMAL"))
         assertEquals(FullPlayerStyle.MUPA_AURA, FullPlayerStyle.fromPersistedName(null))
     }
 
     @Test
-    fun backupCodecRoundTripsNewFullPlayerStyles() {
-        for (style in listOf(FullPlayerStyle.VINYL_TURNTABLE, FullPlayerStyle.CASSETTE_DECK)) {
-            val json = MupaBackupCodec.exportJson(
-                preferences = UserPreferences(fullPlayerStyle = style),
-                eqPreset = EqPreset.FLAT,
-                eqGainsDb = EqPreset.FLAT.gainsDb,
-            )
-            val restored = MupaBackupCodec.importJson(json).getOrThrow()
-            assertEquals(style, restored.preferences.fullPlayerStyle)
-        }
+    fun backupCodecRoundTripsVinylFullPlayerStyle() {
+        val json = MupaBackupCodec.exportJson(
+            preferences = UserPreferences(fullPlayerStyle = FullPlayerStyle.VINYL_TURNTABLE),
+            eqPreset = EqPreset.FLAT,
+            eqGainsDb = EqPreset.FLAT.gainsDb,
+        )
+        val restored = MupaBackupCodec.importJson(json).getOrThrow()
+        assertEquals(FullPlayerStyle.VINYL_TURNTABLE, restored.preferences.fullPlayerStyle)
     }
 
     @Test
     fun lyricsSpringCascadeImpulseDecaysAndSettlesCleanly() {
+        val peakAtStart = computeCascadeOffsetDp(distance = 0, elapsedSec = 0f, direction = 1)
+        assertEquals(6f, peakAtStart, 0.001f)
         val peak = computeCascadeOffsetDp(distance = 0, elapsedSec = 0.01f, direction = 1)
-        assertTrue("Expected non-zero initial cascade impulse, got $peak", abs(peak) > 2f)
+        assertTrue("Expected refined ~6dp cascade impulse, got $peak", abs(peak) in 4.5f..6.0f)
         val settled = computeCascadeOffsetDp(distance = 0, elapsedSec = 0.65f, direction = 1)
         assertEquals(0f, settled, 0.0001f)
         val farLine = computeCascadeOffsetDp(distance = 9, elapsedSec = 0.05f, direction = 1)
@@ -54,15 +63,34 @@ class MupaV62PlayerStylesAndLyricsTest {
     }
 
     @Test
-    fun miniLyricsTickerFindsCorrectActiveLineIndex() {
-        val lines = listOf(
-            LyricsLine(timestampMs = 5_000L, text = "Line 1"),
-            LyricsLine(timestampMs = 12_000L, text = "Line 2"),
-            LyricsLine(timestampMs = 20_000L, text = "Line 3"),
+    fun canonicalDisplayTextFormatsPlainAndWordSyncedLinesDeterministically() {
+        val plainLine = LyricsLine(
+            timestampMs = 5_000L,
+            text = "Plain lyrics line without word timings",
         )
-        assertEquals(-1, findActiveLyricIndex(lines, 1_000L))
-        assertEquals(0, findActiveLyricIndex(lines, 6_500L))
-        assertEquals(1, findActiveLyricIndex(lines, 12_000L))
-        assertEquals(2, findActiveLyricIndex(lines, 30_000L))
+        assertEquals("Plain lyrics line without word timings", plainLine.canonicalDisplayText())
+
+        val spacedWordsLine = LyricsLine(
+            timestampMs = 10_000L,
+            text = "fallback text",
+            wordTimings = listOf(
+                LyricsWord(startMs = 10_000L, endMs = 10_400L, text = "Hello"),
+                LyricsWord(startMs = 10_400L, endMs = 10_900L, text = "world"),
+                LyricsWord(startMs = 10_900L, endMs = 11_300L, text = "tonight"),
+            ),
+        )
+        assertEquals("Hello world tonight", spacedWordsLine.canonicalDisplayText())
+
+        val attachedWordsLine = LyricsLine(
+            timestampMs = 15_000L,
+            text = "fallback text",
+            wordTimings = listOf(
+                LyricsWord(startMs = 15_000L, endMs = 15_300L, text = "Don"),
+                LyricsWord(startMs = 15_300L, endMs = 15_500L, text = "'t", attachToPrevious = true),
+                LyricsWord(startMs = 15_500L, endMs = 15_900L, text = "stop"),
+                LyricsWord(startMs = 15_900L, endMs = 16_000L, text = "!", attachToPrevious = true),
+            ),
+        )
+        assertEquals("Don't stop!", attachedWordsLine.canonicalDisplayText())
     }
 }

@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
@@ -826,6 +827,7 @@ fun MupaSyncedLyricsList(
             active = !isPlain && lines.isNotEmpty() && isAppForeground && isPlaying && !isThermalSaver &&
                 (activeIndex >= 0 || listState.isScrollInProgress),
         )
+        val viewportHeightDp = with(LocalDensity.current) { viewportHeightPx.toDp() }
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -864,16 +866,19 @@ fun MupaSyncedLyricsList(
             contentPadding = if (isLandscapeMode && !isCinemaScale) {
                 PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 140.dp)
             } else {
+                val horizontalPad = if (isCinemaScale) 24.dp else 6.dp
                 PaddingValues(
-                    horizontal = if (isCinemaScale) 24.dp else 6.dp,
-                    vertical = if (isCinemaScale) 80.dp else 44.dp,
+                    start = horizontalPad,
+                    end = horizontalPad,
+                    top = if (isCinemaScale) 80.dp else 44.dp,
+                    bottom = if (viewportHeightPx > 0) (viewportHeightDp * 0.42f).coerceIn(140.dp, 260.dp) else 160.dp,
                 )
             },
             verticalArrangement = Arrangement.spacedBy(
                 when {
                     isCinemaScale -> 26.dp
                     isLandscapeMode -> 16.dp
-                    else -> 20.dp
+                    else -> 22.dp
                 },
             ),
         ) {
@@ -912,6 +917,7 @@ fun MupaSyncedLyricsList(
                 key = { idx, line -> "${idx}_${line.timestampMs}" },
                 contentType = { _, _ -> "lyric_line" },
             ) { index, line ->
+                val canonicalText = remember(line) { line.canonicalDisplayText() }
                 val isActive = !isPlain && index == activeIndex
                 val isNext = !isPlain && activeIndex >= 0 && index == activeIndex + 1
                 val isPast = !isPlain && activeIndex >= 0 && index < activeIndex
@@ -928,9 +934,9 @@ fun MupaSyncedLyricsList(
                 }
                 val targetScale = when {
                     isPlain -> 1.0f
-                    isActive -> 1.045f
+                    isActive -> 1.0f
                     isNext -> 0.985f
-                    else -> 0.95f
+                    else -> 0.965f
                 }
                 // Lyrics Stage 3.0 (v3.1): depth-of-field blur halus pada baris non-aktif (Android 12+),
                 // otomatis hilang jadi 0dp saat user scroll manual agar tetap tajam saat mencari baris.
@@ -1049,7 +1055,7 @@ fun MupaSyncedLyricsList(
                                     else -> 30.dp
                                 },
                                 top = if (line.isBackgroundVocal) 1.dp else 4.dp,
-                                bottom = if (line.isBackgroundVocal) 2.dp else 4.dp,
+                                bottom = if (line.isBackgroundVocal) 2.dp else if (canonicalText.length >= 65) 10.dp else 4.dp,
                             )
                             .graphicsLayer {
                                 scaleX = animScale
@@ -1063,9 +1069,9 @@ fun MupaSyncedLyricsList(
                                 }
                                 clip = false
                                 transformOrigin = when {
-                                    isCinemaScale -> TransformOrigin.Center
-                                    line.isSecondaryVoice -> TransformOrigin(1f, 0.5f)
-                                    else -> TransformOrigin(0f, 0.5f)
+                                    isCinemaScale -> TransformOrigin(0.5f, 0f)
+                                    line.isSecondaryVoice -> TransformOrigin(1f, 0f)
+                                    else -> TransformOrigin(0f, 0f)
                                 }
                             }
                             .then(
@@ -1121,14 +1127,14 @@ fun MupaSyncedLyricsList(
                             // Cadangkan bounding box ExtraBold tak terlihat agar transisi ke aktif 0 layout reflow di 120 Hz!
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 Text(
-                                    text = line.text,
+                                    text = canonicalText,
                                     style = rowActiveTextStyle,
                                     color = Color.Transparent,
                                     textAlign = effectiveLineAlign,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 Text(
-                                    text = line.text,
+                                    text = canonicalText,
                                     style = rowInactiveTextStyle,
                                     color = if (line.isBackgroundVocal) baseInactiveColor.copy(alpha = (animAlpha * 0.78f).coerceIn(0.14f, 0.72f)) else baseInactiveColor,
                                     textAlign = effectiveLineAlign,
@@ -1143,7 +1149,7 @@ fun MupaSyncedLyricsList(
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontSize = if (isCinemaScale) 15.sp else 13.sp,
                                     lineHeight = if (isCinemaScale) 20.sp else 18.sp,
-                                    fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
+                                    fontWeight = FontWeight.Medium,
                                 ),
                                 color = if (isActive) {
                                     activeAccentColor.copy(alpha = 0.86f)
@@ -1269,19 +1275,7 @@ private fun MupaKaraokeSweepText(
     textAlign: TextAlign,
     modifier: Modifier = Modifier,
 ) {
-    val displayText = remember(line) {
-        val words = line.wordTimings
-        if (words.isEmpty()) {
-            line.text
-        } else {
-            buildString {
-                words.forEachIndexed { idx, w ->
-                    if (idx > 0 && !w.attachToPrevious) append(' ')
-                    append(w.text)
-                }
-            }
-        }
-    }
+    val displayText = remember(line) { line.canonicalDisplayText() }
 
     val litCharFloatState = remember(line) { mutableFloatStateOf(0f) }
     var textLayout by remember(displayText) { mutableStateOf<TextLayoutResult?>(null) }

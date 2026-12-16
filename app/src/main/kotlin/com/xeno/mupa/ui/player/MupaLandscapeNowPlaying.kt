@@ -741,7 +741,6 @@ internal fun MupaLandscapeNowPlayingContent(
                         FullPlayerStyle.FULL_BLEED -> "Bleed"
                         FullPlayerStyle.MUPA_AURA -> "Aura"
                         FullPlayerStyle.VINYL_TURNTABLE -> "Vinyl"
-                        FullPlayerStyle.CASSETTE_DECK -> "Kaset"
                     },
                     active = fullPlayerStyle != FullPlayerStyle.MUPA_AURA,
                     translucentBackdrop = showBleedVisual,

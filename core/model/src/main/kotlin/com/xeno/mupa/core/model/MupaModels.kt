@@ -87,12 +87,11 @@ enum class FullPlayerStyle(
 ) {
     MUPA_AURA("Mupa Aura", "Gaya khas Mupa — sampul berbingkai presisi dengan aura Ultra Dynamic"),
     FULL_BLEED("Full Bleed", "Sampul penuh tepi-ke-tepi meleleh mulus ke panel kontrol"),
-    VINYL_TURNTABLE("Vinyl Turntable", "Piringan hitam berputar 120 Hz dengan jarum tonearm animasi"),
-    CASSETTE_DECK("Cassette Deck", "Kaset analog retro dengan 2 reel berputar & VU-Meter amber"),
+    VINYL_TURNTABLE("Vinyl Turntable", "Piringan hitam raksasa di sisi kiri dengan kilau statis & tonearm progresif 120 Hz"),
     ;
 
     companion object {
-        /** Migrasi aman: preferensi/backup lama ("MUPA_MINIMAL" atau nilai tidak dikenal) otomatis kembali ke MUPA_AURA. */
+        /** Migrasi aman: preferensi/backup lama ("MUPA_MINIMAL", "CASSETTE_DECK", atau nilai tidak dikenal) otomatis kembali ke MUPA_AURA. */
         fun fromPersistedName(name: String?): FullPlayerStyle =
             entries.firstOrNull { it.name == name } ?: MUPA_AURA
     }

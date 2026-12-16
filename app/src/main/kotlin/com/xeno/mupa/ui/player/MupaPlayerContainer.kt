@@ -671,14 +671,16 @@ fun MupaPlayerOverlayHost(
             label = "singleCoverLyricsFade",
         )
         val isFullBleedMode = fullPlayerStyle == FullPlayerStyle.FULL_BLEED
-        val isDeckStyle = fullPlayerStyle == FullPlayerStyle.VINYL_TURNTABLE || fullPlayerStyle == FullPlayerStyle.CASSETTE_DECK
-        var showStylePicker by remember { mutableStateOf(false) }
+        val isVinylMode = fullPlayerStyle == FullPlayerStyle.VINYL_TURNTABLE
+        val isPortraitVinylMode = isVinylMode && !isLandscapeLayout
+        val styleSelectorState = rememberMupaStyleSelectorState()
         val bleedContext = LocalContext.current
         // Pre-warm bitmap ambient blur 96px DI LUAR showFullLayer agar sudah siap di RAM sebelum jari menyentuh Mini Player (0 lag frame-1!)
         val bleedArtUrl = track.artworkUrl
         var ambientBleedBitmap by remember { mutableStateOf<Bitmap?>(null) }
-        LaunchedEffect(bleedArtUrl, isFullBleedMode) {
-            if (!isFullBleedMode || bleedArtUrl.isNullOrBlank()) return@LaunchedEffect
+        val shouldPrepareBleedBitmap = isFullBleedMode || styleSelectorState.isVisible
+        LaunchedEffect(bleedArtUrl, shouldPrepareBleedBitmap) {
+            if (!shouldPrepareBleedBitmap || bleedArtUrl.isNullOrBlank()) return@LaunchedEffect
             val computed = withContext(Dispatchers.IO) {
                 runCatching {
                     val model: Any = if (bleedArtUrl.startsWith("/")) File(bleedArtUrl) else bleedArtUrl
@@ -745,6 +747,7 @@ fun MupaPlayerOverlayHost(
             if (!sheetState.isExpanded) {
                 topMenuOpen = false
                 showSleepTimerSheet = false
+                styleSelectorState.snapReset()
             }
         }
         BackHandler(enabled = topMenuOpen) {
@@ -776,7 +779,20 @@ fun MupaPlayerOverlayHost(
                     hostOriginY = pos.y
                 },
         ) {
-            // 1. Latar Ultra Dynamic Full Now Playing (+ kanvas ambient pre-blur Full Bleed 0..100% layar)
+            // 0. Latar belakang panggung Live Style Selector (di belakang kartu Full Player yang mengecil)
+            MupaStyleSelectorBackdrop(
+                selectorState = styleSelectorState,
+                accentColor = appearance.effectiveUltraDynamicPalette.glow1,
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            // Wrapper Live Full Player yang mengecil mulus (0.72x) menjadi kartu hidup saat Style Selector terbuka (0 overhead saat ditutup!)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .mupaStyleSelectorLivePlayerLayer(styleSelectorState),
+            ) {
+            // 1. Latar Ultra Dynamic Full Now Playing (+ kanvas ambient pre-blur Full Bleed 0..100% layar + panggung Vinyl Half-Left)
             if (showFullLayer) {
                 val udPalette = appearance.effectiveUltraDynamicPalette
                 val meltBaseColor = if (appearance.isOledMode) Color.Black else udPalette.bgDeep
@@ -805,6 +821,29 @@ fun MupaPlayerOverlayHost(
                             !(isFullBleedMode && sheetState.isSettledExpanded && (!showInlineLyrics || isLandscapeLayout)),
                         isPlaying = playerState.isPlaying,
                     )
+
+                    if (isPortraitVinylMode) {
+                        val liveProg by LocalPlaybackProgressFlow.current.collectAsStateWithLifecycle()
+                        val effectiveVinylProgress = if (liveProg.durationMs > 0L) {
+                            liveProg.progressFraction
+                        } else {
+                            playerState.progressFraction
+                        }
+                        MupaVinylTurntableStage(
+                            artworkUrl = settledCoverTrack.artworkUrl,
+                            title = settledCoverTrack.title,
+                            isPlaying = playerState.isPlaying,
+                            progressFraction = effectiveVinylProgress,
+                            accentColor = udPalette.glow1,
+                            statusBarTopDp = statusBarTopDp,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    alpha = coverLyricsAlpha
+                                    translationX = fullCoverDragAnim.value * 0.35f
+                                },
+                        )
+                    }
 
                     if (isFullBleedMode && !track.artworkUrl.isNullOrBlank()) {
                         // LAYER 1: Kanvas ambient blur penuh 0..100% layar (utuh tanpa potongan, 0 live GPU blur!)
@@ -1037,7 +1076,12 @@ fun MupaPlayerOverlayHost(
                         }
                         .graphicsLayer {
                             val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
-                            alpha = coverLyricsAlpha
+                            val portraitVinylCoverFade = if (isPortraitVinylMode) {
+                                1f - ((m - 0.18f) / 0.42f).coerceIn(0f, 1f)
+                            } else {
+                                1f
+                            }
+                            alpha = coverLyricsAlpha * portraitVinylCoverFade
                             if (!isBleedMorphActive) {
                                 val breathScale = 1f + (coverPlayBreath - 1f) * m
                                 scaleX = breathScale
@@ -1114,7 +1158,7 @@ fun MupaPlayerOverlayHost(
                                         alpha = (1f - 0.28f * frac * m).coerceIn(0f, 1f)
                                     }
                                     val cornerPx = lerp(12.dp, 28.dp, m).toPx()
-                                    val showBoxChrome = !(isDeckStyle && m > 0.72f)
+                                    val showBoxChrome = !(isVinylMode && m > 0.72f)
                                     val elevationPx = if (showBoxChrome) {
                                         (22.dp * MupaPlayerMorphMath.coverShadowFraction(m)).toPx()
                                     } else {
@@ -1155,7 +1199,7 @@ fun MupaPlayerOverlayHost(
                         }
                         val baseArt = settledCoverTrack.artworkUrl
                         if (!baseArt.isNullOrBlank()) {
-                        if (isExpandedNow && fullPlayerStyle == FullPlayerStyle.VINYL_TURNTABLE) {
+                        if (isExpandedNow && isVinylMode && isLandscapeLayout) {
                             MupaVinylTurntableArtwork(
                                 artworkUrl = settledCoverTrack.artworkUrl,
                                 title = settledCoverTrack.title,
@@ -1163,22 +1207,6 @@ fun MupaPlayerOverlayHost(
                                 accentColor = appearance.effectiveUltraDynamicPalette.glow1,
                                 modifier = Modifier.fillMaxSize(),
                             )
-                        } else if (isExpandedNow && fullPlayerStyle == FullPlayerStyle.CASSETTE_DECK) {
-                            val liveProg by LocalPlaybackProgressFlow.current.collectAsStateWithLifecycle()
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                MupaCassetteDeckArtwork(
-                                    artworkUrl = settledCoverTrack.artworkUrl,
-                                    title = settledCoverTrack.title,
-                                    artistName = settledCoverTrack.artistName,
-                                    isPlaying = playerState.isPlaying,
-                                    progressFraction = liveProg.progressFraction,
-                                    accentColor = appearance.effectiveUltraDynamicPalette.glow1,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
                         } else {
                             val dataModel: Any = if (baseArt.startsWith("/")) File(baseArt) else baseArt
                             val cacheKey = "mupa_cover_${settledCoverTrack.id}"
@@ -1214,6 +1242,7 @@ fun MupaPlayerOverlayHost(
                         val canPlayAnimArt = !animArtworkUrl.isNullOrBlank() &&
                             com.xeno.mupa.data.artwork.AnimatedArtworkConfig.isEnabled &&
                             isExpandedNow &&
+                            !isVinylMode &&
                             playerState.isPlaying &&
                             !playerState.isBuffering &&
                             !showInlineLyrics &&
@@ -1230,7 +1259,7 @@ fun MupaPlayerOverlayHost(
                     }
 
                     // Kartu Kanan (Next Preview / Incoming Next): aktif di Aura (Portrait & Landscape) + Portrait Full Bleed!
-                    if ((!isBleedMorphActive || !isLandscapeLayout) && isExpandedNow && rightCardTrack != null) {
+                    if (!isPortraitVinylMode && (!isBleedMorphActive || !isLandscapeLayout) && isExpandedNow && rightCardTrack != null) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1330,7 +1359,7 @@ fun MupaPlayerOverlayHost(
                     }
 
                     // Kartu Kiri (Prev Preview / Incoming Prev): aktif di Aura (Portrait & Landscape) + Portrait Full Bleed!
-                    if ((!isBleedMorphActive || !isLandscapeLayout) && isExpandedNow && leftCardTrack != null) {
+                    if (!isPortraitVinylMode && (!isBleedMorphActive || !isLandscapeLayout) && isExpandedNow && leftCardTrack != null) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1516,7 +1545,7 @@ fun MupaPlayerOverlayHost(
                     onToggleFullPlayerStyle = onToggleFullPlayerStyle,
                     onLongPressCover = {
                         haptics.confirm()
-                        showStylePicker = true
+                        styleSelectorState.open(fullPlayerStyle)
                     },
                     bleedSwipeModifier = if (sheetState.isExpanded && (!showInlineLyrics || isLandscapeLayout)) {
                         fullCoverGestureModifier
@@ -1536,6 +1565,7 @@ fun MupaPlayerOverlayHost(
                         .then(fullDragDownModifier),
                 )
             }
+            } // Akhir wrapper Live Full Player (mupaStyleSelectorLivePlayerLayer)
 
             // 4.5 Menu Titik Tiga (⋮) Full Mode — ringkas, proporsional, & dirender DI ATAS mupa_morphing_cover!
             AnimatedVisibility(
@@ -1583,7 +1613,7 @@ fun MupaPlayerOverlayHost(
                         .padding(6.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    // Ganti cepat gaya Full Player langsung dari titik 3 (Mupa Aura <-> Full Bleed)
+                    // Buka langsung Live Full-Screen Style Selector dari titik 3 (Mupa Aura / Full Bleed / Vinyl Turntable)
                     FullPlayerMenuActionRow(
                         icon = Icons.Rounded.Layers,
                         title = "Gaya",
@@ -1591,7 +1621,8 @@ fun MupaPlayerOverlayHost(
                         active = fullPlayerStyle != FullPlayerStyle.MUPA_AURA,
                         onClick = {
                             topMenuOpen = false
-                            onToggleFullPlayerStyle()
+                            haptics.confirm()
+                            styleSelectorState.open(fullPlayerStyle)
                         },
                     )
 
@@ -1719,18 +1750,170 @@ fun MupaPlayerOverlayHost(
                     )
                 }
 
-                if (showStylePicker && sheetState.isExpanded) {
+                if (styleSelectorState.isVisible && sheetState.isExpanded) {
+                    val previewUdPalette = appearance.effectiveUltraDynamicPalette
+                    val previewMeltBase = if (appearance.isOledMode) Color.Black else previewUdPalette.bgDeep
+                    val previewPlayerState = remember(playerState) {
+                        playerState.copy(activeOverlay = PlayerOverlayPane.NONE, isCinemaMode = false)
+                    }
                     MupaFullPlayerStylePickerOverlay(
+                        selectorState = styleSelectorState,
                         currentStyle = fullPlayerStyle,
-                        artworkUrl = track.artworkUrl,
-                        trackTitle = track.title,
-                        artistName = track.artistName,
-                        accentColor = appearance.effectiveUltraDynamicPalette.glow1,
+                        accentColor = previewUdPalette.glow1,
                         onSelectStyle = { picked ->
                             onSelectFullPlayerStyle(picked)
-                            showStylePicker = false
                         },
-                        onDismiss = { showStylePicker = false },
+                        previewContent = { previewStyle ->
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                UltraDynamicBackground(
+                                    palette = previewUdPalette,
+                                    headerOnly = false,
+                                    enableDrift = false,
+                                    isPlaying = false,
+                                )
+
+                                when (previewStyle) {
+                                    FullPlayerStyle.FULL_BLEED -> {
+                                        val artUrl = track.artworkUrl
+                                        if (!artUrl.isNullOrBlank()) {
+                                            ambientBleedBitmap?.let { bmp ->
+                                                Image(
+                                                    bitmap = bmp.asImageBitmap(),
+                                                    contentDescription = null,
+                                                    contentScale = ContentScale.Crop,
+                                                    filterQuality = FilterQuality.Low,
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .graphicsLayer {
+                                                            scaleX = 1.12f
+                                                            scaleY = 1.12f
+                                                        },
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(
+                                                        if (isLandscapeLayout) {
+                                                            Brush.horizontalGradient(
+                                                                0.0f to previewMeltBase.copy(alpha = 0.16f),
+                                                                0.45f to previewMeltBase.copy(alpha = 0.38f),
+                                                                0.80f to previewMeltBase.copy(alpha = 0.68f),
+                                                                1.0f to previewMeltBase.copy(alpha = 0.80f),
+                                                            )
+                                                        } else {
+                                                            Brush.verticalGradient(
+                                                                0.0f to Color.Transparent,
+                                                                0.42f to Color.Transparent,
+                                                                0.58f to previewMeltBase.copy(alpha = 0.36f),
+                                                                0.78f to previewMeltBase.copy(alpha = 0.68f),
+                                                                1.0f to previewMeltBase.copy(alpha = 0.84f),
+                                                            )
+                                                        },
+                                                    ),
+                                            )
+                                            val dataModel: Any = if (artUrl.startsWith("/")) File(artUrl) else artUrl
+                                            val cacheKey = "mupa_cover_${track.id}"
+                                            AsyncImage(
+                                                model = ImageRequest.Builder(coverContext)
+                                                    .data(dataModel)
+                                                    .size(768)
+                                                    .memoryCacheKey(cacheKey)
+                                                    .placeholderMemoryCacheKey(cacheKey)
+                                                    .crossfade(false)
+                                                    .build(),
+                                                contentDescription = track.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopStart)
+                                                    .then(
+                                                        if (isLandscapeLayout) {
+                                                            Modifier
+                                                                .fillMaxWidth(0.58f)
+                                                                .fillMaxHeight()
+                                                        } else {
+                                                            Modifier
+                                                                .fillMaxWidth()
+                                                                .fillMaxHeight(0.70f)
+                                                        },
+                                                    )
+                                                    .graphicsLayer {
+                                                        compositingStrategy = CompositingStrategy.Offscreen
+                                                    }
+                                                    .drawWithContent {
+                                                        drawContent()
+                                                        drawRect(
+                                                            brush = if (isLandscapeLayout) quinticRightEraseMask else quinticBottomEraseMask,
+                                                            blendMode = BlendMode.DstOut,
+                                                        )
+                                                    },
+                                            )
+                                        }
+                                    }
+
+                                    FullPlayerStyle.VINYL_TURNTABLE -> {
+                                        if (!isLandscapeLayout) {
+                                            MupaVinylTurntableStage(
+                                                artworkUrl = track.artworkUrl,
+                                                title = track.title,
+                                                isPlaying = true,
+                                                progressFraction = playerState.progressFraction.coerceIn(0.15f, 0.75f),
+                                                accentColor = previewUdPalette.glow1,
+                                                statusBarTopDp = statusBarTopDp,
+                                                isPreview = true,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                    }
+
+                                    FullPlayerStyle.MUPA_AURA -> Unit
+                                }
+
+                                // Top scrim identik dengan live Full Player
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .fillMaxWidth()
+                                        .height(statusBarTopDp + if (previewStyle == FullPlayerStyle.FULL_BLEED) 88.dp else 36.dp)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                0.0f to Color.Black.copy(alpha = if (previewStyle == FullPlayerStyle.FULL_BLEED) 0.54f else 0.42f),
+                                                0.55f to Color.Black.copy(alpha = if (previewStyle == FullPlayerStyle.FULL_BLEED) 0.22f else 0.12f),
+                                                1.0f to Color.Transparent,
+                                            ),
+                                        ),
+                                )
+
+                                FullNowPlayingContent(
+                                    track = track,
+                                    stripArtistName = stripArtistName,
+                                    playerState = previewPlayerState,
+                                    progressProvider = { 1f },
+                                    positionProvider = positionProvider,
+                                    maxWidthDp = containerMaxWidth,
+                                    maxHeightDp = containerMaxHeight,
+                                    renderEmbeddedCover = previewStyle == FullPlayerStyle.MUPA_AURA ||
+                                        (previewStyle == FullPlayerStyle.VINYL_TURNTABLE && isLandscapeLayout),
+                                    onCollapse = {},
+                                    onTogglePlayPause = {},
+                                    onSeekTo = {},
+                                    onSkipNext = {},
+                                    onSkipPrevious = {},
+                                    onToggleShuffle = {},
+                                    onCycleRepeat = {},
+                                    onToggleFavorite = {},
+                                    onToggleLyrics = {},
+                                    onOpenQueue = {},
+                                    onOpenEqualizer = {},
+                                    onOpenCinema = {},
+                                    onAdjustLyricsOffset = {},
+                                    onResetLyricsOffset = {},
+                                    onCycleSleepTimer = {},
+                                    fullPlayerStyle = previewStyle,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
