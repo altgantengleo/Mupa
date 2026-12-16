@@ -1,9 +1,12 @@
 package com.xeno.mupa.ui.player
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -16,9 +19,14 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,16 +80,76 @@ fun MupaVinylTurntableStage(
     accentColor: Color,
     statusBarTopDp: Dp = 0.dp,
     isPreview: Boolean = false,
+    trackKey: String = artworkUrl ?: title,
+    transitionDir: Int = 1,
+    dragOffsetPxProvider: () -> Float = { 0f },
+    morphProgressProvider: () -> Float = { 1f },
+    sharedDiscAngle: MutableFloatState? = null,
+    onConsumeDragForSwap: (() -> Float)? = null,
     modifier: Modifier = Modifier,
 ) {
     val appearance = LocalMupaAppearance.current
     val isThermalSaver = LocalMupaThermalSaver.current
     val allowMotion = !appearance.isPerformanceMode && !isThermalSaver && !isPreview
 
-    val discAngle = remember { mutableFloatStateOf(0f) }
+    val discAngle = sharedDiscAngle ?: remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(isPlaying, allowMotion) {
-        if (!isPlaying || !allowMotion) return@LaunchedEffect
+    // Record-swap state for flagship Next/Prev vinyl transition (outgoing disc glides off, new LP rolls in, tonearm lifts & drops)
+    var activeTrackKey by remember { mutableStateOf(trackKey) }
+    var displayedArtworkUrl by remember { mutableStateOf(artworkUrl) }
+    var displayedTitle by remember { mutableStateOf(title) }
+    var outgoingArtworkUrl by remember { mutableStateOf<String?>(null) }
+    var outgoingTitle by remember { mutableStateOf("") }
+    var activeSwapDir by remember { mutableIntStateOf(1) }
+    var swapStartDragPx by remember { mutableFloatStateOf(0f) }
+    var isSwappingDisc by remember { mutableStateOf(false) }
+    val discSwapAnim = remember { Animatable(1f) }
+    val swapEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+
+    LaunchedEffect(trackKey, artworkUrl, title, allowMotion, isPreview) {
+        if (trackKey == activeTrackKey) {
+            displayedArtworkUrl = artworkUrl
+            displayedTitle = title
+            return@LaunchedEffect
+        }
+        if (!allowMotion || isPreview) {
+            activeTrackKey = trackKey
+            displayedArtworkUrl = artworkUrl
+            displayedTitle = title
+            outgoingArtworkUrl = null
+            swapStartDragPx = 0f
+            isSwappingDisc = false
+            discSwapAnim.snapTo(1f)
+            return@LaunchedEffect
+        }
+        val consumedDragPx = onConsumeDragForSwap?.invoke() ?: 0f
+        outgoingArtworkUrl = displayedArtworkUrl
+        outgoingTitle = displayedTitle
+        activeTrackKey = trackKey
+        displayedArtworkUrl = artworkUrl
+        displayedTitle = title
+        activeSwapDir = if (transitionDir < 0) -1 else 1
+        swapStartDragPx = consumedDragPx
+        isSwappingDisc = true
+        discSwapAnim.snapTo(0f)
+        discSwapAnim.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 360, easing = swapEase),
+        )
+        outgoingArtworkUrl = null
+        swapStartDragPx = 0f
+        isSwappingDisc = false
+    }
+
+    // Only flip boolean on gesture/collapse threshold crossings (0 recompositions during 120 Hz frames)
+    val isTonearmLiftedByGesture by remember(isPreview) {
+        derivedStateOf {
+            !isPreview && (kotlin.math.abs(dragOffsetPxProvider()) > 16f || morphProgressProvider() < 0.93f)
+        }
+    }
+
+    LaunchedEffect(isPlaying, allowMotion, isSwappingDisc) {
+        if (!isPlaying || !allowMotion || isSwappingDisc) return@LaunchedEffect
         var lastNanos = 0L
         while (isActive) {
             withFrameNanos { frameNanos ->
@@ -116,6 +184,14 @@ fun MupaVinylTurntableStage(
         val labelRadiusPx = labelDiameterPx * 0.5f
         val discDiameterDp = with(density) { discDiameterPx.toDp() }
         val labelDiameterDp = with(density) { labelDiameterPx.toDp() }
+        val discOrigin = if (maxWidthPx > 0f && maxHeightPx > 0f) {
+            TransformOrigin(
+                pivotFractionX = (centerX / maxWidthPx).coerceIn(0f, 1f),
+                pivotFractionY = (centerY / maxHeightPx).coerceIn(0f, 1f),
+            )
+        } else {
+            TransformOrigin.Center
+        }
 
         // Top-right machined tonearm mount pivot positioned cleanly below top bar (`v`, title, Slowed, `⋮`)
         val topBarClearancePx = with(density) { 104.dp.toPx() }
@@ -150,7 +226,8 @@ fun MupaVinylTurntableStage(
         )
 
         val clampedProgress = progressFraction.coerceIn(0f, 1f)
-        val targetTonearmAngle = if (isPlaying || isPreview) {
+        val tonearmEngaged = (isPlaying && !isSwappingDisc && !isTonearmLiftedByGesture) || isPreview
+        val targetTonearmAngle = if (tonearmEngaged) {
             leadInAngle + (leadOutAngle - leadInAngle) * clampedProgress
         } else {
             -14f
@@ -170,140 +247,254 @@ fun MupaVinylTurntableStage(
             label = "mupaVinylStageTonearmAngle",
         )
 
-        // 1. Stationary plinth drop shadow, subtle playing aura, obsidian vinyl base & concentric micro-grooves
-        Spacer(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawBehind {
-                    drawStageVinylSurface(
-                        center = discCenter,
-                        radius = discRadiusPx,
-                        labelRadius = labelRadiusPx,
-                        isPlaying = isPlaying,
-                        accentColor = accentColor,
-                    )
-                },
-        )
-
-        // 2. Spinning subtle groove micro-glint (rotates underneath stationary specular sheen)
-        if (discDiameterPx > 1f) {
-            Spacer(
-                modifier = Modifier
-                    .wrapContentSize(align = Alignment.TopStart, unbounded = true)
-                    .size(discDiameterDp)
-                    .graphicsLayer {
-                        translationX = centerX - discRadiusPx
-                        translationY = centerY - discRadiusPx
-                        rotationZ = discAngle.floatValue
-                    }
-                    .drawBehind {
-                        drawSpinningGrooveGlint(
-                            radius = size.minDimension * 0.5f,
-                            labelRatio = 0.48f,
-                            accentColor = accentColor,
-                        )
-                    },
-            )
-        }
-
-        // 3. Stationary realistic cross-groove specular sheen (light stays fixed while record spins)
-        Spacer(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawBehind {
-                    drawStationaryVinylSpecularSheen(
-                        center = discCenter,
-                        radius = discRadiusPx,
-                        labelRadius = labelRadiusPx,
-                    )
-                },
-        )
-
-        // 4. Rotating circular album cover (48% of disc diameter) + machined metallic spindle hole
-        if (labelDiameterPx > 1f) {
+        // 0. Outgoing vinyl record gliding cleanly away during Next/Prev track swap
+        val outArt = outgoingArtworkUrl
+        if (outArt != null || isSwappingDisc) {
             Box(
                 modifier = Modifier
-                    .wrapContentSize(align = Alignment.TopStart, unbounded = true)
-                    .size(labelDiameterDp)
+                    .fillMaxSize()
                     .graphicsLayer {
-                        translationX = centerX - labelRadiusPx
-                        translationY = centerY - labelRadiusPx
-                        rotationZ = discAngle.floatValue
+                        val swapP = discSwapAnim.value
+                        val dir = activeSwapDir.toFloat()
+                        val m = morphProgressProvider().coerceIn(0f, 1f)
+                        val outAlpha = (1f - (swapP / 0.72f).coerceIn(0f, 1f)) *
+                            ((m - 0.55f) / 0.35f).coerceIn(0f, 1f)
+                        alpha = outAlpha
+                        translationX = swapStartDragPx * (1f - swapP) - dir * swapP * discDiameterPx * 0.56f
+                        translationY = swapP * 22.dp.toPx()
+                        val outScale = 1f - 0.12f * swapP
+                        scaleX = outScale
+                        scaleY = outScale
+                        rotationZ = -dir * swapP * 28f
+                        transformOrigin = discOrigin
                     },
-                contentAlignment = Alignment.Center,
             ) {
-                MupaArtworkBox(
-                    artworkUrl = artworkUrl,
-                    contentDescription = title,
-                    size = labelDiameterDp,
-                    shape = CircleShape,
-                    modifier = Modifier.border(
-                        width = 1.dp,
-                        color = Color.White.copy(alpha = 0.20f),
-                        shape = CircleShape,
-                    ),
-                )
-
-                // Subtle pressed paper indentation ring around center spindle
                 Spacer(
                     modifier = Modifier
-                        .size(labelDiameterDp * 0.28f)
+                        .fillMaxSize()
                         .drawBehind {
-                            val r = size.minDimension * 0.5f
-                            val c = Offset(r, r)
-                            drawCircle(
-                                color = Color.Black.copy(alpha = 0.26f),
-                                radius = r,
-                                center = c,
-                                style = Stroke(width = 1.dp.toPx()),
-                            )
-                            drawCircle(
-                                color = Color.White.copy(alpha = 0.10f),
-                                radius = r - 1.dp.toPx(),
-                                center = c,
-                                style = Stroke(width = 0.6.dp.toPx()),
+                            drawStageVinylSurface(
+                                center = discCenter,
+                                radius = discRadiusPx,
+                                labelRadius = labelRadiusPx,
+                                isPlaying = false,
+                                accentColor = accentColor,
                             )
                         },
                 )
-
-                // Machined metallic spindle center hole
-                val spindleOuterDp = (labelDiameterDp * 0.095f).coerceIn(9.dp, 18.dp)
-                val spindleInnerDp = spindleOuterDp * 0.44f
-                Box(
-                    modifier = Modifier
-                        .size(spindleOuterDp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    Color(0xFFECEDF2),
-                                    Color(0xFF8C909C),
-                                    Color(0xFF32353F),
-                                ),
-                            ),
-                        )
-                        .border(0.85.dp, Color.White.copy(alpha = 0.42f), CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
+                if (labelDiameterPx > 1f) {
                     Box(
                         modifier = Modifier
-                            .size(spindleInnerDp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF070709)),
-                    )
+                            .wrapContentSize(align = Alignment.TopStart, unbounded = true)
+                            .size(labelDiameterDp)
+                            .graphicsLayer {
+                                translationX = centerX - labelRadiusPx
+                                translationY = centerY - labelRadiusPx
+                                rotationZ = discAngle.floatValue
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MupaArtworkBox(
+                            artworkUrl = outArt,
+                            contentDescription = outgoingTitle,
+                            size = labelDiameterDp,
+                            shape = CircleShape,
+                            enableCrossfade = false,
+                            modifier = Modifier.border(
+                                width = 1.dp,
+                                color = Color.White.copy(alpha = 0.20f),
+                                shape = CircleShape,
+                            ),
+                        )
+                    }
                 }
             }
         }
 
-        // 5A. Stationary dark-anodized mounting slab & gimbal plinth in top-right
+        // 1-4. Active Vinyl Disc Group (responds physically to drag, Next/Prev roll-in, & sleeve retract on Mini collapse)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val m = morphProgressProvider().coerceIn(0f, 1f)
+                    val retract = ((0.88f - m) / 0.56f).coerceIn(0f, 1f)
+                    val retractEase = retract * retract * (3f - 2f * retract)
+                    val morphSlideX = -retractEase * discDiameterPx * 0.38f
+                    val morphScale = 1f - 0.10f * retractEase
+                    val morphAlpha = 1f - retractEase
+
+                    val swapP = discSwapAnim.value
+                    val dragPx = dragOffsetPxProvider()
+                    if (swapP < 0.999f) {
+                        val dir = activeSwapDir.toFloat()
+                        val inAlpha = ((swapP - 0.10f) / 0.68f).coerceIn(0f, 1f)
+                        alpha = inAlpha * morphAlpha
+                        translationX = morphSlideX + dir * (1f - swapP) * discDiameterPx * 0.34f
+                        translationY = (1f - swapP) * 26.dp.toPx()
+                        val inScale = (0.90f + 0.10f * swapP) * morphScale
+                        scaleX = inScale
+                        scaleY = inScale
+                        rotationZ = dir * (1f - swapP) * 24f
+                    } else {
+                        val dragFollowX = dragPx * 0.48f
+                        val dragFrac = (kotlin.math.abs(dragPx) / discDiameterPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        alpha = morphAlpha
+                        translationX = morphSlideX + dragFollowX
+                        translationY = 0f
+                        val s = morphScale * (1f - 0.045f * dragFrac)
+                        scaleX = s
+                        scaleY = s
+                        rotationZ = (dragPx / discDiameterPx.coerceAtLeast(1f)) * 22f
+                    }
+                    transformOrigin = discOrigin
+                },
+        ) {
+            // 1. Stationary plinth drop shadow, subtle playing aura, obsidian vinyl base & concentric micro-grooves
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        drawStageVinylSurface(
+                            center = discCenter,
+                            radius = discRadiusPx,
+                            labelRadius = labelRadiusPx,
+                            isPlaying = isPlaying,
+                            accentColor = accentColor,
+                        )
+                    },
+            )
+
+            // 2. Spinning subtle groove micro-glint (rotates underneath stationary specular sheen)
+            if (discDiameterPx > 1f) {
+                Spacer(
+                    modifier = Modifier
+                        .wrapContentSize(align = Alignment.TopStart, unbounded = true)
+                        .size(discDiameterDp)
+                        .graphicsLayer {
+                            translationX = centerX - discRadiusPx
+                            translationY = centerY - discRadiusPx
+                            rotationZ = discAngle.floatValue
+                        }
+                        .drawBehind {
+                            drawSpinningGrooveGlint(
+                                radius = size.minDimension * 0.5f,
+                                labelRatio = 0.48f,
+                                accentColor = accentColor,
+                            )
+                        },
+                )
+            }
+
+            // 3. Stationary realistic cross-groove specular sheen (light stays fixed while record spins)
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        drawStationaryVinylSpecularSheen(
+                            center = discCenter,
+                            radius = discRadiusPx,
+                            labelRadius = labelRadiusPx,
+                        )
+                    },
+            )
+
+            // 4. Rotating circular album cover (48% of disc diameter) + machined metallic spindle hole
+            // Crossfades seamlessly with `mupa_morphing_cover` over morph 0.96..0.88 (0 double-cover ghosting!)
+            if (labelDiameterPx > 1f) {
+                Box(
+                    modifier = Modifier
+                        .wrapContentSize(align = Alignment.TopStart, unbounded = true)
+                        .size(labelDiameterDp)
+                        .graphicsLayer {
+                            val m = morphProgressProvider().coerceIn(0f, 1f)
+                            alpha = if (isPreview) 1f else ((m - 0.88f) / 0.08f).coerceIn(0f, 1f)
+                            translationX = centerX - labelRadiusPx
+                            translationY = centerY - labelRadiusPx
+                            rotationZ = discAngle.floatValue
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    MupaArtworkBox(
+                        artworkUrl = displayedArtworkUrl,
+                        contentDescription = displayedTitle,
+                        size = labelDiameterDp,
+                        shape = CircleShape,
+                        enableCrossfade = false,
+                        modifier = Modifier.border(
+                            width = 1.dp,
+                            color = Color.White.copy(alpha = 0.20f),
+                            shape = CircleShape,
+                        ),
+                    )
+
+                    // Subtle pressed paper indentation ring around center spindle
+                    Spacer(
+                        modifier = Modifier
+                            .size(labelDiameterDp * 0.28f)
+                            .drawBehind {
+                                val r = size.minDimension * 0.5f
+                                val c = Offset(r, r)
+                                drawCircle(
+                                    color = Color.Black.copy(alpha = 0.26f),
+                                    radius = r,
+                                    center = c,
+                                    style = Stroke(width = 1.dp.toPx()),
+                                )
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.10f),
+                                    radius = r - 1.dp.toPx(),
+                                    center = c,
+                                    style = Stroke(width = 0.6.dp.toPx()),
+                                )
+                            },
+                    )
+
+                    // Machined metallic spindle center hole
+                    val spindleOuterDp = (labelDiameterDp * 0.095f).coerceIn(9.dp, 18.dp)
+                    val spindleInnerDp = spindleOuterDp * 0.44f
+                    Box(
+                        modifier = Modifier
+                            .size(spindleOuterDp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        Color(0xFFECEDF2),
+                                        Color(0xFF8C909C),
+                                        Color(0xFF32353F),
+                                    ),
+                                ),
+                            )
+                            .border(0.85.dp, Color.White.copy(alpha = 0.42f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(spindleInnerDp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF070709)),
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5A. Stationary dark-anodized mounting slab & gimbal plinth in top-right (retracts gently right on Mini collapse)
         Spacer(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    val m = morphProgressProvider().coerceIn(0f, 1f)
+                    val retract = ((0.88f - m) / 0.56f).coerceIn(0f, 1f)
+                    val retractEase = retract * retract * (3f - 2f * retract)
+                    alpha = 1f - retractEase
+                    translationX = retractEase * 48.dp.toPx()
+                }
                 .drawBehind {
                     drawTonearmMountingSlab(
                         pivot = pivotOffset,
                         discRadius = discRadiusPx,
-                        isPlaying = isPlaying || isPreview,
+                        isPlaying = tonearmEngaged,
                         accentColor = accentColor,
                     )
                 },
@@ -323,6 +514,11 @@ fun MupaVinylTurntableStage(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
+                    val m = morphProgressProvider().coerceIn(0f, 1f)
+                    val retract = ((0.88f - m) / 0.56f).coerceIn(0f, 1f)
+                    val retractEase = retract * retract * (3f - 2f * retract)
+                    alpha = 1f - retractEase
+                    translationX = retractEase * 48.dp.toPx()
                     rotationZ = tonearmAngleState.value
                     transformOrigin = armOrigin
                 }
@@ -333,7 +529,7 @@ fun MupaVinylTurntableStage(
                         headshellLen = headshellLenPx,
                         headshellBendDeg = headshellBendDeg,
                         discRadius = discRadiusPx,
-                        isPlaying = isPlaying || isPreview,
+                        isPlaying = tonearmEngaged,
                         accentColor = accentColor,
                     )
                 },
