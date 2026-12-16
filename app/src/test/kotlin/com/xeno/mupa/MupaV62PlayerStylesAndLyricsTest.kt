@@ -46,13 +46,13 @@ class MupaV62PlayerStylesAndLyricsTest {
 
     @Test
     fun lyricsSpringCascadeImpulseDecaysAndSettlesCleanly() {
-        val peakAtStart = computeCascadeOffsetDp(distance = 0, elapsedSec = 0f, direction = 1)
-        assertEquals(6f, peakAtStart, 0.001f)
-        val peak = computeCascadeOffsetDp(distance = 0, elapsedSec = 0.01f, direction = 1)
-        assertTrue("Expected refined ~6dp cascade impulse, got $peak", abs(peak) in 4.5f..6.0f)
+        val startAtZero = computeCascadeOffsetDp(distance = 0, elapsedSec = 0f, direction = 1)
+        assertEquals(0f, startAtZero, 0.0001f)
+        val peak = computeCascadeOffsetDp(distance = 0, elapsedSec = 0.085f, direction = 1)
+        assertTrue("Expected smooth ~3.6dp cascade peak, got $peak", abs(peak) in 3.2f..3.7f)
         val settled = computeCascadeOffsetDp(distance = 0, elapsedSec = 0.65f, direction = 1)
         assertEquals(0f, settled, 0.0001f)
-        val farLine = computeCascadeOffsetDp(distance = 9, elapsedSec = 0.05f, direction = 1)
+        val farLine = computeCascadeOffsetDp(distance = 9, elapsedSec = 0.085f, direction = 1)
         assertEquals(0f, farLine, 0.0001f)
 
         val stagger = MupaLyricsStagger()

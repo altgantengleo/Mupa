@@ -340,8 +340,15 @@ fun MupaPlayerOverlayHost(
         var hostOriginY by remember(isLandscapeLayout, containerMaxWidth, containerMaxHeight) { mutableFloatStateOf(0f) }
         var measuredMiniX by remember(isLandscapeLayout, containerMaxWidth, containerMaxHeight) { mutableFloatStateOf(Float.NaN) }
         var measuredMiniY by remember(isLandscapeLayout, containerMaxWidth, containerMaxHeight) { mutableFloatStateOf(Float.NaN) }
-        var measuredFullX by remember(isLandscapeLayout, containerMaxWidth, containerMaxHeight, fullPlayerStyle) { mutableFloatStateOf(Float.NaN) }
-        var measuredFullY by remember(isLandscapeLayout, containerMaxWidth, containerMaxHeight, fullPlayerStyle) { mutableFloatStateOf(Float.NaN) }
+        var measuredFullX by remember(isLandscapeLayout, containerMaxWidth, containerMaxHeight) { mutableFloatStateOf(Float.NaN) }
+        var measuredFullY by remember(isLandscapeLayout, containerMaxWidth, containerMaxHeight) { mutableFloatStateOf(Float.NaN) }
+        val styleSelectorState = rememberMupaStyleSelectorState()
+        val activeFullPlayerStyle = styleSelectorState.pendingCommittedStyle ?: fullPlayerStyle
+        LaunchedEffect(fullPlayerStyle) {
+            if (styleSelectorState.pendingCommittedStyle == fullPlayerStyle) {
+                styleSelectorState.pendingCommittedStyle = null
+            }
+        }
         val isThermalSaver by com.xeno.mupa.performance.MupaThermalGovernor.isThermalSaverActive.collectAsStateWithLifecycle()
         val isAppForeground by com.xeno.mupa.performance.MupaAppLifecycle.isForeground.collectAsStateWithLifecycle()
 
@@ -437,7 +444,7 @@ fun MupaPlayerOverlayHost(
             val velocityTracker = VelocityTracker()
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
-                if (sheetState.progress < 0.2f || playerState.isCinemaMode || sheetOverlayVisible) {
+                if (sheetState.progress < 0.2f || playerState.isCinemaMode || sheetOverlayVisible || styleSelectorState.isVisible) {
                     return@awaitEachGesture
                 }
                 // Area aman: saat Lirik terbuka hanya pegangan/header atas; saat Cover tampil hanya area atas-cover (bukan area seekbar/kontrol bawah)
@@ -544,7 +551,7 @@ fun MupaPlayerOverlayHost(
             val velocityTracker = VelocityTracker()
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
-                if (sheetState.progress < 0.5f || playerState.isCinemaMode || sheetOverlayVisible || showInlineLyrics) {
+                if (sheetState.progress < 0.5f || playerState.isCinemaMode || sheetOverlayVisible || showInlineLyrics || styleSelectorState.isVisible) {
                     return@awaitEachGesture
                 }
                 val startX = down.position.x
@@ -558,6 +565,12 @@ fun MupaPlayerOverlayHost(
                 try {
                     while (true) {
                         val event = awaitPointerEvent()
+                        if (styleSelectorState.isVisible) {
+                            currentDragDx = 0f
+                            lockMode = 0
+                            coverScope.launch { fullCoverDragAnim.snapTo(0f) }
+                            break
+                        }
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) {
                             val vel = velocityTracker.calculateVelocity()
@@ -670,10 +683,9 @@ fun MupaPlayerOverlayHost(
             animationSpec = MupaMotion.standardTween(220),
             label = "singleCoverLyricsFade",
         )
-        val isFullBleedMode = fullPlayerStyle == FullPlayerStyle.FULL_BLEED
-        val isVinylMode = fullPlayerStyle == FullPlayerStyle.VINYL_TURNTABLE
+        val isFullBleedMode = activeFullPlayerStyle == FullPlayerStyle.FULL_BLEED
+        val isVinylMode = activeFullPlayerStyle == FullPlayerStyle.VINYL_TURNTABLE
         val isPortraitVinylMode = isVinylMode && !isLandscapeLayout
-        val styleSelectorState = rememberMupaStyleSelectorState()
         val bleedContext = LocalContext.current
         // Pre-warm bitmap ambient blur 96px DI LUAR showFullLayer agar sudah siap di RAM sebelum jari menyentuh Mini Player (0 lag frame-1!)
         val bleedArtUrl = track.artworkUrl
@@ -1512,8 +1524,10 @@ fun MupaPlayerOverlayHost(
                     maxHeightDp = containerMaxHeight,
                     renderEmbeddedCover = false,
                     onCoverSlotPositioned = { rootX, rootY ->
-                        measuredFullX = rootX - hostOriginX
-                        measuredFullY = rootY - hostOriginY
+                        if (!styleSelectorState.isVisible) {
+                            measuredFullX = rootX - hostOriginX
+                            measuredFullY = rootY - hostOriginY
+                        }
                     },
                     onCollapse = { sheetState.collapse() },
                     onTogglePlayPause = onTogglePlayPause,
@@ -1541,13 +1555,14 @@ fun MupaPlayerOverlayHost(
                         onOpenArtist(artist)
                     },
                     trackTransitionDir = trackTransitionDir,
-                    fullPlayerStyle = fullPlayerStyle,
+                    fullPlayerStyle = activeFullPlayerStyle,
                     onToggleFullPlayerStyle = onToggleFullPlayerStyle,
                     onLongPressCover = {
+                        coverScope.launch { fullCoverDragAnim.snapTo(0f) }
                         haptics.confirm()
-                        styleSelectorState.open(fullPlayerStyle)
+                        styleSelectorState.open(activeFullPlayerStyle)
                     },
-                    bleedSwipeModifier = if (sheetState.isExpanded && (!showInlineLyrics || isLandscapeLayout)) {
+                    bleedSwipeModifier = if (sheetState.isExpanded && !styleSelectorState.isVisible && (!showInlineLyrics || isLandscapeLayout)) {
                         fullCoverGestureModifier
                     } else {
                         Modifier
@@ -1617,12 +1632,13 @@ fun MupaPlayerOverlayHost(
                     FullPlayerMenuActionRow(
                         icon = Icons.Rounded.Layers,
                         title = "Gaya",
-                        badgeText = fullPlayerStyle.displayName,
-                        active = fullPlayerStyle != FullPlayerStyle.MUPA_AURA,
+                        badgeText = activeFullPlayerStyle.displayName,
+                        active = activeFullPlayerStyle != FullPlayerStyle.MUPA_AURA,
                         onClick = {
                             topMenuOpen = false
+                            coverScope.launch { fullCoverDragAnim.snapTo(0f) }
                             haptics.confirm()
-                            styleSelectorState.open(fullPlayerStyle)
+                            styleSelectorState.open(activeFullPlayerStyle)
                         },
                     )
 
@@ -1758,7 +1774,7 @@ fun MupaPlayerOverlayHost(
                     }
                     MupaFullPlayerStylePickerOverlay(
                         selectorState = styleSelectorState,
-                        currentStyle = fullPlayerStyle,
+                        currentStyle = activeFullPlayerStyle,
                         accentColor = previewUdPalette.glow1,
                         onSelectStyle = { picked ->
                             onSelectFullPlayerStyle(picked)

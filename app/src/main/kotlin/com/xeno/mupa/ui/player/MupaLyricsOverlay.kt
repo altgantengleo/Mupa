@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -20,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -722,16 +724,6 @@ fun MupaSyncedLyricsList(
         }
     }
 
-    LaunchedEffect(activeIndex, viewportHeightPx, userScrolledAway, isLandscapeMode) {
-        if (isPlain || activeIndex < 0 || viewportHeightPx <= 0 || userScrolledAway) return@LaunchedEffect
-        val targetOffset = if (isLandscapeMode && !isCinemaScale) {
-            (viewportHeightPx * 0.06f).toInt()
-        } else {
-            (viewportHeightPx * 0.32f).toInt()
-        }
-        listState.animateScrollToItem(index = activeIndex, scrollOffset = -targetOffset)
-    }
-
     val appearance = LocalMupaAppearance.current
     val udPalette = appearance.effectiveUltraDynamicPalette
     val activeAccentColor = if (!appearance.shouldRenderUltraDynamic) {
@@ -758,7 +750,7 @@ fun MupaSyncedLyricsList(
     val allowStagger = !isPlain && !userScrolledAway && !appearance.isPerformanceMode && !isThermalSaver
     LaunchedEffect(activeIndex, allowStagger) {
         if (!allowStagger || activeIndex < 0) return@LaunchedEffect
-        val startNs = System.nanoTime()
+        val startNs = androidx.compose.runtime.withFrameNanos { it }
         lyricsStagger.onActiveIndexChanged(activeIndex, startNs)
         staggerFrameNanos.longValue = startNs
         while (!lyricsStagger.isSettled(staggerFrameNanos.longValue)) {
@@ -792,6 +784,30 @@ fun MupaSyncedLyricsList(
     // Deteksi jeda instrumental intro yang benar-benar panjang (>= 6 detik sebelum vokal pertama)
     val firstLineTs = lines.firstOrNull()?.timestampMs ?: 0L
     val isIntroInstrumental = !isPlain && activeIndex < 0 && firstLineTs >= 6_000L && liveEffectivePosMs < (firstLineTs - 500L)
+
+    val lyricsLiftEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    LaunchedEffect(activeIndex, viewportHeightPx, userScrolledAway, isLandscapeMode, isIntroInstrumental, isTerminalLyrics) {
+        if (isPlain || activeIndex < 0 || viewportHeightPx <= 0 || userScrolledAway) return@LaunchedEffect
+        val targetOffset = if (isLandscapeMode && !isCinemaScale) {
+            (viewportHeightPx * 0.06f).toInt()
+        } else {
+            (viewportHeightPx * 0.32f).toInt()
+        }
+        val extraHeaderItems = (if (isIntroInstrumental) 1 else 0) + (if (isTerminalLyrics) 1 else 0)
+        val lazyItemIndex = activeIndex + extraHeaderItems
+        val visibleItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == lazyItemIndex }
+        if (visibleItem != null) {
+            val deltaPx = (visibleItem.offset - targetOffset).toFloat()
+            if (kotlin.math.abs(deltaPx) > 1.5f) {
+                listState.animateScrollBy(
+                    value = deltaPx,
+                    animationSpec = tween(durationMillis = 480, easing = lyricsLiftEasing),
+                )
+            }
+        } else {
+            listState.animateScrollToItem(index = lazyItemIndex, scrollOffset = -targetOffset)
+        }
+    }
 
     // Mupa v3.9.0: Romaji akurat (instan offline -> upgrade otomatis online dt=rm penuh Kanji/Hangul/Pinyin)
     val hasCjkOrKorean = remember(lines) { MupaLyricsRomanizer.hasRomanizableScript(lines) }
@@ -1390,7 +1406,7 @@ private fun MupaKaraokeSweepText(
             onTextLayout = { textLayout = it },
             modifier = Modifier.fillMaxWidth(),
         )
-        // Lapisan lit bersinar dengan Luminous Bloom + Micro-Lift 1.6dp & feathered sweep (0 rekomposisi!)
+        // Lapisan lit bersinar dengan Luminous Bloom & feathered sweep (100% pixel-aligned tanpa double-vision!)
         Text(
             text = displayText,
             style = textStyle.copy(shadow = glowShadow),
@@ -1400,10 +1416,6 @@ private fun MupaKaraokeSweepText(
                 .fillMaxWidth()
                 .graphicsLayer {
                     compositingStrategy = CompositingStrategy.Offscreen
-                    val total = displayText.length.coerceAtLeast(1).toFloat()
-                    val sweepFrac = (litCharFloatState.floatValue / total).coerceIn(0f, 1f)
-                    val liftFactor = kotlin.math.sin(sweepFrac * kotlin.math.PI).toFloat()
-                    translationY = -1.6.dp.toPx() * liftFactor
                 }
                 .drawWithContent {
                     val layout = textLayout

@@ -57,6 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -151,6 +152,7 @@ class MupaStyleSelectorState(
 ) {
     var isOpen by mutableStateOf(false)
     var liveStyleIndex by mutableIntStateOf(0)
+    var pendingCommittedStyle by mutableStateOf<FullPlayerStyle?>(null)
 
     val selectorProgress = Animatable(0f)
     val pagePosition = Animatable(0f)
@@ -162,13 +164,16 @@ class MupaStyleSelectorState(
 
     fun open(currentStyle: FullPlayerStyle) {
         transitionJob?.cancel()
+        pendingCommittedStyle = null
         liveStyleIndex = currentStyle.ordinal
         isOpen = true
-        transitionJob = scope.launch {
+        transitionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             pagePosition.snapTo(currentStyle.ordinal.toFloat())
+            // Warm up non-live preview composition for 1 frame while e == 0f so zoom-out starts at 120 Hz without frame drops
+            withFrameNanos { }
             selectorProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.88f, stiffness = 340f),
+                animationSpec = spring(dampingRatio = 0.96f, stiffness = 250f),
             )
         }
     }
@@ -183,14 +188,14 @@ class MupaStyleSelectorState(
                     launch {
                         pagePosition.animateTo(
                             targetValue = targetPage,
-                            animationSpec = spring(dampingRatio = 0.90f, stiffness = 380f),
+                            animationSpec = spring(dampingRatio = 0.94f, stiffness = 320f),
                         )
                     }
                 }
                 launch {
                     selectorProgress.animateTo(
                         targetValue = 0f,
-                        animationSpec = spring(dampingRatio = 0.92f, stiffness = 380f),
+                        animationSpec = spring(dampingRatio = 0.96f, stiffness = 310f),
                     )
                 }
             }
@@ -203,13 +208,14 @@ class MupaStyleSelectorState(
         onApply: (FullPlayerStyle) -> Unit,
     ) {
         transitionJob?.cancel()
+        pendingCommittedStyle = style
         liveStyleIndex = style.ordinal
         onApply(style)
-        transitionJob = scope.launch {
+        transitionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             pagePosition.snapTo(style.ordinal.toFloat())
             selectorProgress.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.92f, stiffness = 380f),
+                animationSpec = spring(dampingRatio = 0.96f, stiffness = 320f),
             )
             isOpen = false
         }
@@ -217,6 +223,7 @@ class MupaStyleSelectorState(
 
     fun snapReset() {
         transitionJob?.cancel()
+        pendingCommittedStyle = null
         isOpen = false
         transitionJob = scope.launch {
             selectorProgress.snapTo(0f)
@@ -247,7 +254,7 @@ class MupaStyleSelectorState(
         transitionJob = scope.launch {
             selectorProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.88f, stiffness = 340f),
+                animationSpec = spring(dampingRatio = 0.96f, stiffness = 260f),
             )
         }
     }
@@ -408,9 +415,9 @@ fun MupaFullPlayerStylePickerOverlay(
             )
         }
 
-        // 1. Live-proportioned full-screen preview cards for non-live styles.
+        // 1. Live-proportioned full-screen preview cards for non-live styles (guarded against duplicate active style).
         styles.forEachIndexed { index, style ->
-            if (index != selectorState.liveStyleIndex) {
+            if (index != selectorState.liveStyleIndex && style != currentStyle) {
                 key(style) {
                     Box(
                         modifier = Modifier
@@ -428,14 +435,17 @@ fun MupaFullPlayerStylePickerOverlay(
                                     alpha = 0f
                                     return@graphicsLayer
                                 }
-                                scaleX = g.scale
-                                scaleY = g.scale
+                                val focus = (1f - abs(index - pos)).coerceIn(0f, 1f)
+                                val cardScale = g.scale * (0.965f + 0.035f * focus)
+                                scaleX = cardScale
+                                scaleY = cardScale
                                 translationX = g.centerX(index, pos) - size.width / 2f
                                 translationY = g.centerY - size.height / 2f
-                                val cornerPx = (cornerDpPx * e) / g.scale.coerceAtLeast(0.01f)
+                                val cornerPx = (cornerDpPx * e) / cardScale.coerceAtLeast(0.01f)
                                 shape = RoundedCornerShape(cornerPx)
                                 clip = true
-                                alpha = (e * 1.4f).coerceIn(0f, 1f)
+                                val t = ((e - 0.08f) / 0.52f).coerceIn(0f, 1f)
+                                alpha = t * t * (3f - 2f * t)
                             },
                     ) {
                         previewContent(style)
@@ -490,7 +500,7 @@ fun MupaFullPlayerStylePickerOverlay(
 
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        if (!selectorState.isOpen || selectorState.selectorProgress.value <= 0.15f) {
+                        if (!selectorState.isOpen || selectorState.selectorProgress.value <= 0.08f) {
                             return@awaitEachGesture
                         }
 
