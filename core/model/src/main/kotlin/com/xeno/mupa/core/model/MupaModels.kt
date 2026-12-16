@@ -87,6 +87,8 @@ enum class FullPlayerStyle(
 ) {
     MUPA_AURA("Mupa Aura", "Gaya khas Mupa — sampul berbingkai presisi dengan aura Ultra Dynamic"),
     FULL_BLEED("Full Bleed", "Sampul penuh tepi-ke-tepi meleleh mulus ke panel kontrol"),
+    VINYL_TURNTABLE("Vinyl Turntable", "Piringan hitam berputar 120 Hz dengan jarum tonearm animasi"),
+    CASSETTE_DECK("Cassette Deck", "Kaset analog retro dengan 2 reel berputar & VU-Meter amber"),
     ;
 
     companion object {

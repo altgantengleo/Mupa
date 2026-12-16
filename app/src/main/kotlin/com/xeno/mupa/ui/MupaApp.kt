@@ -652,6 +652,7 @@ fun MupaApp(
                         },
                         swipeSensitivity = uiState.preferences.playerSwipeSensitivity,
                         fullPlayerStyle = uiState.preferences.fullPlayerStyle,
+                        onSelectFullPlayerStyle = onFullPlayerStyleChange,
                         onToggleFullPlayerStyle = {
                             val entries = com.xeno.mupa.core.model.FullPlayerStyle.entries
                             val idx = entries.indexOf(uiState.preferences.fullPlayerStyle).coerceAtLeast(0)

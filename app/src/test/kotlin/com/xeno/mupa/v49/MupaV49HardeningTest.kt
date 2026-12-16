@@ -13,7 +13,7 @@ class MupaV49HardeningTest {
 
     @Test
     fun removedMinimalStyleMigratesSafelyToMupaAura() {
-        assertEquals(2, FullPlayerStyle.entries.size)
+        assertEquals(4, FullPlayerStyle.entries.size)
         assertEquals(FullPlayerStyle.MUPA_AURA, FullPlayerStyle.fromPersistedName("MUPA_MINIMAL"))
         assertEquals(FullPlayerStyle.MUPA_AURA, FullPlayerStyle.fromPersistedName(null))
         assertEquals(FullPlayerStyle.MUPA_AURA, FullPlayerStyle.fromPersistedName("UNKNOWN_LEGACY"))

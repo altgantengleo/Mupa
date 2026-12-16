@@ -211,6 +211,7 @@ internal fun FullNowPlayingContent(
     trackTransitionDir: Int = 1,
     fullPlayerStyle: FullPlayerStyle = FullPlayerStyle.MUPA_AURA,
     onToggleFullPlayerStyle: () -> Unit = {},
+    onLongPressCover: () -> Unit = {},
     bleedSwipeModifier: Modifier = Modifier,
     showLyricsSourcesSheet: Boolean = false,
     onOpenLyricsSourcesSheet: () -> Unit = {},
@@ -497,13 +498,18 @@ internal fun FullNowPlayingContent(
                 }
             }
 
-            // Area Slot Cover / Panel Lirik Inline
+            // Area Slot Cover / Panel Lirik Inline (tahan pada sampul untuk membuka pemilih 4 gaya pemutar)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(vertical = 10.dp)
-                    .then(bleedSwipeModifier),
+                    .then(bleedSwipeModifier)
+                    .pointerInput(showInlineLyrics) {
+                        if (!showInlineLyrics) {
+                            detectTapGestures(onLongPress = { onLongPressCover() })
+                        }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 // Slot anchor presisi untuk cover tunggal
@@ -684,7 +690,26 @@ internal fun FullNowPlayingContent(
             )
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        if (!showInlineLyrics && playerState.lyrics.isNotEmpty() && !playerState.lyricsIsPlain) {
+            Spacer(modifier = Modifier.height(8.dp))
+            MupaMiniLyricsTicker(
+                lines = playerState.lyrics,
+                isPlain = playerState.lyricsIsPlain,
+                positionProvider = positionProvider,
+                offsetMs = playerState.lyricsOffsetMs,
+                accentColor = MaterialTheme.colorScheme.primary,
+                onOpenFullLyrics = onToggleLyrics,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        val p = progressProvider()
+                        alpha = MupaPlayerMorphMath.staggeredElementProgress(p, stepIndex = 1)
+                    },
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+        } else {
+            Spacer(modifier = Modifier.height(14.dp))
+        }
 
         // Step 2: Seekbar
         Column(

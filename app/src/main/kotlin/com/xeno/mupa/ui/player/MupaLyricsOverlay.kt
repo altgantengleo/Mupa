@@ -751,6 +751,21 @@ fun MupaSyncedLyricsList(
     val lookSpec = com.xeno.mupa.core.designsystem.theme.LocalMupaLookSpec.current
     val isTerminalLyrics = lookSpec.terminalLyrics
     val textAlign = if (isCinemaScale && !isTerminalLyrics) TextAlign.Center else TextAlign.Start
+    // v6.2.0: Elastic Spring Cascade (100% draw-phase graphicsLayer, 0 Animatable per baris!)
+    val lyricsStagger = remember { MupaLyricsStagger() }
+    val staggerFrameNanos = remember { mutableLongStateOf(0L) }
+    val allowStagger = !isPlain && !userScrolledAway && !appearance.isPerformanceMode && !isThermalSaver
+    LaunchedEffect(activeIndex, allowStagger) {
+        if (!allowStagger || activeIndex < 0) return@LaunchedEffect
+        val startNs = System.nanoTime()
+        lyricsStagger.onActiveIndexChanged(activeIndex, startNs)
+        staggerFrameNanos.longValue = startNs
+        while (!lyricsStagger.isSettled(staggerFrameNanos.longValue)) {
+            androidx.compose.runtime.withFrameNanos { frameNs ->
+                staggerFrameNanos.longValue = frameNs
+            }
+        }
+    }
     // v5.6.0 Big Optimize: hoist TextStyle & Shadow keluar dari loop itemsIndexed -> 0 alokasi per baris di 120 Hz!
     val baseTitleLarge = MaterialTheme.typography.titleLarge
     val activeMainTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
@@ -1039,6 +1054,13 @@ fun MupaSyncedLyricsList(
                             .graphicsLayer {
                                 scaleX = animScale
                                 scaleY = animScale
+                                if (allowStagger) {
+                                    translationY = lyricsStagger.computeOffsetPx(
+                                        lineIndex = index,
+                                        nowNanos = staggerFrameNanos.longValue,
+                                        density = density,
+                                    )
+                                }
                                 clip = false
                                 transformOrigin = when {
                                     isCinemaScale -> TransformOrigin.Center
@@ -1374,7 +1396,7 @@ private fun MupaKaraokeSweepText(
             onTextLayout = { textLayout = it },
             modifier = Modifier.fillMaxWidth(),
         )
-        // Lapisan lit bersinar dengan feathered horizontal gradient mask per baris visual (0 rekomposisi!)
+        // Lapisan lit bersinar dengan Luminous Bloom + Micro-Lift 1.6dp & feathered sweep (0 rekomposisi!)
         Text(
             text = displayText,
             style = textStyle.copy(shadow = glowShadow),
@@ -1382,7 +1404,13 @@ private fun MupaKaraokeSweepText(
             textAlign = textAlign,
             modifier = Modifier
                 .fillMaxWidth()
-                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .graphicsLayer {
+                    compositingStrategy = CompositingStrategy.Offscreen
+                    val total = displayText.length.coerceAtLeast(1).toFloat()
+                    val sweepFrac = (litCharFloatState.floatValue / total).coerceIn(0f, 1f)
+                    val liftFactor = kotlin.math.sin(sweepFrac * kotlin.math.PI).toFloat()
+                    translationY = -1.6.dp.toPx() * liftFactor
+                }
                 .drawWithContent {
                     val layout = textLayout
                     val litChars = litCharFloatState.floatValue

@@ -239,6 +239,7 @@ fun MupaPlayerOverlayHost(
     onStartSimilarRadio: (Track) -> Unit = {},
     swipeSensitivity: Int = 1,
     fullPlayerStyle: FullPlayerStyle = FullPlayerStyle.MUPA_AURA,
+    onSelectFullPlayerStyle: (FullPlayerStyle) -> Unit = {},
     onToggleFullPlayerStyle: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -670,6 +671,8 @@ fun MupaPlayerOverlayHost(
             label = "singleCoverLyricsFade",
         )
         val isFullBleedMode = fullPlayerStyle == FullPlayerStyle.FULL_BLEED
+        val isDeckStyle = fullPlayerStyle == FullPlayerStyle.VINYL_TURNTABLE || fullPlayerStyle == FullPlayerStyle.CASSETTE_DECK
+        var showStylePicker by remember { mutableStateOf(false) }
         val bleedContext = LocalContext.current
         // Pre-warm bitmap ambient blur 96px DI LUAR showFullLayer agar sudah siap di RAM sebelum jari menyentuh Mini Player (0 lag frame-1!)
         val bleedArtUrl = track.artworkUrl
@@ -1111,12 +1114,17 @@ fun MupaPlayerOverlayHost(
                                         alpha = (1f - 0.28f * frac * m).coerceIn(0f, 1f)
                                     }
                                     val cornerPx = lerp(12.dp, 28.dp, m).toPx()
-                                    val elevationPx = (22.dp * MupaPlayerMorphMath.coverShadowFraction(m)).toPx()
+                                    val showBoxChrome = !(isDeckStyle && m > 0.72f)
+                                    val elevationPx = if (showBoxChrome) {
+                                        (22.dp * MupaPlayerMorphMath.coverShadowFraction(m)).toPx()
+                                    } else {
+                                        0f
+                                    }
                                     shadowElevation = elevationPx
                                     ambientShadowColor = Color.Black.copy(alpha = 0.62f)
                                     spotShadowColor = Color.Black.copy(alpha = 0.70f)
                                     shape = RoundedCornerShape(cornerPx)
-                                    clip = true
+                                    clip = showBoxChrome
                                     compositingStrategy = CompositingStrategy.Auto
                                 }
                             }
@@ -1147,6 +1155,31 @@ fun MupaPlayerOverlayHost(
                         }
                         val baseArt = settledCoverTrack.artworkUrl
                         if (!baseArt.isNullOrBlank()) {
+                        if (isExpandedNow && fullPlayerStyle == FullPlayerStyle.VINYL_TURNTABLE) {
+                            MupaVinylTurntableArtwork(
+                                artworkUrl = settledCoverTrack.artworkUrl,
+                                title = settledCoverTrack.title,
+                                isPlaying = playerState.isPlaying,
+                                accentColor = appearance.effectiveUltraDynamicPalette.glow1,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else if (isExpandedNow && fullPlayerStyle == FullPlayerStyle.CASSETTE_DECK) {
+                            val liveProg by LocalPlaybackProgressFlow.current.collectAsStateWithLifecycle()
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                MupaCassetteDeckArtwork(
+                                    artworkUrl = settledCoverTrack.artworkUrl,
+                                    title = settledCoverTrack.title,
+                                    artistName = settledCoverTrack.artistName,
+                                    isPlaying = playerState.isPlaying,
+                                    progressFraction = liveProg.progressFraction,
+                                    accentColor = appearance.effectiveUltraDynamicPalette.glow1,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        } else {
                             val dataModel: Any = if (baseArt.startsWith("/")) File(baseArt) else baseArt
                             val cacheKey = "mupa_cover_${settledCoverTrack.id}"
                             AsyncImage(
@@ -1170,6 +1203,7 @@ fun MupaPlayerOverlayHost(
                                         }
                                     },
                             )
+                        }
                         }
                         // v5.1.0: Apple Music Animated Artwork (HLS muted TextureView di atas cover statis)
                         val animArtworkUrl = if (isBleedMorphActive && !isLandscapeLayout) {
@@ -1480,6 +1514,10 @@ fun MupaPlayerOverlayHost(
                     trackTransitionDir = trackTransitionDir,
                     fullPlayerStyle = fullPlayerStyle,
                     onToggleFullPlayerStyle = onToggleFullPlayerStyle,
+                    onLongPressCover = {
+                        haptics.confirm()
+                        showStylePicker = true
+                    },
                     bleedSwipeModifier = if (sheetState.isExpanded && (!showInlineLyrics || isLandscapeLayout)) {
                         fullCoverGestureModifier
                     } else {
@@ -1678,6 +1716,22 @@ fun MupaPlayerOverlayHost(
                         isDownloadedOffline = playerState.isCurrentTrackDownloaded,
                         onDismiss = { showSongDnaSheet = false },
                         onStartSimilarRadio = { onStartSimilarRadio(track) },
+                    )
+                }
+
+                if (showStylePicker && sheetState.isExpanded) {
+                    MupaFullPlayerStylePickerOverlay(
+                        currentStyle = fullPlayerStyle,
+                        artworkUrl = track.artworkUrl,
+                        trackTitle = track.title,
+                        artistName = track.artistName,
+                        accentColor = appearance.effectiveUltraDynamicPalette.glow1,
+                        onSelectStyle = { picked ->
+                            onSelectFullPlayerStyle(picked)
+                            showStylePicker = false
+                        },
+                        onDismiss = { showStylePicker = false },
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
 
