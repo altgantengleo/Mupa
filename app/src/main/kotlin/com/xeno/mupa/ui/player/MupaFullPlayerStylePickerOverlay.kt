@@ -120,8 +120,8 @@ internal data class MupaStyleCardGeometry(
     val gapPx: Float,
 ) {
     val isLandscape: Boolean = widthPx > heightPx
-    val restingScale: Float = if (isLandscape) 0.56f else 0.72f
-    val restingCenterYFrac: Float = if (isLandscape) 0.485f else 0.465f
+    val restingScale: Float = if (isLandscape) 0.56f else 0.68f
+    val restingCenterYFrac: Float = if (isLandscape) 0.485f else 0.495f
     val scale: Float = 1f + (restingScale - 1f) * progress
     val cardW: Float = widthPx * scale
     val cardH: Float = heightPx * scale
@@ -352,6 +352,12 @@ fun MupaFullPlayerStylePickerOverlay(
 
     BackHandler(enabled = selectorState.isOpen) {
         selectorState.dismiss()
+    }
+
+    LaunchedEffect(currentStyle, selectorState.isOpen) {
+        if (selectorState.isOpen) {
+            selectorState.liveStyleIndex = currentStyle.ordinal
+        }
     }
 
     val haptics = rememberMupaHaptics(

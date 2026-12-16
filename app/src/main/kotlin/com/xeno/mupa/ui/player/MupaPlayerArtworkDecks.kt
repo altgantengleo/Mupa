@@ -106,10 +106,10 @@ fun MupaVinylTurntableStage(
         val maxHeightPx = with(density) { maxHeight.toPx() }
         val statusBarTopPx = with(density) { statusBarTopDp.toPx() }
 
-        val discDiameterPx = minOf(maxWidthPx * 1.34f, maxHeightPx * 0.72f)
+        val discDiameterPx = minOf(maxWidthPx * 1.24f, maxHeightPx * 0.64f)
         val discRadiusPx = discDiameterPx * 0.5f
         val centerX = maxWidthPx * 0.14f
-        val centerY = statusBarTopPx + (maxHeightPx - statusBarTopPx) * 0.355f
+        val centerY = statusBarTopPx + (maxHeightPx - statusBarTopPx) * 0.395f
         val discCenter = Offset(centerX, centerY)
 
         val labelDiameterPx = discDiameterPx * 0.48f
@@ -117,9 +117,10 @@ fun MupaVinylTurntableStage(
         val discDiameterDp = with(density) { discDiameterPx.toDp() }
         val labelDiameterDp = with(density) { labelDiameterPx.toDp() }
 
-        // Top-right machined tonearm mount pivot (clamped gracefully on ultra-wide tablets)
+        // Top-right machined tonearm mount pivot positioned cleanly below top bar (`v`, title, Slowed, `⋮`)
+        val topBarClearancePx = with(density) { 104.dp.toPx() }
         val pivotX = minOf(maxWidthPx * 0.875f, centerX + discRadiusPx * 1.18f)
-        val pivotY = statusBarTopPx + minOf(maxWidthPx * 0.16f, discRadiusPx * 0.28f)
+        val pivotY = statusBarTopPx + topBarClearancePx + minOf(maxWidthPx * 0.04f, discRadiusPx * 0.08f)
         val pivotOffset = Offset(pivotX, pivotY)
 
         // Compute tonearm arm length & exact law-of-cosines groove sweep angles

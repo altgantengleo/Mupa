@@ -40,6 +40,7 @@ import coil3.toBitmap
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -154,6 +155,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
@@ -344,6 +346,7 @@ fun MupaPlayerOverlayHost(
         var measuredFullY by remember(isLandscapeLayout, containerMaxWidth, containerMaxHeight) { mutableFloatStateOf(Float.NaN) }
         val styleSelectorState = rememberMupaStyleSelectorState()
         val activeFullPlayerStyle = styleSelectorState.pendingCommittedStyle ?: fullPlayerStyle
+        val latestActiveFullPlayerStyle by rememberUpdatedState(activeFullPlayerStyle)
         LaunchedEffect(fullPlayerStyle) {
             if (styleSelectorState.pendingCommittedStyle == fullPlayerStyle) {
                 styleSelectorState.pendingCommittedStyle = null
@@ -556,15 +559,36 @@ fun MupaPlayerOverlayHost(
                 }
                 val startX = down.position.x
                 val startY = down.position.y
+                val downUptimeMs = down.uptimeMillis
+                val longPressTimeoutMs = 460L
+                val longPressSlopPx = with(density) { 14.dp.toPx() }
                 var lastY = startY
                 var currentDragDx = 0f
                 var lockMode = 0 // 0=belum terkunci, 1=vertikal (ciutkan), 2=horizontal (next/prev)
+                var longPressTriggered = false
                 velocityTracker.resetTracking()
                 velocityTracker.addPosition(down.uptimeMillis, down.position)
 
                 try {
                     while (true) {
-                        val event = awaitPointerEvent()
+                        val event = if (lockMode == 0 && !longPressTriggered) {
+                            val elapsed = android.os.SystemClock.uptimeMillis() - downUptimeMs
+                            val remaining = (longPressTimeoutMs - elapsed).coerceAtLeast(1L)
+                            val timedEvent = withTimeoutOrNull(remaining) { awaitPointerEvent() }
+                            if (timedEvent == null) {
+                                // Jari ditahan diam 460ms di sampul/vinyl -> buka Live Style Selector tanpa geser cover!
+                                longPressTriggered = true
+                                currentDragDx = 0f
+                                lockMode = 0
+                                coverScope.launch { fullCoverDragAnim.snapTo(0f) }
+                                haptics.confirm()
+                                styleSelectorState.open(latestActiveFullPlayerStyle)
+                                break
+                            }
+                            timedEvent
+                        } else {
+                            awaitPointerEvent()
+                        }
                         if (styleSelectorState.isVisible) {
                             currentDragDx = 0f
                             lockMode = 0
@@ -647,6 +671,9 @@ fun MupaPlayerOverlayHost(
                                 lockMode = 1
                                 lastY = change.position.y
                                 sheetState.onDragStart()
+                            } else if (absDx > longPressSlopPx || absDy > longPressSlopPx) {
+                                // Sudah bergerak keluar radius diam -> batalkan timer long-press
+                                longPressTriggered = true
                             }
                         }
                         if (lockMode == 1) {
@@ -995,9 +1022,19 @@ fun MupaPlayerOverlayHost(
                 coverCarouselAnim.snapTo(1f)
             }
 
-            LaunchedEffect(track.id, track.artworkUrl, isFullBleedMode, isLandscapeLayout) {
-                if (!sheetState.isExpanded || (isFullBleedMode && isLandscapeLayout)) {
-                    // Di Mini Player atau Landscape Full Bleed: perbarui cover langsung di tempat
+            LaunchedEffect(activeFullPlayerStyle) {
+                settledCoverTrack = track
+                incomingCoverTrack = null
+                incomingCoverReady = false
+                swipeReleaseStartProgress = 0f
+                pendingCoverStartProgress = 0f
+                fullCoverDragAnim.snapTo(0f)
+                coverCarouselAnim.snapTo(1f)
+            }
+
+            LaunchedEffect(track.id, track.artworkUrl, isFullBleedMode, isPortraitVinylMode, isLandscapeLayout) {
+                if (!sheetState.isExpanded || isPortraitVinylMode || (isFullBleedMode && isLandscapeLayout)) {
+                    // Di Mini Player, Portrait Vinyl Stage, atau Landscape Full Bleed: perbarui cover langsung di tempat
                     settledCoverTrack = track
                     incomingCoverTrack = null
                     incomingCoverReady = false
@@ -1022,6 +1059,14 @@ fun MupaPlayerOverlayHost(
                     incomingCoverReady = track.artworkUrl.isNullOrBlank() ||
                         track.artworkUrl == settledCoverTrack.artworkUrl ||
                         startP > 0.01f
+                }
+            }
+
+            // Watchdog anti-beku: jika gambar incoming tidak kunjung memanggil onSuccess/onError dalam 1,2 detik, paksa siap!
+            LaunchedEffect(incomingCoverTrack?.id, incomingCoverReady) {
+                if (incomingCoverTrack != null && !incomingCoverReady) {
+                    delay(1_200L)
+                    incomingCoverReady = true
                 }
             }
 
@@ -1059,31 +1104,33 @@ fun MupaPlayerOverlayHost(
                 Box(
                     modifier = Modifier
                         .testTag("mupa_morphing_cover")
-                        .layout { measurable, _ ->
+                        .offset {
                             val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
                             val sx = if (!measuredMiniX.isNaN()) measuredMiniX else defaultMiniX
                             val sy = if (!measuredMiniY.isNaN()) measuredMiniY else defaultMiniY
+                            if (isBleedMorphActive) {
+                                IntOffset((sx * (1f - m)).roundToInt(), (sy * (1f - m)).roundToInt())
+                            } else {
+                                val ex = if (!measuredFullX.isNaN()) measuredFullX else defaultFullX
+                                val ey = if (!measuredFullY.isNaN()) measuredFullY else defaultFullY
+                                IntOffset((sx + (ex - sx) * m).roundToInt(), (sy + (ey - sy) * m).roundToInt())
+                            }
+                        }
+                        .layout { measurable, _ ->
+                            val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
                             val wPx: Int
                             val hPx: Int
-                            val x: Int
-                            val y: Int
                             if (isBleedMorphActive) {
                                 wPx = (miniSizePx + (bleedTargetW - miniSizePx) * m).roundToInt().coerceAtLeast(1)
                                 hPx = (miniSizePx + (bleedTargetH - miniSizePx) * m).roundToInt().coerceAtLeast(1)
-                                x = (sx * (1f - m)).roundToInt()
-                                y = (sy * (1f - m)).roundToInt()
                             } else {
                                 val sizePx = (miniSizePx + (auraSizePx - miniSizePx) * m).roundToInt().coerceAtLeast(1)
                                 wPx = sizePx
                                 hPx = sizePx
-                                val ex = if (!measuredFullX.isNaN()) measuredFullX else defaultFullX
-                                val ey = if (!measuredFullY.isNaN()) measuredFullY else defaultFullY
-                                x = (sx + (ex - sx) * m).roundToInt()
-                                y = (sy + (ey - sy) * m).roundToInt()
                             }
                             val placeable = measurable.measure(Constraints.fixed(wPx, hPx))
-                            layout(0, 0) {
-                                placeable.placeRelative(x, y)
+                            layout(wPx, hPx) {
+                                placeable.placeRelative(0, 0)
                             }
                         }
                         .graphicsLayer {
@@ -1112,7 +1159,7 @@ fun MupaPlayerOverlayHost(
                         }
                         .then(
                             if (isExpandedNow) {
-                                fullCoverGestureModifier
+                                Modifier
                             } else {
                                 Modifier.clickable(
                                     enabled = coverLyricsAlpha > 0.5f,

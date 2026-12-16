@@ -498,18 +498,13 @@ internal fun FullNowPlayingContent(
                 }
             }
 
-            // Area Slot Cover / Panel Lirik Inline (tahan pada sampul untuk membuka pemilih 4 gaya pemutar)
+            // Area Slot Cover / Panel Lirik Inline (gestur swipe Next/Prev, tarik turun, & tahan 460ms Style Selector terpadu di bleedSwipeModifier)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(vertical = 10.dp)
-                    .then(bleedSwipeModifier)
-                    .pointerInput(showInlineLyrics) {
-                        if (!showInlineLyrics) {
-                            detectTapGestures(onLongPress = { onLongPressCover() })
-                        }
-                    },
+                    .then(bleedSwipeModifier),
                 contentAlignment = Alignment.Center,
             ) {
                 // Slot anchor presisi untuk cover tunggal
