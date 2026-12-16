@@ -620,327 +620,62 @@ fun MupaPlayerOverlayHost(
             }
         }
 
-        val fullCoverGestureModifier = Modifier
-            .onGloballyPositioned { coords ->
-                val pos = coords.positionInRoot()
-                gestureZoneOffsetX = pos.x - hostOriginX
-                gestureZoneOffsetY = pos.y - hostOriginY
-            }
-            .pointerInput(
-                sheetState,
-                fullWidthPx,
-                fullHeightPx,
-                fullCoverSizePx,
-                isLandscapeLayout,
-                sheetOverlayVisible,
-                playerState.isCinemaMode,
-                showInlineLyrics,
-                swipeSensitivity,
-            ) {
-                val velocityTracker = VelocityTracker()
-                val topBarClearancePx = with(density) { 104.dp.toPx() }
-                val tonearmGrabRadiusPx = with(density) { 26.dp.toPx() }
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    if (down.isConsumed || sheetState.progress < 0.5f || playerState.isCinemaMode || sheetOverlayVisible || showInlineLyrics || styleSelectorState.isVisible) {
-                        return@awaitEachGesture
-                    }
-                    // Cek dulu: apakah jari langsung menyentuh batang/headshell tonearm di mode Vinyl?
-                    val isPortraitVinylAtDown = latestActiveFullPlayerStyle == FullPlayerStyle.VINYL_TURNTABLE && !isLandscapeLayout
-                    if (isPortraitVinylAtDown && sheetState.progress >= 0.92f && latestPlayerDurationMs > 0L) {
-                        val rootDownPos = Offset(down.position.x + gestureZoneOffsetX, down.position.y + gestureZoneOffsetY)
-                        val metrics = computeVinylStageMetrics(
-                            maxWidthPx = fullWidthPx,
-                            maxHeightPx = fullHeightPx,
-                            statusBarTopPx = statusTopPx,
-                            topBarClearancePx = topBarClearancePx,
-                        )
-                        val curArmAngle = if (latestPlayerIsPlaying) {
-                            metrics.leadInAngle + (metrics.leadOutAngle - metrics.leadInAngle) * latestPlayerProgressFraction.coerceIn(0f, 1f)
-                        } else {
-                            -14f
-                        }
-                        if (isPointOnVinylTonearm(rootDownPos, metrics, curArmAngle, tonearmGrabRadiusPx)) {
-                            down.consume()
-                            val dur = latestPlayerDurationMs
-                            val startAngle = curArmAngle.coerceIn(metrics.leadInAngle, metrics.leadOutAngle)
-                            val initialFingerAngle = tonearmPointerAngleDeg(rootDownPos, metrics.pivotOffset)
-                            val grabOffset = startAngle - initialFingerAngle
-                            val span = (metrics.leadOutAngle - metrics.leadInAngle).coerceAtLeast(1f)
-                            var lastTickBucket = -1L
-                            vinylCarouselState.isTonearmScrubbing = true
-                            vinylCarouselState.tonearmScrubAngleDeg = startAngle
-                            vinylCarouselState.tonearmScrubMs = (((startAngle - metrics.leadInAngle) / span).coerceIn(0f, 1f) * dur).toLong()
-                            haptics.confirm()
-                            val heldAnimJob = coverScope.launch {
-                                val anim = Animatable(vinylCarouselState.tonearmScrubHeld)
-                                anim.animateTo(1f, tween(160)) { vinylCarouselState.tonearmScrubHeld = value }
-                            }
-                            try {
-                                while (true) {
-                                    val ev = awaitPointerEvent()
-                                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (!ch.pressed) break
-                                    ch.consume()
-                                    val pt = Offset(ch.position.x + gestureZoneOffsetX, ch.position.y + gestureZoneOffsetY)
-                                    val nextAngle = (tonearmPointerAngleDeg(pt, metrics.pivotOffset) + grabOffset)
-                                        .coerceIn(metrics.leadInAngle, metrics.leadOutAngle)
-                                    vinylCarouselState.tonearmScrubAngleDeg = nextAngle
-                                    val frac = ((nextAngle - metrics.leadInAngle) / span).coerceIn(0f, 1f)
-                                    val ms = (frac * dur).toLong()
-                                    vinylCarouselState.tonearmScrubMs = ms
-                                    val bucket = ms / 10_000L
-                                    if (bucket != lastTickBucket) {
-                                        if (lastTickBucket >= 0L) haptics.tick()
-                                        lastTickBucket = bucket
-                                    }
-                                }
-                            } finally {
-                                heldAnimJob.cancel()
-                                val finalMs = vinylCarouselState.tonearmScrubMs.coerceIn(0L, dur)
-                                latestOnSeekTo(finalMs)
-                                vinylCarouselState.isTonearmScrubbing = false
-                                coverScope.launch {
-                                    delay(360L)
-                                    val anim = Animatable(vinylCarouselState.tonearmScrubHeld)
-                                    anim.animateTo(0f, tween(280)) { vinylCarouselState.tonearmScrubHeld = value }
-                                    if (!vinylCarouselState.isTonearmScrubbing) {
-                                        vinylCarouselState.tonearmScrubMs = -1L
-                                    }
-                                }
-                            }
-                            return@awaitEachGesture
-                        }
-                    }
-                val startX = down.position.x
-                val startY = down.position.y
-                val downUptimeMs = down.uptimeMillis
-                val longPressTimeoutMs = 460L
-                val longPressSlopPx = with(density) { 14.dp.toPx() }
-                var lastY = startY
-                var currentDragDx = 0f
-                var lockMode = 0 // 0=belum terkunci, 1=vertikal (ciutkan), 2=horizontal (next/prev)
-                var longPressTriggered = false
-                var thresholdHapticFired = false
-                var vinylSkipDispatched = false
-                velocityTracker.resetTracking()
-                velocityTracker.addPosition(down.uptimeMillis, down.position)
-
-                try {
-                    while (true) {
-                        val event = if (lockMode == 0 && !longPressTriggered) {
-                            val elapsed = android.os.SystemClock.uptimeMillis() - downUptimeMs
-                            val remaining = (longPressTimeoutMs - elapsed).coerceAtLeast(1L)
-                            val timedEvent = withTimeoutOrNull(remaining) { awaitPointerEvent() }
-                            if (timedEvent == null) {
-                                // Jari ditahan diam 460ms di sampul/vinyl -> buka Live Style Selector tanpa geser cover!
-                                longPressTriggered = true
-                                currentDragDx = 0f
-                                lockMode = 0
-                                coverScope.launch { fullCoverDragAnim.snapTo(0f) }
-                                haptics.confirm()
-                                styleSelectorState.open(latestActiveFullPlayerStyle)
-                                break
-                            }
-                            timedEvent
-                        } else {
-                            awaitPointerEvent()
-                        }
-                        if (styleSelectorState.isVisible) {
-                            currentDragDx = 0f
-                            lockMode = 0
-                            coverScope.launch { fullCoverDragAnim.snapTo(0f) }
-                            break
-                        }
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        val activeStyleNow = latestActiveFullPlayerStyle
-                        val isPortraitVinylNow = activeStyleNow == FullPlayerStyle.VINYL_TURNTABLE && !isLandscapeLayout
-                        val isPortraitBleedNow = activeStyleNow == FullPlayerStyle.FULL_BLEED &&
-                            !isLandscapeLayout &&
-                            !latestTrackArtUrl.isNullOrBlank()
-                        val activeStridePx = if (isPortraitBleedNow) fullWidthPx else coverSlideStridePx
-                        val activeMaxDragPx = (activeStridePx * 0.94f).coerceAtLeast(coverMaxDragPx)
-                        if (!change.pressed) {
-                            val vel = velocityTracker.calculateVelocity()
-                            if (lockMode == 1) {
-                                sheetState.onDragEnd(
-                                    velocityYPxPerSec = vel.y,
-                                    collapseVelocityThreshold = collapseVelocityThreshold,
-                                    stayExpandedMinProgress = stayExpandedThreshold,
-                                )
-                            } else if (lockMode == 2) {
-                                val finalDx = currentDragDx
-                                val releaseP = (kotlin.math.abs(finalDx) / activeStridePx.coerceAtLeast(1f)).coerceIn(0.05f, 0.92f)
-                                val triggerNext = (finalDx <= -coverSkipThresholdPx || (finalDx < -coverSwipeDeadZonePx && vel.x <= -550f))
-                                val triggerPrev = (finalDx >= coverSkipThresholdPx || (finalDx > coverSwipeDeadZonePx && vel.x >= 550f))
-
-                                if (triggerNext) {
-                                    trackTransitionDir = 1
-                                    val preview = latestNextPreview
-                                    if (!thresholdHapticFired) haptics.tick()
-                                    if (isPortraitVinylNow) {
-                                        val vinylDiscDiameter = minOf(fullWidthPx * 1.24f, fullHeightPx * 0.64f).coerceAtLeast(1f)
-                                        val vinylStridePx = computeVinylDiscSpacingPx(fullWidthPx, fullWidthPx * 0.14f, vinylDiscDiameter * 0.5f)
-                                        val releaseVelSteps = (-vel.x / vinylStridePx.coerceAtLeast(1f)).coerceIn(0f, 5.5f)
-                                        vinylSkipDispatched = true
-                                        if (preview != null) {
-                                            vinylCarouselState.triggerOptimisticSkip(
-                                                dir = 1,
-                                                velocityStepsPerSec = releaseVelSteps,
-                                                expectedTrackId = preview.id,
-                                            )
-                                            latestRawSkipNext()
-                                        } else {
-                                            vinylCarouselState.cancelDrag(velocityStepsPerSec = releaseVelSteps)
-                                        }
-                                    } else {
-                                        val releaseVelNorm = (-vel.x / activeStridePx.coerceAtLeast(1f)).coerceIn(0f, 5.5f)
-                                        if (preview != null) {
-                                            // v2.8 Aura/Bleed Zero-Blink Fix: snap coverCarouselAnim ke releaseP exact stride + bawa kecepatan flick jari!
-                                            coverScope.launch {
-                                                coverCarouselAnim.snapTo(releaseP)
-                                                pendingCoverStartProgress = releaseP
-                                                pendingCoverReleaseVelocity = releaseVelNorm
-                                                incomingCoverTrack = preview
-                                                incomingCoverReady = true
-                                                fullCoverDragAnim.snapTo(0f)
-                                            }
-                                        } else {
-                                            swipeReleaseStartProgress = releaseP
-                                            pendingCoverReleaseVelocity = releaseVelNorm
-                                            coverScope.launch { fullCoverDragAnim.snapTo(0f) }
-                                        }
-                                        latestRawSkipNext()
-                                    }
-                                } else if (triggerPrev) {
-                                    trackTransitionDir = -1
-                                    val preview = latestPrevPreview
-                                    if (!thresholdHapticFired) haptics.tick()
-                                    if (isPortraitVinylNow) {
-                                        val vinylDiscDiameter = minOf(fullWidthPx * 1.24f, fullHeightPx * 0.64f).coerceAtLeast(1f)
-                                        val vinylStridePx = computeVinylDiscSpacingPx(fullWidthPx, fullWidthPx * 0.14f, vinylDiscDiameter * 0.5f)
-                                        val releaseVelSteps = (-vel.x / vinylStridePx.coerceAtLeast(1f)).coerceIn(-5.5f, 0f)
-                                        vinylSkipDispatched = true
-                                        if (preview != null) {
-                                            vinylCarouselState.triggerOptimisticSkip(
-                                                dir = -1,
-                                                velocityStepsPerSec = releaseVelSteps,
-                                                expectedTrackId = preview.id,
-                                            )
-                                            latestRawSkipPrev()
-                                        } else {
-                                            vinylCarouselState.cancelDrag(velocityStepsPerSec = releaseVelSteps)
-                                        }
-                                    } else {
-                                        val releaseVelNorm = (vel.x / activeStridePx.coerceAtLeast(1f)).coerceIn(0f, 5.5f)
-                                        if (preview != null) {
-                                            coverScope.launch {
-                                                coverCarouselAnim.snapTo(releaseP)
-                                                pendingCoverStartProgress = releaseP
-                                                pendingCoverReleaseVelocity = releaseVelNorm
-                                                incomingCoverTrack = preview
-                                                incomingCoverReady = true
-                                                fullCoverDragAnim.snapTo(0f)
-                                            }
-                                        } else {
-                                            swipeReleaseStartProgress = releaseP
-                                            pendingCoverReleaseVelocity = releaseVelNorm
-                                            coverScope.launch { fullCoverDragAnim.snapTo(0f) }
-                                        }
-                                        latestRawSkipPrev()
-                                    }
-                                } else {
-                                    if (isPortraitVinylNow) {
-                                        val vinylDiscDiameter = minOf(fullWidthPx * 1.24f, fullHeightPx * 0.64f).coerceAtLeast(1f)
-                                        val vinylStridePx = computeVinylDiscSpacingPx(fullWidthPx, fullWidthPx * 0.14f, vinylDiscDiameter * 0.5f)
-                                        vinylCarouselState.cancelDrag(
-                                            velocityStepsPerSec = (-vel.x / vinylStridePx.coerceAtLeast(1f)).coerceIn(-4f, 4f),
-                                        )
-                                    } else {
-                                        coverScope.launch {
-                                            fullCoverDragAnim.animateTo(
-                                                targetValue = 0f,
-                                                animationSpec = spring(
-                                                    dampingRatio = 0.96f,
-                                                    stiffness = 380f,
-                                                ),
-                                                initialVelocity = vel.x,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            break
-                        }
-                        val totalDx = change.position.x - startX
-                        val totalDy = change.position.y - startY
-                        if (lockMode == 0) {
-                            val absDx = kotlin.math.abs(totalDx)
-                            val absDy = kotlin.math.abs(totalDy)
-                            if (absDx >= coverSwipeDeadZonePx && absDx > absDy * 1.25f) {
-                                lockMode = 2
-                                if (isPortraitVinylNow) {
-                                    vinylCarouselState.beginDrag()
-                                }
-                            } else if (totalDy >= safeMinDownDragPx && totalDy > absDx * 1.35f) {
-                                lockMode = 1
-                                lastY = change.position.y
-                                sheetState.onDragStart()
-                            } else if (absDx > longPressSlopPx || absDy > longPressSlopPx) {
-                                // Sudah bergerak keluar radius diam -> batalkan timer long-press
-                                longPressTriggered = true
-                            }
-                        }
-                        if (lockMode == 1) {
-                            change.consume()
-                            val dy = change.position.y - lastY
-                            lastY = change.position.y
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            sheetState.onDragDelta(dy)
-                        } else if (lockMode == 2) {
-                            change.consume()
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            currentDragDx = totalDx.coerceIn(-activeMaxDragPx, activeMaxDragPx)
-                            val absDrag = kotlin.math.abs(currentDragDx)
-                            if (!thresholdHapticFired && absDrag >= coverSkipThresholdPx) {
-                                thresholdHapticFired = true
-                                haptics.tick()
-                            } else if (thresholdHapticFired && absDrag < coverSkipThresholdPx * 0.72f) {
-                                thresholdHapticFired = false
-                            }
-                            if (isPortraitVinylNow) {
-                                val vinylDiscDiameter = minOf(fullWidthPx * 1.24f, fullHeightPx * 0.64f).coerceAtLeast(1f)
-                                val vinylStridePx = computeVinylDiscSpacingPx(fullWidthPx, fullWidthPx * 0.14f, vinylDiscDiameter * 0.5f)
-                                vinylCarouselState.updateDrag(
-                                    totalDxPx = currentDragDx,
-                                    stridePx = vinylStridePx,
-                                    hasPrev = latestPrevPreview != null,
-                                    hasNext = latestNextPreview != null,
-                                    discDiameterPx = vinylDiscDiameter,
-                                )
-                            } else {
-                                coverScope.launch { fullCoverDragAnim.snapTo(currentDragDx) }
-                            }
-                        }
-                    }
-                } finally {
-                    if (vinylCarouselState.isDragging && !vinylSkipDispatched) {
-                        vinylCarouselState.cancelDrag()
-                    }
-                    if (lockMode == 2 && currentDragDx != 0f && incomingCoverTrack == null && !vinylSkipDispatched) {
-                        coverScope.launch {
-                            fullCoverDragAnim.animateTo(
-                                targetValue = 0f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMediumLow,
-                                ),
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        val fullCoverGestureModifier = buildFullCoverGestureModifier(
+            sheetState = sheetState,
+            density = density,
+            haptics = haptics,
+            coverScope = coverScope,
+            styleSelectorState = styleSelectorState,
+            vinylCarouselState = vinylCarouselState,
+            fullCoverDragAnim = fullCoverDragAnim,
+            coverCarouselAnim = coverCarouselAnim,
+            fullWidthPx = fullWidthPx,
+            fullHeightPx = fullHeightPx,
+            statusTopPx = statusTopPx,
+            fullCoverSizePx = fullCoverSizePx,
+            coverSlideStridePx = coverSlideStridePx,
+            coverMaxDragPx = coverMaxDragPx,
+            coverSwipeDeadZonePx = coverSwipeDeadZonePx,
+            coverSkipThresholdPx = coverSkipThresholdPx,
+            safeMinDownDragPx = safeMinDownDragPx,
+            collapseVelocityThreshold = collapseVelocityThreshold,
+            stayExpandedThreshold = stayExpandedThreshold,
+            isLandscapeLayout = isLandscapeLayout,
+            sheetOverlayVisible = sheetOverlayVisible,
+            isCinemaMode = playerState.isCinemaMode,
+            showInlineLyrics = showInlineLyrics,
+            swipeSensitivity = swipeSensitivity,
+            hostOriginXProvider = { hostOriginX },
+            hostOriginYProvider = { hostOriginY },
+            gestureZoneOffsetXProvider = { gestureZoneOffsetX },
+            gestureZoneOffsetYProvider = { gestureZoneOffsetY },
+            onGestureZoneOffset = { gx, gy ->
+                gestureZoneOffsetX = gx
+                gestureZoneOffsetY = gy
+            },
+            activeFullPlayerStyleProvider = { latestActiveFullPlayerStyle },
+            nextPreviewProvider = { latestNextPreview },
+            prevPreviewProvider = { latestPrevPreview },
+            trackArtUrlProvider = { latestTrackArtUrl },
+            playerIsPlayingProvider = { latestPlayerIsPlaying },
+            playerDurationMsProvider = { latestPlayerDurationMs },
+            playerProgressFractionProvider = { latestPlayerProgressFraction },
+            hasIncomingCoverProvider = { incomingCoverTrack != null },
+            onSetTransitionDir = { trackTransitionDir = it },
+            onStartCarouselHandoff = { releaseP, releaseVel, preview ->
+                pendingCoverStartProgress = releaseP
+                pendingCoverReleaseVelocity = releaseVel
+                incomingCoverTrack = preview
+                incomingCoverReady = true
+            },
+            onSetFallbackSwipeStart = { releaseP, releaseVel ->
+                swipeReleaseStartProgress = releaseP
+                pendingCoverReleaseVelocity = releaseVel
+            },
+            onRawSkipNext = { latestRawSkipNext() },
+            onRawSkipPrev = { latestRawSkipPrev() },
+            onSeekTo = { latestOnSeekTo(it) },
+        )
 
         val coverLyricsAlpha by animateFloatAsState(
             targetValue = if (showInlineLyrics && sheetState.isExpanded && !isLandscapeLayout) 0f else 1f,
@@ -2269,170 +2004,21 @@ fun MupaPlayerOverlayHost(
                 }
 
                 if (styleSelectorState.isVisible && sheetState.isExpanded) {
-                    val previewUdPalette = appearance.effectiveUltraDynamicPalette
-                    val previewMeltBase = if (appearance.isOledMode) Color.Black else previewUdPalette.bgDeep
-                    val previewPlayerState = remember(playerState) {
-                        playerState.copy(activeOverlay = PlayerOverlayPane.NONE, isCinemaMode = false)
-                    }
-                    MupaFullPlayerStylePickerOverlay(
-                        selectorState = styleSelectorState,
-                        currentStyle = activeFullPlayerStyle,
-                        accentColor = previewUdPalette.glow1,
-                        onSelectStyle = { picked ->
-                            onSelectFullPlayerStyle(picked)
-                        },
-                        previewContent = { previewStyle ->
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                UltraDynamicBackground(
-                                    palette = previewUdPalette,
-                                    headerOnly = false,
-                                    enableDrift = false,
-                                    isPlaying = false,
-                                )
-
-                                when (previewStyle) {
-                                    FullPlayerStyle.FULL_BLEED -> {
-                                        val artUrl = track.artworkUrl
-                                        if (!artUrl.isNullOrBlank()) {
-                                            ambientBleedBitmap?.let { bmp ->
-                                                Image(
-                                                    bitmap = bmp.asImageBitmap(),
-                                                    contentDescription = null,
-                                                    contentScale = ContentScale.Crop,
-                                                    filterQuality = FilterQuality.Low,
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .graphicsLayer {
-                                                            scaleX = 1.12f
-                                                            scaleY = 1.12f
-                                                        },
-                                                )
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .background(
-                                                        if (isLandscapeLayout) {
-                                                            Brush.horizontalGradient(
-                                                                0.0f to previewMeltBase.copy(alpha = 0.16f),
-                                                                0.45f to previewMeltBase.copy(alpha = 0.38f),
-                                                                0.80f to previewMeltBase.copy(alpha = 0.68f),
-                                                                1.0f to previewMeltBase.copy(alpha = 0.80f),
-                                                            )
-                                                        } else {
-                                                            Brush.verticalGradient(
-                                                                0.0f to Color.Transparent,
-                                                                0.42f to Color.Transparent,
-                                                                0.58f to previewMeltBase.copy(alpha = 0.36f),
-                                                                0.78f to previewMeltBase.copy(alpha = 0.68f),
-                                                                1.0f to previewMeltBase.copy(alpha = 0.84f),
-                                                            )
-                                                        },
-                                                    ),
-                                            )
-                                            val dataModel: Any = if (artUrl.startsWith("/")) File(artUrl) else artUrl
-                                            val cacheKey = "mupa_cover_${track.id}"
-                                            AsyncImage(
-                                                model = ImageRequest.Builder(coverContext)
-                                                    .data(dataModel)
-                                                    .size(768)
-                                                    .memoryCacheKey(cacheKey)
-                                                    .placeholderMemoryCacheKey(cacheKey)
-                                                    .crossfade(false)
-                                                    .build(),
-                                                contentDescription = track.title,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier
-                                                    .align(Alignment.TopStart)
-                                                    .then(
-                                                        if (isLandscapeLayout) {
-                                                            Modifier
-                                                                .fillMaxWidth(0.58f)
-                                                                .fillMaxHeight()
-                                                        } else {
-                                                            Modifier
-                                                                .fillMaxWidth()
-                                                                .fillMaxHeight(0.70f)
-                                                        },
-                                                    )
-                                                    .graphicsLayer {
-                                                        compositingStrategy = CompositingStrategy.Offscreen
-                                                    }
-                                                    .drawWithContent {
-                                                        drawContent()
-                                                        drawRect(
-                                                            brush = if (isLandscapeLayout) quinticRightEraseMask else quinticBottomEraseMask,
-                                                            blendMode = BlendMode.DstOut,
-                                                        )
-                                                    },
-                                            )
-                                        }
-                                    }
-
-                                    FullPlayerStyle.VINYL_TURNTABLE -> {
-                                        if (!isLandscapeLayout) {
-                                            MupaVinylTurntableStage(
-                                                artworkUrl = track.artworkUrl,
-                                                title = track.title,
-                                                isPlaying = true,
-                                                progressFraction = playerState.progressFraction.coerceIn(0.15f, 0.75f),
-                                                accentColor = previewUdPalette.glow1,
-                                                statusBarTopDp = statusBarTopDp,
-                                                isPreview = true,
-                                                modifier = Modifier.fillMaxSize(),
-                                            )
-                                        }
-                                    }
-
-                                    FullPlayerStyle.MUPA_AURA -> Unit
-                                }
-
-                                // Top scrim identik dengan live Full Player
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopCenter)
-                                        .fillMaxWidth()
-                                        .height(statusBarTopDp + if (previewStyle == FullPlayerStyle.FULL_BLEED) 88.dp else 36.dp)
-                                        .background(
-                                            Brush.verticalGradient(
-                                                0.0f to Color.Black.copy(alpha = if (previewStyle == FullPlayerStyle.FULL_BLEED) 0.54f else 0.42f),
-                                                0.55f to Color.Black.copy(alpha = if (previewStyle == FullPlayerStyle.FULL_BLEED) 0.22f else 0.12f),
-                                                1.0f to Color.Transparent,
-                                            ),
-                                        ),
-                                )
-
-                                FullNowPlayingContent(
-                                    track = track,
-                                    stripArtistName = stripArtistName,
-                                    playerState = previewPlayerState,
-                                    progressProvider = { 1f },
-                                    positionProvider = positionProvider,
-                                    maxWidthDp = containerMaxWidth,
-                                    maxHeightDp = containerMaxHeight,
-                                    renderEmbeddedCover = previewStyle == FullPlayerStyle.MUPA_AURA ||
-                                        (previewStyle == FullPlayerStyle.VINYL_TURNTABLE && isLandscapeLayout),
-                                    onCollapse = {},
-                                    onTogglePlayPause = {},
-                                    onSeekTo = {},
-                                    onSkipNext = {},
-                                    onSkipPrevious = {},
-                                    onToggleShuffle = {},
-                                    onCycleRepeat = {},
-                                    onToggleFavorite = {},
-                                    onToggleLyrics = {},
-                                    onOpenQueue = {},
-                                    onOpenEqualizer = {},
-                                    onOpenCinema = {},
-                                    onAdjustLyricsOffset = {},
-                                    onResetLyricsOffset = {},
-                                    onCycleSleepTimer = {},
-                                    fullPlayerStyle = previewStyle,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize(),
+                    MupaStyleSelectorPreviewHost(
+                        styleSelectorState = styleSelectorState,
+                        activeFullPlayerStyle = activeFullPlayerStyle,
+                        track = track,
+                        stripArtistName = stripArtistName,
+                        playerState = playerState,
+                        positionProvider = positionProvider,
+                        containerMaxWidth = containerMaxWidth,
+                        containerMaxHeight = containerMaxHeight,
+                        statusBarTopDp = statusBarTopDp,
+                        isLandscapeLayout = isLandscapeLayout,
+                        ambientBleedBitmap = ambientBleedBitmap,
+                        quinticBottomEraseMask = quinticBottomEraseMask,
+                        quinticRightEraseMask = quinticRightEraseMask,
+                        onSelectFullPlayerStyle = onSelectFullPlayerStyle,
                     )
                 }
 
@@ -2523,6 +2109,542 @@ fun MupaPlayerOverlayHost(
             }
         }
     }
+}
+
+private fun buildFullCoverGestureModifier(
+    sheetState: MupaPlayerSheetState,
+    density: androidx.compose.ui.unit.Density,
+    haptics: com.xeno.mupa.core.designsystem.haptic.MupaHaptics,
+    coverScope: kotlinx.coroutines.CoroutineScope,
+    styleSelectorState: MupaStyleSelectorState,
+    vinylCarouselState: MupaVinylCarouselState,
+    fullCoverDragAnim: Animatable<Float, *>,
+    coverCarouselAnim: Animatable<Float, *>,
+    fullWidthPx: Float,
+    fullHeightPx: Float,
+    statusTopPx: Float,
+    fullCoverSizePx: Float,
+    coverSlideStridePx: Float,
+    coverMaxDragPx: Float,
+    coverSwipeDeadZonePx: Float,
+    coverSkipThresholdPx: Float,
+    safeMinDownDragPx: Float,
+    collapseVelocityThreshold: Float,
+    stayExpandedThreshold: Float,
+    isLandscapeLayout: Boolean,
+    sheetOverlayVisible: Boolean,
+    isCinemaMode: Boolean,
+    showInlineLyrics: Boolean,
+    swipeSensitivity: Int,
+    hostOriginXProvider: () -> Float,
+    hostOriginYProvider: () -> Float,
+    gestureZoneOffsetXProvider: () -> Float,
+    gestureZoneOffsetYProvider: () -> Float,
+    onGestureZoneOffset: (Float, Float) -> Unit,
+    activeFullPlayerStyleProvider: () -> FullPlayerStyle,
+    nextPreviewProvider: () -> Track?,
+    prevPreviewProvider: () -> Track?,
+    trackArtUrlProvider: () -> String?,
+    playerIsPlayingProvider: () -> Boolean,
+    playerDurationMsProvider: () -> Long,
+    playerProgressFractionProvider: () -> Float,
+    hasIncomingCoverProvider: () -> Boolean,
+    onSetTransitionDir: (Int) -> Unit,
+    onStartCarouselHandoff: (Float, Float, Track) -> Unit,
+    onSetFallbackSwipeStart: (Float, Float) -> Unit,
+    onRawSkipNext: () -> Unit,
+    onRawSkipPrev: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+): Modifier = Modifier
+    .onGloballyPositioned { coords ->
+        val pos = coords.positionInRoot()
+        onGestureZoneOffset(pos.x - hostOriginXProvider(), pos.y - hostOriginYProvider())
+    }
+    .pointerInput(
+        sheetState,
+        fullWidthPx,
+        fullHeightPx,
+        fullCoverSizePx,
+        isLandscapeLayout,
+        sheetOverlayVisible,
+        isCinemaMode,
+        showInlineLyrics,
+        swipeSensitivity,
+    ) {
+        val velocityTracker = VelocityTracker()
+        val topBarClearancePx = with(density) { 104.dp.toPx() }
+        val tonearmGrabRadiusPx = with(density) { 26.dp.toPx() }
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (down.isConsumed || sheetState.progress < 0.5f || isCinemaMode || sheetOverlayVisible || showInlineLyrics || styleSelectorState.isVisible) {
+                return@awaitEachGesture
+            }
+            val isPortraitVinylAtDown = activeFullPlayerStyleProvider() == FullPlayerStyle.VINYL_TURNTABLE && !isLandscapeLayout
+            val durAtDown = playerDurationMsProvider()
+            if (isPortraitVinylAtDown && sheetState.progress >= 0.92f && durAtDown > 0L) {
+                val rootDownPos = Offset(down.position.x + gestureZoneOffsetXProvider(), down.position.y + gestureZoneOffsetYProvider())
+                val metrics = computeVinylStageMetrics(
+                    maxWidthPx = fullWidthPx,
+                    maxHeightPx = fullHeightPx,
+                    statusBarTopPx = statusTopPx,
+                    topBarClearancePx = topBarClearancePx,
+                )
+                val curArmAngle = if (playerIsPlayingProvider()) {
+                    metrics.leadInAngle + (metrics.leadOutAngle - metrics.leadInAngle) * playerProgressFractionProvider().coerceIn(0f, 1f)
+                } else {
+                    -14f
+                }
+                if (isPointOnVinylTonearm(rootDownPos, metrics, curArmAngle, tonearmGrabRadiusPx)) {
+                    down.consume()
+                    val startAngle = curArmAngle.coerceIn(metrics.leadInAngle, metrics.leadOutAngle)
+                    val initialFingerAngle = tonearmPointerAngleDeg(rootDownPos, metrics.pivotOffset)
+                    val grabOffset = startAngle - initialFingerAngle
+                    val span = (metrics.leadOutAngle - metrics.leadInAngle).coerceAtLeast(1f)
+                    var lastTickBucket = -1L
+                    vinylCarouselState.isTonearmScrubbing = true
+                    vinylCarouselState.tonearmScrubAngleDeg = startAngle
+                    vinylCarouselState.tonearmScrubMs = (((startAngle - metrics.leadInAngle) / span).coerceIn(0f, 1f) * durAtDown).toLong()
+                    haptics.confirm()
+                    val heldAnimJob = coverScope.launch {
+                        val anim = Animatable(vinylCarouselState.tonearmScrubHeld)
+                        anim.animateTo(1f, tween(160)) { vinylCarouselState.tonearmScrubHeld = value }
+                    }
+                    try {
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!ch.pressed) break
+                            ch.consume()
+                            val pt = Offset(ch.position.x + gestureZoneOffsetXProvider(), ch.position.y + gestureZoneOffsetYProvider())
+                            val nextAngle = (tonearmPointerAngleDeg(pt, metrics.pivotOffset) + grabOffset)
+                                .coerceIn(metrics.leadInAngle, metrics.leadOutAngle)
+                            vinylCarouselState.tonearmScrubAngleDeg = nextAngle
+                            val frac = ((nextAngle - metrics.leadInAngle) / span).coerceIn(0f, 1f)
+                            val ms = (frac * durAtDown).toLong()
+                            vinylCarouselState.tonearmScrubMs = ms
+                            val bucket = ms / 10_000L
+                            if (bucket != lastTickBucket) {
+                                if (lastTickBucket >= 0L) haptics.tick()
+                                lastTickBucket = bucket
+                            }
+                        }
+                    } finally {
+                        heldAnimJob.cancel()
+                        val finalMs = vinylCarouselState.tonearmScrubMs.coerceIn(0L, durAtDown)
+                        onSeekTo(finalMs)
+                        vinylCarouselState.isTonearmScrubbing = false
+                        coverScope.launch {
+                            delay(360L)
+                            val anim = Animatable(vinylCarouselState.tonearmScrubHeld)
+                            anim.animateTo(0f, tween(280)) { vinylCarouselState.tonearmScrubHeld = value }
+                            if (!vinylCarouselState.isTonearmScrubbing) {
+                                vinylCarouselState.tonearmScrubMs = -1L
+                            }
+                        }
+                    }
+                    return@awaitEachGesture
+                }
+            }
+            val startX = down.position.x
+            val startY = down.position.y
+            val downUptimeMs = down.uptimeMillis
+            val longPressTimeoutMs = 460L
+            val longPressSlopPx = with(density) { 14.dp.toPx() }
+            var lastY = startY
+            var currentDragDx = 0f
+            var lockMode = 0
+            var longPressTriggered = false
+            var thresholdHapticFired = false
+            var vinylSkipDispatched = false
+            velocityTracker.resetTracking()
+            velocityTracker.addPosition(down.uptimeMillis, down.position)
+
+            try {
+                while (true) {
+                    val event = if (lockMode == 0 && !longPressTriggered) {
+                        val elapsed = android.os.SystemClock.uptimeMillis() - downUptimeMs
+                        val remaining = (longPressTimeoutMs - elapsed).coerceAtLeast(1L)
+                        val timedEvent = withTimeoutOrNull(remaining) { awaitPointerEvent() }
+                        if (timedEvent == null) {
+                            longPressTriggered = true
+                            currentDragDx = 0f
+                            lockMode = 0
+                            coverScope.launch { fullCoverDragAnim.snapTo(0f) }
+                            haptics.confirm()
+                            styleSelectorState.open(activeFullPlayerStyleProvider())
+                            break
+                        }
+                        timedEvent
+                    } else {
+                        awaitPointerEvent()
+                    }
+                    if (styleSelectorState.isVisible) {
+                        currentDragDx = 0f
+                        lockMode = 0
+                        coverScope.launch { fullCoverDragAnim.snapTo(0f) }
+                        break
+                    }
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    val activeStyleNow = activeFullPlayerStyleProvider()
+                    val isPortraitVinylNow = activeStyleNow == FullPlayerStyle.VINYL_TURNTABLE && !isLandscapeLayout
+                    val isPortraitBleedNow = activeStyleNow == FullPlayerStyle.FULL_BLEED &&
+                        !isLandscapeLayout &&
+                        !trackArtUrlProvider().isNullOrBlank()
+                    val activeStridePx = if (isPortraitBleedNow) fullWidthPx else coverSlideStridePx
+                    val activeMaxDragPx = (activeStridePx * 0.94f).coerceAtLeast(coverMaxDragPx)
+                    if (!change.pressed) {
+                        val vel = velocityTracker.calculateVelocity()
+                        if (lockMode == 1) {
+                            sheetState.onDragEnd(
+                                velocityYPxPerSec = vel.y,
+                                collapseVelocityThreshold = collapseVelocityThreshold,
+                                stayExpandedMinProgress = stayExpandedThreshold,
+                            )
+                        } else if (lockMode == 2) {
+                            val finalDx = currentDragDx
+                            val releaseP = (kotlin.math.abs(finalDx) / activeStridePx.coerceAtLeast(1f)).coerceIn(0.05f, 0.92f)
+                            val triggerNext = (finalDx <= -coverSkipThresholdPx || (finalDx < -coverSwipeDeadZonePx && vel.x <= -550f))
+                            val triggerPrev = (finalDx >= coverSkipThresholdPx || (finalDx > coverSwipeDeadZonePx && vel.x >= 550f))
+
+                            if (triggerNext) {
+                                onSetTransitionDir(1)
+                                val preview = nextPreviewProvider()
+                                if (!thresholdHapticFired) haptics.tick()
+                                if (isPortraitVinylNow) {
+                                    val vinylDiscDiameter = minOf(fullWidthPx * 1.24f, fullHeightPx * 0.64f).coerceAtLeast(1f)
+                                    val vinylStridePx = computeVinylDiscSpacingPx(fullWidthPx, fullWidthPx * 0.14f, vinylDiscDiameter * 0.5f)
+                                    val releaseVelSteps = (-vel.x / vinylStridePx.coerceAtLeast(1f)).coerceIn(0f, 5.5f)
+                                    vinylSkipDispatched = true
+                                    if (preview != null) {
+                                        vinylCarouselState.triggerOptimisticSkip(
+                                            dir = 1,
+                                            velocityStepsPerSec = releaseVelSteps,
+                                            expectedTrackId = preview.id,
+                                        )
+                                        onRawSkipNext()
+                                    } else {
+                                        vinylCarouselState.cancelDrag(velocityStepsPerSec = releaseVelSteps)
+                                    }
+                                } else {
+                                    val releaseVelNorm = (-vel.x / activeStridePx.coerceAtLeast(1f)).coerceIn(0f, 5.5f)
+                                    if (preview != null) {
+                                        coverScope.launch {
+                                            coverCarouselAnim.snapTo(releaseP)
+                                            onStartCarouselHandoff(releaseP, releaseVelNorm, preview)
+                                            fullCoverDragAnim.snapTo(0f)
+                                        }
+                                    } else {
+                                        onSetFallbackSwipeStart(releaseP, releaseVelNorm)
+                                        coverScope.launch { fullCoverDragAnim.snapTo(0f) }
+                                    }
+                                    onRawSkipNext()
+                                }
+                            } else if (triggerPrev) {
+                                onSetTransitionDir(-1)
+                                val preview = prevPreviewProvider()
+                                if (!thresholdHapticFired) haptics.tick()
+                                if (isPortraitVinylNow) {
+                                    val vinylDiscDiameter = minOf(fullWidthPx * 1.24f, fullHeightPx * 0.64f).coerceAtLeast(1f)
+                                    val vinylStridePx = computeVinylDiscSpacingPx(fullWidthPx, fullWidthPx * 0.14f, vinylDiscDiameter * 0.5f)
+                                    val releaseVelSteps = (-vel.x / vinylStridePx.coerceAtLeast(1f)).coerceIn(-5.5f, 0f)
+                                    vinylSkipDispatched = true
+                                    if (preview != null) {
+                                        vinylCarouselState.triggerOptimisticSkip(
+                                            dir = -1,
+                                            velocityStepsPerSec = releaseVelSteps,
+                                            expectedTrackId = preview.id,
+                                        )
+                                        onRawSkipPrev()
+                                    } else {
+                                        vinylCarouselState.cancelDrag(velocityStepsPerSec = releaseVelSteps)
+                                    }
+                                } else {
+                                    val releaseVelNorm = (vel.x / activeStridePx.coerceAtLeast(1f)).coerceIn(0f, 5.5f)
+                                    if (preview != null) {
+                                        coverScope.launch {
+                                            coverCarouselAnim.snapTo(releaseP)
+                                            onStartCarouselHandoff(releaseP, releaseVelNorm, preview)
+                                            fullCoverDragAnim.snapTo(0f)
+                                        }
+                                    } else {
+                                        onSetFallbackSwipeStart(releaseP, releaseVelNorm)
+                                        coverScope.launch { fullCoverDragAnim.snapTo(0f) }
+                                    }
+                                    onRawSkipPrev()
+                                }
+                            } else {
+                                if (isPortraitVinylNow) {
+                                    val vinylDiscDiameter = minOf(fullWidthPx * 1.24f, fullHeightPx * 0.64f).coerceAtLeast(1f)
+                                    val vinylStridePx = computeVinylDiscSpacingPx(fullWidthPx, fullWidthPx * 0.14f, vinylDiscDiameter * 0.5f)
+                                    vinylCarouselState.cancelDrag(
+                                        velocityStepsPerSec = (-vel.x / vinylStridePx.coerceAtLeast(1f)).coerceIn(-4f, 4f),
+                                    )
+                                } else {
+                                    coverScope.launch {
+                                        fullCoverDragAnim.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = spring(
+                                                dampingRatio = 0.96f,
+                                                stiffness = 380f,
+                                            ),
+                                            initialVelocity = vel.x,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        break
+                    }
+                    val totalDx = change.position.x - startX
+                    val totalDy = change.position.y - startY
+                    if (lockMode == 0) {
+                        val absDx = kotlin.math.abs(totalDx)
+                        val absDy = kotlin.math.abs(totalDy)
+                        if (absDx >= coverSwipeDeadZonePx && absDx > absDy * 1.25f) {
+                            lockMode = 2
+                            if (isPortraitVinylNow) {
+                                vinylCarouselState.beginDrag()
+                            }
+                        } else if (totalDy >= safeMinDownDragPx && totalDy > absDx * 1.35f) {
+                            lockMode = 1
+                            lastY = change.position.y
+                            sheetState.onDragStart()
+                        } else if (absDx > longPressSlopPx || absDy > longPressSlopPx) {
+                            longPressTriggered = true
+                        }
+                    }
+                    if (lockMode == 1) {
+                        change.consume()
+                        val dy = change.position.y - lastY
+                        lastY = change.position.y
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        sheetState.onDragDelta(dy)
+                    } else if (lockMode == 2) {
+                        change.consume()
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        currentDragDx = totalDx.coerceIn(-activeMaxDragPx, activeMaxDragPx)
+                        val absDrag = kotlin.math.abs(currentDragDx)
+                        if (!thresholdHapticFired && absDrag >= coverSkipThresholdPx) {
+                            thresholdHapticFired = true
+                            haptics.tick()
+                        } else if (thresholdHapticFired && absDrag < coverSkipThresholdPx * 0.72f) {
+                            thresholdHapticFired = false
+                        }
+                        if (isPortraitVinylNow) {
+                            val vinylDiscDiameter = minOf(fullWidthPx * 1.24f, fullHeightPx * 0.64f).coerceAtLeast(1f)
+                            val vinylStridePx = computeVinylDiscSpacingPx(fullWidthPx, fullWidthPx * 0.14f, vinylDiscDiameter * 0.5f)
+                            vinylCarouselState.updateDrag(
+                                totalDxPx = currentDragDx,
+                                stridePx = vinylStridePx,
+                                hasPrev = prevPreviewProvider() != null,
+                                hasNext = nextPreviewProvider() != null,
+                                discDiameterPx = vinylDiscDiameter,
+                            )
+                        } else {
+                            coverScope.launch { fullCoverDragAnim.snapTo(currentDragDx) }
+                        }
+                    }
+                }
+            } finally {
+                if (vinylCarouselState.isDragging && !vinylSkipDispatched) {
+                    vinylCarouselState.cancelDrag()
+                }
+                if (lockMode == 2 && currentDragDx != 0f && !hasIncomingCoverProvider() && !vinylSkipDispatched) {
+                    coverScope.launch {
+                        fullCoverDragAnim.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+@Composable
+private fun MupaStyleSelectorPreviewHost(
+    styleSelectorState: MupaStyleSelectorState,
+    activeFullPlayerStyle: FullPlayerStyle,
+    track: Track,
+    stripArtistName: Boolean,
+    playerState: MupaPlayerUiState,
+    positionProvider: () -> Long,
+    containerMaxWidth: Dp,
+    containerMaxHeight: Dp,
+    statusBarTopDp: Dp,
+    isLandscapeLayout: Boolean,
+    ambientBleedBitmap: Bitmap?,
+    quinticBottomEraseMask: Brush,
+    quinticRightEraseMask: Brush,
+    onSelectFullPlayerStyle: (FullPlayerStyle) -> Unit,
+) {
+    val appearance = LocalMupaAppearance.current
+    val coverContext = LocalContext.current
+    val previewUdPalette = appearance.effectiveUltraDynamicPalette
+    val previewMeltBase = if (appearance.isOledMode) Color.Black else previewUdPalette.bgDeep
+    val previewPlayerState = remember(playerState) {
+        playerState.copy(activeOverlay = PlayerOverlayPane.NONE, isCinemaMode = false)
+    }
+    MupaFullPlayerStylePickerOverlay(
+        selectorState = styleSelectorState,
+        currentStyle = activeFullPlayerStyle,
+        accentColor = previewUdPalette.glow1,
+        onSelectStyle = onSelectFullPlayerStyle,
+        previewContent = { previewStyle ->
+            Box(modifier = Modifier.fillMaxSize()) {
+                UltraDynamicBackground(
+                    palette = previewUdPalette,
+                    headerOnly = false,
+                    enableDrift = false,
+                    isPlaying = false,
+                )
+
+                when (previewStyle) {
+                    FullPlayerStyle.FULL_BLEED -> {
+                        val artUrl = track.artworkUrl
+                        if (!artUrl.isNullOrBlank()) {
+                            ambientBleedBitmap?.let { bmp ->
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    filterQuality = FilterQuality.Low,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            scaleX = 1.12f
+                                            scaleY = 1.12f
+                                        },
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        if (isLandscapeLayout) {
+                                            Brush.horizontalGradient(
+                                                0.0f to previewMeltBase.copy(alpha = 0.16f),
+                                                0.45f to previewMeltBase.copy(alpha = 0.38f),
+                                                0.80f to previewMeltBase.copy(alpha = 0.68f),
+                                                1.0f to previewMeltBase.copy(alpha = 0.80f),
+                                            )
+                                        } else {
+                                            Brush.verticalGradient(
+                                                0.0f to Color.Transparent,
+                                                0.42f to Color.Transparent,
+                                                0.58f to previewMeltBase.copy(alpha = 0.36f),
+                                                0.78f to previewMeltBase.copy(alpha = 0.68f),
+                                                1.0f to previewMeltBase.copy(alpha = 0.84f),
+                                            )
+                                        },
+                                    ),
+                            )
+                            val dataModel: Any = if (artUrl.startsWith("/")) File(artUrl) else artUrl
+                            val cacheKey = "mupa_cover_${track.id}"
+                            AsyncImage(
+                                model = ImageRequest.Builder(coverContext)
+                                    .data(dataModel)
+                                    .size(768)
+                                    .memoryCacheKey(cacheKey)
+                                    .placeholderMemoryCacheKey(cacheKey)
+                                    .crossfade(false)
+                                    .build(),
+                                contentDescription = track.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .then(
+                                        if (isLandscapeLayout) {
+                                            Modifier
+                                                .fillMaxWidth(0.58f)
+                                                .fillMaxHeight()
+                                        } else {
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .fillMaxHeight(0.70f)
+                                        },
+                                    )
+                                    .graphicsLayer {
+                                        compositingStrategy = CompositingStrategy.Offscreen
+                                    }
+                                    .drawWithContent {
+                                        drawContent()
+                                        drawRect(
+                                            brush = if (isLandscapeLayout) quinticRightEraseMask else quinticBottomEraseMask,
+                                            blendMode = BlendMode.DstOut,
+                                        )
+                                    },
+                            )
+                        }
+                    }
+
+                    FullPlayerStyle.VINYL_TURNTABLE -> {
+                        if (!isLandscapeLayout) {
+                            MupaVinylTurntableStage(
+                                artworkUrl = track.artworkUrl,
+                                title = track.title,
+                                isPlaying = true,
+                                progressFraction = playerState.progressFraction.coerceIn(0.15f, 0.75f),
+                                accentColor = previewUdPalette.glow1,
+                                statusBarTopDp = statusBarTopDp,
+                                isPreview = true,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+
+                    FullPlayerStyle.MUPA_AURA -> Unit
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(statusBarTopDp + if (previewStyle == FullPlayerStyle.FULL_BLEED) 88.dp else 36.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = if (previewStyle == FullPlayerStyle.FULL_BLEED) 0.54f else 0.42f),
+                                0.55f to Color.Black.copy(alpha = if (previewStyle == FullPlayerStyle.FULL_BLEED) 0.22f else 0.12f),
+                                1.0f to Color.Transparent,
+                            ),
+                        ),
+                )
+
+                FullNowPlayingContent(
+                    track = track,
+                    stripArtistName = stripArtistName,
+                    playerState = previewPlayerState,
+                    progressProvider = { 1f },
+                    positionProvider = positionProvider,
+                    maxWidthDp = containerMaxWidth,
+                    maxHeightDp = containerMaxHeight,
+                    renderEmbeddedCover = previewStyle == FullPlayerStyle.MUPA_AURA ||
+                        (previewStyle == FullPlayerStyle.VINYL_TURNTABLE && isLandscapeLayout),
+                    onCollapse = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onSkipNext = {},
+                    onSkipPrevious = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onToggleFavorite = {},
+                    onToggleLyrics = {},
+                    onOpenQueue = {},
+                    onOpenEqualizer = {},
+                    onOpenCinema = {},
+                    onAdjustLyricsOffset = {},
+                    onResetLyricsOffset = {},
+                    onCycleSleepTimer = {},
+                    fullPlayerStyle = previewStyle,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        },
+        modifier = Modifier.fillMaxSize(),
+    )
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawVinylLabelFinishOverlay() {
