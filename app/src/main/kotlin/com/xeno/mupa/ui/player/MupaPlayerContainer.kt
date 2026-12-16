@@ -546,6 +546,17 @@ fun MupaPlayerOverlayHost(
         val latestTrackId by rememberUpdatedState(track.id)
         val latestTrackArtUrl by rememberUpdatedState(track.artworkUrl)
         val vinylDiscAngle = remember { mutableFloatStateOf(0f) }
+        var vinylCollapseStartDeg by remember { mutableFloatStateOf(0f) }
+        val vinylPlatterDipAnim = remember { Animatable(0f) }
+        LaunchedEffect(sheetState.isSettledExpanded, sheetState.isCollapsed) {
+            if (sheetState.isCollapsed) {
+                vinylDiscAngle.floatValue = 0f
+                vinylCollapseStartDeg = 0f
+            } else if (!sheetState.isSettledExpanded) {
+                val rawDeg = ((vinylDiscAngle.floatValue % 360f) + 360f) % 360f
+                vinylCollapseStartDeg = if (rawDeg > 180f) rawDeg - 360f else rawDeg
+            }
+        }
 
         // State deck carousel dideklarasikan sebelum gesture modifier agar saat jari dilepas bisa langsung handoff 0ms!
         val coverContext = LocalContext.current
@@ -554,6 +565,7 @@ fun MupaPlayerOverlayHost(
         var incomingCoverTrack by remember { mutableStateOf<Track?>(null) }
         var incomingCoverReady by remember { mutableStateOf(false) }
         var pendingCoverStartProgress by remember { mutableFloatStateOf(0f) }
+        var pendingCoverReleaseVelocity by remember { mutableFloatStateOf(0f) }
         val coverCarouselAnim = remember { Animatable(1f) }
 
         val fullCoverGestureModifier = Modifier.pointerInput(
@@ -639,33 +651,42 @@ fun MupaPlayerOverlayHost(
                                     trackTransitionDir = 1
                                     val preview = latestNextPreview
                                     if (!thresholdHapticFired) haptics.tick()
+                                    val releaseVelNorm = (-vel.x / activeStridePx.coerceAtLeast(1f)).coerceIn(0f, 5.5f)
                                     if (isPortraitVinylNow) {
-                                        // Handoff mulus ke animasi record-swap Vinyl tanpa snap-back ke tengah!
+                                        // Handoff mulus platter Vinyl kembali ke tengah (bawa momentum jari) + slide mulus cover di dalam label!
                                         vinylSkipDispatched = true
-                                        val expectedId = latestTrackId
                                         coverScope.launch {
-                                            delay(240L)
-                                            if (latestTrackId == expectedId && kotlin.math.abs(fullCoverDragAnim.value) > 0.5f) {
-                                                fullCoverDragAnim.animateTo(
-                                                    targetValue = 0f,
-                                                    animationSpec = spring(
-                                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                                        stiffness = Spring.StiffnessMediumLow,
-                                                    ),
-                                                )
+                                            fullCoverDragAnim.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(
+                                                    dampingRatio = 0.94f,
+                                                    stiffness = 280f,
+                                                ),
+                                                initialVelocity = vel.x * 0.45f,
+                                            )
+                                        }
+                                        if (preview != null) {
+                                            coverScope.launch {
+                                                coverCarouselAnim.snapTo(0f)
+                                                pendingCoverStartProgress = 0f
+                                                pendingCoverReleaseVelocity = releaseVelNorm.coerceAtMost(3.5f)
+                                                incomingCoverTrack = preview
+                                                incomingCoverReady = true
                                             }
                                         }
                                     } else if (preview != null) {
-                                        // v2.8 Aura/Bleed Zero-Blink Fix: snap coverCarouselAnim ke releaseP exact stride SEBELUM reset drag!
+                                        // v2.8 Aura/Bleed Zero-Blink Fix: snap coverCarouselAnim ke releaseP exact stride + bawa kecepatan flick jari!
                                         coverScope.launch {
                                             coverCarouselAnim.snapTo(releaseP)
                                             pendingCoverStartProgress = releaseP
+                                            pendingCoverReleaseVelocity = releaseVelNorm
                                             incomingCoverTrack = preview
                                             incomingCoverReady = true
                                             fullCoverDragAnim.snapTo(0f)
                                         }
                                     } else {
                                         swipeReleaseStartProgress = releaseP
+                                        pendingCoverReleaseVelocity = releaseVelNorm
                                         coverScope.launch { fullCoverDragAnim.snapTo(0f) }
                                     }
                                     latestSkipNext()
@@ -673,31 +694,40 @@ fun MupaPlayerOverlayHost(
                                     trackTransitionDir = -1
                                     val preview = latestPrevPreview
                                     if (!thresholdHapticFired) haptics.tick()
+                                    val releaseVelNorm = (vel.x / activeStridePx.coerceAtLeast(1f)).coerceIn(0f, 5.5f)
                                     if (isPortraitVinylNow) {
                                         vinylSkipDispatched = true
-                                        val expectedId = latestTrackId
                                         coverScope.launch {
-                                            delay(240L)
-                                            if (latestTrackId == expectedId && kotlin.math.abs(fullCoverDragAnim.value) > 0.5f) {
-                                                fullCoverDragAnim.animateTo(
-                                                    targetValue = 0f,
-                                                    animationSpec = spring(
-                                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                                        stiffness = Spring.StiffnessMediumLow,
-                                                    ),
-                                                )
+                                            fullCoverDragAnim.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(
+                                                    dampingRatio = 0.94f,
+                                                    stiffness = 280f,
+                                                ),
+                                                initialVelocity = vel.x * 0.45f,
+                                            )
+                                        }
+                                        if (preview != null) {
+                                            coverScope.launch {
+                                                coverCarouselAnim.snapTo(0f)
+                                                pendingCoverStartProgress = 0f
+                                                pendingCoverReleaseVelocity = releaseVelNorm.coerceAtMost(3.5f)
+                                                incomingCoverTrack = preview
+                                                incomingCoverReady = true
                                             }
                                         }
                                     } else if (preview != null) {
                                         coverScope.launch {
                                             coverCarouselAnim.snapTo(releaseP)
                                             pendingCoverStartProgress = releaseP
+                                            pendingCoverReleaseVelocity = releaseVelNorm
                                             incomingCoverTrack = preview
                                             incomingCoverReady = true
                                             fullCoverDragAnim.snapTo(0f)
                                         }
                                     } else {
                                         swipeReleaseStartProgress = releaseP
+                                        pendingCoverReleaseVelocity = releaseVelNorm
                                         coverScope.launch { fullCoverDragAnim.snapTo(0f) }
                                     }
                                     latestSkipPrev()
@@ -706,9 +736,10 @@ fun MupaPlayerOverlayHost(
                                         fullCoverDragAnim.animateTo(
                                             targetValue = 0f,
                                             animationSpec = spring(
-                                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                                stiffness = Spring.StiffnessMediumLow,
+                                                dampingRatio = 0.96f,
+                                                stiffness = 380f,
                                             ),
+                                            initialVelocity = vel.x,
                                         )
                                     }
                                 }
@@ -937,16 +968,14 @@ fun MupaPlayerOverlayHost(
                             progressFraction = effectiveVinylProgress,
                             accentColor = udPalette.glow1,
                             statusBarTopDp = statusBarTopDp,
-                            trackKey = settledCoverTrack.id,
+                            renderCenterLabel = false,
+                            trackKey = track.id,
                             transitionDir = trackTransitionDir,
                             dragOffsetPxProvider = { fullCoverDragAnim.value },
+                            platterDipPxProvider = { vinylPlatterDipAnim.value },
                             morphProgressProvider = progressProvider,
                             sharedDiscAngle = vinylDiscAngle,
-                            onConsumeDragForSwap = {
-                                val startPx = fullCoverDragAnim.value * 0.48f
-                                coverScope.launch { fullCoverDragAnim.snapTo(0f) }
-                                startPx
-                            },
+                            isSettledExpanded = sheetState.isSettledExpanded,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
@@ -1057,11 +1086,8 @@ fun MupaPlayerOverlayHost(
                         .then(miniGestureModifier)
                         .graphicsLayer {
                             val miniP = MupaPlayerMorphMath.miniContentAlpha(progressProvider())
-                            alpha = miniP
-                            val miniScale = 0.965f + 0.035f * miniP
-                            scaleX = miniScale
-                            scaleY = miniScale
-                            translationY = -(1f - miniP) * 10.dp.toPx()
+                            // Smoothstep alpha tanpa geser/skala agar mupa_morphing_cover mendarat 0.0px presisi ke slot Mini Player!
+                            alpha = miniP * miniP * (3f - 2f * miniP)
                         },
                 )
             }
@@ -1111,15 +1137,30 @@ fun MupaPlayerOverlayHost(
             }
 
             LaunchedEffect(track.id, track.artworkUrl, isFullBleedMode, isPortraitVinylMode, isLandscapeLayout) {
-                if (!sheetState.isExpanded || isPortraitVinylMode || (isFullBleedMode && isLandscapeLayout)) {
-                    // Di Mini Player, Portrait Vinyl Stage, atau Landscape Full Bleed: perbarui cover langsung di tempat
+                if (!sheetState.isExpanded || (isFullBleedMode && isLandscapeLayout)) {
+                    // Di Mini Player atau Landscape Full Bleed: perbarui cover langsung di tempat
                     settledCoverTrack = track
                     incomingCoverTrack = null
                     incomingCoverReady = false
                     swipeReleaseStartProgress = 0f
                     pendingCoverStartProgress = 0f
+                    pendingCoverReleaseVelocity = 0f
                     coverCarouselAnim.snapTo(1f)
                     return@LaunchedEffect
+                }
+                if (isPortraitVinylMode && track.id != settledCoverTrack.id && kotlin.math.abs(fullCoverDragAnim.value) < 2f) {
+                    // Nudge fisik halus saat menekan tombol Next/Prev di mode Vinyl
+                    val dipPx = with(density) { 14.dp.toPx() } * -trackTransitionDir.toFloat()
+                    coverScope.launch {
+                        vinylPlatterDipAnim.animateTo(
+                            targetValue = dipPx,
+                            animationSpec = tween(durationMillis = 120, easing = CubicBezierEasing(0.3f, 0f, 0.2f, 1f)),
+                        )
+                        vinylPlatterDipAnim.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.92f, stiffness = 260f),
+                        )
+                    }
                 }
                 val activeIncoming = incomingCoverTrack
                 if (activeIncoming != null && activeIncoming.id == track.id) {
@@ -1156,16 +1197,19 @@ fun MupaPlayerOverlayHost(
                 val target = incomingCoverTrack
                 if (target != null && incomingCoverReady && sheetState.isExpanded) {
                     val startP = pendingCoverStartProgress.coerceIn(0f, 0.92f)
+                    val releaseVel = pendingCoverReleaseVelocity
                     pendingCoverStartProgress = 0f
+                    pendingCoverReleaseVelocity = 0f
                     if (kotlin.math.abs(coverCarouselAnim.value - startP) > 0.01f) {
                         coverCarouselAnim.snapTo(startP)
                     }
                     coverCarouselAnim.animateTo(
                         targetValue = 1f,
                         animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow,
+                            dampingRatio = 0.96f,
+                            stiffness = 340f,
                         ),
+                        initialVelocity = releaseVel,
                     )
                     settledCoverTrack = target
                     incomingCoverTrack = null
@@ -1234,25 +1278,33 @@ fun MupaPlayerOverlayHost(
                         }
                         .graphicsLayer {
                             val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
-                            val portraitVinylCoverFade = if (isPortraitVinylMode) {
-                                1f - ((m - 0.88f) / 0.08f).coerceIn(0f, 1f)
-                            } else {
-                                1f
-                            }
-                            alpha = coverLyricsAlpha * portraitVinylCoverFade
+                            alpha = coverLyricsAlpha
                             if (isPortraitVinylMode) {
-                                val rawDeg = vinylDiscAngle.floatValue % 360f
-                                val signedDeg = if (rawDeg > 180f) rawDeg - 360f else rawDeg
-                                val spinT = ((m - 0.25f) / 0.65f).coerceIn(0f, 1f)
-                                rotationZ = signedDeg * spinT * spinT * (3f - 2f * spinT)
-                                scaleX = 1f
-                                scaleY = 1f
-                                clip = false
+                                // Satu-satunya cover untuk Vinyl & Mini (0 handoff, 0 double-cover ghost, C2 mulus dari m=1..0!)
+                                val d = fullCoverDragAnim.value * m
+                                val dipPx = vinylPlatterDipAnim.value * m
+                                val dragFrac = (kotlin.math.abs(d) / vinylDiscDiameterPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                translationX = d * 0.30f + dipPx
+                                val s = 1f - 0.03f * dragFrac
+                                scaleX = s
+                                scaleY = s
+                                val currentSizePx = miniSizePx + (vinylLabelSizePx - miniSizePx) * m
+                                val miniCornerPx = 12.dp.toPx()
+                                val circleCornerPx = currentSizePx * 0.5f
+                                val ct = ((m - 0.08f) / 0.84f).coerceIn(0f, 1f)
+                                val smoothCt = ct * ct * (3f - 2f * ct)
+                                val cornerPx = miniCornerPx + (circleCornerPx - miniCornerPx) * smoothCt
+                                shape = RoundedCornerShape(cornerPx)
+                                clip = true
+                                shadowElevation = (14.dp * kotlin.math.sin(m * kotlin.math.PI.toFloat()).coerceAtLeast(0f)).toPx()
+                                ambientShadowColor = Color.Black.copy(alpha = 0.54f)
+                                spotShadowColor = Color.Black.copy(alpha = 0.64f)
                             } else if (!isBleedMorphActive) {
-                                rotationZ = 0f
+                                translationX = 0f
                                 val breathScale = 1f + (coverPlayBreath - 1f) * m
                                 scaleX = breathScale
                                 scaleY = breathScale
+                                shadowElevation = 0f
                                 if (isLandscapeLayout) {
                                     // Di Landscape Aura: clip di batas bingkai cover agar kartu Next/Prev meluncur rapi tanpa menabrak teks judul/artis!
                                     val cornerPx = lerp(12.dp, 28.dp, m).toPx()
@@ -1262,7 +1314,10 @@ fun MupaPlayerOverlayHost(
                                     clip = false
                                 }
                             } else {
-                                rotationZ = 0f
+                                translationX = 0f
+                                scaleX = 1f
+                                scaleY = 1f
+                                shadowElevation = 0f
                                 clip = false
                             }
                         }
@@ -1298,11 +1353,10 @@ fun MupaPlayerOverlayHost(
                                         (if (!isLandscapeLayout && hasNeighbor) d else d * 0.42f) * m
                                     }
                                     translationX = baseOffset
-                                    val cornerPx = lerp(12.dp, 0.dp, m).toPx()
-                                    val midFlightElevation = (16.dp * kotlin.math.sin(m * kotlin.math.PI.toFloat()).coerceAtLeast(0f)).toPx()
-                                    shadowElevation = if (dissolve > 0.004f) 0f else midFlightElevation
-                                    ambientShadowColor = Color.Black.copy(alpha = 0.54f)
-                                    spotShadowColor = Color.Black.copy(alpha = 0.64f)
+                                    // Sudut Full Bleed membulat mulus sejak awal tarikan (tanpa shadow pop di m=0.14!)
+                                    val cornerT = (1f - m).coerceIn(0f, 1f)
+                                    val cornerPx = (12.dp * (1f - (1f - cornerT) * (1f - cornerT))).toPx()
+                                    shadowElevation = 0f
                                     shape = RoundedCornerShape(cornerPx)
                                     clip = true
                                     compositingStrategy = if (dissolve > 0.004f) {
@@ -1311,21 +1365,20 @@ fun MupaPlayerOverlayHost(
                                         CompositingStrategy.Auto
                                     }
                                 } else if (isPortraitVinylMode) {
-                                    // Shared-element Circle (Vinyl Label) <-> RoundedSquare (Mini 12dp)
-                                    val currentSizePx = miniSizePx + (vinylLabelSizePx - miniSizePx) * m
-                                    val miniCornerPx = 12.dp.toPx()
-                                    val circleCornerPx = currentSizePx * 0.5f
-                                    val ct = ((m - 0.12f) / 0.72f).coerceIn(0f, 1f)
-                                    val smoothCt = ct * ct * (3f - 2f * ct)
-                                    val cornerPx = miniCornerPx + (circleCornerPx - miniCornerPx) * smoothCt
-                                    translationX = 0f
+                                    // Kartu Aktif di dalam label bundar Vinyl: geser mulus kiri/kanan hanya saat Next/Prev!
+                                    val slideActive = incomingCoverTrack != null && incomingCoverReady
+                                    val baseOffset = if (slideActive) {
+                                        -coverCarouselAnim.value * vinylLabelSizePx * trackTransitionDir.toFloat() * m
+                                    } else {
+                                        0f
+                                    }
+                                    val frac = (kotlin.math.abs(baseOffset) / vinylLabelSizePx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                    translationX = baseOffset
+                                    alpha = if (slideActive) (1f - 0.35f * frac).coerceIn(0f, 1f) else 1f
                                     scaleX = 1f
                                     scaleY = 1f
-                                    shadowElevation = (18.dp * kotlin.math.sin(m * kotlin.math.PI.toFloat()).coerceAtLeast(0f)).toPx()
-                                    ambientShadowColor = Color.Black.copy(alpha = 0.58f)
-                                    spotShadowColor = Color.Black.copy(alpha = 0.68f)
-                                    shape = RoundedCornerShape(cornerPx)
-                                    clip = true
+                                    shadowElevation = 0f
+                                    clip = false
                                     compositingStrategy = CompositingStrategy.Auto
                                 } else {
                                     val currentSizePx = lerp(miniCoverSizeDp, fullCoverSizeDp, m).toPx()
@@ -1417,6 +1470,18 @@ fun MupaPlayerOverlayHost(
                                             val s = 1f + (coverPlayBreath - 1f) * m
                                             scaleX = s
                                             scaleY = s
+                                            rotationZ = 0f
+                                        } else if (isPortraitVinylMode) {
+                                            val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
+                                            val spinDeg = if (m >= 0.99f) {
+                                                vinylDiscAngle.floatValue + (fullCoverDragAnim.value / vinylDiscDiameterPx.coerceAtLeast(1f)) * 14f
+                                            } else {
+                                                val spinT = ((m - 0.15f) / 0.80f).coerceIn(0f, 1f)
+                                                vinylCollapseStartDeg * spinT * spinT * (3f - 2f * spinT)
+                                            }
+                                            rotationZ = spinDeg
+                                        } else {
+                                            rotationZ = 0f
                                         }
                                     },
                             )
@@ -1447,8 +1512,8 @@ fun MupaPlayerOverlayHost(
                         }
                     }
 
-                    // Kartu Kanan (Next Preview / Incoming Next): aktif di Aura (Portrait & Landscape) + Portrait Full Bleed!
-                    if (!isPortraitVinylMode && (!isBleedMorphActive || !isLandscapeLayout) && isExpandedNow && rightCardTrack != null) {
+                    // Kartu Kanan (Next Preview / Incoming Next): aktif di Aura (Portrait & Landscape), Portrait Full Bleed, & Portrait Vinyl!
+                    if ((!isBleedMorphActive || !isLandscapeLayout) && isExpandedNow && rightCardTrack != null) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1456,6 +1521,7 @@ fun MupaPlayerOverlayHost(
                                     val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
                                     val currentSizePx = lerp(miniCoverSizeDp, fullCoverSizeDp, m).toPx()
                                     val stridePx = when {
+                                        isPortraitVinylMode -> vinylLabelSizePx
                                         isBleedMorphActive -> fullWidthPx
                                         isLandscapeLayout -> currentSizePx
                                         else -> currentSizePx + coverCardGapPx * m
@@ -1463,6 +1529,8 @@ fun MupaPlayerOverlayHost(
                                     val slideActive = incomingCoverTrack != null && incomingCoverReady && trackTransitionDir > 0
                                     val baseOffset = if (slideActive) {
                                         -coverCarouselAnim.value * stridePx
+                                    } else if (isPortraitVinylMode) {
+                                        0f
                                     } else {
                                         fullCoverDragAnim.value.coerceAtMost(0f)
                                     }
@@ -1470,11 +1538,18 @@ fun MupaPlayerOverlayHost(
                                     val frac = ((-baseOffset) / stridePx.coerceAtLeast(1f)).coerceIn(0f, 1f)
                                     alpha = when {
                                         !visible -> 0f
+                                        isPortraitVinylMode -> (0.25f + 0.75f * frac).coerceIn(0f, 1f)
                                         isLandscapeLayout -> (0.35f + 0.65f * frac).coerceIn(0f, 1f)
                                         else -> 1f
                                     }
                                     translationX = baseOffset + stridePx
-                                    if (isBleedMorphActive) {
+                                    if (isPortraitVinylMode) {
+                                        scaleX = 1f
+                                        scaleY = 1f
+                                        shadowElevation = 0f
+                                        clip = false
+                                        compositingStrategy = CompositingStrategy.Auto
+                                    } else if (isBleedMorphActive) {
                                         val dissolve = ((m - 0.14f) / 0.56f).coerceIn(0f, 1f)
                                         shape = RoundedCornerShape(0.dp)
                                         clip = true
@@ -1549,6 +1624,11 @@ fun MupaPlayerOverlayHost(
                                                 val s = 1f + (coverPlayBreath - 1f) * m
                                                 scaleX = s
                                                 scaleY = s
+                                                rotationZ = 0f
+                                            } else if (isPortraitVinylMode) {
+                                                rotationZ = vinylDiscAngle.floatValue
+                                            } else {
+                                                rotationZ = 0f
                                             }
                                         },
                                 )
@@ -1556,8 +1636,8 @@ fun MupaPlayerOverlayHost(
                         }
                     }
 
-                    // Kartu Kiri (Prev Preview / Incoming Prev): aktif di Aura (Portrait & Landscape) + Portrait Full Bleed!
-                    if (!isPortraitVinylMode && (!isBleedMorphActive || !isLandscapeLayout) && isExpandedNow && leftCardTrack != null) {
+                    // Kartu Kiri (Prev Preview / Incoming Prev): aktif di Aura (Portrait & Landscape), Portrait Full Bleed, & Portrait Vinyl!
+                    if ((!isBleedMorphActive || !isLandscapeLayout) && isExpandedNow && leftCardTrack != null) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1565,6 +1645,7 @@ fun MupaPlayerOverlayHost(
                                     val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
                                     val currentSizePx = lerp(miniCoverSizeDp, fullCoverSizeDp, m).toPx()
                                     val stridePx = when {
+                                        isPortraitVinylMode -> vinylLabelSizePx
                                         isBleedMorphActive -> fullWidthPx
                                         isLandscapeLayout -> currentSizePx
                                         else -> currentSizePx + coverCardGapPx * m
@@ -1572,6 +1653,8 @@ fun MupaPlayerOverlayHost(
                                     val slideActive = incomingCoverTrack != null && incomingCoverReady && trackTransitionDir < 0
                                     val baseOffset = if (slideActive) {
                                         coverCarouselAnim.value * stridePx
+                                    } else if (isPortraitVinylMode) {
+                                        0f
                                     } else {
                                         fullCoverDragAnim.value.coerceAtLeast(0f)
                                     }
@@ -1579,11 +1662,18 @@ fun MupaPlayerOverlayHost(
                                     val frac = (baseOffset / stridePx.coerceAtLeast(1f)).coerceIn(0f, 1f)
                                     alpha = when {
                                         !visible -> 0f
+                                        isPortraitVinylMode -> (0.25f + 0.75f * frac).coerceIn(0f, 1f)
                                         isLandscapeLayout -> (0.35f + 0.65f * frac).coerceIn(0f, 1f)
                                         else -> 1f
                                     }
                                     translationX = baseOffset - stridePx
-                                    if (isBleedMorphActive) {
+                                    if (isPortraitVinylMode) {
+                                        scaleX = 1f
+                                        scaleY = 1f
+                                        shadowElevation = 0f
+                                        clip = false
+                                        compositingStrategy = CompositingStrategy.Auto
+                                    } else if (isBleedMorphActive) {
                                         val dissolve = ((m - 0.14f) / 0.56f).coerceIn(0f, 1f)
                                         shape = RoundedCornerShape(0.dp)
                                         clip = true
@@ -1658,11 +1748,76 @@ fun MupaPlayerOverlayHost(
                                                 val s = 1f + (coverPlayBreath - 1f) * m
                                                 scaleX = s
                                                 scaleY = s
+                                                rotationZ = 0f
+                                            } else if (isPortraitVinylMode) {
+                                                rotationZ = vinylDiscAngle.floatValue
+                                            } else {
+                                                rotationZ = 0f
                                             }
                                         },
                                 )
                             }
                         }
+                    }
+
+                    // Overlay cincin label & spindle logam Vinyl di atas mupa_morphing_cover (memudar halus saat ciut ke Mini!)
+                    if (isPortraitVinylMode) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
+                                    alpha = ((m - 0.45f) / 0.48f).coerceIn(0f, 1f)
+                                }
+                                .drawBehind {
+                                    val r = size.minDimension * 0.5f
+                                    val c = Offset(r, r)
+                                    // Rim tepi halus label
+                                    drawCircle(
+                                        color = Color.White.copy(alpha = 0.20f),
+                                        radius = (r - 0.5.dp.toPx()).coerceAtLeast(1f),
+                                        center = c,
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
+                                    )
+                                    // Cincin tekan kertas label tengah
+                                    val paperR = r * 0.28f
+                                    drawCircle(
+                                        color = Color.Black.copy(alpha = 0.26f),
+                                        radius = paperR,
+                                        center = c,
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
+                                    )
+                                    drawCircle(
+                                        color = Color.White.copy(alpha = 0.10f),
+                                        radius = (paperR - 1.dp.toPx()).coerceAtLeast(1f),
+                                        center = c,
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.6.dp.toPx()),
+                                    )
+                                    // Spindle logam tengah
+                                    val spindleOuterR = (size.minDimension * 0.048f).coerceIn(4.5.dp.toPx(), 9.dp.toPx())
+                                    val spindleInnerR = spindleOuterR * 0.44f
+                                    drawCircle(
+                                        brush = Brush.radialGradient(
+                                            colors = listOf(Color(0xFFECEDF2), Color(0xFF8C909C), Color(0xFF32353F)),
+                                            center = c,
+                                            radius = spindleOuterR,
+                                        ),
+                                        radius = spindleOuterR,
+                                        center = c,
+                                    )
+                                    drawCircle(
+                                        color = Color.White.copy(alpha = 0.42f),
+                                        radius = spindleOuterR,
+                                        center = c,
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.85.dp.toPx()),
+                                    )
+                                    drawCircle(
+                                        color = Color(0xFF070709),
+                                        radius = spindleInnerR,
+                                        center = c,
+                                    )
+                                },
+                        )
                     }
                 }
             }

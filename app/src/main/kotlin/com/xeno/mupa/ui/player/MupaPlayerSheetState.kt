@@ -2,6 +2,7 @@ package com.xeno.mupa.ui.player
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -162,7 +163,7 @@ class MupaPlayerSheetState(
         }
     }
 
-    /** Lepas drag: tuntaskan ke status terdekat lewat tween proporsional (min 250 ms, 0 overshoot). */
+    /** Lepas drag: tuntaskan ke status terdekat lewat critically-damped spring yang membawa kecepatan jari 1:1 (0 overshoot, 0 rem patah). */
     fun onDragEnd(
         velocityYPxPerSec: Float,
         collapseVelocityThreshold: Float = 950f,
@@ -175,14 +176,16 @@ class MupaPlayerSheetState(
             else -> animatable.value >= stayExpandedMinProgress
         }
         val target = if (shouldExpand) 1f else 0f
-        val durationMs = MupaPlayerMorphMath.proportionalReleaseDurationMs(animatable.value, target)
+        val distance = travelDistancePx.coerceAtLeast(1f)
+        val initialProgressVelocity = (-velocityYPxPerSec / distance).coerceIn(-6f, 6f)
         scope.launch {
             animatable.animateTo(
                 targetValue = target,
-                animationSpec = tween(
-                    durationMillis = durationMs,
-                    easing = MupaPlayerMorphMath.COVER_MORPH_EASING,
+                animationSpec = spring(
+                    dampingRatio = 0.98f,
+                    stiffness = 320f,
                 ),
+                initialVelocity = initialProgressVelocity,
             )
         }
     }

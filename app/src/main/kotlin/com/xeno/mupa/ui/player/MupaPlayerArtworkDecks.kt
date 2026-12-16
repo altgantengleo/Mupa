@@ -80,12 +80,14 @@ fun MupaVinylTurntableStage(
     accentColor: Color,
     statusBarTopDp: Dp = 0.dp,
     isPreview: Boolean = false,
+    renderCenterLabel: Boolean = true,
     trackKey: String = artworkUrl ?: title,
     transitionDir: Int = 1,
     dragOffsetPxProvider: () -> Float = { 0f },
+    platterDipPxProvider: () -> Float = { 0f },
     morphProgressProvider: () -> Float = { 1f },
     sharedDiscAngle: MutableFloatState? = null,
-    onConsumeDragForSwap: (() -> Float)? = null,
+    isSettledExpanded: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val appearance = LocalMupaAppearance.current
@@ -94,62 +96,41 @@ fun MupaVinylTurntableStage(
 
     val discAngle = sharedDiscAngle ?: remember { mutableFloatStateOf(0f) }
 
-    // Record-swap state for flagship Next/Prev vinyl transition (outgoing disc glides off, new LP rolls in, tonearm lifts & drops)
+    // Brief mechanical tonearm lift & smooth spin burst when track changes (never freezes spin dead, never spawns colliding black circle!)
     var activeTrackKey by remember { mutableStateOf(trackKey) }
-    var displayedArtworkUrl by remember { mutableStateOf(artworkUrl) }
-    var displayedTitle by remember { mutableStateOf(title) }
-    var outgoingArtworkUrl by remember { mutableStateOf<String?>(null) }
-    var outgoingTitle by remember { mutableStateOf("") }
-    var activeSwapDir by remember { mutableIntStateOf(1) }
-    var swapStartDragPx by remember { mutableFloatStateOf(0f) }
-    var isSwappingDisc by remember { mutableStateOf(false) }
-    val discSwapAnim = remember { Animatable(1f) }
-    val swapEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    var isTonearmLiftingForTrackChange by remember { mutableStateOf(false) }
 
-    LaunchedEffect(trackKey, artworkUrl, title, allowMotion, isPreview) {
-        if (trackKey == activeTrackKey) {
-            displayedArtworkUrl = artworkUrl
-            displayedTitle = title
-            return@LaunchedEffect
-        }
-        if (!allowMotion || isPreview) {
-            activeTrackKey = trackKey
-            displayedArtworkUrl = artworkUrl
-            displayedTitle = title
-            outgoingArtworkUrl = null
-            swapStartDragPx = 0f
-            isSwappingDisc = false
-            discSwapAnim.snapTo(1f)
-            return@LaunchedEffect
-        }
-        val consumedDragPx = onConsumeDragForSwap?.invoke() ?: 0f
-        outgoingArtworkUrl = displayedArtworkUrl
-        outgoingTitle = displayedTitle
+    LaunchedEffect(trackKey, allowMotion, isPreview) {
+        if (trackKey == activeTrackKey) return@LaunchedEffect
         activeTrackKey = trackKey
-        displayedArtworkUrl = artworkUrl
-        displayedTitle = title
-        activeSwapDir = if (transitionDir < 0) -1 else 1
-        swapStartDragPx = consumedDragPx
-        isSwappingDisc = true
-        discSwapAnim.snapTo(0f)
-        discSwapAnim.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 360, easing = swapEase),
-        )
-        outgoingArtworkUrl = null
-        swapStartDragPx = 0f
-        isSwappingDisc = false
+        if (!allowMotion || isPreview) return@LaunchedEffect
+        isTonearmLiftingForTrackChange = true
+        val dir = if (transitionDir < 0) -1f else 1f
+        val spinBurst = Animatable(0f)
+        var lastBurst = 0f
+        spinBurst.animateTo(
+            targetValue = 26f * dir,
+            animationSpec = tween(
+                durationMillis = 320,
+                easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
+            ),
+        ) {
+            val delta = value - lastBurst
+            lastBurst = value
+            discAngle.floatValue = (discAngle.floatValue + delta + 360f) % 360f
+        }
+        isTonearmLiftingForTrackChange = false
     }
 
     // Only flip boolean on gesture/collapse threshold crossings (0 recompositions during 120 Hz frames)
     val isTonearmLiftedByGesture by remember(isPreview) {
         derivedStateOf {
-            !isPreview && (kotlin.math.abs(dragOffsetPxProvider()) > 16f || morphProgressProvider() < 0.93f)
+            !isPreview && (kotlin.math.abs(dragOffsetPxProvider()) > 16f || morphProgressProvider() < 0.94f)
         }
     }
 
-    LaunchedEffect(isPlaying, allowMotion, isSwappingDisc) {
-        if (!isPlaying || !allowMotion || isSwappingDisc) return@LaunchedEffect
+    LaunchedEffect(isPlaying, allowMotion, isSettledExpanded) {
+        if (!isPlaying || !allowMotion || !isSettledExpanded) return@LaunchedEffect
         var lastNanos = 0L
         while (isActive) {
             withFrameNanos { frameNanos ->
@@ -226,20 +207,20 @@ fun MupaVinylTurntableStage(
         )
 
         val clampedProgress = progressFraction.coerceIn(0f, 1f)
-        val tonearmEngaged = (isPlaying && !isSwappingDisc && !isTonearmLiftedByGesture) || isPreview
+        val tonearmEngaged = (isPlaying && !isTonearmLiftingForTrackChange && !isTonearmLiftedByGesture) || isPreview
         val targetTonearmAngle = if (tonearmEngaged) {
             leadInAngle + (leadOutAngle - leadInAngle) * clampedProgress
         } else {
             -14f
         }
 
-        // Keep State object (no `by` delegate) so animated value is read ONLY inside graphicsLayer
+        // Critically-damped weighted tonearm physics (0 wobble, smooth counterweight feel)
         val tonearmAngleState = animateFloatAsState(
             targetValue = targetTonearmAngle,
             animationSpec = if (allowMotion) {
                 spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessLow,
+                    dampingRatio = 0.92f,
+                    stiffness = 220f,
                 )
             } else {
                 snap()
@@ -247,105 +228,30 @@ fun MupaVinylTurntableStage(
             label = "mupaVinylStageTonearmAngle",
         )
 
-        // 0. Outgoing vinyl record gliding cleanly away during Next/Prev track swap
-        val outArt = outgoingArtworkUrl
-        if (outArt != null || isSwappingDisc) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val swapP = discSwapAnim.value
-                        val dir = activeSwapDir.toFloat()
-                        val m = morphProgressProvider().coerceIn(0f, 1f)
-                        val outAlpha = (1f - (swapP / 0.72f).coerceIn(0f, 1f)) *
-                            ((m - 0.55f) / 0.35f).coerceIn(0f, 1f)
-                        alpha = outAlpha
-                        translationX = swapStartDragPx * (1f - swapP) - dir * swapP * discDiameterPx * 0.56f
-                        translationY = swapP * 22.dp.toPx()
-                        val outScale = 1f - 0.12f * swapP
-                        scaleX = outScale
-                        scaleY = outScale
-                        rotationZ = -dir * swapP * 28f
-                        transformOrigin = discOrigin
-                    },
-            ) {
-                Spacer(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .drawBehind {
-                            drawStageVinylSurface(
-                                center = discCenter,
-                                radius = discRadiusPx,
-                                labelRadius = labelRadiusPx,
-                                isPlaying = false,
-                                accentColor = accentColor,
-                            )
-                        },
-                )
-                if (labelDiameterPx > 1f) {
-                    Box(
-                        modifier = Modifier
-                            .wrapContentSize(align = Alignment.TopStart, unbounded = true)
-                            .size(labelDiameterDp)
-                            .graphicsLayer {
-                                translationX = centerX - labelRadiusPx
-                                translationY = centerY - labelRadiusPx
-                                rotationZ = discAngle.floatValue
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        MupaArtworkBox(
-                            artworkUrl = outArt,
-                            contentDescription = outgoingTitle,
-                            size = labelDiameterDp,
-                            shape = CircleShape,
-                            enableCrossfade = false,
-                            modifier = Modifier.border(
-                                width = 1.dp,
-                                color = Color.White.copy(alpha = 0.20f),
-                                shape = CircleShape,
-                            ),
-                        )
-                    }
-                }
-            }
-        }
-
-        // 1-4. Active Vinyl Disc Group (responds physically to drag, Next/Prev roll-in, & sleeve retract on Mini collapse)
+        // 1-4. Single Continuous Weighted Vinyl Platter (C2 continuous collapse from m=1..0, 0 threshold kink!)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     val m = morphProgressProvider().coerceIn(0f, 1f)
-                    val retract = ((0.88f - m) / 0.56f).coerceIn(0f, 1f)
+                    val retract = (1f - m).coerceIn(0f, 1f)
                     val retractEase = retract * retract * (3f - 2f * retract)
-                    val morphSlideX = -retractEase * discDiameterPx * 0.38f
-                    val morphScale = 1f - 0.10f * retractEase
-                    val morphAlpha = 1f - retractEase
+                    val morphSlideX = -retractEase * discDiameterPx * 0.42f
+                    val morphScale = 1f - 0.12f * retractEase
+                    val morphAlpha = (1f - retractEase).coerceIn(0f, 1f)
 
-                    val swapP = discSwapAnim.value
-                    val dragPx = dragOffsetPxProvider()
-                    if (swapP < 0.999f) {
-                        val dir = activeSwapDir.toFloat()
-                        val inAlpha = ((swapP - 0.10f) / 0.68f).coerceIn(0f, 1f)
-                        alpha = inAlpha * morphAlpha
-                        translationX = morphSlideX + dir * (1f - swapP) * discDiameterPx * 0.34f
-                        translationY = (1f - swapP) * 26.dp.toPx()
-                        val inScale = (0.90f + 0.10f * swapP) * morphScale
-                        scaleX = inScale
-                        scaleY = inScale
-                        rotationZ = dir * (1f - swapP) * 24f
-                    } else {
-                        val dragFollowX = dragPx * 0.48f
-                        val dragFrac = (kotlin.math.abs(dragPx) / discDiameterPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                        alpha = morphAlpha
-                        translationX = morphSlideX + dragFollowX
-                        translationY = 0f
-                        val s = morphScale * (1f - 0.045f * dragFrac)
-                        scaleX = s
-                        scaleY = s
-                        rotationZ = (dragPx / discDiameterPx.coerceAtLeast(1f)) * 22f
-                    }
+                    val dragPx = dragOffsetPxProvider() * m
+                    val dipPx = platterDipPxProvider() * m
+                    val dragFollowX = dragPx * 0.30f + dipPx
+                    val dragFrac = (kotlin.math.abs(dragPx) / discDiameterPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+
+                    alpha = morphAlpha
+                    translationX = morphSlideX + dragFollowX
+                    translationY = 0f
+                    val s = morphScale * (1f - 0.03f * dragFrac)
+                    scaleX = s
+                    scaleY = s
+                    rotationZ = (dragPx / discDiameterPx.coerceAtLeast(1f)) * 14f
                     transformOrigin = discOrigin
                 },
         ) {
@@ -398,16 +304,13 @@ fun MupaVinylTurntableStage(
                     },
             )
 
-            // 4. Rotating circular album cover (48% of disc diameter) + machined metallic spindle hole
-            // Crossfades seamlessly with `mupa_morphing_cover` over morph 0.96..0.88 (0 double-cover ghosting!)
-            if (labelDiameterPx > 1f) {
+            // 4. Center label rendered directly inside stage ONLY for preview cards (live player uses unified mupa_morphing_cover -> 0 handoff!)
+            if (renderCenterLabel && labelDiameterPx > 1f) {
                 Box(
                     modifier = Modifier
                         .wrapContentSize(align = Alignment.TopStart, unbounded = true)
                         .size(labelDiameterDp)
                         .graphicsLayer {
-                            val m = morphProgressProvider().coerceIn(0f, 1f)
-                            alpha = if (isPreview) 1f else ((m - 0.88f) / 0.08f).coerceIn(0f, 1f)
                             translationX = centerX - labelRadiusPx
                             translationY = centerY - labelRadiusPx
                             rotationZ = discAngle.floatValue
@@ -415,8 +318,8 @@ fun MupaVinylTurntableStage(
                     contentAlignment = Alignment.Center,
                 ) {
                     MupaArtworkBox(
-                        artworkUrl = displayedArtworkUrl,
-                        contentDescription = displayedTitle,
+                        artworkUrl = artworkUrl,
+                        contentDescription = title,
                         size = labelDiameterDp,
                         shape = CircleShape,
                         enableCrossfade = false,
@@ -427,7 +330,6 @@ fun MupaVinylTurntableStage(
                         ),
                     )
 
-                    // Subtle pressed paper indentation ring around center spindle
                     Spacer(
                         modifier = Modifier
                             .size(labelDiameterDp * 0.28f)
@@ -449,7 +351,6 @@ fun MupaVinylTurntableStage(
                             },
                     )
 
-                    // Machined metallic spindle center hole
                     val spindleOuterDp = (labelDiameterDp * 0.095f).coerceIn(9.dp, 18.dp)
                     val spindleInnerDp = spindleOuterDp * 0.44f
                     Box(
@@ -479,16 +380,16 @@ fun MupaVinylTurntableStage(
             }
         }
 
-        // 5A. Stationary dark-anodized mounting slab & gimbal plinth in top-right (retracts gently right on Mini collapse)
+        // 5A. Stationary dark-anodized mounting slab & gimbal plinth in top-right (C2 continuous retract on Mini collapse)
         Spacer(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     val m = morphProgressProvider().coerceIn(0f, 1f)
-                    val retract = ((0.88f - m) / 0.56f).coerceIn(0f, 1f)
+                    val retract = (1f - m).coerceIn(0f, 1f)
                     val retractEase = retract * retract * (3f - 2f * retract)
-                    alpha = 1f - retractEase
-                    translationX = retractEase * 48.dp.toPx()
+                    alpha = (1f - retractEase).coerceIn(0f, 1f)
+                    translationX = retractEase * 44.dp.toPx()
                 }
                 .drawBehind {
                     drawTonearmMountingSlab(
@@ -515,10 +416,10 @@ fun MupaVinylTurntableStage(
                 .fillMaxSize()
                 .graphicsLayer {
                     val m = morphProgressProvider().coerceIn(0f, 1f)
-                    val retract = ((0.88f - m) / 0.56f).coerceIn(0f, 1f)
+                    val retract = (1f - m).coerceIn(0f, 1f)
                     val retractEase = retract * retract * (3f - 2f * retract)
-                    alpha = 1f - retractEase
-                    translationX = retractEase * 48.dp.toPx()
+                    alpha = (1f - retractEase).coerceIn(0f, 1f)
+                    translationX = retractEase * 44.dp.toPx()
                     rotationZ = tonearmAngleState.value
                     transformOrigin = armOrigin
                 }
