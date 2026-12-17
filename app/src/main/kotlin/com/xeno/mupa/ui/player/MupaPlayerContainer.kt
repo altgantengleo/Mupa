@@ -268,13 +268,14 @@ fun MupaPlayerOverlayHost(
 
     val skipNextWithDir: () -> Unit = {
         trackTransitionDir = 1
-        onSkipNext()
+        // v6.3.4: Jalankan animasi optimistik DULU di frame-0 sebelum IPC & recomposition state!
         vinylOptimisticSkipHook?.invoke(1)
+        onSkipNext()
     }
     val skipPreviousWithDir: () -> Unit = {
         trackTransitionDir = -1
-        onSkipPrevious()
         vinylOptimisticSkipHook?.invoke(-1)
+        onSkipPrevious()
     }
     val latestSkipNext by rememberUpdatedState(skipNextWithDir)
     val latestSkipPrev by rememberUpdatedState(skipPreviousWithDir)
@@ -521,8 +522,8 @@ fun MupaPlayerOverlayHost(
         val coverScope = rememberCoroutineScope()
         val fullCoverDragAnim = remember { Animatable(0f) }
         var swipeReleaseStartProgress by remember { mutableFloatStateOf(0f) }
-        val coverSwipeDeadZonePx = with(density) { 8.dp.toPx() }
-        val coverSkipThresholdPx = with(density) { 52.dp.toPx() }
+        val coverSwipeDeadZonePx = with(density) { 6.dp.toPx() }
+        val coverSkipThresholdPx = with(density) { 36.dp.toPx() }
         val coverCardGapPx = with(density) { 18.dp.toPx() }
         val coverSlideStridePx = fullCoverSizePx + coverCardGapPx
         val coverMaxDragPx = (coverSlideStridePx * 0.92f).coerceAtLeast(with(density) { 200.dp.toPx() })
@@ -617,7 +618,7 @@ fun MupaPlayerOverlayHost(
                                 dir = dir,
                                 expectedTrackId = targetNeighbor.id,
                                 leadInDelayMs = 0L,
-                                glideOmega = 15.8f,
+                                glideOmega = 14.0f,
                             )
                         }
                     } else if (!(latestActiveFullPlayerStyle == FullPlayerStyle.FULL_BLEED && isLandscapeLayout) && targetNeighbor != null) {
@@ -630,7 +631,6 @@ fun MupaPlayerOverlayHost(
                         pendingCoverReleaseVelocity = 0f
                         incomingCoverTrack = targetNeighbor
                         incomingCoverReady = true
-                        coverScope.launch { coverCarouselAnim.snapTo(0f) }
                     }
                 }
             }
@@ -1087,14 +1087,24 @@ fun MupaPlayerOverlayHost(
                     if (kotlin.math.abs(coverCarouselAnim.value - startP) > 0.01f) {
                         coverCarouselAnim.snapTo(startP)
                     }
-                    coverCarouselAnim.animateTo(
-                        targetValue = 1f,
-                        animationSpec = spring(
-                            dampingRatio = 0.96f,
-                            stiffness = 460f,
-                        ),
-                        initialVelocity = releaseVel,
-                    )
+                    if (releaseVel > 0.05f) {
+                        coverCarouselAnim.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(
+                                dampingRatio = 0.96f,
+                                stiffness = 420f,
+                            ),
+                            initialVelocity = releaseVel,
+                        )
+                    } else {
+                        coverCarouselAnim.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(
+                                durationMillis = 320,
+                                easing = coverSilkyEase,
+                            ),
+                        )
+                    }
                     settledCoverTrack = target
                     incomingCoverTrack = null
                     coverCarouselAnim.snapTo(1f)

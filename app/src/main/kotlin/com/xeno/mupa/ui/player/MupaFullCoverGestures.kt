@@ -207,7 +207,15 @@ internal fun buildFullCoverGestureModifier(
                         !isLandscapeLayout &&
                         !trackArtUrlProvider().isNullOrBlank()
                     val activeStridePx = if (isPortraitBleedNow) fullWidthPx else coverSlideStridePx
-                    val activeMaxDragPx = (activeStridePx * 0.94f).coerceAtLeast(coverMaxDragPx)
+                    val vinylDiscDiameter = minOf(fullWidthPx * 1.24f, fullHeightPx * 0.64f).coerceAtLeast(1f)
+                    val vinylFullStridePx = computeVinylDiscSpacingPx(fullWidthPx, fullWidthPx * 0.14f, vinylDiscDiameter * 0.5f)
+                    // v6.3.4: Drag stride Vinyl dibuat ringan & responsif (0.62x spacing) agar geser kiri/kanan langsung 1:1 terasa enteng!
+                    val vinylDragStridePx = (vinylFullStridePx * 0.62f).coerceAtLeast(fullWidthPx * 0.68f)
+                    val activeMaxDragPx = if (isPortraitVinylNow) {
+                        (vinylDragStridePx * 1.08f).coerceAtLeast(coverMaxDragPx)
+                    } else {
+                        (activeStridePx * 0.94f).coerceAtLeast(coverMaxDragPx)
+                    }
                     if (!change.pressed) {
                         val vel = velocityTracker.calculateVelocity()
                         if (lockMode == 1) {
@@ -219,17 +227,15 @@ internal fun buildFullCoverGestureModifier(
                         } else if (lockMode == 2) {
                             val finalDx = currentDragDx
                             val releaseP = (kotlin.math.abs(finalDx) / activeStridePx.coerceAtLeast(1f)).coerceIn(0.05f, 0.92f)
-                            val triggerNext = (finalDx <= -coverSkipThresholdPx || (finalDx < -coverSwipeDeadZonePx && vel.x <= -550f))
-                            val triggerPrev = (finalDx >= coverSkipThresholdPx || (finalDx > coverSwipeDeadZonePx && vel.x >= 550f))
+                            val triggerNext = (finalDx <= -coverSkipThresholdPx || (finalDx < -coverSwipeDeadZonePx && vel.x <= -320f))
+                            val triggerPrev = (finalDx >= coverSkipThresholdPx || (finalDx > coverSwipeDeadZonePx && vel.x >= 320f))
 
                             if (triggerNext) {
                                 onSetTransitionDir(1)
                                 val preview = nextPreviewProvider()
                                 if (!thresholdHapticFired) haptics.tick()
                                 if (isPortraitVinylNow) {
-                                    val vinylDiscDiameter = minOf(fullWidthPx * 1.24f, fullHeightPx * 0.64f).coerceAtLeast(1f)
-                                    val vinylStridePx = computeVinylDiscSpacingPx(fullWidthPx, fullWidthPx * 0.14f, vinylDiscDiameter * 0.5f)
-                                    val releaseVelSteps = (-vel.x / vinylStridePx.coerceAtLeast(1f)).coerceIn(0f, 5.5f)
+                                    val releaseVelSteps = (-vel.x / vinylDragStridePx.coerceAtLeast(1f)).coerceIn(0f, 5.5f)
                                     vinylSkipDispatched = true
                                     if (preview != null) {
                                         vinylCarouselState.triggerOptimisticSkip(
@@ -240,6 +246,7 @@ internal fun buildFullCoverGestureModifier(
                                         onRawSkipNext()
                                     } else {
                                         vinylCarouselState.cancelDrag(velocityStepsPerSec = releaseVelSteps)
+                                        onRawSkipNext()
                                     }
                                 } else {
                                     val releaseVelNorm = (-vel.x / activeStridePx.coerceAtLeast(1f)).coerceIn(0f, 5.5f)
@@ -260,9 +267,7 @@ internal fun buildFullCoverGestureModifier(
                                 val preview = prevPreviewProvider()
                                 if (!thresholdHapticFired) haptics.tick()
                                 if (isPortraitVinylNow) {
-                                    val vinylDiscDiameter = minOf(fullWidthPx * 1.24f, fullHeightPx * 0.64f).coerceAtLeast(1f)
-                                    val vinylStridePx = computeVinylDiscSpacingPx(fullWidthPx, fullWidthPx * 0.14f, vinylDiscDiameter * 0.5f)
-                                    val releaseVelSteps = (-vel.x / vinylStridePx.coerceAtLeast(1f)).coerceIn(-5.5f, 0f)
+                                    val releaseVelSteps = (-vel.x / vinylDragStridePx.coerceAtLeast(1f)).coerceIn(-5.5f, 0f)
                                     vinylSkipDispatched = true
                                     if (preview != null) {
                                         vinylCarouselState.triggerOptimisticSkip(
@@ -272,7 +277,9 @@ internal fun buildFullCoverGestureModifier(
                                         )
                                         onRawSkipPrev()
                                     } else {
+                                        // Tetap panggil onRawSkipPrev() agar restart 0:00 atau kembali ke backwardHistory selalu bekerja!
                                         vinylCarouselState.cancelDrag(velocityStepsPerSec = releaseVelSteps)
+                                        onRawSkipPrev()
                                     }
                                 } else {
                                     val releaseVelNorm = (vel.x / activeStridePx.coerceAtLeast(1f)).coerceIn(0f, 5.5f)
@@ -290,10 +297,8 @@ internal fun buildFullCoverGestureModifier(
                                 }
                             } else {
                                 if (isPortraitVinylNow) {
-                                    val vinylDiscDiameter = minOf(fullWidthPx * 1.24f, fullHeightPx * 0.64f).coerceAtLeast(1f)
-                                    val vinylStridePx = computeVinylDiscSpacingPx(fullWidthPx, fullWidthPx * 0.14f, vinylDiscDiameter * 0.5f)
                                     vinylCarouselState.cancelDrag(
-                                        velocityStepsPerSec = (-vel.x / vinylStridePx.coerceAtLeast(1f)).coerceIn(-4f, 4f),
+                                        velocityStepsPerSec = (-vel.x / vinylDragStridePx.coerceAtLeast(1f)).coerceIn(-4f, 4f),
                                     )
                                 } else {
                                     coverScope.launch {
@@ -347,12 +352,10 @@ internal fun buildFullCoverGestureModifier(
                             thresholdHapticFired = false
                         }
                         if (isPortraitVinylNow) {
-                            val vinylDiscDiameter = minOf(fullWidthPx * 1.24f, fullHeightPx * 0.64f).coerceAtLeast(1f)
-                            val vinylStridePx = computeVinylDiscSpacingPx(fullWidthPx, fullWidthPx * 0.14f, vinylDiscDiameter * 0.5f)
                             vinylCarouselState.updateDrag(
                                 totalDxPx = currentDragDx,
-                                stridePx = vinylStridePx,
-                                hasPrev = prevPreviewProvider() != null,
+                                stridePx = vinylDragStridePx,
+                                hasPrev = prevPreviewProvider() != null || playerDurationMsProvider() > 0L,
                                 hasNext = nextPreviewProvider() != null,
                                 discDiameterPx = vinylDiscDiameter,
                             )
