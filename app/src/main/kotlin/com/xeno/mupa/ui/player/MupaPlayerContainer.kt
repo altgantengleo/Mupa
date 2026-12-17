@@ -1302,10 +1302,16 @@ fun MupaPlayerOverlayHost(
                                     }
                                 }
                             }
-                            .background(if (isBleedMorphActive) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh),
+                            .background(
+                                if (isBleedMorphActive || (isVinylMode && isLandscapeLayout && sheetState.progress > 0.72f)) {
+                                    Color.Transparent
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (!isBleedMorphActive) {
+                        if (!isBleedMorphActive && !(isVinylMode && isLandscapeLayout)) {
                             Icon(
                                 imageVector = Icons.Rounded.MusicNote,
                                 contentDescription = null,

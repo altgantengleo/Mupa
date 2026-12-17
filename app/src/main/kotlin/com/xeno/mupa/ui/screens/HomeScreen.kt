@@ -1141,6 +1141,8 @@ fun HomeScreen(
                                     openOfflinePlaylist = null
                                 },
                                 onMoreClick = { contextTrack = tr },
+                                onSwipePlayNext = { onPlayNext(tr) },
+                                onSwipeAddToQueue = { onAddToQueue(tr) },
                             )
                         }
                     }
@@ -1243,6 +1245,8 @@ fun HomeScreen(
                                 onPlayTrack(group.tracks, idx)
                                 openOfflineArtist = null
                             },
+                            onSwipePlayNext = { onPlayNext(tr) },
+                            onSwipeAddToQueue = { onAddToQueue(tr) },
                         )
                     }
                 }

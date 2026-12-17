@@ -481,6 +481,8 @@ fun SearchScreen(
                     onOpenArtist = onOpenArtist,
                     onOpenRelease = onOpenRelease,
                     onTrackMore = { contextTrack = it },
+                    onPlayNext = onPlayNext,
+                    onAddToQueue = onAddToQueue,
                     favoriteArtists = favoriteArtists,
                     followedArtistIds = followedArtistIds,
                     onToggleFollowArtist = onToggleFollowArtist,
@@ -518,6 +520,8 @@ private fun SearchMainResultsView(
     onOpenArtist: (Artist) -> Unit,
     onOpenRelease: (CatalogRelease) -> Unit,
     onTrackMore: (Track) -> Unit,
+    onPlayNext: (Track) -> Unit = {},
+    onAddToQueue: (Track) -> Unit = {},
     favoriteArtists: List<Artist>,
     followedArtistIds: Set<String> = emptySet(),
     onToggleFollowArtist: (Artist) -> Unit = {},
@@ -1201,6 +1205,8 @@ private fun SearchMainResultsView(
                                         onPlayTrack = onPlayTrack,
                                         onPlayFromSearch = onPlayFromSearch,
                                         onMoreClick = { onTrackMore(track) },
+                                        onSwipePlayNext = { onPlayNext(track) },
+                                        onSwipeAddToQueue = { onAddToQueue(track) },
                                     )
                                 }
                             }
@@ -1331,6 +1337,8 @@ private fun SearchMainResultsView(
                                         onPlayTrack = onPlayTrack,
                                         onPlayFromSearch = onPlayFromSearch,
                                         onMoreClick = { onTrackMore(track) },
+                                        onSwipePlayNext = { onPlayNext(track) },
+                                        onSwipeAddToQueue = { onAddToQueue(track) },
                                     )
                                 }
                             }
@@ -1375,6 +1383,8 @@ private fun SearchMainResultsView(
                                     onPlayTrack = onPlayTrack,
                                     onPlayFromSearch = onPlayFromSearch,
                                     onMoreClick = { onTrackMore(track) },
+                                    onSwipePlayNext = { onPlayNext(track) },
+                                    onSwipeAddToQueue = { onAddToQueue(track) },
                                 )
                             }
                             if (uiState.source == AudioSourceType.STREAMING && uiState.query.isNotBlank()) {

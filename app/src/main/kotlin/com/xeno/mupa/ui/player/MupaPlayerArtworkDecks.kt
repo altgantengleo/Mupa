@@ -1733,27 +1733,21 @@ private fun DrawScope.drawStageProgressiveTonearm(
             cap = StrokeCap.Round,
         )
 
-        // v6.3.0 Stylus contact beat-glow: berpendar organik mengikuti transien beat & sub-bass (0 rekomposisi)
+        // Stylus cartridge tip accent marker + soft contact micro-glow when needle seats on groove
         val stylusY = elbow.y + headshellLen
         val stylusPos = Offset(elbow.x, stylusY - tubeWidth * 0.28f)
         if (isPlaying) {
-            val nowNs = System.nanoTime()
-            val beatBoost = (
-                com.xeno.mupa.core.model.MupaLiveAudioTelemetry.currentBeatTransient(nowNs) * 0.70f +
-                com.xeno.mupa.core.model.MupaLiveAudioTelemetry.currentSubBass(nowNs) * 0.30f
-            ).coerceIn(0f, 1f)
-            val glowRadius = (tubeWidth * (1.45f + beatBoost * 0.95f)).coerceAtLeast(5.dp.toPx())
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        accentColor.copy(alpha = (0.55f + beatBoost * 0.32f).coerceIn(0f, 0.92f)),
-                        accentColor.copy(alpha = (0.14f + beatBoost * 0.16f).coerceIn(0f, 0.36f)),
+                        accentColor.copy(alpha = 0.55f),
+                        accentColor.copy(alpha = 0.14f),
                         Color.Transparent,
                     ),
                     center = stylusPos,
-                    radius = glowRadius,
+                    radius = (tubeWidth * 1.45f).coerceAtLeast(5.dp.toPx()),
                 ),
-                radius = glowRadius,
+                radius = (tubeWidth * 1.45f).coerceAtLeast(5.dp.toPx()),
                 center = stylusPos,
             )
         }
@@ -1785,17 +1779,38 @@ fun MupaVinylTurntableArtwork(
     val allowMotion = !appearance.isPerformanceMode && !isThermalSaver
 
     val discAngle = remember { mutableFloatStateOf(0f) }
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
+    val latestAllowMotion by rememberUpdatedState(allowMotion)
 
-    LaunchedEffect(isPlaying, allowMotion) {
-        if (!isPlaying || !allowMotion) return@LaunchedEffect
+    // v6.3.0 Landscape Vinyl Uninterrupted Direct-Drive Motor (450ms grace window + inertia + 0% CPU saat jeda)
+    LaunchedEffect(Unit) {
+        var angularVelocityDegPerSec = if (latestIsPlaying && latestAllowMotion) 36f else 0f
         var lastNanos = 0L
+        var pausedSinceMs = 0L
         while (isActive) {
+            if (!latestAllowMotion || (!latestIsPlaying && angularVelocityDegPerSec < 0.15f)) {
+                angularVelocityDegPerSec = 0f
+                lastNanos = 0L
+                pausedSinceMs = 0L
+                snapshotFlow { latestAllowMotion && latestIsPlaying }.first { it }
+            }
             withFrameNanos { frameNanos ->
-                if (lastNanos != 0L) {
-                    val dtSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.1f)
-                    discAngle.floatValue = (discAngle.floatValue + dtSec * 36f) % 360f
-                }
+                val nowMs = frameNanos / 1_000_000L
+                val dtSec = if (lastNanos == 0L) 0f else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 1f / 60f)
                 lastNanos = frameNanos
+                val shouldDrive = if (latestIsPlaying) {
+                    pausedSinceMs = 0L
+                    true
+                } else {
+                    if (pausedSinceMs == 0L) pausedSinceMs = nowMs
+                    (nowMs - pausedSinceMs) < 450L
+                }
+                val targetVel = if (latestAllowMotion && shouldDrive) 36f else 0f
+                val accelRate = if (targetVel > angularVelocityDegPerSec) 7.5f else 5.0f
+                angularVelocityDegPerSec += (targetVel - angularVelocityDegPerSec) * (1f - kotlin.math.exp(-accelRate * dtSec))
+                if (angularVelocityDegPerSec > 0.05f) {
+                    discAngle.floatValue = (discAngle.floatValue + dtSec * angularVelocityDegPerSec) % 360f
+                }
             }
         }
     }
@@ -1804,8 +1819,8 @@ fun MupaVinylTurntableArtwork(
         targetValue = if (isPlaying) 2f else -22f,
         animationSpec = if (allowMotion) {
             spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessLow,
+                dampingRatio = 0.94f,
+                stiffness = 220f,
             )
         } else {
             snap()
@@ -1818,7 +1833,7 @@ fun MupaVinylTurntableArtwork(
         contentAlignment = Alignment.Center,
     ) {
         val side = minOf(maxWidth, maxHeight)
-        val discSize = side * 0.90f
+        val discSize = side * 0.88f
         val labelSize = discSize * 0.44f
 
         // Stationary plinth ambient shadow & subtle metallic platter recess

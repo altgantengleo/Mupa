@@ -19,6 +19,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
@@ -58,11 +59,13 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddToQueue
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.QueuePlayNext
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -353,80 +356,216 @@ fun MupaTrackRow(
     isPlaying: Boolean = false,
     onClick: () -> Unit,
     onMoreClick: (() -> Unit)? = null,
+    onSwipePlayNext: (() -> Unit)? = null,
+    onSwipeAddToQueue: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val rowInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .mupaTactilePress(rowInteraction, pressedScale = 0.985f)
-            .clip(MupaRadii.ArtworkMedium)
-            .clickable(interactionSource = rowInteraction, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        MupaArtworkBox(
-            artworkUrl = artworkUrl,
-            contentDescription = title,
-            size = 48.dp,
-            shape = MupaRadii.ArtworkSmall,
-            iconSize = 20.dp,
-        )
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+    val hasSwipeActions = onSwipePlayNext != null || onSwipeAddToQueue != null
+    val rowContent: @Composable (Modifier) -> Unit = { rowModifier ->
+        val rowInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        Row(
+            modifier = rowModifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .mupaTactilePress(rowInteraction, pressedScale = 0.985f)
+                .clip(MupaRadii.ArtworkMedium)
+                .clickable(
+                    interactionSource = rowInteraction,
+                    indication = androidx.compose.foundation.LocalIndication.current,
+                    onClick = onClick,
+                )
+                .padding(horizontal = 4.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            MupaArtworkBox(
+                artworkUrl = artworkUrl,
+                contentDescription = title,
+                size = 48.dp,
+                shape = MupaRadii.ArtworkSmall,
+                iconSize = 20.dp,
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                if (isPlaying) {
-                    MupaActiveTrackMicroEq(tint = MaterialTheme.colorScheme.primary)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (isPlaying) {
+                        MupaActiveTrackMicroEq(tint = MaterialTheme.colorScheme.primary)
+                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
 
-        if (!durationText.isNullOrBlank()) {
-            Text(
-                text = durationText,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontFeatureSettings = TABULAR_NUMS_FEATURE,
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-        }
+            if (!durationText.isNullOrBlank()) {
+                Text(
+                    text = durationText,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
 
-        if (onMoreClick != null) {
-            IconButton(
-                onClick = onMoreClick,
-                modifier = Modifier.size(48.dp),
+            if (onMoreClick != null) {
+                IconButton(
+                    onClick = onMoreClick,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Opsi lainnya untuk $title",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    if (!hasSwipeActions) {
+        rowContent(modifier)
+        return
+    }
+
+    // v6.3.0 Swipe-to-Queue 120 Hz: geser kanan = Putar Berikutnya, geser kiri = Tambah ke Antrean (0 overshoot)
+    val swipeScope = androidx.compose.runtime.rememberCoroutineScope()
+    val haptics = LocalMupaHaptics.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val triggerPx = with(density) { 68.dp.toPx() }
+    val maxDragPx = with(density) { 108.dp.toPx() }
+    val swipeOffset = remember { Animatable(0f) }
+    val latestPlayNext = androidx.compose.runtime.rememberUpdatedState(onSwipePlayNext)
+    val latestAddQueue = androidx.compose.runtime.rememberUpdatedState(onSwipeAddToQueue)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(MupaRadii.ArtworkMedium),
+    ) {
+        val currentDx = swipeOffset.value
+        if (currentDx > 1f && onSwipePlayNext != null) {
+            val progress = (currentDx / triggerPx).coerceIn(0f, 1f)
+            Row(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f + 0.16f * progress))
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "Opsi lainnya untuk $title",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    imageVector = Icons.Rounded.QueuePlayNext,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f + 0.45f * progress),
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = "Berikutnya",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f + 0.45f * progress),
+                )
+            }
+        } else if (currentDx < -1f && onSwipeAddToQueue != null) {
+            val progress = (-currentDx / triggerPx).coerceIn(0f, 1f)
+            Row(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f + 0.16f * progress))
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Text(
+                    text = "Antrean",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f + 0.45f * progress),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.Rounded.AddToQueue,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f + 0.45f * progress),
                     modifier = Modifier.size(20.dp),
                 )
             }
         }
+
+        rowContent(
+            Modifier
+                .graphicsLayer { translationX = swipeOffset.value }
+                .pointerInput(Unit) {
+                    var crossedThreshold = false
+                    detectHorizontalDragGestures(
+                        onDragStart = { crossedThreshold = false },
+                        onHorizontalDrag = { change, dragAmount ->
+                            val rawNext = swipeOffset.value + dragAmount
+                            val minAllowed = if (latestAddQueue.value != null) -maxDragPx else 0f
+                            val maxAllowed = if (latestPlayNext.value != null) maxDragPx else 0f
+                            val clamped = rawNext.coerceIn(minAllowed, maxAllowed)
+                            if (clamped != swipeOffset.value) {
+                                change.consume()
+                                swipeScope.launch { swipeOffset.snapTo(clamped) }
+                                val nowCrossed = abs(clamped) >= triggerPx
+                                if (nowCrossed && !crossedThreshold) {
+                                    crossedThreshold = true
+                                    haptics.tick()
+                                } else if (!nowCrossed && crossedThreshold) {
+                                    crossedThreshold = false
+                                }
+                            }
+                        },
+                        onDragEnd = {
+                            val finalDx = swipeOffset.value
+                            if (finalDx >= triggerPx && latestPlayNext.value != null) {
+                                haptics.confirm()
+                                latestPlayNext.value?.invoke()
+                            } else if (finalDx <= -triggerPx && latestAddQueue.value != null) {
+                                haptics.confirm()
+                                latestAddQueue.value?.invoke()
+                            }
+                            swipeScope.launch {
+                                swipeOffset.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = androidx.compose.animation.core.spring(
+                                        dampingRatio = 0.96f,
+                                        stiffness = 460f,
+                                    ),
+                                )
+                            }
+                        },
+                        onDragCancel = {
+                            swipeScope.launch {
+                                swipeOffset.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = androidx.compose.animation.core.spring(
+                                        dampingRatio = 0.96f,
+                                        stiffness = 460f,
+                                    ),
+                                )
+                            }
+                        },
+                    )
+                },
+        )
     }
 }
 

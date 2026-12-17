@@ -206,7 +206,6 @@ internal object MupaOpticalGlassShaderApi33 {
         uniform float uPress;
         uniform float uIsOled;
         uniform float uSpecularBias;
-        uniform float uAudioBreath;
 
         float sdRoundRect(float2 p, float2 b, float r) {
             float2 q = abs(p) - (b - float2(r));
@@ -314,7 +313,7 @@ internal object MupaOpticalGlassShaderApi33 {
             half3 obsidianTint = half3(0.035, 0.045, 0.070);
             col = mix(col, obsidianTint, half(veilAlpha));
 
-            // Schlick Fresnel Rim + Velocity-Reactive Specular + Audio-Breathing Accent Caustic (v6.3.0)
+            // Schlick Fresnel Rim + Velocity-Reactive Specular Caustic (tenang & taktil, tanpa kedip audio)
             float fresnel = pow(clamp(1.0 - nz, 0.0, 1.0), 2.10);
             float bias = clamp(uSpecularBias, -1.0, 1.0);
             float2 keyDir = normalize(float2(-0.68 + bias * 0.42, -0.73));
@@ -322,13 +321,9 @@ internal object MupaOpticalGlassShaderApi33 {
             float keyLight = pow(clamp(abs(dot(dir, keyDir)), 0.0, 1.0), 1.6);
             float bounceLight = pow(clamp(abs(dot(dir, bounceDir)), 0.0, 1.0), 1.8);
             float rimLine = smoothstep(2.4, 0.0, distFromEdge);
-            float audioLift = clamp(uAudioBreath, 0.0, 1.0);
 
             half3 specular = half3(1.0) * half(fresnel * (0.22 + 0.28 * keyLight) + rimLine * (0.14 + 0.24 * keyLight));
-            half3 causticAccent = half3(uAccentRgb) * half(
-                fresnel * (0.26 + 0.16 * audioLift) * bounceLight +
-                rimLine * (0.16 + 0.18 * audioLift) * (0.65 + 0.35 * bounceLight)
-            );
+            half3 causticAccent = half3(uAccentRgb) * half(fresnel * 0.26 * bounceLight + rimLine * 0.16 * bounceLight);
             half3 touchGlow = (half3(0.85, 0.93, 1.0) * half(0.65) + half3(uAccentRgb) * half(0.35)) * half(touchFalloff * uPress * 0.24);
 
             // Kedalaman ketebalan optik halus tepat di dalam bibir atas
@@ -365,7 +360,6 @@ internal object MupaOpticalGlassShaderApi33 {
         pressProgress: Float,
         isOled: Boolean,
         specularBias: Float = 0f,
-        audioBreath: Float = 0f,
     ): RenderEffect? {
         val shader = shaderHolder as? RuntimeShader ?: return null
         if (widthPx < 2f || heightPx < 2f) return null
@@ -386,7 +380,6 @@ internal object MupaOpticalGlassShaderApi33 {
         shader.setFloatUniform("uPress", pressProgress.coerceIn(0f, 1f))
         shader.setFloatUniform("uIsOled", if (isOled) 1f else 0f)
         shader.setFloatUniform("uSpecularBias", specularBias.coerceIn(-1f, 1f))
-        shader.setFloatUniform("uAudioBreath", audioBreath.coerceIn(0f, 1f))
 
         val lensEffect = RenderEffect.createRuntimeShaderEffect(shader, "uBackdrop")
         val blurEffect = MupaBlurEffectCache.getBlurEffect(blurRadiusPx)
@@ -477,7 +470,6 @@ fun Modifier.mupaOpticalLiquidGlass(
                 pressProgress = interaction?.pressProgress ?: 0f,
                 isOled = isOled,
                 specularBias = interaction?.specularBias ?: 0f,
-                audioBreath = com.xeno.mupa.core.model.MupaLiveAudioTelemetry.currentSubBass(),
             )
             surfaceLayer.renderEffect = effect?.asComposeRenderEffect()
             drawLayer(surfaceLayer)

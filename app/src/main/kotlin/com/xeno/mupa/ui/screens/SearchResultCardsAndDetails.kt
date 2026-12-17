@@ -188,6 +188,8 @@ internal fun SearchTrackItemRow(
     onPlayTrack: (List<Track>, Int) -> Unit,
     onPlayFromSearch: ((Track) -> Unit)?,
     onMoreClick: (() -> Unit)? = null,
+    onSwipePlayNext: (() -> Unit)? = null,
+    onSwipeAddToQueue: (() -> Unit)? = null,
 ) {
     val display = TrackDisplayRules.formatTrack(track, stripArtistName)
     MupaTrackRow(
@@ -208,6 +210,8 @@ internal fun SearchTrackItemRow(
             }
         },
         onMoreClick = onMoreClick,
+        onSwipePlayNext = onSwipePlayNext,
+        onSwipeAddToQueue = onSwipeAddToQueue,
     )
 }
 

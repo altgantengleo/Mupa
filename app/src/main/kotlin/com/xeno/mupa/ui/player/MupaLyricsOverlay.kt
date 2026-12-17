@@ -734,13 +734,13 @@ fun MupaSyncedLyricsList(
     }
     val textSize = when {
         isCinemaScale -> 28.sp
-        isLandscapeMode -> 24.5.sp
+        isLandscapeMode -> 24.sp
         else -> 23.sp
     }
     val lineHeight = when {
-        isCinemaScale -> 38.sp
-        isLandscapeMode -> 32.sp
-        else -> 32.sp
+        isCinemaScale -> 40.sp
+        isLandscapeMode -> 35.sp
+        else -> 34.sp
     }
     val lookSpec = com.xeno.mupa.core.designsystem.theme.LocalMupaLookSpec.current
     val isTerminalLyrics = lookSpec.terminalLyrics
@@ -760,19 +760,37 @@ fun MupaSyncedLyricsList(
             }
         }
     }
-    // v5.6.0 Big Optimize: hoist TextStyle & Shadow keluar dari loop itemsIndexed -> 0 alokasi per baris di 120 Hz!
+    // v6.3.0 Adaptive Long-Line Typography (0 reflow: style identik antara aktif & non-aktif + LineHeightStyle seragam!)
     val baseTitleLarge = MaterialTheme.typography.titleLarge
+    val uniformLineHeightStyle = remember {
+        androidx.compose.ui.text.style.LineHeightStyle(
+            alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
+            trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.None,
+        )
+    }
     val activeMainTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
-        baseTitleLarge.copy(fontSize = textSize, lineHeight = lineHeight, fontWeight = FontWeight.ExtraBold)
+        baseTitleLarge.copy(fontSize = textSize, lineHeight = lineHeight, fontWeight = FontWeight.ExtraBold, lineHeightStyle = uniformLineHeightStyle)
     }
     val inactiveMainTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
-        baseTitleLarge.copy(fontSize = textSize, lineHeight = lineHeight, fontWeight = FontWeight.SemiBold)
+        baseTitleLarge.copy(fontSize = textSize, lineHeight = lineHeight, fontWeight = FontWeight.SemiBold, lineHeightStyle = uniformLineHeightStyle)
+    }
+    val activeLongTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
+        baseTitleLarge.copy(fontSize = textSize * 0.89f, lineHeight = lineHeight * 0.90f, fontWeight = FontWeight.ExtraBold, lineHeightStyle = uniformLineHeightStyle)
+    }
+    val inactiveLongTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
+        baseTitleLarge.copy(fontSize = textSize * 0.89f, lineHeight = lineHeight * 0.90f, fontWeight = FontWeight.SemiBold, lineHeightStyle = uniformLineHeightStyle)
+    }
+    val activeExtraLongTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
+        baseTitleLarge.copy(fontSize = textSize * 0.81f, lineHeight = lineHeight * 0.84f, fontWeight = FontWeight.ExtraBold, lineHeightStyle = uniformLineHeightStyle)
+    }
+    val inactiveExtraLongTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
+        baseTitleLarge.copy(fontSize = textSize * 0.81f, lineHeight = lineHeight * 0.84f, fontWeight = FontWeight.SemiBold, lineHeightStyle = uniformLineHeightStyle)
     }
     val activeBgTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
-        baseTitleLarge.copy(fontSize = textSize * 0.80f, lineHeight = lineHeight * 0.84f, fontWeight = FontWeight.ExtraBold)
+        baseTitleLarge.copy(fontSize = textSize * 0.80f, lineHeight = lineHeight * 0.84f, fontWeight = FontWeight.ExtraBold, lineHeightStyle = uniformLineHeightStyle)
     }
     val inactiveBgTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
-        baseTitleLarge.copy(fontSize = textSize * 0.80f, lineHeight = lineHeight * 0.84f, fontWeight = FontWeight.SemiBold)
+        baseTitleLarge.copy(fontSize = textSize * 0.80f, lineHeight = lineHeight * 0.84f, fontWeight = FontWeight.SemiBold, lineHeightStyle = uniformLineHeightStyle)
     }
     val activeGlowShadow = remember(activeAccentColor, isLandscapeMode, isCinemaScale) {
         Shadow(
@@ -893,9 +911,9 @@ fun MupaSyncedLyricsList(
             },
             verticalArrangement = Arrangement.spacedBy(
                 when {
-                    isCinemaScale -> 26.dp
-                    isLandscapeMode -> 16.dp
-                    else -> 22.dp
+                    isCinemaScale -> 28.dp
+                    isLandscapeMode -> 20.dp
+                    else -> 24.dp
                 },
             ),
         ) {
@@ -1036,42 +1054,33 @@ fun MupaSyncedLyricsList(
                         line.isSecondaryVoice -> TextAlign.End
                         else -> textAlign
                     }
-                    val rowActiveTextStyle = if (line.isBackgroundVocal) activeBgTextStyle else activeMainTextStyle
-                    val rowInactiveTextStyle = if (line.isBackgroundVocal) inactiveBgTextStyle else inactiveMainTextStyle
+                    val rowActiveTextStyle = when {
+                        line.isBackgroundVocal -> activeBgTextStyle
+                        canonicalText.length > 110 -> activeExtraLongTextStyle
+                        canonicalText.length >= 68 -> activeLongTextStyle
+                        else -> activeMainTextStyle
+                    }
+                    val rowInactiveTextStyle = when {
+                        line.isBackgroundVocal -> inactiveBgTextStyle
+                        canonicalText.length > 110 -> inactiveExtraLongTextStyle
+                        canonicalText.length >= 68 -> inactiveLongTextStyle
+                        else -> inactiveMainTextStyle
+                    }
+                    val hasSubLines = !romanizedLines.getOrNull(index).isNullOrBlank() ||
+                        (showTranslation && !translatedLines.getOrNull(index).isNullOrBlank())
+                    val adaptiveBottomPad = when {
+                        line.isBackgroundVocal -> 4.dp
+                        canonicalText.length > 110 -> if (hasSubLines) 18.dp else 14.dp
+                        canonicalText.length >= 68 -> if (hasSubLines) 14.dp else 10.dp
+                        hasSubLines -> 8.dp
+                        else -> 4.dp
+                    }
 
-                    // Mupa v3.7.0 + v5.5.0: Duet right-align (`v2`) + vokal latar (`x-bg`) + Reflow-Free Bold Bounds!
+                    // Mupa v3.7.0 + v5.5.0 + v6.3.0: Duet right-align (`v2`) + vokal latar (`x-bg`) + Adaptive Long-Line Spacing!
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(if (isActive) Modifier.testTag("mupa_lyrics_active_line") else Modifier)
-                            .then(
-                                if (isActive && !appearance.isPerformanceMode && !isThermalSaver) {
-                                    // v6.3.0 Karaoke Active-Line Vocal Bloom (100% draw-phase, 0 layout reflow!)
-                                    Modifier.drawBehind {
-                                        val vocal = com.xeno.mupa.core.model.MupaLiveAudioTelemetry.currentMidVocal()
-                                        if (vocal > 0.04f && size.width > 16f && size.height > 8f) {
-                                            val cx = when {
-                                                isCinemaScale -> size.width * 0.5f
-                                                line.isSecondaryVoice -> size.width * 0.72f
-                                                else -> size.width * 0.28f
-                                            }
-                                            val bloomRadius = (size.width * 0.55f).coerceAtLeast(size.height * 1.6f)
-                                            drawRect(
-                                                brush = Brush.radialGradient(
-                                                    colors = listOf(
-                                                        activeAccentColor.copy(alpha = (vocal * 0.16f).coerceIn(0f, 0.20f)),
-                                                        Color.Transparent,
-                                                    ),
-                                                    center = Offset(cx, size.height * 0.5f),
-                                                    radius = bloomRadius,
-                                                ),
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    Modifier
-                                },
-                            )
                             .combinedClickable(
                                 enabled = !isPlain || onLongPressLine != null,
                                 onClick = {
@@ -1099,8 +1108,8 @@ fun MupaSyncedLyricsList(
                                     line.isSecondaryVoice -> 4.dp
                                     else -> 30.dp
                                 },
-                                top = if (line.isBackgroundVocal) 1.dp else 4.dp,
-                                bottom = if (line.isBackgroundVocal) 2.dp else if (canonicalText.length >= 65) 10.dp else 4.dp,
+                                top = if (line.isBackgroundVocal) 2.dp else 4.dp,
+                                bottom = adaptiveBottomPad,
                             )
                             .graphicsLayer {
                                 scaleX = animScale
@@ -1126,7 +1135,7 @@ fun MupaSyncedLyricsList(
                                     Modifier
                                 },
                             ),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         if (isTerminalLyrics) {
                             val totalSec = (line.timestampMs / 1000L).coerceAtLeast(0L)

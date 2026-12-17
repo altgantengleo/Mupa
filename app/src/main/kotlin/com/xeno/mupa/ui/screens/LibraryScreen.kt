@@ -831,6 +831,8 @@ fun LibraryScreen(
                                 openSavedCollection = null
                             },
                             onMoreClick = { contextTrack = tr },
+                            onSwipePlayNext = { onPlayNext(tr) },
+                            onSwipeAddToQueue = { onAddToQueue(tr) },
                         )
                     }
                 }
@@ -1995,6 +1997,8 @@ fun LibraryScreen(
                                     isPlaying = tr.id == currentPlayingTrackId,
                                     onClick = { onPlayTrack(filteredOffline, idx) },
                                     onMoreClick = { contextTrack = tr },
+                                    onSwipePlayNext = { onPlayNext(tr) },
+                                    onSwipeAddToQueue = { onAddToQueue(tr) },
                                 )
                             }
                         }
@@ -2745,6 +2749,8 @@ fun LibraryScreen(
                                 isPlaying = track.id == currentPlayingTrackId,
                                 onClick = { onPlayTrack(sortedTracks, index) },
                                 onMoreClick = { contextTrack = track },
+                                onSwipePlayNext = { onPlayNext(track) },
+                                onSwipeAddToQueue = { onAddToQueue(track) },
                             )
                         }
                     }

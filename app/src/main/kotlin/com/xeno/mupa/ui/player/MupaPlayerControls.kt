@@ -360,21 +360,6 @@ fun MupaCustomSeekbar(
     val displayedFraction = (if (isDragging) draftFraction else smoothProgressAnim.value).coerceIn(0f, 1f)
     val displayedPosMs = if (isDragging) (draftFraction * durationMs).toLong() else positionMs
 
-    // v6.3.0 Organic Wave Seekbar 120 Hz: gelombang mikro hidup saat digeser, 0 GC alloc Path reuse!
-    val wavePhase = remember { mutableFloatStateOf(0f) }
-    val wavePath = remember { androidx.compose.ui.graphics.Path() }
-    LaunchedEffect(isDragging) {
-        if (!isDragging) return@LaunchedEffect
-        var lastNs = 0L
-        while (true) {
-            androidx.compose.runtime.withFrameNanos { ns ->
-                val dt = if (lastNs == 0L) 0f else ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                lastNs = ns
-                wavePhase.floatValue = (wavePhase.floatValue + dt * 7.2f) % (kotlin.math.PI.toFloat() * 2f)
-            }
-        }
-    }
-
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -414,7 +399,6 @@ fun MupaCustomSeekbar(
                 .drawBehind {
                     val h = trackHeight.toPx()
                     val y = (size.height - h) / 2f
-                    val cy = size.height / 2f
                     val radius = CornerRadius(h / 2f, h / 2f)
 
                     drawRoundRect(
@@ -435,51 +419,19 @@ fun MupaCustomSeekbar(
 
                     val activeW = size.width * displayedFraction
                     if (activeW > 0f) {
-                        if (thumbAlpha > 0.04f && activeW > 12.dp.toPx()) {
-                            // Organic Wave Seekbar 120 Hz (amplitudo bereaksi halus pada Sub-Bass & Mid-Vocal)
-                            val nowNs = System.nanoTime()
-                            val audioEnergy = (
-                                com.xeno.mupa.core.model.MupaLiveAudioTelemetry.currentSubBass(nowNs) * 0.65f +
-                                com.xeno.mupa.core.model.MupaLiveAudioTelemetry.currentMidVocal(nowNs) * 0.35f
-                            ).coerceIn(0f, 1f)
-                            val maxAmp = (2.6.dp.toPx() + audioEnergy * 2.2.dp.toPx()) * thumbAlpha
-                            val waveLenPx = 22.dp.toPx().coerceAtLeast(8f)
-                            val phase = wavePhase.floatValue
-                            val stepPx = 4.dp.toPx().coerceAtLeast(2f)
-                            wavePath.reset()
-                            wavePath.moveTo(0f, cy)
-                            var x = stepPx
-                            while (x < activeW) {
-                                val edgeFade = (minOf(x, activeW - x) / 14.dp.toPx()).coerceIn(0f, 1f)
-                                val wy = cy + kotlin.math.sin((x / waveLenPx) * (kotlin.math.PI.toFloat() * 2f) - phase) * maxAmp * edgeFade
-                                wavePath.lineTo(x, wy)
-                                x += stepPx
-                            }
-                            wavePath.lineTo(activeW, cy)
-                            drawPath(
-                                path = wavePath,
-                                color = MupaPalette.LogoCream,
-                                style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                    width = h * 0.85f,
-                                    cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                                    join = androidx.compose.ui.graphics.StrokeJoin.Round,
-                                ),
-                            )
-                        } else {
-                            drawRoundRect(
-                                color = MupaPalette.LogoCream,
-                                topLeft = Offset(0f, y),
-                                size = Size(activeW, h),
-                                cornerRadius = radius,
-                            )
-                        }
+                        drawRoundRect(
+                            color = MupaPalette.LogoCream,
+                            topLeft = Offset(0f, y),
+                            size = Size(activeW, h),
+                            cornerRadius = radius,
+                        )
                     }
 
                     if (thumbAlpha > 0.01f) {
                         drawCircle(
                             color = MupaPalette.LogoCream.copy(alpha = thumbAlpha),
                             radius = 6.dp.toPx(),
-                            center = Offset(activeW.coerceIn(6.dp.toPx(), size.width - 6.dp.toPx()), cy),
+                            center = Offset(activeW.coerceIn(6.dp.toPx(), size.width - 6.dp.toPx()), size.height / 2f),
                         )
                     }
                 },
