@@ -21,24 +21,24 @@ class MupaV54NetworkEngineTest {
     @Test
     fun `rebuffer floor stays anti-stutter across Standard Flagship Overdrive and UNLI`() {
         // Standard
-        assertTrue(MupaHyperEngineConfig.exoRebufferMs >= 2_000)
-        assertTrue(MupaHyperEngineConfig.exoPlaybackBufferMs in 350..650)
+        assertTrue(MupaHyperEngineConfig.exoRebufferMs >= 2_400)
+        assertTrue(MupaHyperEngineConfig.exoPlaybackBufferMs in 850..1_200)
 
         // Flagship
         MupaHyperEngineConfig.isEnabled = true
-        assertTrue(MupaHyperEngineConfig.exoRebufferMs >= 2_000)
+        assertTrue(MupaHyperEngineConfig.exoRebufferMs >= 2_400)
 
         // Overdrive
         MupaHyperEngineConfig.secretFlagshipUnlocked = true
         MupaHyperEngineConfig.secretFlagshipActive = true
-        assertTrue(MupaHyperEngineConfig.exoRebufferMs >= 2_000)
-        assertTrue(MupaHyperEngineConfig.exoPlaybackBufferMs in 350..500)
+        assertTrue(MupaHyperEngineConfig.exoRebufferMs >= 2_400)
+        assertTrue(MupaHyperEngineConfig.exoPlaybackBufferMs in 850..1_000)
 
         // UNLI
         MupaHyperEngineConfig.unliModeUnlocked = true
         MupaHyperEngineConfig.unliModeActive = true
-        assertTrue(MupaHyperEngineConfig.exoRebufferMs >= 2_000)
-        assertTrue(MupaHyperEngineConfig.exoPlaybackBufferMs in 350..500)
+        assertTrue(MupaHyperEngineConfig.exoRebufferMs >= 2_400)
+        assertTrue(MupaHyperEngineConfig.exoPlaybackBufferMs in 850..1_000)
     }
 
     @Test

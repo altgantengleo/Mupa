@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +72,7 @@ import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -90,8 +92,9 @@ private val VinylObsidian = Color(0xFF09090B)
 private val VinylBlack = Color(0xFF0B0B0E)
 private val VinylEdgeHighlight = Color(0xFF282832)
 
-private const val VinylSettleOmega = 16.5f
-private const val VinylMaxFrameSec = 1f / 40f
+private const val VinylSettleOmega = 13.0f
+private const val VinylButtonSettleOmega = 11.5f
+private const val VinylMaxFrameSec = 1f / 60f
 private const val VinylRestDistance = 0.0005f
 private const val VinylRestSpeed = 0.01f
 private const val VinylEdgeResistance = 0.28f
@@ -308,6 +311,8 @@ class MupaVinylCarouselState(
         velocityStepsPerSec: Float = 0f,
         expectedTrackId: String? = null,
         confirmTimeoutMs: Long = 1_200L,
+        leadInDelayMs: Long = 0L,
+        glideOmega: Float = VinylSettleOmega,
     ) {
         isDragging = false
         val stepDir = if (dir >= 0) 1 else -1
@@ -315,7 +320,12 @@ class MupaVinylCarouselState(
         val target = baseStep + stepDir
         expectedStep = target
         this.expectedTrackId = expectedTrackId
-        glideTo(target, initialVelocity = velocityStepsPerSec)
+        glideTo(
+            target = target,
+            initialVelocity = velocityStepsPerSec,
+            leadInDelayMs = leadInDelayMs,
+            omega = glideOmega,
+        )
         decayScratchToZero()
 
         confirmJob?.cancel()
@@ -391,7 +401,12 @@ class MupaVinylCarouselState(
         }
     }
 
-    private fun glideTo(target: Int, initialVelocity: Float? = null) {
+    private fun glideTo(
+        target: Int,
+        initialVelocity: Float? = null,
+        leadInDelayMs: Long = 0L,
+        omega: Float = VinylSettleOmega,
+    ) {
         val to = target.toFloat()
         if (initialVelocity != null) {
             velocityStepsPerSec = initialVelocity
@@ -400,6 +415,10 @@ class MupaVinylCarouselState(
         glideJob?.cancel()
         headingTarget = to
         glideJob = scope.launch {
+            if (leadInDelayMs > 0L) {
+                // Musik diputar duluan; beri jeda mikro ~65ms agar lonjakan IPC/rekomposisi lewat sebelum piringan meluncur 120 FPS!
+                delay(leadInDelayMs)
+            }
             var lastNanos = 0L
             var resting = false
             while (!resting && isActive) {
@@ -411,6 +430,7 @@ class MupaVinylCarouselState(
                         velocity = velocityStepsPerSec,
                         target = to,
                         dtSec = dt,
+                        omega = omega,
                     )
                     position = nextPos
                     velocityStepsPerSec = nextVel
@@ -460,38 +480,51 @@ fun MupaVinylTurntableStage(
 
     val discAngle = sharedDiscAngle ?: remember { mutableFloatStateOf(0f) }
     val angularVelocity = remember { mutableFloatStateOf(if (isPlaying && allowMotion) 28f else 0f) }
-    val isScrubbing = carouselState?.isTonearmScrubbing == true
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
+    val latestIsScrubbing by rememberUpdatedState(carouselState?.isTonearmScrubbing == true)
 
-    // Direct-drive motor inertia: smooth spin-up (~340ms) on play & coast-down (~460ms) on pause, 0% CPU when parked
-    LaunchedEffect(isPlaying, allowMotion, isSettledExpanded, isScrubbing) {
+    // Uninterrupted 120 Hz Direct-Drive Motor Inertia:
+    // - 1 loop kontinu (tidak pernah mati-hidup saat ganti lagu / blip buffering 450ms -> putaran piringan 100% halus!)
+    // - Spin-up ~400ms, coast-down ~620ms saat benar-benar dijeda, lalu tidur 0% CPU via snapshotFlow!
+    LaunchedEffect(allowMotion, isSettledExpanded) {
         if (!allowMotion || !isSettledExpanded) {
             angularVelocity.floatValue = 0f
             return@LaunchedEffect
         }
-        val targetVel = if (isPlaying && !isScrubbing) 28f else 0f
-        if (targetVel == 0f && angularVelocity.floatValue < 0.15f) {
-            angularVelocity.floatValue = 0f
-            return@LaunchedEffect
-        }
         var lastNanos = 0L
+        var pausedSinceNanos = 0L
+        val pauseGraceNanos = 450_000_000L
         while (isActive) {
-            var keepRunning = true
+            val wantSpin = (latestIsPlaying || (carouselState?.away ?: 0f) > 0.01f) && !latestIsScrubbing
+            if (!wantSpin && angularVelocity.floatValue < 0.08f) {
+                angularVelocity.floatValue = 0f
+                lastNanos = 0L
+                pausedSinceNanos = 0L
+                snapshotFlow { (latestIsPlaying || (carouselState?.away ?: 0f) > 0.01f) && !latestIsScrubbing }
+                    .first { it }
+                continue
+            }
             withFrameNanos { frameNanos ->
+                val curWantSpin = (latestIsPlaying || (carouselState?.away ?: 0f) > 0.01f) && !latestIsScrubbing
+                if (curWantSpin) {
+                    pausedSinceNanos = 0L
+                } else if (pausedSinceNanos == 0L) {
+                    pausedSinceNanos = frameNanos
+                }
+                val graceActive = !curWantSpin && !latestIsScrubbing && (frameNanos - pausedSinceNanos) < pauseGraceNanos
+                val targetVel = if (curWantSpin || graceActive) 28f else 0f
+
                 if (lastNanos != 0L) {
-                    val dtSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    val dtSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 1f / 50f)
                     val curVel = angularVelocity.floatValue
-                    val tau = if (targetVel > curVel) 0.14f else 0.22f
+                    val tau = if (targetVel > curVel) 0.18f else 0.28f
                     val alpha = 1f - exp(-dtSec / tau)
                     val nextVel = curVel + (targetVel - curVel) * alpha
-                    angularVelocity.floatValue = if (targetVel == 0f && nextVel < 0.12f) 0f else nextVel
+                    angularVelocity.floatValue = if (targetVel == 0f && nextVel < 0.08f) 0f else nextVel
                     discAngle.floatValue = (discAngle.floatValue + angularVelocity.floatValue * dtSec) % 360f
-                    if (targetVel == 0f && angularVelocity.floatValue == 0f) {
-                        keepRunning = false
-                    }
                 }
                 lastNanos = frameNanos
             }
-            if (!keepRunning) break
         }
     }
 

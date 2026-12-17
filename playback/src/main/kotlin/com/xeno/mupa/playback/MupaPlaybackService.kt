@@ -400,22 +400,29 @@ class MupaPlaybackService : MediaLibraryService() {
                 isDeviceNetworkAvailable() &&
                 stallRescuesForCurrentTrack < MAX_STALL_RESCUES_PER_TRACK
             ) {
-                // v5.4.0 Surgical Stall Recovery:
-                // - Percobaan 1 (Soft Rescue): JANGAN hapus cache audio & JANGAN matikan socket pool / rotasi VISIONOS!
-                //   Cukup reconnect ringan agar buffer yang sudah tersimpan di SimpleCache tetap terpakai 100% (anti-lag saat main ML).
-                // - Percobaan 2+ (Hard Rescue): baru evict cache parsial, bersihkan pool mati & rotasi profil klien.
+                // v5.4.0 + v6.2.0 Smart Stall Recovery:
+                // - Bila Cronet QUIC aktif saat macet, langsung aktifkan QUIC Guard (pindah ke OkHttp TCP 5 mnt)!
+                // - Bila buffer 0 (edge CDN diam/blackhole), langsung invalidasi URL stream lama di percobaan #1 agar tidak mengulang edge mati!
                 stallRescueInFlight = true
                 stallRescuesForCurrentTrack += 1
                 val isHardRescue = stallRescuesForCurrentTrack >= 2
+                val isZeroBufferStall = bufPos <= curPos + 250L
                 stallSinceElapsedMs = now
                 MupaHyperEngineConfig.recordStallRescue()
+                if (MupaCronetEngineHolder.isQuicReady) {
+                    MupaCronetEngineHolder.recordCronetFailure("stall_watchdog")
+                }
                 val idx = active.currentMediaItemIndex.takeIf { it >= 0 } ?: 0
                 val resumePos = maxOf(curPos, lastKnownPositionMs)
-                if (isHardRescue) {
+                if (isHardRescue || isZeroBufferStall) {
                     forceRefreshTrackId = mediaId
                 }
                 serviceScope.launch {
                     try {
+                        if (isZeroBufferStall && !isHardRescue && !mediaId.isNullOrBlank()) {
+                            runCatching { providerRegistry.invalidateCachedStream(mediaId) }
+                            runCatching { MupaMediaSessionBridge.onRotateStreamProfile?.invoke() }
+                        }
                         if (isHardRescue) {
                             runCatching { MupaMediaSessionBridge.onClearDnsCache?.invoke() }
                             runCatching { MupaMediaSessionBridge.onRotateStreamProfile?.invoke() }
@@ -541,8 +548,13 @@ class MupaPlaybackService : MediaLibraryService() {
             val shouldEvictCache = isContainerParseError || isForbiddenOrExpired || serviceRetryAttempts >= 1
             if (isForbiddenOrExpired) {
                 MupaMediaSessionBridge.onStreamForbidden?.invoke()
-            } else if (serviceRetryAttempts >= 1) {
-                MupaMediaSessionBridge.onRotateStreamProfile?.invoke()
+            } else {
+                if (MupaCronetEngineHolder.isQuicReady) {
+                    MupaCronetEngineHolder.recordCronetFailure("player_error_${error.errorCode}")
+                }
+                if (serviceRetryAttempts >= 1) {
+                    MupaMediaSessionBridge.onRotateStreamProfile?.invoke()
+                }
             }
             if (shouldEvictCache) {
                 evictCacheBeforeResumeTrackId = currentItem.mediaId
@@ -648,6 +660,7 @@ class MupaPlaybackService : MediaLibraryService() {
             override fun onAvailable(network: Network) {
                 val handle = network.networkHandle
                 if (lastNetHandle != -1L && lastNetHandle != handle) {
+                    MupaCronetEngineHolder.resetCronetCircuitBreaker()
                     evictSocketsAndResetStreams(clearStreamUrls = true)
                 } else {
                     runCatching { providerRegistry.resetCircuitBreakers() }
@@ -886,8 +899,18 @@ class MupaPlaybackService : MediaLibraryService() {
             maxRequests = 16
             maxRequestsPerHost = 8
         }
+        // v6.2.0 IPv4-First Smart DNS (anti-hang IPv6 broken pada ISP/seluler dual-stack, tetap simpan IPv6 sebagai fallback!)
+        val ipv4PreferredDns = object : okhttp3.Dns {
+            override fun lookup(hostname: String): List<java.net.InetAddress> {
+                val all = okhttp3.Dns.SYSTEM.lookup(hostname)
+                val v4 = all.filterIsInstance<java.net.Inet4Address>()
+                val v6 = all.filter { it !is java.net.Inet4Address }
+                return if (v4.isNotEmpty() && v6.isNotEmpty()) v4 + v6 else all
+            }
+        }
         val streamingOkHttp = okHttpClient.newBuilder()
             .dispatcher(streamingDispatcher)
+            .dns(ipv4PreferredDns)
             .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
             .connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
@@ -913,10 +936,17 @@ class MupaPlaybackService : MediaLibraryService() {
             okHttpFallbackFactory = okHttpUpstreamFactory,
             shouldBypassCronet = { MupaMediaSessionBridge.isCellularFailoverActiveProvider?.invoke() == true },
         )
-        // v4.8.0 + v5.5.0 Anti-Throttle + Hot Mid-Stream 403 URL Renewal:
-        // pecah stream googlevideo.com per 1 MB Range chunk, baca `clen`, dan perbarui URL 403/410 di tempat!
+        // v4.8.0 + v5.5.0 + v6.2.0 Anti-Throttle + Hot 403 Renewal + Seamless Cronet->OkHttp Mid-Stream Fallback:
+        // pecah stream googlevideo.com per 1 MB Range chunk, baca `clen`, perbarui URL 403/410 di tempat,
+        // dan jika Cronet QUIC gagal di tengah lagu langsung alihkan ke OkHttp TCP di byte yang sama!
         val upstreamFactory = MupaChunkedRangeDataSource.Factory(
             upstreamFactory = hybridHttpFactory,
+            fallbackUpstreamFactory = okHttpUpstreamFactory,
+            onTransientUpstreamError = { io ->
+                if (MupaCronetEngineHolder.isQuicReady) {
+                    MupaCronetEngineHolder.recordCronetFailure(io.javaClass.simpleName)
+                }
+            },
             onRefreshExpiredUrl = { expiredSpec ->
                 val key = expiredSpec.key
                 val lookupReq = if (!key.isNullOrBlank()) activeStreamRequestsByCacheKey[key] else null

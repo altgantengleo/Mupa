@@ -31,6 +31,11 @@ object MupaCronetEngineHolder {
     @Volatile
     private var cronetFactory: CronetDataSource.Factory? = null
 
+    @Volatile
+    private var cronetBypassedUntilMs: Long = 0L
+
+    private const val CRONET_COOLDOWN_MS: Long = 5 * 60_000L
+
     private val initStarted = AtomicBoolean(false)
 
     private val networkExecutor: ExecutorService by lazy {
@@ -40,7 +45,27 @@ object MupaCronetEngineHolder {
     }
 
     val isQuicReady: Boolean
-        get() = cronetFactory != null
+        get() = cronetFactory != null && !isCronetTemporarilyBypassed()
+
+    /** True bila QUIC/UDP 443 baru saja gagal/macet sehingga transport otomatis dialihkan ke OkHttp TCP. */
+    fun isCronetTemporarilyBypassed(nowMs: Long = System.currentTimeMillis()): Boolean =
+        cronetBypassedUntilMs > nowMs
+
+    /** Dipanggil saat Cronet mengalami timeout/stall/IO error agar segera fallback ke OkHttp TCP selama 5 menit. */
+    fun recordCronetFailure(reason: String = "io_error", nowMs: Long = System.currentTimeMillis()) {
+        if (cronetFactory == null) return
+        cronetBypassedUntilMs = nowMs + CRONET_COOLDOWN_MS
+        MupaMediaSessionBridge.streamingTransportLabel = "OkHttp HTTP/2 (QUIC Guard)"
+        Log.w(TAG, "Cronet QUIC diturunkan sementara 5 menit ($reason) -> fallback OkHttp TCP")
+    }
+
+    /** Dipanggil saat pindah jaringan (Wi-Fi <-> Seluler) agar QUIC bisa dievaluasi ulang di jaringan baru. */
+    fun resetCronetCircuitBreaker() {
+        cronetBypassedUntilMs = 0L
+        if (cronetFactory != null) {
+            MupaMediaSessionBridge.streamingTransportLabel = "Cronet HTTP/3 QUIC"
+        }
+    }
 
     fun ensureInitializedAsync(context: Context) {
         if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) return
@@ -98,7 +123,7 @@ object MupaCronetEngineHolder {
     ) : DataSource.Factory {
         override fun createDataSource(): DataSource {
             val cf = cronetFactory
-            return if (cf != null && !shouldBypassCronet()) {
+            return if (cf != null && !isCronetTemporarilyBypassed() && !shouldBypassCronet()) {
                 cf.createDataSource()
             } else {
                 okHttpFallbackFactory.createDataSource()

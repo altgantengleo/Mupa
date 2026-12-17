@@ -298,19 +298,19 @@ object MupaHyperEngineConfig {
         }
     val exoPlaybackBufferMs: Int
         get() = when {
-            effectiveDataSaverEnabled -> 650
-            isUnliActive -> 350
-            isOverdriveAudioOn -> 400
-            isEnabled -> 450
-            else -> 650
+            effectiveDataSaverEnabled -> 900
+            isUnliActive -> 850
+            isOverdriveAudioOn -> 900
+            isEnabled -> 950
+            else -> 1_100
         }
     val exoRebufferMs: Int
         get() = when {
-            effectiveDataSaverEnabled -> 2_000
-            isUnliActive -> 2_200
-            isOverdriveAudioOn -> 2_400
-            isEnabled -> 2_600
-            else -> 2_800
+            effectiveDataSaverEnabled -> 2_400
+            isUnliActive -> 2_500
+            isOverdriveAudioOn -> 2_700
+            isEnabled -> 2_900
+            else -> 3_000
         }
     val exoTargetBufferBytes: Int
         get() = when {

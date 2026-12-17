@@ -28,8 +28,13 @@ class MupaChunkedRangeDataSource(
     private val upstream: DataSource,
     private val chunkSizeBytes: Long = DEFAULT_CHUNK_SIZE_BYTES,
     private val onRefreshExpiredUrl: ((DataSpec) -> DataSpec?)? = null,
+    private val fallbackUpstreamFactory: DataSource.Factory? = null,
+    private val onTransientUpstreamError: ((IOException) -> Unit)? = null,
 ) : DataSource {
 
+    private var activeUpstream: DataSource = upstream
+    private var switchedToFallback: Boolean = false
+    private val transferListeners = mutableListOf<TransferListener>()
     private var activeBaseSpec: DataSpec? = null
     private var isChunkingActive: Boolean = false
     private var nextPosition: Long = 0L
@@ -40,23 +45,39 @@ class MupaChunkedRangeDataSource(
     private var currentChunkRead: Long = 0L
     private var consecutiveShortChunks: Int = 0
     private var upstreamOpened: Boolean = false
-    private var hasRefreshedUrlForOpen: Boolean = false
+    private var urlRefreshCountForOpen: Int = 0
 
     class Factory(
         private val upstreamFactory: DataSource.Factory,
         private val chunkSizeBytes: Long = DEFAULT_CHUNK_SIZE_BYTES,
         private val onRefreshExpiredUrl: ((DataSpec) -> DataSpec?)? = null,
+        private val fallbackUpstreamFactory: DataSource.Factory? = null,
+        private val onTransientUpstreamError: ((IOException) -> Unit)? = null,
     ) : DataSource.Factory {
         override fun createDataSource(): DataSource =
             MupaChunkedRangeDataSource(
                 upstream = upstreamFactory.createDataSource(),
                 chunkSizeBytes = chunkSizeBytes,
                 onRefreshExpiredUrl = onRefreshExpiredUrl,
+                fallbackUpstreamFactory = fallbackUpstreamFactory,
+                onTransientUpstreamError = onTransientUpstreamError,
             )
     }
 
     override fun addTransferListener(transferListener: TransferListener) {
-        upstream.addTransferListener(transferListener)
+        transferListeners.add(transferListener)
+        activeUpstream.addTransferListener(transferListener)
+    }
+
+    private fun switchToFallbackUpstreamIfAvailable(io: IOException): Boolean {
+        onTransientUpstreamError?.invoke(io)
+        if (switchedToFallback || fallbackUpstreamFactory == null) return false
+        closeUpstreamOnly()
+        val fallback = fallbackUpstreamFactory.createDataSource()
+        transferListeners.forEach { fallback.addTransferListener(it) }
+        activeUpstream = fallback
+        switchedToFallback = true
+        return true
     }
 
     override fun open(dataSpec: DataSpec): Long {
@@ -68,7 +89,15 @@ class MupaChunkedRangeDataSource(
 
         if (!shouldChunk) {
             isChunkingActive = false
-            val res = upstream.open(dataSpec)
+            val res = try {
+                activeUpstream.open(dataSpec)
+            } catch (io: IOException) {
+                if (!isNonRetryableHttp(io) && switchToFallbackUpstreamIfAvailable(io)) {
+                    activeUpstream.open(dataSpec)
+                } else {
+                    throw io
+                }
+            }
             upstreamOpened = true
             return res
         }
@@ -81,7 +110,7 @@ class MupaChunkedRangeDataSource(
         totalContentLength = parseTotalLengthFromUri(dataSpec.uri) ?: C.LENGTH_UNSET.toLong()
         if (totalContentLength != C.LENGTH_UNSET.toLong() && nextPosition >= totalContentLength) {
             isChunkingActive = false
-            val res = upstream.open(dataSpec)
+            val res = activeUpstream.open(dataSpec)
             upstreamOpened = true
             return res
         }
@@ -101,7 +130,7 @@ class MupaChunkedRangeDataSource(
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
         if (!isChunkingActive) {
-            return upstream.read(buffer, offset, length)
+            return activeUpstream.read(buffer, offset, length)
         }
 
         while (true) {
@@ -120,13 +149,14 @@ class MupaChunkedRangeDataSource(
             }
 
             val readCount = try {
-                upstream.read(buffer, offset, bytesToRead)
+                activeUpstream.read(buffer, offset, bytesToRead)
             } catch (io: IOException) {
                 if (isNonRetryableHttp(io)) throw io
-                // Coba ulang 1x hanya untuk potongan 1 MB ini jika soket terputus mendadak
+                // Coba ulang potongan 1 MB ini; jika Cronet QUIC bermasalah, otomatis pindah ke OkHttp TCP di byte yang sama!
+                switchToFallbackUpstreamIfAvailable(io)
                 closeUpstreamOnly()
-                if (!openNextChunk(retryTransient = false)) throw io
-                upstream.read(buffer, offset, bytesToRead)
+                if (!openNextChunk(retryTransient = true)) throw io
+                activeUpstream.read(buffer, offset, bytesToRead)
             }
 
             if (readCount == C.RESULT_END_OF_INPUT) {
@@ -175,9 +205,9 @@ class MupaChunkedRangeDataSource(
         }
     }
 
-    override fun getUri(): Uri? = upstream.uri ?: activeBaseSpec?.uri
+    override fun getUri(): Uri? = activeUpstream.uri ?: activeBaseSpec?.uri
 
-    override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
+    override fun getResponseHeaders(): Map<String, List<String>> = activeUpstream.responseHeaders
 
     override fun close() {
         closeInternal()
@@ -212,12 +242,11 @@ class MupaChunkedRangeDataSource(
             .build()
 
         val openedLen = try {
-            upstream.open(chunkSpec)
+            activeUpstream.open(chunkSpec)
         } catch (io: IOException) {
-            // v5.5.0 Hot Mid-Stream 403/410 URL Renewal (Metrolist pattern):
-            // Perbarui URL stream yang kedaluwarsa di tempat (maks 1x per sesi) TANPA me-restart decoder ExoPlayer!
-            if (isExpiredHttp403Or410(io) && !hasRefreshedUrlForOpen && onRefreshExpiredUrl != null) {
-                hasRefreshedUrlForOpen = true
+            // v5.5.0 + v6.2.0 Hot Mid-Stream 403/410 URL Renewal (hingga 2x per sesi) TANPA restart decoder ExoPlayer!
+            if (isExpiredHttp403Or410(io) && urlRefreshCountForOpen < MAX_HOT_URL_REFRESHES && onRefreshExpiredUrl != null) {
+                urlRefreshCountForOpen += 1
                 closeUpstreamOnly()
                 val refreshedBase = runCatching { onRefreshExpiredUrl?.invoke(base) }.getOrNull()
                 if (refreshedBase != null) {
@@ -226,26 +255,29 @@ class MupaChunkedRangeDataSource(
                         .setPosition(nextPosition)
                         .setLength(chunkLen)
                         .build()
-                    upstream.open(refreshedChunkSpec)
+                    activeUpstream.open(refreshedChunkSpec)
                 } else {
                     throw io
                 }
             } else {
                 if (!retryTransient || isNonRetryableHttp(io)) throw io
+                val switched = switchToFallbackUpstreamIfAvailable(io)
                 closeUpstreamOnly()
-                try {
-                    Thread.sleep(150L)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
+                if (!switched) {
+                    try {
+                        Thread.sleep(150L)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
                 }
-                upstream.open(chunkSpec)
+                activeUpstream.open(chunkSpec)
             }
         }
 
         upstreamOpened = true
         currentChunkRequested = chunkLen
         currentChunkRead = 0L
-        parseTotalLengthFromHeaders(upstream.responseHeaders)?.let { parsedTotal ->
+        parseTotalLengthFromHeaders(activeUpstream.responseHeaders)?.let { parsedTotal ->
             if (parsedTotal > 0L) {
                 totalContentLength = parsedTotal
             }
@@ -262,12 +294,14 @@ class MupaChunkedRangeDataSource(
     private fun closeUpstreamOnly() {
         if (upstreamOpened) {
             upstreamOpened = false
-            runCatching { upstream.close() }
+            runCatching { activeUpstream.close() }
         }
     }
 
     private fun closeInternal() {
         closeUpstreamOnly()
+        activeUpstream = upstream
+        switchedToFallback = false
         activeBaseSpec = null
         isChunkingActive = false
         nextPosition = 0L
@@ -277,12 +311,13 @@ class MupaChunkedRangeDataSource(
         currentChunkRemaining = 0L
         currentChunkRead = 0L
         consecutiveShortChunks = 0
-        hasRefreshedUrlForOpen = false
+        urlRefreshCountForOpen = 0
     }
 
     companion object {
         const val DEFAULT_CHUNK_SIZE_BYTES: Long = 1_048_576L // 1 MB — terbukti ~4.8 MB/s di googlevideo.com
-        const val MAX_SHORT_CHUNK_RETRIES: Int = 2
+        const val MAX_SHORT_CHUNK_RETRIES: Int = 3
+        const val MAX_HOT_URL_REFRESHES: Int = 2
         private val CONTENT_RANGE_TOTAL_REGEX = Regex("""bytes\s+\d+-\d+/(\d+)""", RegexOption.IGNORE_CASE)
 
         fun isGoogleVideoHost(host: String): Boolean =

@@ -101,8 +101,8 @@ class MupaV62PlayerStylesAndLyricsTest {
         var pos = 0f
         var vel = 0f
         val target = 1f
-        // Simulate 60 frames at 120 Hz (0.5 sec): must converge cleanly to 1.0f with 0 overshoot
-        repeat(60) {
+        // Simulate 72 frames at 120 Hz (0.6 sec): must converge cleanly to 1.0f with 0 overshoot
+        repeat(72) {
             val (nextPos, nextVel) = stepCriticallyDampedCarousel(
                 position = pos,
                 velocity = vel,
@@ -115,14 +115,14 @@ class MupaV62PlayerStylesAndLyricsTest {
         }
         assertEquals(1f, pos, 0.01f)
 
-        // Long GC hitch frame (0.5s) must be clamped to max frame step so record never teleports
+        // Long GC hitch frame (0.5s) must be clamped to max frame step (1/60s) so record never teleports
         val (hitchPos, _) = stepCriticallyDampedCarousel(
             position = 0f,
             velocity = 0f,
             target = 1f,
             dtSec = 0.5f,
         )
-        assertTrue("Long hitch frame must clamp step instead of teleporting ($hitchPos)", hitchPos in 0.03f..0.25f)
+        assertTrue("Long hitch frame must clamp step instead of teleporting ($hitchPos)", hitchPos in 0.015f..0.25f)
     }
 
     @Test

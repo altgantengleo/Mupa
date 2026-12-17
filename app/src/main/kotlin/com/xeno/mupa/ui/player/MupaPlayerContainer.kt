@@ -268,13 +268,13 @@ fun MupaPlayerOverlayHost(
 
     val skipNextWithDir: () -> Unit = {
         trackTransitionDir = 1
-        vinylOptimisticSkipHook?.invoke(1)
         onSkipNext()
+        vinylOptimisticSkipHook?.invoke(1)
     }
     val skipPreviousWithDir: () -> Unit = {
         trackTransitionDir = -1
-        vinylOptimisticSkipHook?.invoke(-1)
         onSkipPrevious()
+        vinylOptimisticSkipHook?.invoke(-1)
     }
     val latestSkipNext by rememberUpdatedState(skipNextWithDir)
     val latestSkipPrev by rememberUpdatedState(skipPreviousWithDir)
@@ -604,7 +604,7 @@ fun MupaPlayerOverlayHost(
             }
         }
 
-        // Hook 0ms optimistic Vinyl LP slide saat tombol Next/Prev ditekan (tanpa menunggu ExoPlayer IPC!)
+        // Hook Music-First + Silky Relaxed LP Glide saat tombol Next/Prev ditekan (musik langsung jalan 0ms, piringan meluncur halus 120 FPS!)
         SideEffect {
             vinylOptimisticSkipHook = { dir ->
                 val isPortraitVinylNow = latestActiveFullPlayerStyle == FullPlayerStyle.VINYL_TURNTABLE && !isLandscapeLayout
@@ -614,6 +614,8 @@ fun MupaPlayerOverlayHost(
                         vinylCarouselState.triggerOptimisticSkip(
                             dir = dir,
                             expectedTrackId = targetNeighbor.id,
+                            leadInDelayMs = 65L,
+                            glideOmega = 11.5f,
                         )
                     }
                 }
