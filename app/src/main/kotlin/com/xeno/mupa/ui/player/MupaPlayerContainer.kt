@@ -614,8 +614,8 @@ fun MupaPlayerOverlayHost(
                         vinylCarouselState.triggerOptimisticSkip(
                             dir = dir,
                             expectedTrackId = targetNeighbor.id,
-                            leadInDelayMs = 65L,
-                            glideOmega = 11.5f,
+                            leadInDelayMs = 0L,
+                            glideOmega = 14.2f,
                         )
                     }
                 }

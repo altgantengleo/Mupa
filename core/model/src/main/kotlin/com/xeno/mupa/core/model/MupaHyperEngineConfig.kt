@@ -296,13 +296,15 @@ object MupaHyperEngineConfig {
             isEnabled -> 180_000
             else -> 60_000
         }
+    // v6.3.2 Zero-Delay Next Engine: Start-Fast buffer (350-450ms) untuk Next instan,
+    // sementara exoRebufferMs tetap tebal (2400-3000ms) agar kebal jitter di jaringan tak stabil!
     val exoPlaybackBufferMs: Int
         get() = when {
-            effectiveDataSaverEnabled -> 900
-            isUnliActive -> 850
-            isOverdriveAudioOn -> 900
-            isEnabled -> 950
-            else -> 1_100
+            effectiveDataSaverEnabled -> 450
+            isUnliActive -> 350
+            isOverdriveAudioOn -> 380
+            isEnabled -> 400
+            else -> 450
         }
     val exoRebufferMs: Int
         get() = when {

@@ -850,6 +850,7 @@ class MupaPlayerViewModel @Inject constructor(
 
     @Volatile
     private var lastSavedPositionMs: Long = 0L
+    private var persistQueueJob: Job? = null
 
     private fun persistCurrentQueue(positionOverrideMs: Long? = null) {
         val snapshot = _uiState.value
@@ -860,7 +861,11 @@ class MupaPlayerViewModel @Inject constructor(
             runCatching { mediaController?.currentPosition ?: 0L }.getOrDefault(0L),
         )).coerceAtLeast(0L)
         lastSavedPositionMs = livePos
-        viewModelScope.launch(Dispatchers.IO) {
+        persistQueueJob?.cancel()
+        persistQueueJob = viewModelScope.launch(Dispatchers.IO) {
+            if (positionOverrideMs == null) {
+                kotlinx.coroutines.delay(350L)
+            }
             queueStore.save(
                 tracks = snapshot.queue,
                 currentIndex = snapshot.currentIndex,
@@ -1114,18 +1119,18 @@ class MupaPlayerViewModel @Inject constructor(
         if (upcoming.isEmpty()) return
         preResolveJob?.cancel()
         preResolveJob = viewModelScope.launch(Dispatchers.IO) {
-            // v5.5.0 Skip-Debounce (Metrolist pattern): tunda 1,5 dtk sebelum prefetch agar rapid skip tidak buang kuota!
-            kotlinx.coroutines.delay(1_500L)
+            // v6.3.2 Zero-Delay Next Engine: 450 ms skip-debounce (cukup untuk rapid skip, tapi langsung siapkan URL & head cache next+1!)
+            kotlinx.coroutines.delay(450L)
             if (_uiState.value.currentTrack?.id != activeTrackId) return@launch
             val isBackgroundGameMode = !com.xeno.mupa.performance.MupaAppLifecycle.isForeground.value
             // Prioritas penuh untuk lagu aktif dulu sampai bunyi & aman di buffer!
             // Saat di background (mis. main Mobile Legends), tunggu buffer aktif >= 15 dtk agar 100% bandwidth untuk lagu aktif!
             val readyBufMs = when {
                 isBackgroundGameMode -> 15_000L
-                MupaHyperEngineConfig.isUnliActive || MupaHyperEngineConfig.isOverdriveAudioOn -> 2_500L
-                else -> 3_500L
+                MupaHyperEngineConfig.isUnliActive || MupaHyperEngineConfig.isOverdriveAudioOn -> 1_200L
+                else -> 1_800L
             }
-            if (!awaitActiveTrackReady(activeTrackId, minBufferedMs = readyBufMs, maxWaitMs = if (isBackgroundGameMode) 12_000L else 7_000L)) {
+            if (!awaitActiveTrackReady(activeTrackId, minBufferedMs = readyBufMs, maxWaitMs = if (isBackgroundGameMode) 12_000L else 5_500L)) {
                 return@launch
             }
             // v5.2.1 + v5.4.0: Pra-muat thumbnail sampul antrian HANYA saat foreground (0 kompetisi bandwidth saat main game!)
@@ -1170,12 +1175,12 @@ class MupaPlayerViewModel @Inject constructor(
                     ).getOrNull()
                 }.getOrNull()
 
-                // Pra-hangatkan awal audio (640 KB di UNLI / 384 KB di Overdrive) LANGSUNG ke SimpleCache disk!
+                // Pra-hangatkan awal audio (256-640 KB) LANGSUNG ke SimpleCache disk begitu lagu aktif aman 2-3 dtk!
                 if (outcome != null && idx < effectiveHeadWarmCount) {
                     val warmBufMs = when {
                         isBackgroundGameMode -> 18_000L
-                        MupaHyperEngineConfig.isUnliActive -> 6_000L
-                        else -> 9_000L
+                        MupaHyperEngineConfig.isUnliActive -> 2_000L
+                        else -> 3_000L
                     }
                     if (awaitActiveTrackReady(activeTrackId, minBufferedMs = warmBufMs, maxWaitMs = 8_000L)) {
                         val warmed = runCatching {
@@ -1891,6 +1896,11 @@ class MupaPlayerViewModel @Inject constructor(
             if (ctrl.mediaItemCount != state.queue.size) {
                 ctrl.setMediaItems(toMediaItems(state.queue), index, 0L)
                 ctrl.prepare()
+            } else if (index == ctrl.currentMediaItemIndex + 1 && ctrl.hasNextMediaItem()) {
+                // v6.3.2 Fast-Path: manfaatkan preloaded next period ExoPlayer tanpa reset pipeline
+                ctrl.seekToNextMediaItem()
+            } else if (index == ctrl.currentMediaItemIndex - 1 && ctrl.hasPreviousMediaItem()) {
+                ctrl.seekToPreviousMediaItem()
             } else {
                 ctrl.seekTo(index, 0L)
             }
