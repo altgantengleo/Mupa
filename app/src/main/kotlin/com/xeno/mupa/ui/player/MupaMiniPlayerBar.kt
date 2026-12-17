@@ -335,67 +335,80 @@ fun MiniPlayerBar(
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .height(2.4.dp)
-                    .background(Color.White.copy(alpha = 0.08f)),
-            ) {
-                val liveProgress by LocalPlaybackProgressFlow.current.collectAsStateWithLifecycle()
-                val effectiveFraction = if (liveProgress.durationMs > 0L) liveProgress.progressFraction else progressFraction
-                val hairlineAccent = if (appearance.shouldRenderUltraDynamic && udPalette.glowIntensity > 0.08f) {
+            // v6.3.0 Zero-Recomposition Progress Hairline: baca progress State HANYA di draw-phase!
+            MupaMiniPlayerProgressHairline(
+                fallbackProgressFraction = progressFraction,
+                isWalkman = appearance.themePreset == com.xeno.mupa.core.model.MupaThemePreset.ANALOG_WALKMAN,
+                hairlineAccent = if (appearance.shouldRenderUltraDynamic && udPalette.glowIntensity > 0.08f) {
                     udPalette.glow1
                 } else {
                     MaterialTheme.colorScheme.primary
-                }
-                if (appearance.themePreset == com.xeno.mupa.core.model.MupaThemePreset.ANALOG_WALKMAN) {
-                    // Walkman Hi-Fi: Segmented Amber VU-Meter progress bar (120 Hz drawBehind)
-                    val progressClamped = effectiveFraction.coerceIn(0f, 1f)
-                    val amberColor = MaterialTheme.colorScheme.primary
-                    val peakColor = MaterialTheme.colorScheme.tertiary
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(3.dp)
-                            .drawBehind {
-                                val segments = 32
-                                val gap = 2.dp.toPx()
-                                val segW = ((size.width - gap * (segments - 1)) / segments).coerceAtLeast(1f)
-                                val litCount = (progressClamped * segments).toInt()
-                                for (i in 0 until segments) {
-                                    val x = i * (segW + gap)
-                                    val segColor = when {
-                                        i >= litCount -> amberColor.copy(alpha = 0.14f)
-                                        i >= (segments * 0.82f).toInt() -> peakColor
-                                        else -> amberColor
-                                    }
-                                    drawRect(
-                                        color = segColor,
-                                        topLeft = Offset(x, 0f),
-                                        size = androidx.compose.ui.geometry.Size(segW, size.height),
-                                    )
-                                }
-                            },
+                },
+                walkmanAmber = MaterialTheme.colorScheme.primary,
+                walkmanPeak = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .height(if (appearance.themePreset == com.xeno.mupa.core.model.MupaThemePreset.ANALOG_WALKMAN) 3.dp else 2.4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MupaMiniPlayerProgressHairline(
+    fallbackProgressFraction: Float,
+    isWalkman: Boolean,
+    hairlineAccent: Color,
+    walkmanAmber: Color,
+    walkmanPeak: Color,
+    modifier: Modifier = Modifier,
+) {
+    val liveProgressState = LocalPlaybackProgressFlow.current.collectAsStateWithLifecycle()
+    val hairlineBrush = remember(hairlineAccent) {
+        Brush.horizontalGradient(
+            0.0f to hairlineAccent.copy(alpha = 0.85f),
+            0.82f to hairlineAccent,
+            1.0f to MupaPalette.LogoCream,
+        )
+    }
+    Box(
+        modifier = modifier.drawBehind {
+            drawRect(color = Color.White.copy(alpha = 0.08f))
+            val live = liveProgressState.value
+            val fraction = (if (live.durationMs > 0L) live.progressFraction else fallbackProgressFraction)
+                .coerceIn(0f, 1f)
+            if (isWalkman) {
+                val segments = 32
+                val gap = 2.dp.toPx()
+                val segW = ((size.width - gap * (segments - 1)) / segments).coerceAtLeast(1f)
+                val litCount = (fraction * segments).toInt()
+                for (i in 0 until segments) {
+                    val x = i * (segW + gap)
+                    val segColor = when {
+                        i >= litCount -> walkmanAmber.copy(alpha = 0.14f)
+                        i >= (segments * 0.82f).toInt() -> walkmanPeak
+                        else -> walkmanAmber
+                    }
+                    drawRect(
+                        color = segColor,
+                        topLeft = Offset(x, 0f),
+                        size = androidx.compose.ui.geometry.Size(segW, size.height),
                     )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(effectiveFraction.coerceIn(0f, 1f))
-                            .height(2.4.dp)
-                            .clip(RoundedCornerShape(topEnd = 2.dp, bottomEnd = 2.dp))
-                            .background(
-                                Brush.horizontalGradient(
-                                    0.0f to hairlineAccent.copy(alpha = 0.85f),
-                                    0.82f to hairlineAccent,
-                                    1.0f to MupaPalette.LogoCream,
-                                ),
-                            ),
+                }
+            } else {
+                val fillW = size.width * fraction
+                if (fillW > 0.5f) {
+                    drawRoundRect(
+                        brush = hairlineBrush,
+                        topLeft = Offset.Zero,
+                        size = androidx.compose.ui.geometry.Size(fillW, size.height),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx(), 2.dp.toPx()),
                     )
                 }
             }
-        }
-    }
+        },
+    )
 }
 
 @Preview(name = "Mupa Mini Player Calm", showBackground = true, backgroundColor = 0xFF16161A)

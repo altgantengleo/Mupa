@@ -496,6 +496,9 @@ internal fun fastBoxBlurOnce(source: Bitmap, radius: Int): Bitmap {
         }
     }
 
-    working.setPixels(pixels, 0, w, 0, 0, w, h)
-    return working
+    // v6.3.0 VRAM Diet: output blur 100% opaque -> simpan dalam RGB_565 (50% memori GPU dibanding ARGB_8888)
+    working.recycle()
+    val rgb565Out = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
+    rgb565Out.setPixels(pixels, 0, w, 0, 0, w, h)
+    return rgb565Out
 }

@@ -164,15 +164,23 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
     private var bcZ1 = DoubleArray(8)
     private var bcZ2 = DoubleArray(8)
 
-    // Detektor pulsa kick (LPF 160 Hz) untuk beat transient & outro energy
+    // Detektor pulsa kick (LPF 160 Hz) & 3-band telemetry (v6.3.0: Sub-Bass / Mid-Vocal / Treble, 0 GC alloc)
     private var bassLpfAlpha = 0.08
     private var bassLpfState = 0.0
+    private var midLpfAlpha = 0.55
+    private var midLpfState = 0.0
     private var hopSamplesTarget = 960
     private var hopSampleCount = 0
     private var hopBassEnergy = 0.0
+    private var hopMidEnergy = 0.0
+    private var hopTrebleEnergy = 0.0
     private var hopFullEnergy = 0.0
     private var prevBassRms = 0f
     private var avgBassFlux = 0.01f
+    private var smoothSubOut = 0f
+    private var smoothMidOut = 0f
+    private var smoothTrebleOut = 0f
+    private var smoothBeatOut = 0f
     private var baselineFullRms = 0.08f
     private var smoothFullRms = 0.08f
     private var lastTrackedId: String? = null
@@ -240,6 +248,8 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
         val rc = 1.0 / (2.0 * PI * 160.0)
         val dt = 1.0 / effFs
         bassLpfAlpha = (dt / (rc + dt)).coerceIn(0.01, 0.5)
+        val rcMid = 1.0 / (2.0 * PI * 2_400.0)
+        midLpfAlpha = (dt / (rcMid + dt)).coerceIn(0.15, 0.92)
         updateBassCutHpf(185.0)
         resetFilterState()
         resetAnalyzerWindow()
@@ -585,13 +595,20 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
                 buf.getShort(offset).toDouble() / 32768.0
             }
             bassLpfState += bassLpfAlpha * (sample - bassLpfState)
+            midLpfState += midLpfAlpha * (sample - midLpfState)
+            val midSample = midLpfState - bassLpfState
+            val trebleSample = sample - midLpfState
             hopBassEnergy += bassLpfState * bassLpfState
+            hopMidEnergy += midSample * midSample
+            hopTrebleEnergy += trebleSample * trebleSample
             hopFullEnergy += sample * sample
             hopSampleCount += 4
 
             if (hopSampleCount >= hopSamplesTarget) {
                 val count = (hopSampleCount / 4.0).coerceAtLeast(1.0)
                 val bassRms = sqrt(hopBassEnergy / count).toFloat()
+                val midRms = sqrt(hopMidEnergy / count).toFloat()
+                val trebleRms = sqrt(hopTrebleEnergy / count).toFloat()
                 val fullRms = sqrt(hopFullEnergy / count).toFloat()
                 liveRms = fullRms
                 if (fullRms > 0.014f) hasDetectedAudioOnDeck = true
@@ -611,9 +628,32 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
                 prevBassRms = bassRms
                 avgBassFlux = avgBassFlux * 0.94f + bassFlux * 0.06f
                 val now = SystemClock.elapsedRealtime()
-                if (bassFlux > avgBassFlux * 2.1f && bassFlux > 0.012f && (now - lastBeatElapsedMs) >= 260L) {
+                val isBeatHit = bassFlux > avgBassFlux * 2.1f && bassFlux > 0.012f && (now - lastBeatElapsedMs) >= 260L
+                if (isBeatHit) {
                     lastBeatElapsedMs = now
                 }
+
+                // v6.3.0 Living Audio-Reactive Telemetry (0 GC alloc, adaptive normalization ke baseline lagu)
+                val normScale = (1.0f / baselineFullRms.coerceIn(0.05f, 0.35f)).coerceIn(2.8f, 12.0f)
+                val rawSub = (bassRms * normScale * 0.62f).coerceIn(0f, 1f)
+                val rawMid = (midRms * normScale * 0.58f).coerceIn(0f, 1f)
+                val rawTreble = (trebleRms * normScale * 0.72f).coerceIn(0f, 1f)
+                val rawBeat = if (isBeatHit) {
+                    1f
+                } else {
+                    ((bassFlux / (avgBassFlux + 0.018f)) * 0.38f).coerceIn(0f, 0.85f)
+                }
+                // Fast attack, smooth organic release agar visual mewah & tidak gelisah
+                smoothSubOut = if (rawSub > smoothSubOut) smoothSubOut * 0.45f + rawSub * 0.55f else smoothSubOut * 0.82f + rawSub * 0.18f
+                smoothMidOut = if (rawMid > smoothMidOut) smoothMidOut * 0.50f + rawMid * 0.50f else smoothMidOut * 0.84f + rawMid * 0.16f
+                smoothTrebleOut = if (rawTreble > smoothTrebleOut) smoothTrebleOut * 0.50f + rawTreble * 0.50f else smoothTrebleOut * 0.82f + rawTreble * 0.18f
+                smoothBeatOut = if (rawBeat > smoothBeatOut) smoothBeatOut * 0.28f + rawBeat * 0.72f else smoothBeatOut * 0.78f + rawBeat * 0.22f
+                com.xeno.mupa.core.model.MupaLiveAudioTelemetry.publish(
+                    subBassEnergy = smoothSubOut,
+                    midVocalEnergy = smoothMidOut,
+                    trebleAirEnergy = smoothTrebleOut,
+                    beatEnergy = smoothBeatOut,
+                )
 
                 if (needBpm) {
                     fluxRing[fluxCursor] = bassFlux
@@ -629,6 +669,8 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
                 }
 
                 hopBassEnergy = 0.0
+                hopMidEnergy = 0.0
+                hopTrebleEnergy = 0.0
                 hopFullEnergy = 0.0
                 hopSampleCount = 0
             }
@@ -669,11 +711,13 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
 
     override fun onFlush() {
         resetFilterState()
+        com.xeno.mupa.core.model.MupaLiveAudioTelemetry.reset()
     }
 
     override fun onReset() {
         resetFilterState()
         resetAnalyzerWindow()
+        com.xeno.mupa.core.model.MupaLiveAudioTelemetry.reset()
     }
 
     private fun resetFilterState() {
@@ -685,11 +729,18 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
 
     private fun resetAnalyzerWindow() {
         bassLpfState = 0.0
+        midLpfState = 0.0
         hopSampleCount = 0
         hopBassEnergy = 0.0
+        hopMidEnergy = 0.0
+        hopTrebleEnergy = 0.0
         hopFullEnergy = 0.0
         prevBassRms = 0f
         avgBassFlux = 0.01f
+        smoothSubOut = 0f
+        smoothMidOut = 0f
+        smoothTrebleOut = 0f
+        smoothBeatOut = 0f
         baselineFullRms = 0.08f
         smoothFullRms = 0.08f
         isOutroQuiet = false

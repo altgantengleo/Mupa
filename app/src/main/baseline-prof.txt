@@ -54,3 +54,12 @@ HSPLcom/xeno/mupa/streaming/innertube/InnerTubeParser;->**(**)**
 HSPLcom/xeno/mupa/streaming/aggregator/ProviderRegistry;->**(**)**
 HSPLcom/xeno/mupa/streaming/aggregator/providers/MonochromeLosslessProvider;->**(**)**
 HSPLcom/xeno/mupa/streaming/aggregator/MultiProviderCatalogAggregator;->**(**)**
+# Mupa v6.3.0 Living Glass & Hyper-Zero Engine AOT Hot Paths
+HSPLcom/xeno/mupa/ui/player/MupaPlayerArtworkDecksKt;->**(**)**
+HSPLcom/xeno/mupa/ui/player/MupaVinylCarouselState;->**(**)**
+HSPLcom/xeno/mupa/ui/player/MupaFullCoverGesturesKt;->**(**)**
+HSPLcom/xeno/mupa/ui/player/MupaStyleSelectorHostKt;->**(**)**
+HSPLcom/xeno/mupa/ui/player/MupaPlayerMoreMenuOverlayKt;->**(**)**
+HSPLcom/xeno/mupa/playback/MupaMixDspProcessor;->**(**)**
+HSPLcom/xeno/mupa/playback/MupaCronetEngineHolder;->**(**)**
+HSPLcom/xeno/mupa/core/model/MupaLiveAudioTelemetry;->**(**)**

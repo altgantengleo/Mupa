@@ -1733,21 +1733,27 @@ private fun DrawScope.drawStageProgressiveTonearm(
             cap = StrokeCap.Round,
         )
 
-        // Stylus cartridge tip accent marker + soft contact micro-glow when needle seats on groove
+        // v6.3.0 Stylus contact beat-glow: berpendar organik mengikuti transien beat & sub-bass (0 rekomposisi)
         val stylusY = elbow.y + headshellLen
         val stylusPos = Offset(elbow.x, stylusY - tubeWidth * 0.28f)
         if (isPlaying) {
+            val nowNs = System.nanoTime()
+            val beatBoost = (
+                com.xeno.mupa.core.model.MupaLiveAudioTelemetry.currentBeatTransient(nowNs) * 0.70f +
+                com.xeno.mupa.core.model.MupaLiveAudioTelemetry.currentSubBass(nowNs) * 0.30f
+            ).coerceIn(0f, 1f)
+            val glowRadius = (tubeWidth * (1.45f + beatBoost * 0.95f)).coerceAtLeast(5.dp.toPx())
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        accentColor.copy(alpha = 0.55f),
-                        accentColor.copy(alpha = 0.14f),
+                        accentColor.copy(alpha = (0.55f + beatBoost * 0.32f).coerceIn(0f, 0.92f)),
+                        accentColor.copy(alpha = (0.14f + beatBoost * 0.16f).coerceIn(0f, 0.36f)),
                         Color.Transparent,
                     ),
                     center = stylusPos,
-                    radius = (tubeWidth * 1.45f).coerceAtLeast(5.dp.toPx()),
+                    radius = glowRadius,
                 ),
-                radius = (tubeWidth * 1.45f).coerceAtLeast(5.dp.toPx()),
+                radius = glowRadius,
                 center = stylusPos,
             )
         }

@@ -42,7 +42,7 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
     lateinit var okHttpClient: OkHttpClient
 
     @Inject
-    lateinit var catalogAggregator: MultiProviderCatalogAggregator
+    lateinit var catalogAggregator: dagger.Lazy<MultiProviderCatalogAggregator>
 
     @Inject
     lateinit var providerRegistry: com.xeno.mupa.streaming.aggregator.ProviderRegistry
@@ -51,7 +51,7 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
     lateinit var innerTubeProvider: com.xeno.mupa.streaming.innertube.InnerTubeProvider
 
     @Inject
-    lateinit var youTubeSyncRepository: com.xeno.mupa.data.auth.MupaYouTubeSyncRepository
+    lateinit var youTubeSyncRepository: dagger.Lazy<com.xeno.mupa.data.auth.MupaYouTubeSyncRepository>
 
     val isLowRamDevice: Boolean
         get() {
@@ -80,7 +80,8 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
-        FlagshipHyperEngine.initialize(this)
+        // v6.3.0 Hyper-Zero Cold Start Diet: FlagshipHyperEngine sudah di-init di attachBaseContext.
+        // Hanya daftarkan bridge callback ringan di Main Thread; semua I/O, network callback, & prewarm dipindah ke IO post-start!
         com.xeno.mupa.playback.MupaMediaSessionBridge.onClearDnsCache = {
             com.xeno.mupa.performance.SmartCachedIpv4Dns.clearAll()
         }
@@ -103,31 +104,29 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                 innerTubeProvider.rotateStreamProfile()
             }
         }
-        com.xeno.mupa.performance.MupaNetworkDiagnosticsRunner.attach(
-            client = if (::okHttpClient.isInitialized) okHttpClient else null,
-            registry = if (::providerRegistry.isInitialized) providerRegistry else null,
-            innerTube = if (::innerTubeProvider.isInitialized) innerTubeProvider else null,
-        )
-        // v4.5.0 Cold Start Diet: pindahkan registrasi BroadcastReceiver & ConnectivityManager keluar Main Thread
-        appScope.launch {
-            runCatching { com.xeno.mupa.performance.MupaThermalGovernor.initialize(this@MupaApplication) }
-            runCatching { com.xeno.mupa.performance.MupaDualNetworkEngine.initialize(this@MupaApplication) }
-        }
         MupaStreamingDiagnostics.isDebugLoggingEnabled = BuildConfig.DEBUG
         if (BuildConfig.DEBUG) {
             MupaStreamingDiagnostics.logger = { msg -> Log.d("MupaPerf", msg) }
             enableDebugStrictMode()
         }
-        // Pra-panas DNS/TLS/HTTP2 ke host provider secara ringan di background
-        if (::okHttpClient.isInitialized) {
-            com.xeno.mupa.data.pulse.MupaPulseReporter.attachHttpClient(okHttpClient)
-            com.xeno.mupa.data.lyrics.MupaLyricsRomanizer.attachHttpClient(okHttpClient)
-            com.xeno.mupa.data.lyrics.MupaLyricsTranslator.attachHttpClient(okHttpClient)
-            com.xeno.mupa.data.recognition.MupaSongRecognizer.attachHttpClient(okHttpClient)
-            com.xeno.mupa.widget.MupaWidgetUpdater.attachHttpClient(okHttpClient)
-            com.xeno.mupa.data.update.MupaGitHubUpdater.attachHttpClient(okHttpClient)
-            updateMeteredCellularState()
-            appScope.launch {
+        // Post-Frame-1 Lazy Staging: seluruh registrasi OS, attachHttpClient, & prewarm berjalan off-main-thread
+        appScope.launch {
+            runCatching { com.xeno.mupa.performance.MupaThermalGovernor.initialize(this@MupaApplication) }
+            runCatching { com.xeno.mupa.performance.MupaDualNetworkEngine.initialize(this@MupaApplication) }
+            if (::okHttpClient.isInitialized) {
+                com.xeno.mupa.performance.MupaNetworkDiagnosticsRunner.attach(
+                    client = okHttpClient,
+                    registry = if (::providerRegistry.isInitialized) providerRegistry else null,
+                    innerTube = if (::innerTubeProvider.isInitialized) innerTubeProvider else null,
+                )
+                com.xeno.mupa.data.pulse.MupaPulseReporter.attachHttpClient(okHttpClient)
+                com.xeno.mupa.data.lyrics.MupaLyricsRomanizer.attachHttpClient(okHttpClient)
+                com.xeno.mupa.data.lyrics.MupaLyricsTranslator.attachHttpClient(okHttpClient)
+                com.xeno.mupa.data.recognition.MupaSongRecognizer.attachHttpClient(okHttpClient)
+                com.xeno.mupa.widget.MupaWidgetUpdater.attachHttpClient(okHttpClient)
+                com.xeno.mupa.data.update.MupaGitHubUpdater.attachHttpClient(okHttpClient)
+                updateMeteredCellularState()
+                registerNetworkRecoveryCallback()
                 // Hangatkan visitorData VISIONOS segera di IO (1 POST ~150ms) agar lagu pertama langsung 0ms tunggu!
                 if (::innerTubeProvider.isInitialized) {
                     innerTubeProvider.warmVisitorData()
@@ -137,7 +136,6 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                 ProviderPrewarmer.prewarm(okHttpClient)
                 MupaHyperEngineConfig.lastWarmupMs = (android.os.SystemClock.elapsedRealtime() - t0).coerceAtLeast(1L)
             }
-            registerNetworkRecoveryCallback()
         }
     }
 
@@ -173,7 +171,7 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                             appScope.launch {
                                 runCatching { okHttpClient.connectionPool.evictAll() }
                                 if (::catalogAggregator.isInitialized) {
-                                    catalogAggregator.resetCircuitBreakers()
+                                    catalogAggregator.get().resetCircuitBreakers()
                                 }
                                 if (::providerRegistry.isInitialized) {
                                     providerRegistry.resetCircuitBreakers()
@@ -200,7 +198,7 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                         MupaHyperEngineConfig.isCurrentlyOnMeteredCellular = isMeteredCell
                         if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
                             if (::catalogAggregator.isInitialized) {
-                                catalogAggregator.resetCircuitBreakers()
+                                catalogAggregator.get().resetCircuitBreakers()
                             }
                             if (::providerRegistry.isInitialized) {
                                 providerRegistry.resetCircuitBreakers()

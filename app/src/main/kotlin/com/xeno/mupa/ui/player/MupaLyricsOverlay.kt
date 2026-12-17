@@ -72,6 +72,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -1043,6 +1044,34 @@ fun MupaSyncedLyricsList(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(if (isActive) Modifier.testTag("mupa_lyrics_active_line") else Modifier)
+                            .then(
+                                if (isActive && !appearance.isPerformanceMode && !isThermalSaver) {
+                                    // v6.3.0 Karaoke Active-Line Vocal Bloom (100% draw-phase, 0 layout reflow!)
+                                    Modifier.drawBehind {
+                                        val vocal = com.xeno.mupa.core.model.MupaLiveAudioTelemetry.currentMidVocal()
+                                        if (vocal > 0.04f && size.width > 16f && size.height > 8f) {
+                                            val cx = when {
+                                                isCinemaScale -> size.width * 0.5f
+                                                line.isSecondaryVoice -> size.width * 0.72f
+                                                else -> size.width * 0.28f
+                                            }
+                                            val bloomRadius = (size.width * 0.55f).coerceAtLeast(size.height * 1.6f)
+                                            drawRect(
+                                                brush = Brush.radialGradient(
+                                                    colors = listOf(
+                                                        activeAccentColor.copy(alpha = (vocal * 0.16f).coerceIn(0f, 0.20f)),
+                                                        Color.Transparent,
+                                                    ),
+                                                    center = Offset(cx, size.height * 0.5f),
+                                                    radius = bloomRadius,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .combinedClickable(
                                 enabled = !isPlain || onLongPressLine != null,
                                 onClick = {

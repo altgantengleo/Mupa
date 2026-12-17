@@ -778,7 +778,8 @@ object MupaWidgetUpdater {
             boxBlurVertical(tmp, src, dim, dim, radius)
         }
 
-        val out = Bitmap.createBitmap(dim, dim, Bitmap.Config.ARGB_8888)
+        // v6.3.0 VRAM & Binder Diet: frosted backdrop 100% opaque -> RGB_565 (50% lebih ringan)
+        val out = Bitmap.createBitmap(dim, dim, Bitmap.Config.RGB_565)
         out.setPixels(src, 0, dim, 0, 0, dim, dim)
         return out
     }

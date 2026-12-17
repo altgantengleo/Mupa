@@ -125,21 +125,47 @@ fun UltraDynamicBackground(
         label = "udInt",
     )
 
-    // Living Ambient Mesh 4.9 (v4.9.0): 4x downscale (1/16 fill rate GPU!) & dikunci 30 Hz (33ms),
-    // dibaca hanya di fase draw (0 rekomposisi) & otomatis membeku saat jeda / background / Thermal Saver / Mode Performa.
+    // v6.3.0 Audio-Reactive AGSL Mesh Aura v3 + Adaptive Shader Frame-Pacing:
+    // 45-50 fps saat beat kuat, 28-30 fps saat tenang, 15 fps saat hemat daya, 0 fps saat jeda/thermal/background!
     val shouldDrift = enableDrift && isPlaying && !headerOnly && isUdEnabled && !isPerformance && !isThermalSaver && isAppVisible && animatorScale > 0.01f
     val driftProgressState = remember { mutableFloatStateOf(0.5f) }
+    val audioBassState = remember { mutableFloatStateOf(0f) }
+    val audioMidState = remember { mutableFloatStateOf(0f) }
+    val audioBeatState = remember { mutableFloatStateOf(0f) }
+    val powerManager = remember(context) {
+        context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+    }
     LaunchedEffect(shouldDrift) {
-        if (!shouldDrift) return@LaunchedEffect
+        if (!shouldDrift) {
+            audioBassState.floatValue = 0f
+            audioMidState.floatValue = 0f
+            audioBeatState.floatValue = 0f
+            return@LaunchedEffect
+        }
         val startMs = android.os.SystemClock.uptimeMillis()
         val initialPhase = driftProgressState.floatValue.coerceIn(0f, 1f)
-        // Mulai dari posisi fase saat ini agar tidak melompat saat resume
         val startAngle = kotlin.math.acos((1.0 - 2.0 * initialPhase).coerceIn(-1.0, 1.0))
         while (true) {
             val elapsedMs = android.os.SystemClock.uptimeMillis() - startMs
             val angle = startAngle + (elapsedMs.toDouble() / 18_000.0) * kotlin.math.PI
             driftProgressState.floatValue = ((1.0 - cos(angle)) * 0.5).toFloat()
-            kotlinx.coroutines.delay(33L)
+
+            val nowNanos = System.nanoTime()
+            val targetBass = com.xeno.mupa.core.model.MupaLiveAudioTelemetry.currentSubBass(nowNanos)
+            val targetMid = com.xeno.mupa.core.model.MupaLiveAudioTelemetry.currentMidVocal(nowNanos)
+            val targetBeat = com.xeno.mupa.core.model.MupaLiveAudioTelemetry.currentBeatTransient(nowNanos)
+            // Smoothing organik agar aura bernapas lembut, tidak pernah gelisah
+            audioBassState.floatValue += (targetBass - audioBassState.floatValue) * 0.24f
+            audioMidState.floatValue += (targetMid - audioMidState.floatValue) * 0.22f
+            audioBeatState.floatValue += (targetBeat - audioBeatState.floatValue) * 0.30f
+
+            val isPowerSave = powerManager?.isPowerSaveMode == true
+            val frameDelayMs = when {
+                isPowerSave -> 66L // 15 fps hemat daya
+                targetBeat > 0.35f || targetBass > 0.45f -> 20L // ~50 fps responsif di beat
+                else -> 34L // ~29 fps kalem
+            }
+            kotlinx.coroutines.delay(frameDelayMs)
         }
     }
 
@@ -194,6 +220,9 @@ fun UltraDynamicBackground(
                             heightPx = downH.toFloat(),
                             phase = phase,
                             intensity = k,
+                            bass = audioBassState.floatValue,
+                            mid = audioMidState.floatValue,
+                            beat = audioBeatState.floatValue,
                             bgDeep = bg,
                             glow1 = g1,
                             glow2 = g2,
@@ -341,13 +370,14 @@ private fun createStaticGrainTile(): ImageBitmap {
         val v = seed and 0xFF
         pixels[i] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
     }
-    return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888).asImageBitmap()
+    return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.RGB_565).asImageBitmap()
 }
 
 /**
- * AGSL Living Ambient Shader (API 33+, Any-boxed agar ART verifier Android <13 aman):
- * - 4 Gaussian color pools + 2-octave liquid domain warp + proteksi silau putih (GlareLuma) + vignette + dither 1/255.
- * - Dirender pada resolusi 1/4 (1/16 jumlah piksel!) & dikunci 30 Hz -> super dingin di layar 120 Hz.
+ * AGSL Living Ambient Shader v3 (v6.3.0, API 33+, Any-boxed agar ART verifier Android <13 aman):
+ * - 4 Gaussian color pools + 2-octave audio-reactive liquid domain warp (uBass/uMid/uBeat)
+ * - Proteksi silau putih (GlareLuma) + vignette + Interleaved Gradient Noise (IGN) anti-banding 10-bit OLED.
+ * - Dirender pada resolusi 1/4 (1/16 fill rate GPU!) dengan Adaptive Shader Frame-Pacing.
  */
 private object MupaAmbientShaderApi33 {
 
@@ -355,6 +385,9 @@ private object MupaAmbientShaderApi33 {
         uniform float2 uSize;
         uniform float uPhase;
         uniform float uIntensity;
+        uniform float uBass;
+        uniform float uMid;
+        uniform float uBeat;
         uniform float3 uBgDeep;
         uniform float3 uGlow1;
         uniform float3 uGlow2;
@@ -365,15 +398,25 @@ private object MupaAmbientShaderApi33 {
             return exp(-dot(d, d) * 1.35);
         }
 
+        // Interleaved Gradient Noise (blue-noise-like anti-banding halus untuk 10-bit AMOLED)
+        float ign(float2 p) {
+            float3 magic = float3(0.06711056, 0.00583715, 52.9829189);
+            return fract(magic.z * fract(dot(p, magic.xy)));
+        }
+
         half4 main(float2 fragCoord) {
             float2 uv = fragCoord / max(uSize, float2(1.0));
             float t = (uPhase - 0.5) * 6.283185;
+            float bass = clamp(uBass, 0.0, 1.0);
+            float mid = clamp(uMid, 0.0, 1.0);
+            float beat = clamp(uBeat, 0.0, 1.0);
 
-            // 2-octave liquid domain warp organik tanpa pola berulang tajam
+            // 2-octave liquid domain warp organik yang bernapas mengikuti energi bass & vokal
+            float warpBoost = 1.0 + bass * 0.24 + mid * 0.14;
             float2 warp = float2(
                 sin(uv.y * 3.1 + t * 0.8) * 0.045 + cos(uv.x * 2.4 - t * 0.6) * 0.025,
                 cos(uv.x * 2.9 - t * 0.7) * 0.045 + sin(uv.y * 2.2 + t * 0.5) * 0.025
-            );
+            ) * warpBoost;
             float2 wuv = uv + warp;
 
             float2 c1 = float2(0.14 + sin(t) * 0.10, 0.10 + cos(t * 1.3) * 0.06);
@@ -381,13 +424,13 @@ private object MupaAmbientShaderApi33 {
             float2 c3 = float2(0.50 - sin(t * 0.8) * 0.07, 0.36 + cos(t * 1.2) * 0.06);
             float2 c4 = float2(0.84 + cos(t * 1.4) * 0.07, 0.24 + sin(t * 1.1) * 0.05);
 
-            float p1 = pool(wuv, c1, 0.68);
-            float p2 = pool(wuv, c2, 0.64);
-            float p3 = pool(wuv, c3, 0.54);
-            float p4 = pool(wuv, c4, 0.48);
+            float p1 = pool(wuv, c1, 0.68 + bass * 0.09);
+            float p2 = pool(wuv, c2, 0.64 + bass * 0.07);
+            float p3 = pool(wuv, c3, 0.54 + mid * 0.08);
+            float p4 = pool(wuv, c4, 0.48 + beat * 0.06);
 
-            float breath = 0.92 + 0.10 * uPhase;
-            float k = clamp(uIntensity * breath, 0.0, 1.25);
+            float breath = 0.92 + 0.10 * uPhase + bass * 0.12 + beat * 0.05;
+            float k = clamp(uIntensity * breath, 0.0, 1.32);
 
             // Proteksi silau putih (GlareLuma): redam warna sampul terlampau terang agar teks putih selalu kontras
             float l1 = dot(uGlow1, float3(0.2126, 0.7152, 0.0722));
@@ -397,19 +440,19 @@ private object MupaAmbientShaderApi33 {
             float3 g3Safe = uGlow3 * 0.85;
 
             float3 col = uBgDeep;
-            col = mix(col, g1Safe, clamp(p1 * 0.54 * k, 0.0, 0.68));
-            col = mix(col, g2Safe, clamp(p2 * 0.48 * k, 0.0, 0.60));
-            col += g3Safe * (p3 * 0.22 * k);
-            col += mix(g1Safe, g2Safe, 0.45) * (p4 * 0.16 * k);
+            col = mix(col, g1Safe, clamp(p1 * 0.54 * k, 0.0, 0.70));
+            col = mix(col, g2Safe, clamp(p2 * 0.48 * k, 0.0, 0.62));
+            col += g3Safe * (p3 * (0.22 + mid * 0.08) * k);
+            col += mix(g1Safe, g2Safe, 0.45) * (p4 * (0.16 + beat * 0.07) * k);
 
             // Vignette lembut menjaga keterbacaan lirik & kontrol bawah
             float2 vDist = (uv - float2(0.5, 0.40)) * float2(1.05, 1.18);
             float vig = smoothstep(0.45, 1.05, length(vDist));
             col *= (1.0 - vig * 0.36);
 
-            // Micro-dither 1/255 bebas color banding 8-bit OLED
-            float grain = fract(sin(dot(fragCoord, float2(12.9898, 78.233))) * 43758.5453);
-            col += float3((grain - 0.5) / 255.0);
+            // Blue-noise-like IGN dither 1.5/255 bebas color banding 10-bit OLED
+            float grain = ign(fragCoord + float2(uPhase * 64.0, uPhase * 37.0));
+            col += float3((grain - 0.5) * (1.5 / 255.0));
 
             return half4(half3(clamp(col, 0.0, 1.0)), 1.0);
         }
@@ -425,6 +468,9 @@ private object MupaAmbientShaderApi33 {
         heightPx: Float,
         phase: Float,
         intensity: Float,
+        bass: Float,
+        mid: Float,
+        beat: Float,
         bgDeep: Color,
         glow1: Color,
         glow2: Color,
@@ -434,6 +480,9 @@ private object MupaAmbientShaderApi33 {
         shader.setFloatUniform("uSize", widthPx, heightPx)
         shader.setFloatUniform("uPhase", phase)
         shader.setFloatUniform("uIntensity", intensity)
+        shader.setFloatUniform("uBass", bass)
+        shader.setFloatUniform("uMid", mid)
+        shader.setFloatUniform("uBeat", beat)
         shader.setFloatUniform("uBgDeep", bgDeep.red, bgDeep.green, bgDeep.blue)
         shader.setFloatUniform("uGlow1", glow1.red, glow1.green, glow1.blue)
         shader.setFloatUniform("uGlow2", glow2.red, glow2.green, glow2.blue)
