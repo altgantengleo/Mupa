@@ -96,6 +96,9 @@ internal fun buildFullCoverGestureModifier(
                 return@awaitEachGesture
             }
             val isPortraitVinylAtDown = activeFullPlayerStyleProvider() == FullPlayerStyle.VINYL_TURNTABLE && !isLandscapeLayout
+            if (isPortraitVinylAtDown && vinylCarouselState.away > 0.002f) {
+                vinylCarouselState.hold()
+            }
             val durAtDown = playerDurationMsProvider()
             if (isPortraitVinylAtDown && sheetState.progress >= 0.92f && durAtDown > 0L) {
                 val rootDownPos = Offset(down.position.x + gestureZoneOffsetXProvider(), down.position.y + gestureZoneOffsetYProvider())
@@ -241,8 +244,8 @@ internal fun buildFullCoverGestureModifier(
                                             dir = 1,
                                             velocityStepsPerSec = releaseVelSteps,
                                             expectedTrackId = preview.id,
+                                            onSettledSkip = onRawSkipNext,
                                         )
-                                        onRawSkipNext()
                                     } else {
                                         vinylCarouselState.cancelDrag(velocityStepsPerSec = releaseVelSteps)
                                         onRawSkipNext()
@@ -273,8 +276,8 @@ internal fun buildFullCoverGestureModifier(
                                             dir = -1,
                                             velocityStepsPerSec = releaseVelSteps,
                                             expectedTrackId = preview.id,
+                                            onSettledSkip = onRawSkipPrev,
                                         )
-                                        onRawSkipPrev()
                                     } else {
                                         vinylCarouselState.cancelDrag(velocityStepsPerSec = releaseVelSteps)
                                         onRawSkipPrev()

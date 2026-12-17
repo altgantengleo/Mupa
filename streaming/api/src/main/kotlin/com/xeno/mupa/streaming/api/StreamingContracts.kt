@@ -108,6 +108,9 @@ interface ExtendedCollectionCatalogProvider {
 
     suspend fun getPublicPlaylistTracks(playlistId: String): Result<List<Track>> =
         Result.success(emptyList())
+
+    suspend fun fetchSearchSuggestions(query: String, limit: Int = 6): List<String> =
+        emptyList()
 }
 
 /**

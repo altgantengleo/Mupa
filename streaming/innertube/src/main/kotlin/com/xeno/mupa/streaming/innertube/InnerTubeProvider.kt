@@ -148,7 +148,12 @@ class InnerTubeProvider(
 
                 val songsRes = songsDeferred.await()
                 val broadRes = broadDeferred.await()
-                val combined = (songsRes.getOrDefault(emptyList()) + broadRes.getOrDefault(emptyList()))
+                val songsList = songsRes.getOrDefault(emptyList())
+                val broadList = broadRes.getOrDefault(emptyList())
+                // Top Result dari pencarian bebas (musicCardShelfRenderer / exact video song) ditaruh di depan jika tidak ada di songsList,
+                // agar lagu romaji/Jepang/indie seperti "amu to imu no uta" langsung naik ke posisi #1!
+                val topBroad = broadList.take(2)
+                val combined = (songsList.take(2) + topBroad + songsList.drop(2) + broadList.drop(2))
                     .distinctBy { it.id }
                     .take(limit)
 
@@ -226,6 +231,21 @@ class InnerTubeProvider(
                 .fold(
                     onSuccess = { InnerTubeParser.parseSearchTracks(it, limit = 50) },
                     onFailure = { Result.failure(it) },
+                )
+        }
+
+    override suspend fun fetchSearchSuggestions(query: String, limit: Int): List<String> =
+        withContext(Dispatchers.IO) {
+            val cleaned = query.trim()
+            if (cleaned.length < 2) return@withContext emptyList()
+            val body = buildJsonObject {
+                put("context", InnerTubeProfiles.WEB_REMIX.buildContextJson())
+                put("input", cleaned)
+            }
+            postInnerTube(InnerTubeProfiles.WEB_REMIX, "music/get_search_suggestions", body.toString())
+                .fold(
+                    onSuccess = { InnerTubeParser.parseSearchSuggestions(it, limit) },
+                    onFailure = { emptyList() },
                 )
         }
 

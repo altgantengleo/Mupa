@@ -219,6 +219,43 @@ object InnerTubeParser {
     }
 
     /**
+     * Parser respons endpoint resmi YouTube Music `POST /youtubei/v1/music/get_search_suggestions`.
+     * Mengembalikan kueri musik paling benar & paling sering dicari langsung dari ranking YTM.
+     */
+    fun parseSearchSuggestions(rawJson: String, limit: Int = 6): List<String> {
+        val root = runCatching { tolerantJson.parseToJsonElement(rawJson).jsonObject }.getOrNull()
+            ?: return emptyList()
+        val out = LinkedHashSet<String>()
+        fun walk(node: JsonElement) {
+            if (out.size >= limit * 2) return
+            when (node) {
+                is JsonObject -> {
+                    node["searchSuggestionRenderer"]?.asObjectOrNull()?.let { renderer ->
+                        val text = renderer["navigationEndpoint"]?.asObjectOrNull()
+                            ?.get("searchEndpoint")?.asObjectOrNull()
+                            ?.get("query")?.asStringOrNull()
+                            ?: renderer["suggestion"]?.let { extractRunsText(it) }
+                        text?.trim()?.takeIf { it.length >= 2 }?.let { out.add(it) }
+                    }
+                    for (v in node.values) {
+                        if (out.size >= limit * 2) break
+                        walk(v)
+                    }
+                }
+                is JsonArray -> {
+                    for (item in node) {
+                        if (out.size >= limit * 2) break
+                        walk(item)
+                    }
+                }
+                else -> Unit
+            }
+        }
+        walk(root)
+        return out.take(limit).toList()
+    }
+
+    /**
      * Parser respons endpoint InnerTube `POST /youtubei/v1/next` (Radio / Up Next / Automix).
      * Clean-room dan toleran (nol !!): mendukung halaman awal `playlistPanelRenderer`
      * maupun lanjutan `continuationContents.playlistPanelContinuation`.
@@ -444,6 +481,9 @@ object InnerTubeParser {
         if (out.size >= limit) return
         when (node) {
             is JsonObject -> {
+                node["musicCardShelfRenderer"]?.asObjectOrNull()?.let { renderer ->
+                    parseCardShelfTrackRenderer(renderer)?.let { out.add(it) }
+                }
                 node["musicResponsiveListItemRenderer"]?.asObjectOrNull()?.let { renderer ->
                     parseTrackRenderer(renderer)?.let { out.add(it) }
                 }
@@ -463,6 +503,40 @@ object InnerTubeParser {
             }
             else -> Unit
         }
+    }
+
+    private fun parseCardShelfTrackRenderer(renderer: JsonObject): Track? {
+        val videoId = renderer["onTap"]?.asObjectOrNull()
+            ?.get("watchEndpoint")?.asObjectOrNull()
+            ?.get("videoId")?.asStringOrNull()
+            ?: renderer["title"]?.asObjectOrNull()
+                ?.get("runs")?.asArrayOrNull()?.firstOrNull()?.asObjectOrNull()
+                ?.get("navigationEndpoint")?.asObjectOrNull()
+                ?.get("watchEndpoint")?.asObjectOrNull()
+                ?.get("videoId")?.asStringOrNull()
+            ?: return null
+        if (!InnerTubeProvider.isLikelyYouTubeVideoId(videoId)) return null
+
+        val title = renderer["title"]?.let { extractRunsText(it) }?.takeIf { it.isNotBlank() }
+            ?: return null
+        val subtitleRuns = renderer["subtitle"]?.let { extractRunsList(it) }.orEmpty()
+            .filter { it != " • " && it != "•" && it.isNotBlank() }
+        val artist = subtitleRuns.firstOrNull {
+            !isDurationToken(it) && !isNonArtistLabelToken(it)
+        } ?: "Artis Tidak Diketahui"
+        val durationToken = subtitleRuns.lastOrNull { isDurationToken(it) }
+        val durationMs = durationToken?.let { parseDurationTokenMs(it) } ?: 0L
+        val thumbnailUrl = upscaleArtworkUrl(extractBestThumbnail(renderer))
+            ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+
+        return Track(
+            id = videoId,
+            title = title,
+            artistName = artist,
+            durationMs = durationMs,
+            artworkUrl = thumbnailUrl,
+            sourceType = AudioSourceType.STREAMING,
+        )
     }
 
     private fun parseTrackRenderer(renderer: JsonObject): Track? {

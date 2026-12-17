@@ -264,12 +264,14 @@ fun MupaPlayerOverlayHost(
         lastObservedIndex = playerState.currentIndex
     }
 
-    var vinylOptimisticSkipHook by remember { mutableStateOf<((Int) -> Unit)?>(null) }
+    var vinylOptimisticSkipHook by remember { mutableStateOf<((Int, () -> Unit) -> Boolean)?>(null) }
 
     val skipNextWithDir: () -> Unit = {
         trackTransitionDir = 1
-        onSkipNext()
-        vinylOptimisticSkipHook?.invoke(1)
+        val handledByVinylGlide = vinylOptimisticSkipHook?.invoke(1, onSkipNext) == true
+        if (!handledByVinylGlide) {
+            onSkipNext()
+        }
     }
     val skipPreviousWithDir: () -> Unit = {
         trackTransitionDir = -1
@@ -603,20 +605,22 @@ fun MupaPlayerOverlayHost(
             }
         }
 
-        // v6.3.5: Optimistic 0 ms hook khusus Portrait Vinyl Next (Aura & Full Bleed pakai jalur tunggal LaunchedEffect(track.id) bebas teleport 1-frame!)
+        // v6.3.6: Glide-First Deferred Skip khusus Portrait Vinyl Next (120 FPS mulus tanpa recomposition di tengah slide!)
         SideEffect {
-            vinylOptimisticSkipHook = { dir ->
+            vinylOptimisticSkipHook = { dir, executeSkip ->
                 val isPortraitVinylNow = latestActiveFullPlayerStyle == FullPlayerStyle.VINYL_TURNTABLE && !isLandscapeLayout
-                if (isPortraitVinylNow && sheetState.isExpanded && !styleSelectorState.isVisible && dir > 0) {
-                    val targetNeighbor = latestNextPreview
-                    if (targetNeighbor != null) {
-                        vinylCarouselState.triggerOptimisticSkip(
-                            dir = 1,
-                            expectedTrackId = targetNeighbor.id,
-                            leadInDelayMs = 0L,
-                            glideOmega = 13.5f,
-                        )
-                    }
+                val targetNeighbor = latestNextPreview
+                if (isPortraitVinylNow && sheetState.isExpanded && !styleSelectorState.isVisible && dir > 0 && targetNeighbor != null) {
+                    vinylCarouselState.triggerOptimisticSkip(
+                        dir = 1,
+                        expectedTrackId = targetNeighbor.id,
+                        leadInDelayMs = 0L,
+                        glideOmega = 18f,
+                        onSettledSkip = executeSkip,
+                    )
+                    true
+                } else {
+                    false
                 }
             }
         }

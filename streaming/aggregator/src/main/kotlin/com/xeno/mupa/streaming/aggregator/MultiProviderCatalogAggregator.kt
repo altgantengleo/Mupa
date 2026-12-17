@@ -475,12 +475,51 @@ class MultiProviderCatalogAggregator(
      *   secara halus begitu YouTube Music, Audius, dan album resmi artis selesai.
      */
     /**
-     * Saran ketik instan (autocomplete real-time ~70ms) via YouTube Music Suggest API.
+     * Saran ketik instan musik-murni (bukan paling banyak, tapi paling benar & paling sering dicari):
+     * 1. Prioritas utama: endpoint resmi YouTube Music `music/get_search_suggestions` (ranking musik asli + transliterasi Romaji/CJK).
+     * 2. Fallback ringan: Google Suggest `ds=yt` hanya jika YTM native kosong/offline.
      */
-    suspend fun fetchLiveAutocomplete(query: String, limit: Int = 6): List<String> = withContext(Dispatchers.IO) {
+    suspend fun fetchLiveAutocomplete(query: String, limit: Int = 5): List<String> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
-        val client = suggestHttpClient ?: return@withContext emptyList()
         if (trimmed.length < 2) return@withContext emptyList()
+        val lowerQ = trimmed.lowercase()
+        val wantsNoise = lowerQ.contains("lirik") || lowerQ.contains("lyric") ||
+            lowerQ.contains("karaoke") || lowerQ.contains("chord") || lowerQ.contains("reaction")
+
+        fun cleanAndRank(rawList: List<String>): List<String> {
+            val seenCompact = HashSet<String>()
+            val compactQ = lowerQ.replace(Regex("""\s+"""), "")
+            return rawList
+                .map { it.trim() }
+                .filter { s ->
+                    if (s.length < 2 || s.equals(trimmed, ignoreCase = true)) return@filter false
+                    val ls = s.lowercase()
+                    if (!wantsNoise && (
+                        ls.contains("lirik") || ls.contains("karaoke") || ls.contains("chord") ||
+                            ls.contains("reaction") || ls.contains("tutorial") || ls.contains("1 jam") ||
+                            ls.contains("1 hour") || ls.contains("gameplay")
+                        )
+                    ) {
+                        return@filter false
+                    }
+                    val compact = ls.replace(Regex("""\s+"""), "")
+                    compact != compactQ && seenCompact.add(compact)
+                }
+                .take(limit)
+        }
+
+        // 1. YouTube Music Native Search Suggestions (paling akurat & paling sering dicari di YTM)
+        val extProvider = orderedProviders.filterIsInstance<ExtendedCollectionCatalogProvider>().firstOrNull()
+        if (extProvider != null) {
+            val ytmNative = runCatching {
+                withTimeoutOrNull(1_400L) { extProvider.fetchSearchSuggestions(trimmed, limit = limit + 3) }.orEmpty()
+            }.getOrDefault(emptyList())
+            val cleanedYtm = cleanAndRank(ytmNative)
+            if (cleanedYtm.isNotEmpty()) return@withContext cleanedYtm
+        }
+
+        // 2. Fallback Google Suggest jika YTM native tidak tersedia
+        val client = suggestHttpClient ?: return@withContext emptyList()
         runCatching {
             val region = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion
             val encoded = java.net.URLEncoder.encode(trimmed, "UTF-8")
@@ -493,24 +532,15 @@ class MultiProviderCatalogAggregator(
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@runCatching emptyList()
                 val raw = resp.body?.string().orEmpty()
-                // Format Firefox suggest: ["query", ["sug1", "sug2", ...]]
                 val arrStart = raw.indexOf('[', startIndex = raw.indexOf(',') + 1)
                 val arrEnd = raw.lastIndexOf(']')
                 if (arrStart < 0 || arrEnd <= arrStart) return@runCatching emptyList()
                 val inner = raw.substring(arrStart + 1, arrEnd).trimEnd(']', ' ')
-                Regex("\"((?:\\\\\"|[^\"])+)\"")
+                val parsed = Regex("\"((?:\\\\\"|[^\"])+)\"")
                     .findAll(inner)
                     .map { it.groupValues[1].replace("\\\"", "\"").trim() }
-                    .filter { s ->
-                        s.length >= 2 &&
-                            !s.equals(trimmed, ignoreCase = true) &&
-                            !s.contains("lirik", ignoreCase = true) &&
-                            !s.contains("karaoke", ignoreCase = true) &&
-                            !s.contains("chord", ignoreCase = true)
-                    }
-                    .distinctBy { it.lowercase() }
-                    .take(limit)
                     .toList()
+                cleanAndRank(parsed)
             }
         }.getOrDefault(emptyList())
     }
@@ -608,10 +638,13 @@ class MultiProviderCatalogAggregator(
                     if (isBootleg && !queryWantsAlt) return@filter false
                     if (!queryWantsAlt && !isPhonkTrack && SmartQueueFilter.isAlternateVersionTitle(t.title)) return@filter false
                     if (!queryWantsAlt && !isPhonkTrack && t.id.startsWith("au_") && lt.contains(" - ")) return@filter false
-                    // Saring unggahan cover/parodi berformat "Judul - ArtisAsli (versi ...)" oleh uploader lain (kecuali varian Phonk/Montagem/Movie Ver.)
+                    // Saring unggahan cover/parodi berformat "Judul - ArtisAsli (versi ...)" oleh uploader lain (kecuali varian Phonk/Montagem/Movie Ver. atau hasil lintas-aksara YTM)
+                    val isYtmDirect = com.xeno.mupa.streaming.api.VerifiedStreamIdStore.isYouTubeVideoId(t.id)
+                    val isCrossScript = isCrossScriptQueryTrack(normQuery, t)
                     val normArtist = SmartQueueFilter.normalizeArtist(t.artistName)
                     val isDashParodyUpload = !queryWantsAlt &&
                         !isPhonkTrack &&
+                        !isCrossScript &&
                         lt.contains(" - ") &&
                         !normQuery.contains("-") &&
                         (lt.contains("version") || lt.contains("cover") || lt.contains("cat") ||
@@ -619,10 +652,13 @@ class MultiProviderCatalogAggregator(
                     if (isDashParodyUpload) return@filter false
                     val textRel = textRelevanceScore(t, normQuery)
                     if (textRel >= if (isPhonkQuery) 12 else 22) return@filter true
-                    // Saat pengguna mengetik/menyanyikan kalimat lirik (>= 4 kata), pertahankan 2 hit resmi teratas YTM
+                    // v6.3.6 Cross-Script Transliteration Rescue: lagu beraksara Jepang/Korea/Mandarin/Arab/Cyrillic
+                    // yang dicari pakai Romaji/Latin (mis. "amu to imu no uta") sudah ditransliterasi oleh YouTube Music!
+                    if (isYtmDirect && isCrossScript) return@filter true
+                    // Saat pengguna mengetik/menyanyikan kalimat lirik (>= 4 kata), pertahankan 3 hit resmi teratas YTM
                     // agar lagu seperti "blue - yung kai" tidak langsung dibuang sebelum indeks lirik Genius/LRCLIB selesai!
                     val isLyricSentence = normQuery.split(Regex("""\s+""")).count { it.length >= 2 } >= 4
-                    isLyricSentence && t.id.startsWith("ytm_") && tracks.indexOf(t) in 0..2
+                    isLyricSentence && isYtmDirect && tracks.indexOf(t) in 0..3
                 }
                 val baseList = if (clean.size >= 4) {
                     clean
@@ -809,16 +845,27 @@ class MultiProviderCatalogAggregator(
                 )
                 .take(if (maxMode) 28 else 18)
 
-            // Saran pintar ala Spotify: gabungkan live YouTube Music autocomplete + artis/lagu teratas
+            // Saran presisi tinggi (maks 5): utamakan saran paling benar & paling sering dicari dari YouTube Music native,
+            // hanya tambahkan top artist/track bila native suggestions masih sedikit (< 4) agar bersih dan tidak membanjiri layar.
             val suggestions = LinkedHashSet<String>()
-            liveAutocomplete.forEach { suggestions.add(it) }
-            rankedArtists.take(2).forEach { a ->
-                if (!a.name.equals(trimmed, ignoreCase = true)) suggestions.add(a.name)
+            liveAutocomplete.take(5).forEach { suggestions.add(it) }
+            if (suggestions.size < 4) {
+                rankedArtists.take(1).forEach { a ->
+                    if (!a.name.equals(trimmed, ignoreCase = true) && suggestions.none { it.equals(a.name, true) }) {
+                        suggestions.add(a.name)
+                    }
+                }
             }
-            filteredTracks.take(3).forEach { t ->
-                val cleanTitle = t.title.substringBefore(" (").substringBefore(" [").trim()
-                if (cleanTitle.length >= 2 && !cleanTitle.equals(trimmed, ignoreCase = true)) {
-                    suggestions.add("$cleanTitle ${t.artistName}".trim())
+            if (suggestions.size < 4) {
+                filteredTracks.take(2).forEach { t ->
+                    val cleanTitle = t.title.substringBefore(" (").substringBefore(" [").trim()
+                    val candidate = "$cleanTitle ${t.artistName}".trim()
+                    if (cleanTitle.length >= 2 &&
+                        !cleanTitle.equals(trimmed, ignoreCase = true) &&
+                        suggestions.none { it.equals(candidate, true) }
+                    ) {
+                        suggestions.add(candidate)
+                    }
                 }
             }
 
@@ -829,7 +876,7 @@ class MultiProviderCatalogAggregator(
                 topArtist = topArtist,
                 releases = mergedReleases,
                 topTrack = topTrack,
-                smartSuggestions = suggestions.take(7),
+                smartSuggestions = suggestions.take(5),
                 correctedQuery = corrected,
                 isMaxMode = maxMode,
                 publicPlaylists = mergedPlaylists,
@@ -1831,6 +1878,27 @@ class MultiProviderCatalogAggregator(
     internal fun relevanceScoreForTest(track: Track, normQuery: String): Int =
         relevanceScore(track, normQuery, null)
 
+    private fun hasNonLatinScript(text: String): Boolean =
+        text.any { ch ->
+            val code = ch.code
+            // Hiragana, Katakana, CJK Ideographs, Hangul, Cyrillic, Arabic, Thai
+            code in 0x3040..0x30FF ||
+                code in 0x4E00..0x9FFF ||
+                code in 0x3400..0x4DBF ||
+                code in 0xAC00..0xD7AF ||
+                code in 0x0400..0x04FF ||
+                code in 0x0600..0x06FF ||
+                code in 0x0E00..0x0E7F
+        }
+
+    private fun isCrossScriptQueryTrack(normQuery: String, track: Track): Boolean {
+        if (normQuery.isBlank()) return false
+        val queryHasLatin = normQuery.any { it in 'a'..'z' }
+        val queryHasNonLatin = hasNonLatinScript(normQuery)
+        if (!queryHasLatin || queryHasNonLatin) return false
+        return hasNonLatinScript(track.title) || hasNonLatinScript(track.artistName)
+    }
+
     private fun relevanceScore(
         track: Track,
         normQuery: String,
@@ -1838,9 +1906,30 @@ class MultiProviderCatalogAggregator(
     ): Int {
         val metrics = computeTextMatchMetrics(track, normQuery)
         val textScore = metrics.textScore
+        val key = SmartQueueFilter.canonicalTrackKey(track, preserveOfficialVariants = true)
+        val signalPair = signals?.get(key)?.let { it.officialProviders.size to it.bestOfficialPos }
+            ?: getConsensus(normQuery, key)
+        val providerCount = signalPair?.first ?: 0
+        val bestPos = signalPair?.second ?: Int.MAX_VALUE
+
+        // v6.3.6 Cross-Script YTM Trust Bonus:
+        // Jika pengguna mencari lagu Jepang/Korea/Mandarin memakai Romaji/Latin (mis. "amu to imu no uta"),
+        // YouTube Music sudah melakukan transliterasi semantik dan menaruh lagu aslinya di ranking #1-#5!
+        val isYtmDirect = com.xeno.mupa.streaming.api.VerifiedStreamIdStore.isYouTubeVideoId(track.id)
+        if (isYtmDirect && isCrossScriptQueryTrack(normQuery, track) && bestPos in 0..7) {
+            val crossScriptTrust = when (bestPos) {
+                0 -> 285
+                1 -> 245
+                2 -> 210
+                3 -> 175
+                4 -> 145
+                else -> 115
+            }
+            return textScore.coerceAtLeast(25) + crossScriptTrust
+        }
+
         if (textScore < 40) return textScore
 
-        val key = SmartQueueFilter.canonicalTrackKey(track, preserveOfficialVariants = true)
         val dzRank = DeezerCatalogProvider.getTrackPopularityRank(track)
         val coverageWeight = if (metrics.isExactMatch) 1.0f else (metrics.tokenCoverage * metrics.tokenCoverage)
         val rawDzPop = if (dzRank > 0) {
@@ -1849,11 +1938,6 @@ class MultiProviderCatalogAggregator(
             0
         }
         val dzPopBonus = (rawDzPop * coverageWeight).toInt()
-
-        val signalPair = signals?.get(key)?.let { it.officialProviders.size to it.bestOfficialPos }
-            ?: getConsensus(normQuery, key)
-        val providerCount = signalPair?.first ?: 0
-        val bestPos = signalPair?.second ?: Int.MAX_VALUE
 
         val rawConsensus = when {
             providerCount >= 3 -> 75

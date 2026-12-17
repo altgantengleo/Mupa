@@ -92,12 +92,14 @@ private val VinylObsidian = Color(0xFF09090B)
 private val VinylBlack = Color(0xFF0B0B0E)
 private val VinylEdgeHighlight = Color(0xFF282832)
 
-private const val VinylSettleOmega = 13.5f
-private const val VinylButtonSettleOmega = 13.5f
-private const val VinylMaxFrameSec = 1f / 60f
+private const val VinylSettleOmega = 18f
+private const val VinylButtonSettleOmega = 18f
+private const val VinylMaxFrameSec = 1f / 40f
 private const val VinylRestDistance = 0.0005f
 private const val VinylRestSpeed = 0.01f
-private const val VinylEdgeResistance = 0.28f
+private const val VinylSkipDistance = 0.004f
+private const val VinylSkipSpeed = 0.06f
+private const val VinylEdgeResistance = 0.30f
 
 /**
  * Pure closed-form critically-damped spring step for the Vinyl Carousel timeline.
@@ -267,6 +269,11 @@ class MupaVinylCarouselState(
     private var glideJob: Job? = null
     private var confirmJob: Job? = null
     private var scratchDecayJob: Job? = null
+    // v6.3.6 Deferred-on-Settle Skip (clean-room critically-damped glide-first engine):
+    // Menunda ExoPlayer IPC + recomposition sampai piringan hampir berhenti sempurna (0 jank 120 FPS!).
+    private var pendingSkip: (() -> Unit)? = null
+    private var pendingTarget: Int = 0
+    private var pendingConfirmTimeoutMs: Long = 1_200L
 
     /** Distance from the resting active step (0 at rest, 1 a full LP away). Drives tonearm lift. */
     val away: Float
@@ -275,11 +282,44 @@ class MupaVinylCarouselState(
     /** Signed step offset of a slot relative to the current timeline position (0 = centered). */
     fun offsetOf(slotStep: Int): Float = slotStep.toFloat() - position
 
-    fun beginDrag() {
+    private fun restingStep(): Int = expectedStep ?: settledStep
+
+    private fun firePendingSkip() {
+        val skip = pendingSkip ?: return
+        val target = pendingTarget
+        val timeout = pendingConfirmTimeoutMs
+        pendingSkip = null
+        expect(target, timeout)
+        skip()
+    }
+
+    private fun expect(target: Int, confirmMs: Long) {
+        expectedStep = target
+        confirmJob?.cancel()
+        confirmJob = scope.launch {
+            delay(confirmMs)
+            // Player rejected or did not advance — glide gracefully back to settled record
+            if (expectedStep == target) {
+                expectedStep = null
+                expectedTrackId = null
+                glideTo(settledStep)
+            }
+        }
+    }
+
+    /** Menangkap piringan yang sedang meluncur tepat di bawah jari & langsung mengirim skip tertunda. */
+    fun hold() {
+        if (isDragging) return
         glideJob?.cancel()
-        scratchDecayJob?.cancel()
         headingTarget = Float.NaN
         velocityStepsPerSec = 0f
+        firePendingSkip()
+    }
+
+    fun beginDrag() {
+        hold()
+        scratchDecayJob?.cancel()
+        scratchAngleDeg = 0f
         isDragging = true
         dragAnchorPosition = position
     }
@@ -292,19 +332,22 @@ class MupaVinylCarouselState(
         discDiameterPx: Float,
     ) {
         if (!isDragging || stridePx <= 1f) return
-        val rawStepDelta = -totalDxPx / stridePx
-        val resistedDelta = when {
-            rawStepDelta > 0f && !hasNext -> rawStepDelta * VinylEdgeResistance
-            rawStepDelta < 0f && !hasPrev -> rawStepDelta * VinylEdgeResistance
-            else -> rawStepDelta
+        val base = restingStep().toFloat()
+        val raw = dragAnchorPosition - (totalDxPx / stridePx)
+        val low = minOf(base - (if (hasPrev) 1f else 0f), dragAnchorPosition)
+        val high = maxOf(base + (if (hasNext) 1f else 0f), dragAnchorPosition)
+        position = when {
+            raw < low -> low - (low - raw) * VinylEdgeResistance
+            raw > high -> high + (raw - high) * VinylEdgeResistance
+            else -> raw
         }
-        position = dragAnchorPosition + resistedDelta
-        scratchAngleDeg = (totalDxPx / discDiameterPx.coerceAtLeast(1f)) * 20f
+        // Pertahankan putaran piringan kontinu tanpa jitter scratch saat slide horizontal
+        scratchAngleDeg = 0f
     }
 
     /**
-     * Immediately starts a 0 ms optimistic LP glide toward `step + dir` carrying optional finger velocity.
-     * Supports rapid spam-tapping Next/Prev without stalling or snapping back.
+     * Immediately starts a 0 ms silky critically-damped LP glide toward `step + dir` carrying optional finger velocity.
+     * When [onSettledSkip] is supplied, defers ExoPlayer IPC until the disc is visually still so 120 FPS stays locked!
      */
     fun triggerOptimisticSkip(
         dir: Int,
@@ -313,13 +356,30 @@ class MupaVinylCarouselState(
         confirmTimeoutMs: Long = 1_200L,
         leadInDelayMs: Long = 0L,
         glideOmega: Float = VinylSettleOmega,
+        onSettledSkip: (() -> Unit)? = null,
     ) {
         isDragging = false
         val stepDir = if (dir >= 0) 1 else -1
-        val baseStep = expectedStep ?: settledStep
+        // Spam-tap protection: jika masih ada skip tertunda, eksekusi segera agar respons tidak pernah tertahan
+        if (onSettledSkip != null && (pendingSkip != null || expectedStep != null)) {
+            firePendingSkip()
+            val target = restingStep() + stepDir
+            this.expectedTrackId = expectedTrackId
+            expect(target, confirmTimeoutMs)
+            onSettledSkip()
+            glideTo(target = target, initialVelocity = velocityStepsPerSec, leadInDelayMs = leadInDelayMs, omega = glideOmega)
+            return
+        }
+        val baseStep = restingStep()
         val target = baseStep + stepDir
-        expectedStep = target
         this.expectedTrackId = expectedTrackId
+        if (onSettledSkip != null) {
+            pendingTarget = target
+            pendingConfirmTimeoutMs = confirmTimeoutMs
+            pendingSkip = onSettledSkip
+        } else {
+            expect(target, confirmTimeoutMs)
+        }
         glideTo(
             target = target,
             initialVelocity = velocityStepsPerSec,
@@ -327,22 +387,11 @@ class MupaVinylCarouselState(
             omega = glideOmega,
         )
         decayScratchToZero()
-
-        confirmJob?.cancel()
-        confirmJob = scope.launch {
-            delay(confirmTimeoutMs)
-            // Player rejected or did not advance — glide gracefully back to settled record
-            if (expectedStep == target) {
-                expectedStep = null
-                this@MupaVinylCarouselState.expectedTrackId = null
-                glideTo(settledStep)
-            }
-        }
     }
 
     fun cancelDrag(velocityStepsPerSec: Float = 0f) {
         isDragging = false
-        glideTo(expectedStep ?: settledStep, initialVelocity = velocityStepsPerSec)
+        glideTo(restingStep(), initialVelocity = velocityStepsPerSec)
         decayScratchToZero()
     }
 
@@ -352,6 +401,7 @@ class MupaVinylCarouselState(
      * and lets the running glide continue uninterrupted!
      */
     fun onTrackConfirmed(newTrackId: String, dirHint: Int) {
+        pendingSkip = null
         val pendingStep = expectedStep
         if (pendingStep != null) {
             settledStep = pendingStep
@@ -374,6 +424,7 @@ class MupaVinylCarouselState(
         glideJob?.cancel()
         confirmJob?.cancel()
         scratchDecayJob?.cancel()
+        pendingSkip = null
         isDragging = false
         expectedStep = null
         expectedTrackId = null
@@ -436,10 +487,18 @@ class MupaVinylCarouselState(
                     velocityStepsPerSec = nextVel
                     abs(nextPos - to) < VinylRestDistance && abs(nextVel) < VinylRestSpeed
                 }
+                // Visually still to the eye: fire deferred ExoPlayer skip now so 0 recomposition lands mid-glide!
+                if (pendingSkip != null && abs(position - to) < VinylSkipDistance && abs(velocityStepsPerSec) < VinylSkipSpeed) {
+                    firePendingSkip()
+                }
             }
             position = to
             velocityStepsPerSec = 0f
             headingTarget = Float.NaN
+            firePendingSkip()
+            if (restingStep() != target) {
+                glideTo(restingStep())
+            }
         }
     }
 }
