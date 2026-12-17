@@ -26,7 +26,9 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -69,6 +71,7 @@ import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
+import com.xeno.mupa.core.model.Track
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -226,6 +229,13 @@ internal fun computeVinylStageMetrics(
  * and tonearm depth-lift from one continuous `position` in song steps — read strictly inside
  * `graphicsLayer` / `drawBehind` for 0 recompositions/frame at 120 Hz.
  */
+@Immutable
+data class MupaVinylSlot(
+    val uid: String,
+    val track: Track,
+    val step: Int,
+)
+
 @Stable
 class MupaVinylCarouselState(
     private val scope: CoroutineScope,
@@ -236,6 +246,10 @@ class MupaVinylCarouselState(
 
     /** Integer step index of the currently settled active track. */
     var settledStep by mutableIntStateOf(0)
+        private set
+
+    /** Stable queue-identity slots (Prev / Current / Next) so each record keeps its Compose node & AsyncImage across slides. */
+    var slots by mutableStateOf<List<MupaVinylSlot>>(emptyList())
         private set
 
     /** True while the user's finger is actively dragging the LP horizontally. */
@@ -274,13 +288,67 @@ class MupaVinylCarouselState(
     private var pendingSkip: (() -> Unit)? = null
     private var pendingTarget: Int = 0
     private var pendingConfirmTimeoutMs: Long = 1_200L
+    private var syncedCurrentTrackId: String? = null
+    private var syncedPrevTrackId: String? = null
+    private var syncedNextTrackId: String? = null
 
     /** Distance from the resting active step (0 at rest, 1 a full LP away). Drives tonearm lift. */
     val away: Float
         get() = abs(position - settledStep.toFloat()).coerceIn(0f, 1.4f)
 
+    /** True when the row is completely at rest on its active record (safe to mount offscreen neighbor discs). */
+    val isResting: Boolean
+        get() = !isDragging && abs(position - settledStep.toFloat()) < 0.002f && expectedStep == null && pendingSkip == null
+
     /** Signed step offset of a slot relative to the current timeline position (0 = centered). */
     fun offsetOf(slotStep: Int): Float = slotStep.toFloat() - position
+
+    /**
+     * Synchronous, idempotent queue sync invoked directly during composition (zero 1-frame LaunchedEffect lag!).
+     * Guarantees that when track A -> B settles, slot "B#<step>" keeps the EXACT same key & AsyncImage
+     * from off-right entry -> center active -> off-left exit (0% flash, 0% icon blink, 0% neighbor swap glitch).
+     */
+    fun syncQueue(
+        currentTrack: Track,
+        prevTrack: Track?,
+        nextTrack: Track?,
+        dirHint: Int,
+    ) {
+        val prevCurrentId = syncedCurrentTrackId
+        if (prevCurrentId != null && prevCurrentId != currentTrack.id) {
+            pendingSkip = null
+            val pendingStep = expectedStep
+            if (pendingStep != null) {
+                settledStep = pendingStep
+                expectedStep = null
+                expectedTrackId = null
+                confirmJob?.cancel()
+                if (headingTarget != settledStep.toFloat() || glideJob?.isActive != true) {
+                    glideTo(settledStep)
+                }
+            } else {
+                val delta = when (currentTrack.id) {
+                    syncedNextTrackId -> 1
+                    syncedPrevTrackId -> -1
+                    else -> if (dirHint >= 0) 1 else -1
+                }
+                settledStep += delta
+                glideTo(settledStep)
+            }
+        }
+        syncedCurrentTrackId = currentTrack.id
+        syncedPrevTrackId = prevTrack?.id
+        syncedNextTrackId = nextTrack?.id
+
+        val row = buildList(3) {
+            if (prevTrack != null) add(MupaVinylSlot(uid = "${prevTrack.id}#${settledStep - 1}", track = prevTrack, step = settledStep - 1))
+            add(MupaVinylSlot(uid = "${currentTrack.id}#$settledStep", track = currentTrack, step = settledStep))
+            if (nextTrack != null) add(MupaVinylSlot(uid = "${nextTrack.id}#${settledStep + 1}", track = nextTrack, step = settledStep + 1))
+        }
+        if (row != slots) {
+            slots = row
+        }
+    }
 
     private fun restingStep(): Int = expectedStep ?: settledStep
 
@@ -763,21 +831,30 @@ fun MupaVinylTurntableStage(
             }
         }
 
-        // Render Prev, Active, and Next LP discs on the shared continuous timeline
-        if (carouselState != null && !isPreview && hasPrevDisc) {
-            VinylPlatterDisc(
-                slotOffsetProvider = { carouselState.offsetOf(carouselState.settledStep - 1) },
-                isPrimaryDisc = false,
-            )
+        // Render stable queue-identity LP discs (key(slot.uid)) with resting-gate offscreen mounting (0 flash, 0 mid-slide FBO hitch!)
+        val stageResting by remember(carouselState) {
+            derivedStateOf { carouselState == null || carouselState.isResting }
         }
-        VinylPlatterDisc(
-            slotOffsetProvider = { carouselState?.offsetOf(carouselState.settledStep) ?: 0f },
-            isPrimaryDisc = true,
-        )
-        if (carouselState != null && !isPreview && hasNextDisc) {
+        val shownPlatterUids = remember { HashSet<String>() }
+        val carouselSlots = carouselState?.slots.orEmpty()
+        if (carouselState != null && !isPreview && carouselSlots.isNotEmpty()) {
+            val visibleSlots = carouselSlots.filter { slot ->
+                slot.step == carouselState.settledStep || slot.uid in shownPlatterUids || stageResting
+            }
+            shownPlatterUids.clear()
+            visibleSlots.forEach { shownPlatterUids += it.uid }
+            for (slot in visibleSlots) {
+                key(slot.uid) {
+                    VinylPlatterDisc(
+                        slotOffsetProvider = { carouselState.offsetOf(slot.step) },
+                        isPrimaryDisc = slot.step == carouselState.settledStep,
+                    )
+                }
+            }
+        } else {
             VinylPlatterDisc(
-                slotOffsetProvider = { carouselState.offsetOf(carouselState.settledStep + 1) },
-                isPrimaryDisc = false,
+                slotOffsetProvider = { carouselState?.offsetOf(carouselState.settledStep) ?: 0f },
+                isPrimaryDisc = true,
             )
         }
 

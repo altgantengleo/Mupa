@@ -562,6 +562,13 @@ fun MupaPlayerOverlayHost(
         val vinylDiscAngle = remember { mutableFloatStateOf(0f) }
         var vinylCollapseStartDeg by remember { mutableFloatStateOf(0f) }
         val vinylCarouselState = remember(coverScope) { MupaVinylCarouselState(coverScope) }
+        // v6.3.7: Synchronous, idempotent slot sync during composition (0-frame lag, 0 flash, 0 neighbor-swap glitch!)
+        vinylCarouselState.syncQueue(
+            currentTrack = track,
+            prevTrack = prevPreviewTrack,
+            nextTrack = nextPreviewTrack,
+            dirHint = trackTransitionDir,
+        )
         LaunchedEffect(sheetState.isSettledExpanded, sheetState.isCollapsed) {
             if (sheetState.isCollapsed) {
                 vinylDiscAngle.floatValue = 0f
@@ -1031,11 +1038,8 @@ fun MupaPlayerOverlayHost(
                     return@LaunchedEffect
                 }
                 if (isPortraitVinylMode) {
-                    // Vinyl Turntable 2.0: 0ms single-timeline confirmation (0 tunggu onSuccess, 0 jump koordinat!)
-                    if (track.id != settledCoverTrack.id) {
-                        vinylCarouselState.onTrackConfirmed(track.id, trackTransitionDir)
-                        settledCoverTrack = track
-                    } else if (track.artworkUrl != settledCoverTrack.artworkUrl) {
+                    // Vinyl Turntable 2.0: syncQueue() di composition sudah mempromosikan settledStep & slots secara atomik!
+                    if (track.id != settledCoverTrack.id || track.artworkUrl != settledCoverTrack.artworkUrl) {
                         settledCoverTrack = track
                     }
                     incomingCoverTrack = null
@@ -1207,6 +1211,105 @@ fun MupaPlayerOverlayHost(
                             },
                         ),
                 ) {
+                    if (isPortraitVinylMode) {
+                        // v6.3.7 Unified key(slot.uid) Vinyl Labels (0% flash, 0% icon blink, 0% slot-swap glitch):
+                        // Setiap lagu mempertahankan Compose node & AsyncImage-nya dari masuk kanan -> aktif tengah -> keluar kiri!
+                        val vinylSlots = vinylCarouselState.slots
+                        for (slot in vinylSlots) {
+                            androidx.compose.runtime.key(slot.uid) {
+                                val isCurrentSlot = slot.step == vinylCarouselState.settledStep
+                                val pinnedArt = remember { arrayOfNulls<String>(1) }
+                                if (pinnedArt[0].isNullOrBlank()) pinnedArt[0] = slot.track.artworkUrl
+                                val slotArt = pinnedArt[0] ?: slot.track.artworkUrl
+                                val slotTitle = slot.track.title
+                                val slotTrackId = slot.track.id
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
+                                            val offsetSteps = vinylCarouselState.offsetOf(slot.step)
+                                            if (isCurrentSlot) {
+                                                translationX = offsetSteps * vinylDiscSpacingPx * m
+                                                translationY = 0f
+                                                scaleX = 1f
+                                                scaleY = 1f
+                                                alpha = 1f
+                                                val currentSizePx = miniSizePx + (vinylLabelSizePx - miniSizePx) * m
+                                                val miniCornerPx = 12.dp.toPx()
+                                                val circleCornerPx = currentSizePx * 0.5f
+                                                val ct = ((m - 0.08f) / 0.84f).coerceIn(0f, 1f)
+                                                val smoothCt = ct * ct * (3f - 2f * ct)
+                                                val cornerPx = miniCornerPx + (circleCornerPx - miniCornerPx) * smoothCt
+                                                shape = RoundedCornerShape(cornerPx)
+                                                clip = true
+                                                shadowElevation = (14.dp * kotlin.math.sin(m * kotlin.math.PI.toFloat()).coerceAtLeast(0f)).toPx()
+                                                ambientShadowColor = Color.Black.copy(alpha = 0.54f)
+                                                spotShadowColor = Color.Black.copy(alpha = 0.64f)
+                                                compositingStrategy = CompositingStrategy.Auto
+                                            } else {
+                                                val visible = m > 0.60f && kotlin.math.abs(offsetSteps) < 1.25f
+                                                alpha = if (!visible) 0f else ((m - 0.60f) / 0.35f).coerceIn(0f, 1f)
+                                                translationX = offsetSteps * vinylDiscSpacingPx * m
+                                                translationY = 0f
+                                                scaleX = 1f
+                                                scaleY = 1f
+                                                shadowElevation = 0f
+                                                shape = CircleShape
+                                                clip = true
+                                                compositingStrategy = CompositingStrategy.Auto
+                                            }
+                                        }
+                                        .background(Color(0xFF1A1E26)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (!slotArt.isNullOrBlank()) {
+                                        val dataModel: Any = if (slotArt.startsWith("/")) File(slotArt) else slotArt
+                                        val cacheKey = "mupa_cover_$slotTrackId"
+                                        val labelRequest = remember(slotTrackId, slotArt) {
+                                            ImageRequest.Builder(coverContext)
+                                                .data(dataModel)
+                                                .size(768)
+                                                .memoryCacheKey(cacheKey)
+                                                .placeholderMemoryCacheKey(cacheKey)
+                                                .crossfade(false)
+                                                .build()
+                                        }
+                                        AsyncImage(
+                                            model = labelRequest,
+                                            contentDescription = slotTitle,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer {
+                                                    if (isCurrentSlot) {
+                                                        val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
+                                                        val spinDeg = if (m >= 0.99f) {
+                                                            vinylDiscAngle.floatValue
+                                                        } else {
+                                                            val spinT = ((m - 0.15f) / 0.80f).coerceIn(0f, 1f)
+                                                            vinylCollapseStartDeg * spinT * spinT * (3f - 2f * spinT)
+                                                        }
+                                                        rotationZ = spinDeg
+                                                    } else {
+                                                        rotationZ = vinylDiscAngle.floatValue
+                                                    }
+                                                },
+                                        )
+                                    }
+                                    Spacer(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
+                                                alpha = if (isCurrentSlot) ((m - 0.45f) / 0.48f).coerceIn(0f, 1f) else 1f
+                                            }
+                                            .drawBehind { drawVinylLabelFinishOverlay() },
+                                    )
+                                }
+                            }
+                        }
+                    } else {
                     // Kartu Tengah (Aktif): selalu terpasang, membaca offset HANYA di graphicsLayer (120fps)
                     Box(
                         modifier = Modifier
@@ -1673,6 +1776,7 @@ fun MupaPlayerOverlayHost(
                                 )
                             }
                         }
+                    }
                     }
                 }
             }
