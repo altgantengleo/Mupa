@@ -36,8 +36,8 @@ android {
         applicationId = "com.xeno.mupa"
         minSdk = 26
         targetSdk = 35
-        versionCode = 103
-        versionName = "6.3.4"
+        versionCode = 104
+        versionName = "6.3.5"
         buildConfigField("String", "MUPA_PULSE_BASE_URL", "\"$mupaPulseBaseUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

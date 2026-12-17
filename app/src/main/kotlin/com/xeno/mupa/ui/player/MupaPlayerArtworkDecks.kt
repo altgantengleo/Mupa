@@ -92,12 +92,12 @@ private val VinylObsidian = Color(0xFF09090B)
 private val VinylBlack = Color(0xFF0B0B0E)
 private val VinylEdgeHighlight = Color(0xFF282832)
 
-private const val VinylSettleOmega = 14.0f
-private const val VinylButtonSettleOmega = 14.0f
+private const val VinylSettleOmega = 13.5f
+private const val VinylButtonSettleOmega = 13.5f
 private const val VinylMaxFrameSec = 1f / 60f
 private const val VinylRestDistance = 0.0005f
 private const val VinylRestSpeed = 0.01f
-private const val VinylEdgeResistance = 0.38f
+private const val VinylEdgeResistance = 0.28f
 
 /**
  * Pure closed-form critically-damped spring step for the Vinyl Carousel timeline.
@@ -414,7 +414,7 @@ class MupaVinylCarouselState(
         if (headingTarget == to && glideJob?.isActive == true && initialVelocity == null) return
         glideJob?.cancel()
         headingTarget = to
-        glideJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+        glideJob = scope.launch {
             if (leadInDelayMs > 0L) {
                 // Musik diputar duluan; beri jeda mikro ~65ms agar lonjakan IPC/rekomposisi lewat sebelum piringan meluncur 120 FPS!
                 delay(leadInDelayMs)

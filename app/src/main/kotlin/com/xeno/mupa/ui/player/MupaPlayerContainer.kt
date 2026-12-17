@@ -268,13 +268,11 @@ fun MupaPlayerOverlayHost(
 
     val skipNextWithDir: () -> Unit = {
         trackTransitionDir = 1
-        // v6.3.4: Jalankan animasi optimistik DULU di frame-0 sebelum IPC & recomposition state!
-        vinylOptimisticSkipHook?.invoke(1)
         onSkipNext()
+        vinylOptimisticSkipHook?.invoke(1)
     }
     val skipPreviousWithDir: () -> Unit = {
         trackTransitionDir = -1
-        vinylOptimisticSkipHook?.invoke(-1)
         onSkipPrevious()
     }
     val latestSkipNext by rememberUpdatedState(skipNextWithDir)
@@ -522,8 +520,8 @@ fun MupaPlayerOverlayHost(
         val coverScope = rememberCoroutineScope()
         val fullCoverDragAnim = remember { Animatable(0f) }
         var swipeReleaseStartProgress by remember { mutableFloatStateOf(0f) }
-        val coverSwipeDeadZonePx = with(density) { 6.dp.toPx() }
-        val coverSkipThresholdPx = with(density) { 36.dp.toPx() }
+        val coverSwipeDeadZonePx = with(density) { 8.dp.toPx() }
+        val coverSkipThresholdPx = with(density) { 42.dp.toPx() }
         val coverCardGapPx = with(density) { 18.dp.toPx() }
         val coverSlideStridePx = fullCoverSizePx + coverCardGapPx
         val coverMaxDragPx = (coverSlideStridePx * 0.92f).coerceAtLeast(with(density) { 200.dp.toPx() })
@@ -605,32 +603,19 @@ fun MupaPlayerOverlayHost(
             }
         }
 
-        // v6.3.3 Instant 0 ms Optimistic Next/Prev Hook (Vinyl + Mupa Aura + Full Bleed):
-        // Langsung mulai animasi slide di frame-1 (0 ms) begitu tombol Next/Prev disentuh tanpa menunggu IPC / download cover!
+        // v6.3.5: Optimistic 0 ms hook khusus Portrait Vinyl Next (Aura & Full Bleed pakai jalur tunggal LaunchedEffect(track.id) bebas teleport 1-frame!)
         SideEffect {
             vinylOptimisticSkipHook = { dir ->
-                if (sheetState.isExpanded && !styleSelectorState.isVisible) {
-                    val targetNeighbor = if (dir >= 0) latestNextPreview else latestPrevPreview
-                    val isPortraitVinylNow = latestActiveFullPlayerStyle == FullPlayerStyle.VINYL_TURNTABLE && !isLandscapeLayout
-                    if (isPortraitVinylNow) {
-                        if (targetNeighbor != null) {
-                            vinylCarouselState.triggerOptimisticSkip(
-                                dir = dir,
-                                expectedTrackId = targetNeighbor.id,
-                                leadInDelayMs = 0L,
-                                glideOmega = 14.0f,
-                            )
-                        }
-                    } else if (!(latestActiveFullPlayerStyle == FullPlayerStyle.FULL_BLEED && isLandscapeLayout) && targetNeighbor != null) {
-                        val activeIncoming = incomingCoverTrack
-                        if (activeIncoming != null && activeIncoming.id != targetNeighbor.id && coverCarouselAnim.value > 0.30f) {
-                            settledCoverTrack = activeIncoming
-                        }
-                        swipeReleaseStartProgress = 0f
-                        pendingCoverStartProgress = 0f
-                        pendingCoverReleaseVelocity = 0f
-                        incomingCoverTrack = targetNeighbor
-                        incomingCoverReady = true
+                val isPortraitVinylNow = latestActiveFullPlayerStyle == FullPlayerStyle.VINYL_TURNTABLE && !isLandscapeLayout
+                if (isPortraitVinylNow && sheetState.isExpanded && !styleSelectorState.isVisible && dir > 0) {
+                    val targetNeighbor = latestNextPreview
+                    if (targetNeighbor != null) {
+                        vinylCarouselState.triggerOptimisticSkip(
+                            dir = 1,
+                            expectedTrackId = targetNeighbor.id,
+                            leadInDelayMs = 0L,
+                            glideOmega = 13.5f,
+                        )
                     }
                 }
             }
