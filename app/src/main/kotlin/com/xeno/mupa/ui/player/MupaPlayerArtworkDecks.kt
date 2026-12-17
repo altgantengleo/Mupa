@@ -92,7 +92,7 @@ private val VinylObsidian = Color(0xFF09090B)
 private val VinylBlack = Color(0xFF0B0B0E)
 private val VinylEdgeHighlight = Color(0xFF282832)
 
-private const val VinylSettleOmega = 13.0f
+private const val VinylSettleOmega = 15.5f
 private const val VinylButtonSettleOmega = 11.5f
 private const val VinylMaxFrameSec = 1f / 60f
 private const val VinylRestDistance = 0.0005f

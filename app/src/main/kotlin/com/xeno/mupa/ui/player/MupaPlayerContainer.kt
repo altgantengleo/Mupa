@@ -604,19 +604,33 @@ fun MupaPlayerOverlayHost(
             }
         }
 
-        // Hook Music-First + Silky Relaxed LP Glide saat tombol Next/Prev ditekan (musik langsung jalan 0ms, piringan meluncur halus 120 FPS!)
+        // v6.3.3 Instant 0 ms Optimistic Next/Prev Hook (Vinyl + Mupa Aura + Full Bleed):
+        // Langsung mulai animasi slide di frame-1 (0 ms) begitu tombol Next/Prev disentuh tanpa menunggu IPC / download cover!
         SideEffect {
             vinylOptimisticSkipHook = { dir ->
-                val isPortraitVinylNow = latestActiveFullPlayerStyle == FullPlayerStyle.VINYL_TURNTABLE && !isLandscapeLayout
-                if (isPortraitVinylNow && sheetState.isExpanded && !styleSelectorState.isVisible) {
+                if (sheetState.isExpanded && !styleSelectorState.isVisible) {
                     val targetNeighbor = if (dir >= 0) latestNextPreview else latestPrevPreview
-                    if (targetNeighbor != null) {
-                        vinylCarouselState.triggerOptimisticSkip(
-                            dir = dir,
-                            expectedTrackId = targetNeighbor.id,
-                            leadInDelayMs = 0L,
-                            glideOmega = 14.2f,
-                        )
+                    val isPortraitVinylNow = latestActiveFullPlayerStyle == FullPlayerStyle.VINYL_TURNTABLE && !isLandscapeLayout
+                    if (isPortraitVinylNow) {
+                        if (targetNeighbor != null) {
+                            vinylCarouselState.triggerOptimisticSkip(
+                                dir = dir,
+                                expectedTrackId = targetNeighbor.id,
+                                leadInDelayMs = 0L,
+                                glideOmega = 15.8f,
+                            )
+                        }
+                    } else if (!(latestActiveFullPlayerStyle == FullPlayerStyle.FULL_BLEED && isLandscapeLayout) && targetNeighbor != null) {
+                        val activeIncoming = incomingCoverTrack
+                        if (activeIncoming != null && activeIncoming.id != targetNeighbor.id && coverCarouselAnim.value > 0.30f) {
+                            settledCoverTrack = activeIncoming
+                        }
+                        swipeReleaseStartProgress = 0f
+                        pendingCoverStartProgress = 0f
+                        pendingCoverReleaseVelocity = 0f
+                        incomingCoverTrack = targetNeighbor
+                        incomingCoverReady = true
+                        coverScope.launch { coverCarouselAnim.snapTo(0f) }
                     }
                 }
             }
@@ -1057,19 +1071,8 @@ fun MupaPlayerOverlayHost(
                     pendingCoverStartProgress = startP
                     coverCarouselAnim.snapTo(startP)
                     incomingCoverTrack = track
-                    val inRamCache = SingletonImageLoader.get(coverContext).memoryCache
-                        ?.get(coil3.memory.MemoryCache.Key("mupa_cover_${track.id}")) != null
-                    incomingCoverReady = inRamCache ||
-                        track.artworkUrl.isNullOrBlank() ||
-                        track.artworkUrl == settledCoverTrack.artworkUrl ||
-                        startP > 0.01f
-                }
-            }
-
-            // Watchdog anti-beku: jika gambar incoming tidak kunjung memanggil onSuccess/onError dalam 1,2 detik, paksa siap!
-            LaunchedEffect(incomingCoverTrack?.id, incomingCoverReady) {
-                if (incomingCoverTrack != null && !incomingCoverReady) {
-                    delay(1_200L)
+                    // v6.3.3 Zero-Delay Next Animation: JANGAN pernah menahan slide cover menunggu Coil onSuccess!
+                    // Kartu langsung meluncur di 0 ms sambil Coil mengisi gambar dari RAM/disk/jaringan.
                     incomingCoverReady = true
                 }
             }
@@ -1088,7 +1091,7 @@ fun MupaPlayerOverlayHost(
                         targetValue = 1f,
                         animationSpec = spring(
                             dampingRatio = 0.96f,
-                            stiffness = 340f,
+                            stiffness = 460f,
                         ),
                         initialVelocity = releaseVel,
                     )

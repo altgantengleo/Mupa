@@ -294,7 +294,9 @@ fun Modifier.mupaStyleSelectorLivePlayerLayer(
 }
 
 /**
- * Obsidian stage backdrop rendered behind the zoomed-out live Full Player layer.
+ * Solid pure-black stage backdrop rendered behind the zoomed-out live Full Player layer (Mochy pattern):
+ * Langsung menghitam pekat penuh (alpha = 1f) sejak frame pertama begitu Style Selector terbuka,
+ * sehingga halaman Beranda/Pustaka di belakang 100% tertutup rapi tanpa pernah bocor di celah tepi kartu.
  */
 @Composable
 fun MupaStyleSelectorBackdrop(
@@ -307,25 +309,7 @@ fun MupaStyleSelectorBackdrop(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .graphicsLayer {
-                alpha = selectorState.selectorProgress.value.coerceIn(0f, 1f)
-            }
-            .drawBehind {
-                drawRect(color = STAGE_OBSIDIAN_COLOR)
-                val glowCenter = Offset(size.width * 0.5f, size.height * 0.45f)
-                val glowRadius = size.maxDimension * 0.68f
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            accentColor.copy(alpha = 0.22f),
-                            accentColor.copy(alpha = 0.07f),
-                            Color.Transparent,
-                        ),
-                        center = glowCenter,
-                        radius = glowRadius,
-                    ),
-                )
-            },
+            .background(Color.Black),
     )
 }
 
