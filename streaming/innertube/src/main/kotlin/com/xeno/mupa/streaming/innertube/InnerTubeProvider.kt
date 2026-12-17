@@ -150,10 +150,10 @@ class InnerTubeProvider(
                 val broadRes = broadDeferred.await()
                 val songsList = songsRes.getOrDefault(emptyList())
                 val broadList = broadRes.getOrDefault(emptyList())
-                // Top Result dari pencarian bebas (musicCardShelfRenderer / exact video song) ditaruh di depan jika tidak ada di songsList,
-                // agar lagu romaji/Jepang/indie seperti "amu to imu no uta" langsung naik ke posisi #1!
-                val topBroad = broadList.take(2)
-                val combined = (songsList.take(2) + topBroad + songsList.drop(2) + broadList.drop(2))
+                // Top Result dari pencarian bebas (musicCardShelfRenderer / exact video song) ditaruh paling depan (#0)
+                // agar lagu OST/anime/indie yang hanya ada di Video/Top Result YTM (mis. "amu to imu no uta") selalu terindeks #0!
+                val topBroad = broadList.take(3)
+                val combined = (topBroad + songsList + broadList.drop(3))
                     .distinctBy { it.id }
                     .take(limit)
 

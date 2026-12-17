@@ -631,16 +631,21 @@ class MultiProviderCatalogAggregator(
                     val lt = t.title.lowercase()
                     val la = t.artistName.lowercase()
                     val isPhonkTrack = isPhonkQuery || MupaTasteClassifier.isPhonkOrOfficialVariantTitle(t.title)
+                    val isYtmDirect = com.xeno.mupa.streaming.api.VerifiedStreamIdStore.isYouTubeVideoId(t.id)
+                    val isCrossScript = isCrossScriptQueryTrack(normQuery, t)
                     val isBootleg = UNOFFICIAL_BOOTLEG_KEYWORDS.any { kw ->
                         if (isPhonkTrack && (kw == "sped up" || kw == "slowed down")) false
                         else lt.contains(kw) || la.contains(kw)
                     }
                     if (isBootleg && !queryWantsAlt) return@filter false
-                    if (!queryWantsAlt && !isPhonkTrack && SmartQueueFilter.isAlternateVersionTitle(t.title)) return@filter false
+                    // v6.3.8: Jangan buang lagu OST/anime/indie dari Top Result YouTube Music hanya karena judul uploadnya
+                    // mencantumkan tag "Lyrics"/"Lirik"/"MV" (mis. "Amu to Imu no Uta Lyrics [Rom]"), selama bebas hard-spam!
+                    val isYtmLyricUploadAllowed = isYtmDirect &&
+                        (lt.contains("lyric") || lt.contains("lirik") || lt.contains("rom]") || lt.contains("ost")) &&
+                        !lt.contains("karaoke") && !lt.contains("1 hour") && !lt.contains("1 jam") && !lt.contains("cover")
+                    if (!queryWantsAlt && !isPhonkTrack && !isYtmLyricUploadAllowed && SmartQueueFilter.isAlternateVersionTitle(t.title)) return@filter false
                     if (!queryWantsAlt && !isPhonkTrack && t.id.startsWith("au_") && lt.contains(" - ")) return@filter false
                     // Saring unggahan cover/parodi berformat "Judul - ArtisAsli (versi ...)" oleh uploader lain (kecuali varian Phonk/Montagem/Movie Ver. atau hasil lintas-aksara YTM)
-                    val isYtmDirect = com.xeno.mupa.streaming.api.VerifiedStreamIdStore.isYouTubeVideoId(t.id)
-                    val isCrossScript = isCrossScriptQueryTrack(normQuery, t)
                     val normArtist = SmartQueueFilter.normalizeArtist(t.artistName)
                     val isDashParodyUpload = !queryWantsAlt &&
                         !isPhonkTrack &&
@@ -1860,7 +1865,10 @@ class MultiProviderCatalogAggregator(
                 score -= if (rawTitle.contains('(') || rawTitle.contains('[') || rawTitle.contains("version")) 95 else 60
             }
             if (SmartQueueFilter.isAlternateVersionTitle(track.title)) {
-                score -= 90
+                val isYtmLyricOnly = com.xeno.mupa.streaming.api.VerifiedStreamIdStore.isYouTubeVideoId(track.id) &&
+                    (rawTitle.contains("lyric") || rawTitle.contains("lirik")) &&
+                    !rawTitle.contains("karaoke") && !rawTitle.contains("cover") && !rawTitle.contains("remix")
+                score -= if (isYtmLyricOnly) 18 else 90
             }
             if (UNOFFICIAL_BOOTLEG_KEYWORDS.any { rawTitle.contains(it) || cleanArtist.contains(it) }) {
                 score -= 150
@@ -2001,7 +2009,7 @@ class MultiProviderCatalogAggregator(
         private val UNOFFICIAL_BOOTLEG_KEYWORDS = listOf(
             "karaoke", "tribute", "type beat", "ringtone", "8d audio",
             "originally performed by", "made famous by", "in the style of",
-            "lullaby rendition", "piano tribute", "cover version",
+            "lullaby", "lullaby rendition", "piano tribute", "cover version",
             "spinning cat", "parody", "music box", "8-bit", "8bit",
             "kalimba", "piano version", "guitar version", "lofi version",
             "chipmunk", "tiktok version", "sped up", "slowed down",
