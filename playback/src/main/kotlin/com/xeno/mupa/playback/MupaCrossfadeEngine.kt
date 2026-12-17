@@ -447,7 +447,24 @@ class MupaCrossfadeEngine(
                     isCrossfadePaused = true
                     standbyPlayer?.playWhenReady = false
                     handler.removeCallbacks(pollRunnable)
-                } else if (isCrossfadePaused) {
+                } else if (isCrossfadePaused && activePlayer.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                    isCrossfadePaused = false
+                    lastCrossfadeTrackPosMs = activePlayer.currentPosition.coerceAtLeast(0L)
+                    standbyPlayer?.playWhenReady = true
+                    schedulePollIfNeeded()
+                }
+            }
+        }
+
+        override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+            // v6.3.1 Hotfix Audio Focus: standbyPlayer memiliki handleAudioFocus=false -> wajib ikut dijeda saat
+            // activePlayer kehilangan AudioFocus sementara (TikTok/Reels/Telepon) agar tidak bocor suara!
+            if (isCrossfading && !isPerformingSwap) {
+                if (playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                    isCrossfadePaused = true
+                    standbyPlayer?.playWhenReady = false
+                    handler.removeCallbacks(pollRunnable)
+                } else if (isCrossfadePaused && activePlayer.playWhenReady) {
                     isCrossfadePaused = false
                     lastCrossfadeTrackPosMs = activePlayer.currentPosition.coerceAtLeast(0L)
                     standbyPlayer?.playWhenReady = true
@@ -876,6 +893,10 @@ class MupaCrossfadeEngine(
             standby.volume = 0f
         }
 
+        if (!activePlayer.playWhenReady || activePlayer.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+            isCrossfading = false
+            return
+        }
         standby.seekTo(plan.incomingCueOffsetMs.coerceAtLeast(0L))
         standby.play()
 

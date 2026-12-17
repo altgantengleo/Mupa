@@ -343,7 +343,11 @@ class MupaPlaybackService : MediaLibraryService() {
         override fun run() {
             val active = mediaLibrarySession?.player ?: player ?: return
             val state = active.playbackState
+            // v6.3.1 Hotfix Audio Focus: JANGAN pernah menganggap pause sementara dari TikTok/IG/YouTube
+            // (TRANSIENT_AUDIO_FOCUS_LOSS) sebagai stall — mencegah watchdog merebut balik AudioFocus!
+            val isAudioFocusSuppressed = active.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
             val isMonitoredState = active.playWhenReady &&
+                !isAudioFocusSuppressed &&
                 (state == Player.STATE_BUFFERING || state == Player.STATE_READY)
             if (!isMonitoredState) {
                 stallSinceElapsedMs = 0L
@@ -437,6 +441,11 @@ class MupaPlaybackService : MediaLibraryService() {
                         mainHandler.post {
                             stallRescueInFlight = false
                             val p = mediaLibrarySession?.player ?: player ?: return@post
+                            // v6.3.1 Hotfix Audio Focus: batalkan rescue jika user/app lain (TikTok/YouTube) sudah menjeda atau mengambil AudioFocus
+                            if (!p.playWhenReady || p.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                                stallSinceElapsedMs = 0L
+                                return@post
+                            }
                             if (p.currentMediaItem?.mediaId != mediaId) return@post
                             if (p.playbackState == Player.STATE_READY && p.isPlaying && p.currentPosition > curPos + 200L) {
                                 return@post
@@ -494,16 +503,33 @@ class MupaPlaybackService : MediaLibraryService() {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             val active = mediaLibrarySession?.player ?: player
             (active as? ExoPlayer)?.let { updateAdaptiveWakeMode(it) }
-            // Jika pengguna secara sadar menekan jeda, hentikan auto-resume jaringan & watchdog
-            if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+            // v6.3.1 Hotfix Audio Focus: saat dijeda oleh user, AUDIO_FOCUS_LOSS (TikTok/YouTube/IG),
+            // atau AUDIO_BECOMING_NOISY (headset dicabut), segera hentikan auto-resume & stall watchdog!
+            if (!playWhenReady) {
                 awaitingNetworkRecovery = false
                 serviceRetryAttempts = 0
                 stopStallWatchdog()
                 mainHandler.removeCallbacks(pendingRecoveryRunnable)
-            } else if (playWhenReady) {
-                if (active?.playbackState == Player.STATE_BUFFERING || active?.playbackState == Player.STATE_READY) {
+            } else {
+                val suppressed = active?.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                if (!suppressed && (active?.playbackState == Player.STATE_BUFFERING || active?.playbackState == Player.STATE_READY)) {
                     startStallWatchdog()
                 }
+            }
+        }
+
+        override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+            val active = mediaLibrarySession?.player ?: player
+            if (playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                // App lain memegang AudioFocus sementara (mis. TikTok/Reels/Telepon): hentikan watchdog & auto-resume!
+                awaitingNetworkRecovery = false
+                serviceRetryAttempts = 0
+                stopStallWatchdog()
+                mainHandler.removeCallbacks(pendingRecoveryRunnable)
+            } else if (active?.playWhenReady == true &&
+                (active.playbackState == Player.STATE_BUFFERING || active.playbackState == Player.STATE_READY)
+            ) {
+                startStallWatchdog()
             }
         }
 
@@ -633,6 +659,10 @@ class MupaPlaybackService : MediaLibraryService() {
             mainHandler.post {
                 val p = mediaLibrarySession?.player ?: player ?: return@post
                 if (!awaitingNetworkRecovery) return@post
+                if (p.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                    awaitingNetworkRecovery = false
+                    return@post
+                }
                 if (targetIdx !in 0 until p.mediaItemCount) return@post
                 if (p.playbackState == Player.STATE_READY && p.isPlaying) {
                     awaitingNetworkRecovery = false
