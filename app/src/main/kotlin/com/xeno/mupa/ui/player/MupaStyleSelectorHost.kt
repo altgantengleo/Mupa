@@ -59,7 +59,7 @@ internal fun MupaStyleSelectorPreviewHost(
     val appearance = LocalMupaAppearance.current
     val coverContext = LocalContext.current
     val previewUdPalette = appearance.effectiveUltraDynamicPalette
-    val previewMeltBase = if (appearance.isOledMode) Color.Black else previewUdPalette.bgDeep
+    val previewMeltBase = if (appearance.isOledMode && !appearance.isUltraDynamicEnabled) Color.Black else previewUdPalette.bgDeep
     val previewPlayerState = remember(playerState) {
         playerState.copy(activeOverlay = PlayerOverlayPane.NONE, isCinemaMode = false)
     }

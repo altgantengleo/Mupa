@@ -319,38 +319,59 @@ object FlagshipHyperEngine {
     )
 
     /**
-     * Mengunci jendela ke mode refresh rate tertinggi layar flagship (mis. 120 Hz / 144 Hz pada resolusi native)
-     * saat MupaEngine aktif, dan mengembalikan ke mode bawaan sistem saat dimatikan.
+     * v7.2.0 Smart LTPO Refresh Rate:
+     * - Mode normal (enabled=true, forceLock120Hz=false): lepas paksaan `preferredDisplayModeId` agar
+     *   LTPO/VRR bawaan OS otomatis boost ke 120 Hz saat disentuh/scroll/geser lagu dan turun mulus
+     *   ke 60/30 Hz saat diam (0 kedip gamma OLED + hemat baterai layar & SurfaceFlinger!).
+     * - Mode Overdrive (forceLock120Hz=true): kunci penuh ke refresh rate puncak layar.
+     * - Mode Performa / Thermal Saver (enabled=false): batasi halus ke 60 Hz.
      */
-    fun applyWindowRefreshRate(activity: Activity, enabled: Boolean) {
+    fun applyWindowRefreshRate(
+        activity: Activity,
+        enabled: Boolean,
+        forceLock120Hz: Boolean = false,
+    ) {
         runCatching {
             val window = activity.window ?: return
             val attrs = window.attributes
-            if (!enabled) {
-                attrs.preferredDisplayModeId = 0
-                attrs.preferredRefreshRate = 0f
-                window.attributes = attrs
-                return
-            }
             val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 activity.display
             } else {
                 @Suppress("DEPRECATION")
                 activity.windowManager.defaultDisplay
-            } ?: return
-            val activeMode = display.mode ?: return
-            val bestMode = display.supportedModes
-                .filter {
-                    it.physicalWidth == activeMode.physicalWidth &&
-                        it.physicalHeight == activeMode.physicalHeight
-                }
-                .maxByOrNull { it.refreshRate }
-                ?: activeMode
+            }
+            val activeMode = display?.mode
+            val bestMode = if (display != null && activeMode != null) {
+                display.supportedModes
+                    .filter {
+                        it.physicalWidth == activeMode.physicalWidth &&
+                            it.physicalHeight == activeMode.physicalHeight
+                    }
+                    .maxByOrNull { it.refreshRate }
+                    ?: activeMode
+            } else {
+                activeMode
+            }
+            if (bestMode != null) {
+                MupaHyperEngineConfig.peakRefreshRateHz = bestMode.refreshRate.roundToInt().coerceAtLeast(60)
+            }
 
-            attrs.preferredDisplayModeId = bestMode.modeId
-            attrs.preferredRefreshRate = bestMode.refreshRate
+            when {
+                !enabled -> {
+                    attrs.preferredDisplayModeId = 0
+                    attrs.preferredRefreshRate = 60f
+                }
+                forceLock120Hz && bestMode != null -> {
+                    attrs.preferredDisplayModeId = bestMode.modeId
+                    attrs.preferredRefreshRate = bestMode.refreshRate
+                }
+                else -> {
+                    // Smart LTPO Native: biarkan SurfaceFlinger/LTPO 120 Hz on-touch & 60/30 Hz saat idle
+                    attrs.preferredDisplayModeId = 0
+                    attrs.preferredRefreshRate = 0f
+                }
+            }
             window.attributes = attrs
-            MupaHyperEngineConfig.peakRefreshRateHz = bestMode.refreshRate.roundToInt().coerceAtLeast(60)
         }
     }
 }

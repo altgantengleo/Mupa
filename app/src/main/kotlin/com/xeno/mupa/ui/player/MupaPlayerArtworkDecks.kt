@@ -610,9 +610,10 @@ fun MupaVinylTurntableStage(
     val latestIsPlaying by rememberUpdatedState(isPlaying)
     val latestIsScrubbing by rememberUpdatedState(carouselState?.isTonearmScrubbing == true)
 
-    // Uninterrupted 120 Hz Direct-Drive Motor Inertia:
-    // - 1 loop kontinu (tidak pernah mati-hidup saat ganti lagu / blip buffering 450ms -> putaran piringan 100% halus!)
-    // - Spin-up ~400ms, coast-down ~620ms saat benar-benar dijeda, lalu tidur 0% CPU via snapshotFlow!
+    // v7.2.0 Smart-Paced Direct-Drive Motor Inertia:
+    // - 120 Hz penuh saat spin-up, coast-down, atau carousel sedang digeser (100% responsif & bebas stutter)
+    // - Otomatis cruise ~60 Hz saat kecepatan konstan 28°/s tanpa sentuhan (hemat ~50% beban RenderThread!)
+    // - Tidur 0% CPU via snapshotFlow saat dijeda penuh.
     LaunchedEffect(allowMotion, isSettledExpanded) {
         if (!allowMotion || !isSettledExpanded) {
             angularVelocity.floatValue = 0f
@@ -622,7 +623,8 @@ fun MupaVinylTurntableStage(
         var pausedSinceNanos = 0L
         val pauseGraceNanos = 450_000_000L
         while (isActive) {
-            val wantSpin = (latestIsPlaying || (carouselState?.away ?: 0f) > 0.01f) && !latestIsScrubbing
+            val isCarouselMoving = (carouselState?.away ?: 0f) > 0.01f
+            val wantSpin = (latestIsPlaying || isCarouselMoving) && !latestIsScrubbing
             if (!wantSpin && angularVelocity.floatValue < 0.08f) {
                 angularVelocity.floatValue = 0f
                 lastNanos = 0L
@@ -631,8 +633,10 @@ fun MupaVinylTurntableStage(
                     .first { it }
                 continue
             }
+            var steadyCruise = false
             withFrameNanos { frameNanos ->
-                val curWantSpin = (latestIsPlaying || (carouselState?.away ?: 0f) > 0.01f) && !latestIsScrubbing
+                val curCarouselMoving = (carouselState?.away ?: 0f) > 0.01f
+                val curWantSpin = (latestIsPlaying || curCarouselMoving) && !latestIsScrubbing
                 if (curWantSpin) {
                     pausedSinceNanos = 0L
                 } else if (pausedSinceNanos == 0L) {
@@ -642,7 +646,7 @@ fun MupaVinylTurntableStage(
                 val targetVel = if (curWantSpin || graceActive) 28f else 0f
 
                 if (lastNanos != 0L) {
-                    val dtSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 1f / 50f)
+                    val dtSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 1f / 25f)
                     val curVel = angularVelocity.floatValue
                     val tau = if (targetVel > curVel) 0.18f else 0.28f
                     val alpha = 1f - exp(-dtSec / tau)
@@ -651,6 +655,10 @@ fun MupaVinylTurntableStage(
                     discAngle.floatValue = (discAngle.floatValue + angularVelocity.floatValue * dtSec) % 360f
                 }
                 lastNanos = frameNanos
+                steadyCruise = curWantSpin && !curCarouselMoving && kotlin.math.abs(angularVelocity.floatValue - 28f) < 0.5f
+            }
+            if (steadyCruise) {
+                delay(14L)
             }
         }
     }
@@ -1918,7 +1926,7 @@ fun MupaVinylTurntableArtwork(
     val latestIsPlaying by rememberUpdatedState(isPlaying)
     val latestAllowMotion by rememberUpdatedState(allowMotion)
 
-    // v6.3.0 Landscape Vinyl Uninterrupted Direct-Drive Motor (450ms grace window + inertia + 0% CPU saat jeda)
+    // v7.2.0 Landscape Vinyl Smart-Paced Direct-Drive Motor (120 Hz transisi, ~60 Hz cruise konstan, 0% CPU jeda)
     LaunchedEffect(Unit) {
         var angularVelocityDegPerSec = if (latestIsPlaying && latestAllowMotion) 36f else 0f
         var lastNanos = 0L
@@ -1930,9 +1938,10 @@ fun MupaVinylTurntableArtwork(
                 pausedSinceMs = 0L
                 snapshotFlow { latestAllowMotion && latestIsPlaying }.first { it }
             }
+            var steadyCruise = false
             withFrameNanos { frameNanos ->
                 val nowMs = frameNanos / 1_000_000L
-                val dtSec = if (lastNanos == 0L) 0f else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 1f / 60f)
+                val dtSec = if (lastNanos == 0L) 0f else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 1f / 25f)
                 lastNanos = frameNanos
                 val shouldDrive = if (latestIsPlaying) {
                     pausedSinceMs = 0L
@@ -1947,6 +1956,10 @@ fun MupaVinylTurntableArtwork(
                 if (angularVelocityDegPerSec > 0.05f) {
                     discAngle.floatValue = (discAngle.floatValue + dtSec * angularVelocityDegPerSec) % 360f
                 }
+                steadyCruise = latestIsPlaying && latestAllowMotion && kotlin.math.abs(angularVelocityDegPerSec - 36f) < 0.6f
+            }
+            if (steadyCruise) {
+                delay(14L)
             }
         }
     }

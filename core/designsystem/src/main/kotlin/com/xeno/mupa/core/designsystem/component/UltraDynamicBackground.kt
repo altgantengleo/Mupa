@@ -100,6 +100,10 @@ fun UltraDynamicBackground(
         !isPerformance &&
         !isThermalSaver
 
+    // v7.2.0 OLED Vivid Player Scope:
+    // - Layar utama (headerOnly = true) & saat UD OFF tetap #000000 murni AMOLED.
+    // - Full Player (headerOnly = false) dengan Ultra Dynamic ON menjaga bgDeep vivid flagship agar tidak meredup.
+    val applyOledBlackBase = isOled && (headerOnly || !isUdEnabled)
     val targetPalette = when {
         !isUdEnabled -> UltraDynamicPalette(
             bgDeep = if (isOled) MupaPalette.OledBackground else MupaPalette.Background,
@@ -109,7 +113,7 @@ fun UltraDynamicBackground(
             onAccent = MupaPalette.LogoCream,
             glowIntensity = 0f,
         )
-        isOled -> palette.copy(bgDeep = MupaPalette.OledBackground)
+        applyOledBlackBase -> palette.copy(bgDeep = MupaPalette.OledBackground)
         else -> palette
     }
 
@@ -139,16 +143,16 @@ fun UltraDynamicBackground(
         animationSpec = crossfadeSpec,
         label = "udG3",
     )
-    // v7.1.1 OLED Luminous Balance: dasar tetap #000000 murni, tapi intensitas aura dijaga 0.94x (bukan 0.78x)
-    // agar warna UD tetap hidup & bercahaya di atas hitam pekat AMOLED tanpa meredup berlebihan.
-    val oledStrengthFactor = if (isOled) 0.94f else 1.0f
+    // v7.2.0 OLED Luminous Balance: Full Player dengan UD ON menjaga intensitas 1.0x penuh,
+    // sedangkan header OLED tetap di 0.94x di atas #000000 murni.
+    val oledStrengthFactor = if (applyOledBlackBase) 0.94f else 1.0f
     val intensityState = animateFloatAsState(
         targetValue = (targetPalette.glowIntensity * strengthMultiplier * oledStrengthFactor).coerceIn(0f, 1.25f),
         animationSpec = MupaMotion.standardTween(750),
         label = "udInt",
     )
 
-    // v6.3.0 AGSL Mesh Aura v3 — Drift kalem 18 detik + Adaptive Frame-Pacing (29 fps tenang, 15 fps hemat daya, 0 fps jeda/thermal)
+    // v7.2.0 AGSL Mesh Aura v3 — Drift kalem 18 detik + Idle Frame-Pacing (20 fps hemat GPU/RenderThread, 15 fps Power Save, 0 fps jeda/thermal)
     val shouldDrift = enableDrift && isPlaying && !headerOnly && isUdEnabled && !isPerformance && !isThermalSaver && isAppVisible && animatorScale > 0.01f
     val driftProgressState = remember { mutableFloatStateOf(0.5f) }
     val powerManager = remember(context) {
@@ -163,7 +167,7 @@ fun UltraDynamicBackground(
             val elapsedMs = android.os.SystemClock.uptimeMillis() - startMs
             val angle = startAngle + (elapsedMs.toDouble() / 18_000.0) * kotlin.math.PI
             driftProgressState.floatValue = ((1.0 - cos(angle)) * 0.5).toFloat()
-            val frameDelayMs = if (powerManager?.isPowerSaveMode == true) 66L else 34L
+            val frameDelayMs = if (powerManager?.isPowerSaveMode == true) 66L else 50L
             kotlinx.coroutines.delay(frameDelayMs)
         }
     }

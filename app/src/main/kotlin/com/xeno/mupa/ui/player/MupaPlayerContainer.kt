@@ -818,7 +818,8 @@ fun MupaPlayerOverlayHost(
             // 1. Latar Ultra Dynamic Full Now Playing (+ kanvas ambient pre-blur Full Bleed 0..100% layar + panggung Vinyl Half-Left)
             if (showFullLayer) {
                 val udPalette = appearance.effectiveUltraDynamicPalette
-                val meltBaseColor = if (appearance.isOledMode) Color.Black else udPalette.bgDeep
+                val useOledBlackPlayer = appearance.isOledMode && !appearance.isUltraDynamicEnabled
+                val meltBaseColor = if (useOledBlackPlayer) Color.Black else udPalette.bgDeep
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -910,9 +911,9 @@ fun MupaPlayerOverlayHost(
                             }
                             // Veil atmosferik halus: horizontal di Landscape (panel lirik kanan tajam), vertikal di Portrait
                             if (isLandscapeLayout) {
-                                val leftAlpha = if (appearance.isOledMode) 0.18f else 0.12f
-                                val midAlpha = if (appearance.isOledMode) 0.44f else 0.34f
-                                val rightAlpha = if (appearance.isOledMode) 0.70f else 0.58f
+                                val leftAlpha = if (useOledBlackPlayer) 0.18f else 0.12f
+                                val midAlpha = if (useOledBlackPlayer) 0.44f else 0.34f
+                                val rightAlpha = if (useOledBlackPlayer) 0.70f else 0.58f
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -926,9 +927,9 @@ fun MupaPlayerOverlayHost(
                                         ),
                                 )
                             } else {
-                                val midAlpha = if (appearance.isOledMode) 0.42f else 0.34f
-                                val lowAlpha = if (appearance.isOledMode) 0.72f else 0.64f
-                                val botAlpha = if (appearance.isOledMode) 0.88f else 0.80f
+                                val midAlpha = if (useOledBlackPlayer) 0.42f else 0.34f
+                                val lowAlpha = if (useOledBlackPlayer) 0.72f else 0.64f
+                                val botAlpha = if (useOledBlackPlayer) 0.88f else 0.80f
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -1805,7 +1806,7 @@ fun MupaPlayerOverlayHost(
                         ),
                 )
                 if (isLandscapeLayout && isFullBleedMode && !track.artworkUrl.isNullOrBlank()) {
-                    val meltScrimColor = if (appearance.isOledMode) Color.Black else appearance.effectiveUltraDynamicPalette.bgDeep
+                    val meltScrimColor = if (appearance.isOledMode && !appearance.isUltraDynamicEnabled) Color.Black else appearance.effectiveUltraDynamicPalette.bgDeep
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)

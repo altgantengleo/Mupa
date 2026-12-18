@@ -153,12 +153,20 @@ class MainActivity : ComponentActivity() {
             }
 
             val isThermalSaver by com.xeno.mupa.performance.MupaThermalGovernor.isThermalSaverActive.collectAsStateWithLifecycle()
-            LaunchedEffect(uiState.preferences.flagshipHyperEngineEnabled, uiState.preferences.isPerformanceMode, isThermalSaver) {
+            LaunchedEffect(
+                uiState.preferences.flagshipHyperEngineEnabled,
+                uiState.preferences.isPerformanceMode,
+                uiState.preferences.secretFlagshipActive,
+                uiState.preferences.overdriveZeroCrossfade,
+                isThermalSaver,
+            ) {
                 FlagshipHyperEngine.applyWindowRefreshRate(
                     activity = this@MainActivity,
                     enabled = uiState.preferences.flagshipHyperEngineEnabled &&
                         !uiState.preferences.isPerformanceMode &&
                         !isThermalSaver,
+                    forceLock120Hz = uiState.preferences.secretFlagshipActive &&
+                        uiState.preferences.overdriveZeroCrossfade,
                 )
             }
 
