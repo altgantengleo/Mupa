@@ -5,8 +5,8 @@ import android.graphics.RuntimeShader
 import android.os.Build
 import android.provider.Settings
 import androidx.annotation.RequiresApi
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateValueAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -41,6 +41,7 @@ import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
+import com.xeno.mupa.core.designsystem.theme.UltraDynamicExtractor
 import com.xeno.mupa.core.designsystem.theme.UltraDynamicPalette
 import kotlin.math.cos
 import kotlin.math.max
@@ -112,12 +113,32 @@ fun UltraDynamicBackground(
         else -> palette
     }
 
-    // Crossfade warna halus 750 ms tanpa overshoot (v3.0 — semua nilai hanya dibaca di fase draw!)
+    // v7.1.0 OKLab Crossfade warna halus 750 ms (bebas keruh abu-abu di tengah transisi sRGB)
     val crossfadeSpec = remember { MupaMotion.standardTween<Color>(750) }
-    val bgDeepState = animateColorAsState(targetPalette.bgDeep, crossfadeSpec, label = "udBg")
-    val glow1State = animateColorAsState(targetPalette.glow1, crossfadeSpec, label = "udG1")
-    val glow2State = animateColorAsState(targetPalette.glow2, crossfadeSpec, label = "udG2")
-    val glow3State = animateColorAsState(targetPalette.glow3, crossfadeSpec, label = "udG3")
+    val bgDeepState = animateValueAsState(
+        targetValue = targetPalette.bgDeep,
+        typeConverter = UltraDynamicExtractor.OklabColorConverter,
+        animationSpec = crossfadeSpec,
+        label = "udBg",
+    )
+    val glow1State = animateValueAsState(
+        targetValue = targetPalette.glow1,
+        typeConverter = UltraDynamicExtractor.OklabColorConverter,
+        animationSpec = crossfadeSpec,
+        label = "udG1",
+    )
+    val glow2State = animateValueAsState(
+        targetValue = targetPalette.glow2,
+        typeConverter = UltraDynamicExtractor.OklabColorConverter,
+        animationSpec = crossfadeSpec,
+        label = "udG2",
+    )
+    val glow3State = animateValueAsState(
+        targetValue = targetPalette.glow3,
+        typeConverter = UltraDynamicExtractor.OklabColorConverter,
+        animationSpec = crossfadeSpec,
+        label = "udG3",
+    )
     val oledStrengthFactor = if (isOled) 0.78f else 1.0f
     val intensityState = animateFloatAsState(
         targetValue = (targetPalette.glowIntensity * strengthMultiplier * oledStrengthFactor).coerceIn(0f, 1.25f),
@@ -310,6 +331,19 @@ fun UltraDynamicBackground(
                                 radius = maxDim * 0.56f,
                             ),
                         )
+                        // Adaptive Text Scrim (luma-aware) menjaga keterbacaan judul & kontrol bawah pada cover terang
+                        val approxLuma = (0.2126f * g1.red + 0.7152f * g1.green + 0.0722f * g1.blue) * k
+                        val scrimStrength = ((approxLuma - 0.14f) / 0.36f).coerceIn(0f, 1f) * 0.22f
+                        if (scrimStrength > 0.01f) {
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.48f to Color.Transparent,
+                                        1.0f to Color.Black.copy(alpha = scrimStrength),
+                                    ),
+                                ),
+                            )
+                        }
                         // Vignette tepi halus menjaga keterbacaan teks putih/krem (HTML V15 L2453)
                         drawRect(
                             brush = Brush.radialGradient(
@@ -398,18 +432,24 @@ private object MupaAmbientShaderApi33 {
             float breath = 0.92 + 0.10 * uPhase;
             float k = clamp(uIntensity * breath, 0.0, 1.25);
 
-            // Proteksi silau putih (GlareLuma): redam warna sampul terlampau terang agar teks putih selalu kontras
+            // v7.1.0 UD Contrast Guard: proteksi GlareLuma + bounded mix (anti blowout aditif)
             float l1 = dot(uGlow1, float3(0.2126, 0.7152, 0.0722));
             float l2 = dot(uGlow2, float3(0.2126, 0.7152, 0.0722));
-            float3 g1Safe = uGlow1 * mix(1.0, 0.66, smoothstep(0.60, 0.92, l1));
-            float3 g2Safe = uGlow2 * mix(1.0, 0.68, smoothstep(0.60, 0.92, l2));
-            float3 g3Safe = uGlow3 * 0.85;
+            float l3 = dot(uGlow3, float3(0.2126, 0.7152, 0.0722));
+            float3 g1Safe = uGlow1 * mix(1.0, 0.62, smoothstep(0.52, 0.88, l1));
+            float3 g2Safe = uGlow2 * mix(1.0, 0.64, smoothstep(0.52, 0.88, l2));
+            float3 g3Safe = uGlow3 * mix(0.85, 0.58, smoothstep(0.52, 0.88, l3));
 
             float3 col = uBgDeep;
-            col = mix(col, g1Safe, clamp(p1 * 0.54 * k, 0.0, 0.68));
-            col = mix(col, g2Safe, clamp(p2 * 0.48 * k, 0.0, 0.60));
-            col += g3Safe * (p3 * 0.22 * k);
-            col += mix(g1Safe, g2Safe, 0.45) * (p4 * 0.16 * k);
+            col = mix(col, g1Safe, clamp(p1 * 0.52 * k, 0.0, 0.64));
+            col = mix(col, g2Safe, clamp(p2 * 0.46 * k, 0.0, 0.56));
+            col = mix(col, g3Safe, clamp(p3 * 0.24 * k, 0.0, 0.32));
+            col = mix(col, mix(g1Safe, g2Safe, 0.45), clamp(p4 * 0.16 * k, 0.0, 0.22));
+
+            // Adaptive Text Scrim (luma-aware): 0% di cover gelap, maks 22% di zona judul/kontrol cover terang
+            float peakLuma = dot(col, float3(0.2126, 0.7152, 0.0722));
+            float scrimAmt = smoothstep(0.08, 0.30, peakLuma) * smoothstep(0.50, 0.98, uv.y) * 0.22;
+            col *= (1.0 - scrimAmt);
 
             // Vignette lembut menjaga keterbacaan lirik & kontrol bawah
             float2 vDist = (uv - float2(0.5, 0.40)) * float2(1.05, 1.18);

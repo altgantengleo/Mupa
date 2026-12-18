@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -195,6 +196,7 @@ internal object MupaOpticalGlassShaderApi33 {
     private const val OPTICAL_LIQUID_GLASS_AGSL = """
         uniform shader uBackdrop;
         uniform float2 uSize;
+        uniform float2 uBleed;
         uniform float uCornerRadius;
         uniform float uBezelWidth;
         uniform float uRefractStrength;
@@ -231,14 +233,21 @@ internal object MupaOpticalGlassShaderApi33 {
             return xc * xc * (0.65 + 0.35 * xc);
         }
 
-        float2 clampUv(float2 p, float2 sz) {
-            return clamp(p, float2(1.0), max(sz - float2(1.0), float2(1.0)));
+        float2 clampUv(float2 p, float2 sz, float2 bleed) {
+            return clamp(p, float2(1.0), max(sz + bleed * 2.0 - float2(1.0), float2(1.0)));
+        }
+
+        // Interleaved Gradient Noise (blue-noise-like anti-banding halus untuk 10-bit OLED / FP16 GPU)
+        float ign(float2 p) {
+            float3 magic = float3(0.06711056, 0.00583715, 52.9829189);
+            return fract(magic.z * fract(dot(p, magic.xy)));
         }
 
         half4 main(float2 fragCoord) {
+            float2 localCoord = fragCoord - uBleed;
             float2 halfSize = uSize * 0.5;
             float r = min(uCornerRadius, min(halfSize.x, halfSize.y));
-            float2 p = fragCoord - halfSize;
+            float2 p = localCoord - halfSize;
 
             float d = sdRoundRect(p, halfSize, r);
             float distFromEdge = max(-d, 0.0);
@@ -248,11 +257,11 @@ internal object MupaOpticalGlassShaderApi33 {
             float touchFalloff = 0.0;
             float2 touchRefract = float2(0.0);
             if (uPress > 0.001 && uTouchPos.x >= 0.0) {
-                float2 toTouch = fragCoord - uTouchPos;
-                float touchRad = max(min(uSize.x, uSize.y) * 0.95, 42.0);
+                float2 toTouch = localCoord - uTouchPos;
+                float touchRad = max(min(uSize.x, uSize.y) * 0.95, 24.0);
                 touchFalloff = exp(-dot(toTouch, toTouch) / (touchRad * touchRad));
                 float2 touchDir = toTouch / max(length(toTouch), 1.0);
-                touchRefract = -touchDir * (touchFalloff * uPress * 4.8);
+                touchRefract = -touchDir * (touchFalloff * uPress * 2.4);
             }
 
             // Fast-path interior: di luar zona bezel & tanpa sentuhan, cukup 1-tap lookup + vibrancy + veil
@@ -262,7 +271,7 @@ internal object MupaOpticalGlassShaderApi33 {
             float2 dir = float2(0.0, -1.0);
 
             if (distFromEdge >= safeBezel && touchFalloff < 0.002) {
-                col = uBackdrop.eval(clampUv(fragCoord, uSize)).rgb;
+                col = uBackdrop.eval(clampUv(fragCoord, uSize, uBleed)).rgb;
             } else {
                 float gradRadius = min(r * 1.15, min(halfSize.x, halfSize.y));
                 float2 baseGrad = gradSdRoundRect(p, halfSize, gradRadius);
@@ -281,15 +290,15 @@ internal object MupaOpticalGlassShaderApi33 {
                 // 7-Band Spectral Prismatic Dispersion halus pada tepi refraksi aktif
                 float quadMod = 0.45 + 0.55 * abs((p.x * p.y) / max(halfSize.x * halfSize.y, 1.0));
                 float disp = uDispersion * rimCurve * quadMod * (1.0 + uPress * 0.65);
-                if (disp > 0.18) {
+                if (disp > 0.14) {
                     float2 dVec = dir * disp;
-                    half3 cR = uBackdrop.eval(clampUv(sampleBase - dVec, uSize)).rgb;
-                    half3 cO = uBackdrop.eval(clampUv(sampleBase - dVec * 0.667, uSize)).rgb;
-                    half3 cY = uBackdrop.eval(clampUv(sampleBase - dVec * 0.333, uSize)).rgb;
-                    half3 cG = uBackdrop.eval(clampUv(sampleBase, uSize)).rgb;
-                    half3 cC = uBackdrop.eval(clampUv(sampleBase + dVec * 0.333, uSize)).rgb;
-                    half3 cB = uBackdrop.eval(clampUv(sampleBase + dVec * 0.667, uSize)).rgb;
-                    half3 cP = uBackdrop.eval(clampUv(sampleBase + dVec, uSize)).rgb;
+                    half3 cR = uBackdrop.eval(clampUv(sampleBase - dVec, uSize, uBleed)).rgb;
+                    half3 cO = uBackdrop.eval(clampUv(sampleBase - dVec * 0.667, uSize, uBleed)).rgb;
+                    half3 cY = uBackdrop.eval(clampUv(sampleBase - dVec * 0.333, uSize, uBleed)).rgb;
+                    half3 cG = uBackdrop.eval(clampUv(sampleBase, uSize, uBleed)).rgb;
+                    half3 cC = uBackdrop.eval(clampUv(sampleBase + dVec * 0.333, uSize, uBleed)).rgb;
+                    half3 cB = uBackdrop.eval(clampUv(sampleBase + dVec * 0.667, uSize, uBleed)).rgb;
+                    half3 cP = uBackdrop.eval(clampUv(sampleBase + dVec, uSize, uBleed)).rgb;
 
                     col = half3(
                         cR.r * half(0.286) + cO.r * half(0.286) + cY.r * half(0.286) + cP.r * half(0.142),
@@ -297,7 +306,7 @@ internal object MupaOpticalGlassShaderApi33 {
                         cC.b * half(0.333) + cB.b * half(0.333) + cP.b * half(0.334)
                     );
                 } else {
-                    col = uBackdrop.eval(clampUv(sampleBase, uSize)).rgb;
+                    col = uBackdrop.eval(clampUv(sampleBase, uSize, uBleed)).rgb;
                 }
             }
 
@@ -320,21 +329,20 @@ internal object MupaOpticalGlassShaderApi33 {
             float2 bounceDir = normalize(float2(0.68 - bias * 0.42, 0.73));
             float keyLight = pow(clamp(abs(dot(dir, keyDir)), 0.0, 1.0), 1.6);
             float bounceLight = pow(clamp(abs(dot(dir, bounceDir)), 0.0, 1.0), 1.8);
-            float rimLine = smoothstep(2.4, 0.0, distFromEdge);
+            float rimLine = smoothstep(1.5, 0.0, distFromEdge);
 
             half3 specular = half3(1.0) * half(fresnel * (0.22 + 0.28 * keyLight) + rimLine * (0.14 + 0.24 * keyLight));
             half3 causticAccent = half3(uAccentRgb) * half(fresnel * 0.26 * bounceLight + rimLine * 0.16 * bounceLight);
             half3 touchGlow = (half3(0.85, 0.93, 1.0) * half(0.65) + half3(uAccentRgb) * half(0.35)) * half(touchFalloff * uPress * 0.24);
 
             // Kedalaman ketebalan optik halus tepat di dalam bibir atas
-            float innerDepth = smoothstep(safeBezel * 0.36, 0.0, distFromEdge) * smoothstep(0.0, 3.0, distFromEdge);
+            float innerDepth = smoothstep(safeBezel * 0.36, 0.0, distFromEdge) * smoothstep(0.0, 1.8, distFromEdge);
             col *= half(1.0 - innerDepth * 0.10);
 
             half3 finalRgb = col + specular + causticAccent + touchGlow;
 
-            // Micro-dither 1/255 anti-banding OLED
-            float grain = fract(sin(dot(fragCoord, float2(12.9898, 78.233))) * 43758.5453);
-            finalRgb += half3((grain - 0.5) / 255.0);
+            // Blue-noise-like IGN dither 1.5/255 bebas pola FP16 & anti-banding OLED
+            finalRgb += half3((ign(fragCoord) - 0.5) * (1.5 / 255.0));
 
             return half4(clamp(finalRgb, half3(0.0), half3(1.0)), 1.0);
         }
@@ -348,6 +356,7 @@ internal object MupaOpticalGlassShaderApi33 {
         shaderHolder: Any,
         widthPx: Float,
         heightPx: Float,
+        bleedPx: Float = 0f,
         cornerRadiusPx: Float,
         blurRadiusPx: Float,
         bezelWidthPx: Float,
@@ -365,6 +374,7 @@ internal object MupaOpticalGlassShaderApi33 {
         if (widthPx < 2f || heightPx < 2f) return null
 
         shader.setFloatUniform("uSize", widthPx, heightPx)
+        shader.setFloatUniform("uBleed", bleedPx.coerceAtLeast(0f), bleedPx.coerceAtLeast(0f))
         shader.setFloatUniform("uCornerRadius", cornerRadiusPx.coerceAtLeast(0f))
         shader.setFloatUniform("uBezelWidth", bezelWidthPx.coerceAtLeast(4f))
         shader.setFloatUniform("uRefractStrength", refractStrengthPx.coerceAtLeast(0f))
@@ -447,32 +457,58 @@ fun Modifier.mupaOpticalLiquidGlass(
 
             val dx = backdropState.sourceOffsetInRoot.x - surfaceOffsetInRoot.x
             val dy = backdropState.sourceOffsetInRoot.y - surfaceOffsetInRoot.y
-            val intSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1))
 
-            surfaceLayer.record(size = intSize) {
-                translate(left = dx, top = dy) {
-                    drawLayer(backdropState.layer)
+            // v7.1.0 Creamy Glass: downsample 0.5x + bleed margin 16px penuh (8px half-res)
+            // menghilangkan edge-bleed streak TileMode.CLAMP & memangkas fill-rate blur ~75%.
+            val ds = 0.5f
+            val bleedFullPx = 16f
+            val bleedScaledPx = bleedFullPx * ds
+            val scaledW = (w * ds).coerceAtLeast(2f)
+            val scaledH = (h * ds).coerceAtLeast(2f)
+            val recW = ((w + bleedFullPx * 2f) * ds).roundToInt().coerceAtLeast(2)
+            val recH = ((h + bleedFullPx * 2f) * ds).roundToInt().coerceAtLeast(2)
+
+            surfaceLayer.record(size = IntSize(recW, recH)) {
+                scale(scaleX = ds, scaleY = ds, pivot = Offset.Zero) {
+                    translate(left = dx + bleedFullPx, top = dy + bleedFullPx) {
+                        drawLayer(backdropState.layer)
+                    }
                 }
             }
 
+            val rawTouch = interaction?.touchPosition ?: Offset.Unspecified
+            val scaledTouch = if (rawTouch == Offset.Unspecified) {
+                Offset.Unspecified
+            } else {
+                Offset(rawTouch.x * ds, rawTouch.y * ds)
+            }
+            val compBlurPx = MupaBlurEffectCache.compensatedDownsampledRadiusPx(blurRadiusPx, downscale = ds)
+
             val effect = MupaOpticalGlassShaderApi33.buildChainedEffect(
                 shaderHolder = shaderHolder,
-                widthPx = w,
-                heightPx = h,
-                cornerRadiusPx = cornerRadiusPxProvider().coerceAtMost(min(w, h) * 0.5f),
-                blurRadiusPx = blurRadiusPx,
-                bezelWidthPx = bezelWidthPx,
-                refractStrengthPx = refractStrengthPx,
-                dispersionPx = dispersionPx,
+                widthPx = scaledW,
+                heightPx = scaledH,
+                bleedPx = bleedScaledPx,
+                cornerRadiusPx = (cornerRadiusPxProvider() * ds).coerceAtMost(min(scaledW, scaledH) * 0.5f),
+                blurRadiusPx = compBlurPx,
+                bezelWidthPx = (bezelWidthPx * ds).coerceAtLeast(4f),
+                refractStrengthPx = refractStrengthPx * ds,
+                dispersionPx = dispersionPx * ds,
                 luminance = luminanceProvider(),
                 accentColor = accentColorProvider(),
-                touchPos = interaction?.touchPosition ?: Offset.Unspecified,
+                touchPos = scaledTouch,
                 pressProgress = interaction?.pressProgress ?: 0f,
                 isOled = isOled,
                 specularBias = interaction?.specularBias ?: 0f,
             )
             surfaceLayer.renderEffect = effect?.asComposeRenderEffect()
-            drawLayer(surfaceLayer)
+            clipRect(left = 0f, top = 0f, right = w, bottom = h) {
+                translate(left = -bleedFullPx, top = -bleedFullPx) {
+                    scale(scaleX = 1f / ds, scaleY = 1f / ds, pivot = Offset.Zero) {
+                        drawLayer(surfaceLayer)
+                    }
+                }
+            }
         }
 }
 

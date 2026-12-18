@@ -34,7 +34,21 @@ object MupaBlurEffectCache {
     private var cachedFrostGrainBrush: ShaderBrush? = null
 
     /**
-     * Kuantisasi radius blur (1px untuk radius kecil, 2px untuk sedang, 4px untuk besar)
+     * v7.1.0 Creamy Glass: kompensasi radius blur saat backdrop di-downsample (mis. 0.5x)
+     * agar ketebalan blur visual tetap identik tapi jauh lebih lembut & ~75% lebih hemat GPU.
+     */
+    fun compensatedDownsampledRadiusPx(
+        rawRadiusPx: Float,
+        downscale: Float = 0.5f,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+    ): Float {
+        if (!rawRadiusPx.isFinite() || rawRadiusPx <= 0.5f) return 0f
+        val safeScale = downscale.coerceIn(0.25f, 1.0f)
+        return quantizeRadiusPx((rawRadiusPx * safeScale).coerceAtLeast(2f), sdkInt)
+    }
+
+    /**
+     * Kuantisasi radius blur (2px untuk radius kecil, 4px untuk besar)
      * agar jumlah varian RenderEffect di GPU selalu ringkas dan stabil.
      */
     fun quantizeRadiusPx(rawRadiusPx: Float, sdkInt: Int = Build.VERSION.SDK_INT): Float {

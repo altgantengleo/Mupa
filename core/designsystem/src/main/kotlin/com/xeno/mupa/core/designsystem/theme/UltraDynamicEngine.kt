@@ -2,6 +2,8 @@ package com.xeno.mupa.core.designsystem.theme
 
 import android.graphics.Bitmap
 import android.util.LruCache
+import androidx.compose.animation.core.AnimationVector4D
+import androidx.compose.animation.core.TwoWayConverter
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.Dispatchers
@@ -354,28 +356,33 @@ object UltraDynamicExtractor {
         val c1 = chosen[1]
         val c2 = chosen[2]
 
+        val avgSat = (satSum / totalW).coerceIn(0f, 1f)
+        val lightRatio = (lightW / totalW).coerceIn(0f, 1f)
+        var intensity = (0.56f + avgSat * 0.42f + lightRatio * 0.16f).coerceIn(0.58f, 1.06f)
+
+        // v7.1.0 UD Contrast Guard: cover terang/pastel dibatasi maxGlowL -> 0.52..0.54
+        // agar kontras teks utama #F6F4EF tetap >= 4.5:1 di puncak aura tanpa mematikan cover gelap.
+        val brightFactor = ((lightRatio - 0.25f).coerceIn(0f, 0.55f)) / 0.55f
+        val maxGlowL = (0.60f - brightFactor * 0.08f).coerceIn(0.52f, 0.60f)
+
         // Token warna akhir (terkalibrasi & gamut-safe OKLCH):
-        // bgDeep: L 0.20..0.28, chroma <= 0.07 -> kontras teks utama #F6F4EF dijamin >> 4.5:1
+        // bgDeep: L 0.20..0.26, chroma <= 0.065 -> kontras teks utama #F6F4EF dijamin >> 4.5:1
         val bgDeep = oklchToColorSafe(
             l = (0.20f + (c0.l - 0.35f) * 0.10f).coerceIn(0.20f, 0.26f),
             c = min(c0.chroma * 0.45f, 0.065f).coerceAtLeast(0.025f),
             hDeg = c0.hueDeg,
         )
-        val glow1 = oklchToColorSafe(
-            l = c0.l.coerceIn(0.45f, 0.60f),
-            c = c0.chroma.coerceIn(0.105f, 0.16f),
-            hDeg = c0.hueDeg,
-        )
-        val glow2 = oklchToColorSafe(
-            l = c1.l.coerceIn(0.43f, 0.60f),
-            c = c1.chroma.coerceIn(0.10f, 0.16f),
-            hDeg = c1.hueDeg,
-        )
-        val glow3 = oklchToColorSafe(
-            l = c2.l.coerceIn(0.42f, 0.58f),
-            c = c2.chroma.coerceIn(0.10f, 0.15f),
-            hDeg = c2.hueDeg,
-        )
+        var g1L = c0.l.coerceIn(0.44f, maxGlowL)
+        var g2L = c1.l.coerceIn(0.42f, maxGlowL)
+        var g3L = c2.l.coerceIn(0.40f, (maxGlowL - 0.02f).coerceAtLeast(0.42f))
+        val g1C = c0.chroma.coerceIn(0.105f, 0.16f)
+        val g2C = c1.chroma.coerceIn(0.10f, 0.16f)
+        val g3C = c2.chroma.coerceIn(0.10f, 0.15f)
+
+        var glow1 = oklchToColorSafe(l = g1L, c = g1C, hDeg = c0.hueDeg)
+        var glow2 = oklchToColorSafe(l = g2L, c = g2C, hDeg = c1.hueDeg)
+        var glow3 = oklchToColorSafe(l = g3L, c = g3C, hDeg = c2.hueDeg)
+
         // onAccent: L >= 0.87 untuk sorotan / wipe lirik
         val onAccent = oklchToColorSafe(
             l = 0.90f,
@@ -383,9 +390,29 @@ object UltraDynamicExtractor {
             hDeg = c0.hueDeg,
         )
 
-        val avgSat = (satSum / totalW).coerceIn(0f, 1f)
-        val lightRatio = (lightW / totalW).coerceIn(0f, 1f)
-        val intensity = (0.56f + avgSat * 0.42f + lightRatio * 0.20f).coerceIn(0.58f, 1.10f)
+        // Jaminan runtime WCAG AA >= 4.5:1 di puncak aura terterang (tanpa mengubah hue cover)
+        val primaryText = Color(0xFFF6F4EF)
+        repeat(5) {
+            val probe = UltraDynamicPalette(
+                bgDeep = bgDeep,
+                glow1 = glow1,
+                glow2 = glow2,
+                glow3 = glow3,
+                onAccent = onAccent,
+                glowIntensity = intensity,
+            )
+            val peak = simulateWorstCasePeakColor(probe)
+            val primaryContrast = wcagContrastRatio(primaryText, peak)
+            val secondaryContrast = wcagContrastRatio(compositeOver(primaryText.copy(alpha = 0.68f), peak), peak)
+            if (primaryContrast >= 4.55f && secondaryContrast >= 3.05f) return@repeat
+            g1L = (g1L - 0.035f).coerceAtLeast(0.32f)
+            g2L = (g2L - 0.035f).coerceAtLeast(0.30f)
+            g3L = (g3L - 0.035f).coerceAtLeast(0.28f)
+            intensity = (intensity * 0.92f).coerceAtLeast(0.55f)
+            glow1 = oklchToColorSafe(l = g1L, c = g1C, hDeg = c0.hueDeg)
+            glow2 = oklchToColorSafe(l = g2L, c = g2C, hDeg = c1.hueDeg)
+            glow3 = oklchToColorSafe(l = g3L, c = g3C, hDeg = c2.hueDeg)
+        }
 
         return UltraDynamicPalette(
             bgDeep = bgDeep,
@@ -419,6 +446,91 @@ object UltraDynamicExtractor {
         val lighter = max(l1, l2)
         val darker = min(l1, l2)
         return ((lighter + 0.05) / (darker + 0.05)).toFloat()
+    }
+
+    /** Komposit warna semi-transparan di atas latar (untuk menghitung kontras teks sekunder alpha < 1). */
+    fun compositeOver(fg: Color, bg: Color): Color {
+        val a = fg.alpha.coerceIn(0f, 1f)
+        val inv = 1f - a
+        return Color(
+            red = (fg.red * a + bg.red * inv).coerceIn(0f, 1f),
+            green = (fg.green * a + bg.green * inv).coerceIn(0f, 1f),
+            blue = (fg.blue * a + bg.blue * inv).coerceIn(0f, 1f),
+            alpha = 1f,
+        )
+    }
+
+    /**
+     * Simulasi warna puncak terterang AGSL Ambient Mesh v7.1 (tanpa vignette) untuk audit kontras WCAG.
+     */
+    fun simulateWorstCasePeakColor(palette: UltraDynamicPalette): Color {
+        fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+            val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+            return t * t * (3f - 2f * t)
+        }
+        fun luma(c: Color): Float = 0.2126f * c.red + 0.7152f * c.green + 0.0722f * c.blue
+        fun scaleRgb(c: Color, f: Float): Color = Color(
+            red = (c.red * f).coerceIn(0f, 1f),
+            green = (c.green * f).coerceIn(0f, 1f),
+            blue = (c.blue * f).coerceIn(0f, 1f),
+            alpha = 1f,
+        )
+        fun mixRgb(a: Color, b: Color, t: Float): Color {
+            val w = t.coerceIn(0f, 1f)
+            return Color(
+                red = (a.red + (b.red - a.red) * w).coerceIn(0f, 1f),
+                green = (a.green + (b.green - a.green) * w).coerceIn(0f, 1f),
+                blue = (a.blue + (b.blue - a.blue) * w).coerceIn(0f, 1f),
+                alpha = 1f,
+            )
+        }
+
+        val k = (palette.glowIntensity * 1.02f).coerceIn(0f, 1.25f)
+        val g1Safe = scaleRgb(palette.glow1, 1f + (0.62f - 1f) * smoothstep(0.52f, 0.88f, luma(palette.glow1)))
+        val g2Safe = scaleRgb(palette.glow2, 1f + (0.64f - 1f) * smoothstep(0.52f, 0.88f, luma(palette.glow2)))
+        val g3Safe = scaleRgb(palette.glow3, 0.85f + (0.58f - 0.85f) * smoothstep(0.52f, 0.88f, luma(palette.glow3)))
+
+        var col = palette.bgDeep
+        col = mixRgb(col, g1Safe, (0.85f * 0.52f * k).coerceIn(0f, 0.64f))
+        col = mixRgb(col, g2Safe, (0.65f * 0.46f * k).coerceIn(0f, 0.56f))
+        col = mixRgb(col, g3Safe, (0.75f * 0.24f * k).coerceIn(0f, 0.32f))
+        col = mixRgb(col, mixRgb(g1Safe, g2Safe, 0.45f), (0.55f * 0.16f * k).coerceIn(0f, 0.22f))
+        return col
+    }
+
+    /** v7.1.0 OKLab Color Crossfade converter agar transisi warna antar lagu tetap jernih (bebas keruh sRGB). */
+    val OklabColorConverter: TwoWayConverter<Color, AnimationVector4D> = TwoWayConverter(
+        convertToVector = { c ->
+            val lab = srgbIntToOklab(
+                (c.red * 255f).roundToInt().coerceIn(0, 255),
+                (c.green * 255f).roundToInt().coerceIn(0, 255),
+                (c.blue * 255f).roundToInt().coerceIn(0, 255),
+            )
+            AnimationVector4D(lab.l, lab.a, lab.b, c.alpha)
+        },
+        convertFromVector = { v ->
+            val rgb = oklabToLinRgb(v.v1.toDouble(), v.v2.toDouble(), v.v3.toDouble())
+            Color(
+                red = linToSrgb(rgb.first.coerceIn(0.0, 1.0)).toFloat().coerceIn(0f, 1f),
+                green = linToSrgb(rgb.second.coerceIn(0.0, 1.0)).toFloat().coerceIn(0f, 1f),
+                blue = linToSrgb(rgb.third.coerceIn(0.0, 1.0)).toFloat().coerceIn(0f, 1f),
+                alpha = v.v4.coerceIn(0f, 1f),
+            )
+        },
+    )
+
+    fun lerpOklab(start: Color, stop: Color, fraction: Float): Color {
+        val f = fraction.coerceIn(0f, 1f)
+        val a = OklabColorConverter.convertToVector(start)
+        val b = OklabColorConverter.convertToVector(stop)
+        return OklabColorConverter.convertFromVector(
+            AnimationVector4D(
+                v1 = a.v1 + (b.v1 - a.v1) * f,
+                v2 = a.v2 + (b.v2 - a.v2) * f,
+                v3 = a.v3 + (b.v3 - a.v3) * f,
+                v4 = a.v4 + (b.v4 - a.v4) * f,
+            ),
+        )
     }
 
     private fun relativeLuminance(c: Color): Double {
