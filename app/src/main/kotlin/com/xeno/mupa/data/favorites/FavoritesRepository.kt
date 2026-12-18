@@ -121,18 +121,15 @@ class FavoritesRepository internal constructor(
     }
 
     fun isFavorite(trackId: String): Boolean =
-        _favorites.value.any { it.id == trackId }
+        trackId in _favoriteIds.value
 
     fun isTrackFavorited(track: Track): Boolean {
-        val current = _favorites.value
-        if (current.any { it.id == track.id }) return true
+        if (track.id in _favoriteIds.value) return true
+        val cachedKeys = _favoriteMatchKeys.value
+        if (cachedKeys.isEmpty()) return false
         val keys = OfflineDownloadRepository.buildDuplicateKeys(track)
         if (keys.isEmpty()) return false
-        val cachedKeys = favoriteMatchKeys.value
-        if (cachedKeys.isNotEmpty() && keys.any { it in cachedKeys }) return true
-        return current.any { existing ->
-            OfflineDownloadRepository.buildDuplicateKeys(existing).any { it in keys }
-        }
+        return keys.any { it in cachedKeys }
     }
 
     private fun findDuplicateIndexLocked(list: List<Track>, track: Track): Int {

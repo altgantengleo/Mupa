@@ -182,7 +182,7 @@ class MupaAppViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            listeningStatsRepository.stats.collect { snapshot ->
+            listeningStatsRepository.stats.collectLatest { snapshot ->
                 _uiState.update { it.copy(listeningStats = snapshot) }
             }
         }

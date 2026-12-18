@@ -1337,31 +1337,37 @@ class MupaPlayerViewModel @Inject constructor(
             if (!allowOfflineAutoExtend || remaining > 2) return
             radioLoadJob?.cancel()
             radioLoadJob = viewModelScope.launch {
-                val offlinePool = buildOfflinePlayablePool()
                 val curState = _uiState.value
-                if (offlinePool.size <= curState.queue.size) return@launch
-                val picked = OfflineSmartQueueEngine.pickSmartOfflineTracks(
-                    seed = curState.queue.lastOrNull() ?: curState.currentTrack ?: seedTrack,
-                    offlinePool = offlinePool,
-                    existingQueue = curState.queue,
-                    recentTrackIds = curState.recentPlayedIds.toSet(),
-                    skippedTrackIds = quickSkippedTrackIds.toSet() + listeningStatsRepository.stats.value.tasteProfile.skippedTrackIds,
-                    favoriteTrackIds = favoritesRepository.favoriteIds.value,
-                    trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
-                    limit = 6,
-                )
+                val (picked, pickedHydrated) = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                    val offlinePool = buildOfflinePlayablePool()
+                    if (offlinePool.size <= curState.queue.size) {
+                        emptyList<Track>() to emptyList<Track>()
+                    } else {
+                        val rawPicked = OfflineSmartQueueEngine.pickSmartOfflineTracks(
+                            seed = curState.queue.lastOrNull() ?: curState.currentTrack ?: seedTrack,
+                            offlinePool = offlinePool,
+                            existingQueue = curState.queue,
+                            recentTrackIds = curState.recentPlayedIds.toSet(),
+                            skippedTrackIds = quickSkippedTrackIds.toSet() + listeningStatsRepository.stats.value.tasteProfile.skippedTrackIds,
+                            favoriteTrackIds = favoritesRepository.favoriteIds.value,
+                            trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
+                            limit = 6,
+                        )
+                        rawPicked to rawPicked.withFavoriteStatuses()
+                    }
+                }
                 if (picked.isEmpty()) return@launch
-                val pickedHydrated = picked.withFavoriteStatuses()
-                val newOriginal = curState.originalQueueOrder + pickedHydrated
-                val newQueue = if (curState.isShuffleEnabled) {
+                val latestState = _uiState.value
+                val newOriginal = latestState.originalQueueOrder + pickedHydrated
+                val newQueue = if (latestState.isShuffleEnabled) {
                     SmartShuffleEngine.insertShuffledContinuation(
-                        currentQueue = curState.queue,
-                        currentIndex = curState.currentIndex,
+                        currentQueue = latestState.queue,
+                        currentIndex = latestState.currentIndex,
                         incoming = pickedHydrated,
-                        seed = curState.shuffleSeed.takeIf { it != 0L } ?: System.nanoTime(),
+                        seed = latestState.shuffleSeed.takeIf { it != 0L } ?: System.nanoTime(),
                     )
                 } else {
-                    curState.queue + pickedHydrated
+                    latestState.queue + pickedHydrated
                 }
                 _uiState.update {
                     it.copy(
@@ -1370,8 +1376,8 @@ class MupaPlayerViewModel @Inject constructor(
                     )
                 }
                 withController { ctrl ->
-                    if (curState.isShuffleEnabled) {
-                        syncUpcomingControllerItems(ctrl, newQueue, curState.currentIndex)
+                    if (latestState.isShuffleEnabled) {
+                        syncUpcomingControllerItems(ctrl, newQueue, latestState.currentIndex)
                     } else {
                         ctrl.addMediaItems(toMediaItems(picked))
                     }

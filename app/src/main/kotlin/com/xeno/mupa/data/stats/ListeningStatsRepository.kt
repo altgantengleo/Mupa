@@ -10,7 +10,9 @@ import com.xeno.mupa.core.model.Track
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -148,6 +150,10 @@ class ListeningStatsRepository @Inject constructor(
     private val skippedSceneCounts = HashMap<String, Int>()
     private val skippedArtistCounts = HashMap<String, Int>()
 
+    private var snapshotDebounceJob: Job? = null
+    private var pendingPersistEvents = false
+    private var pendingPersistSignals = false
+
     private val _stats = MutableStateFlow(computeSnapshot(emptyList()))
     val stats: StateFlow<ListeningStatsSnapshot> = _stats.asStateFlow()
 
@@ -157,34 +163,81 @@ class ListeningStatsRepository @Inject constructor(
         }
     }
 
+    /**
+     * v6.3.9 Zero-Delay Heavy-Data Engine:
+     * Menggabungkan (coalesce) beberapa mutasi cepat (Next/Prev beruntun) dalam jendela 450 ms,
+     * lalu menghitung snapshot (hingga 2.500 event) & menulis JSON HANYA 1x di Dispatchers.IO.
+     * Hasil: 0 ms beban Main Thread saat ganti lagu meski riwayat penuh!
+     */
+    private fun scheduleSnapshotAndPersistOnIo(
+        persistEvents: Boolean = false,
+        persistSignals: Boolean = false,
+    ) {
+        if (persistEvents) pendingPersistEvents = true
+        if (persistSignals) pendingPersistSignals = true
+        snapshotDebounceJob?.cancel()
+        snapshotDebounceJob = ioScope.launch {
+            delay(SNAPSHOT_DEBOUNCE_MS)
+            val eventsCopy: List<PlayEventRecord>
+            val signalsCopy: TasteNegativeSignals?
+            val shouldPersistEvents: Boolean
+            synchronized(lock) {
+                eventsCopy = events.toList()
+                shouldPersistEvents = pendingPersistEvents
+                pendingPersistEvents = false
+                signalsCopy = if (pendingPersistSignals) {
+                    pendingPersistSignals = false
+                    TasteNegativeSignals(
+                        skippedTrackIds = skippedTrackIds.toList(),
+                        skippedSceneCounts = skippedSceneCounts.toMap(),
+                        skippedArtistCounts = skippedArtistCounts.toMap(),
+                    )
+                } else {
+                    null
+                }
+            }
+            _stats.value = computeSnapshot(eventsCopy)
+            if (shouldPersistEvents) {
+                writeEventsToDisk(eventsCopy)
+            }
+            if (signalsCopy != null) {
+                writeSignalsToDisk(signalsCopy)
+            }
+        }
+    }
+
     fun recordTrackPlay(track: Track) {
         val now = System.currentTimeMillis()
-        synchronized(lock) {
-            // Hindari duplikasi cepat bila lagu yang sama berulang dalam < 20 detik
-            val last = events.lastOrNull()
-            if (last != null && last.trackId == track.id && (now - last.startedAtMs) < 20_000L) {
-                return
+        ioScope.launch {
+            var mutated = false
+            synchronized(lock) {
+                // Hindari duplikasi cepat bila lagu yang sama berulang dalam < 20 detik
+                val last = events.lastOrNull()
+                if (last != null && last.trackId == track.id && (now - last.startedAtMs) < 20_000L) {
+                    return@synchronized
+                }
+                // Mulai dari 0 detik: durasi benar-benar dihitung dari waktu putar aktual (addListenedSeconds),
+                // bukan langsung menjumlahkan panjang penuh lagu saat baru mulai/di-skip!
+                events.add(
+                    PlayEventRecord(
+                        trackId = track.id,
+                        title = track.title,
+                        artistName = track.artistName,
+                        albumTitle = track.albumTitle,
+                        artworkUrl = track.artworkUrl,
+                        sourceType = track.sourceType.name,
+                        startedAtMs = now,
+                        durationSec = 0,
+                    ),
+                )
+                if (events.size > MAX_EVENTS) {
+                    events.subList(0, events.size - MAX_EVENTS).clear()
+                }
+                mutated = true
             }
-            // Mulai dari 0 detik: durasi benar-benar dihitung dari waktu putar aktual (addListenedSeconds),
-            // bukan langsung menjumlahkan panjang penuh lagu saat baru mulai/di-skip!
-            events.add(
-                PlayEventRecord(
-                    trackId = track.id,
-                    title = track.title,
-                    artistName = track.artistName,
-                    albumTitle = track.albumTitle,
-                    artworkUrl = track.artworkUrl,
-                    sourceType = track.sourceType.name,
-                    startedAtMs = now,
-                    durationSec = 0,
-                ),
-            )
-            if (events.size > MAX_EVENTS) {
-                events.subList(0, events.size - MAX_EVENTS).clear()
+            if (mutated) {
+                scheduleSnapshotAndPersistOnIo(persistEvents = true)
             }
-            val copy = events.toList()
-            _stats.value = computeSnapshot(copy)
-            persistAsync(copy)
         }
     }
 
@@ -195,31 +248,31 @@ class ListeningStatsRepository @Inject constructor(
         if (deltaSeconds <= 0) return
         val clampedDelta = deltaSeconds.coerceAtMost(120)
         val now = System.currentTimeMillis()
-        synchronized(lock) {
-            val lastIdx = events.indexOfLast { it.trackId == track.id }
-            if (lastIdx >= 0 && (now - events[lastIdx].startedAtMs) < 3_600_000L) {
-                val cur = events[lastIdx]
-                events[lastIdx] = cur.copy(durationSec = (cur.durationSec + clampedDelta).coerceAtMost(14_400))
-            } else {
-                events.add(
-                    PlayEventRecord(
-                        trackId = track.id,
-                        title = track.title,
-                        artistName = track.artistName,
-                        albumTitle = track.albumTitle,
-                        artworkUrl = track.artworkUrl,
-                        sourceType = track.sourceType.name,
-                        startedAtMs = now,
-                        durationSec = clampedDelta,
-                    ),
-                )
-                if (events.size > MAX_EVENTS) {
-                    events.subList(0, events.size - MAX_EVENTS).clear()
+        ioScope.launch {
+            synchronized(lock) {
+                val lastIdx = events.indexOfLast { it.trackId == track.id }
+                if (lastIdx >= 0 && (now - events[lastIdx].startedAtMs) < 3_600_000L) {
+                    val cur = events[lastIdx]
+                    events[lastIdx] = cur.copy(durationSec = (cur.durationSec + clampedDelta).coerceAtMost(14_400))
+                } else {
+                    events.add(
+                        PlayEventRecord(
+                            trackId = track.id,
+                            title = track.title,
+                            artistName = track.artistName,
+                            albumTitle = track.albumTitle,
+                            artworkUrl = track.artworkUrl,
+                            sourceType = track.sourceType.name,
+                            startedAtMs = now,
+                            durationSec = clampedDelta,
+                        ),
+                    )
+                    if (events.size > MAX_EVENTS) {
+                        events.subList(0, events.size - MAX_EVENTS).clear()
+                    }
                 }
             }
-            val copy = events.toList()
-            _stats.value = computeSnapshot(copy)
-            persistAsync(copy)
+            scheduleSnapshotAndPersistOnIo(persistEvents = true)
         }
     }
 
@@ -227,27 +280,21 @@ class ListeningStatsRepository @Inject constructor(
      * Mupa v3.6.0: Mencatat skip cepat (< 15 dtk) secara persisten agar Taste Profile & Radio makin paham apa yang tidak disukai.
      */
     fun recordQuickSkip(track: Track) {
-        synchronized(lock) {
-            skippedTrackIds.add(track.id)
-            while (skippedTrackIds.size > 60) {
-                val oldest = skippedTrackIds.firstOrNull() ?: break
-                skippedTrackIds.remove(oldest)
-            }
+        ioScope.launch {
             val scene = MupaTasteClassifier.classifyScene(track.title, track.artistName, track.albumTitle)
-            skippedSceneCounts[scene.name] = ((skippedSceneCounts[scene.name] ?: 0) + 1).coerceAtMost(50)
             val primaryArtist = com.xeno.mupa.core.model.SmartQueueFilter.extractPrimaryArtist(track.artistName)
-            if (primaryArtist.isNotEmpty()) {
-                skippedArtistCounts[primaryArtist] = ((skippedArtistCounts[primaryArtist] ?: 0) + 1).coerceAtMost(30)
+            synchronized(lock) {
+                skippedTrackIds.add(track.id)
+                while (skippedTrackIds.size > 60) {
+                    val oldest = skippedTrackIds.firstOrNull() ?: break
+                    skippedTrackIds.remove(oldest)
+                }
+                skippedSceneCounts[scene.name] = ((skippedSceneCounts[scene.name] ?: 0) + 1).coerceAtMost(50)
+                if (primaryArtist.isNotEmpty()) {
+                    skippedArtistCounts[primaryArtist] = ((skippedArtistCounts[primaryArtist] ?: 0) + 1).coerceAtMost(30)
+                }
             }
-            val copy = events.toList()
-            _stats.value = computeSnapshot(copy)
-            persistSignalsAsync(
-                TasteNegativeSignals(
-                    skippedTrackIds = skippedTrackIds.toList(),
-                    skippedSceneCounts = skippedSceneCounts.toMap(),
-                    skippedArtistCounts = skippedArtistCounts.toMap(),
-                ),
-            )
+            scheduleSnapshotAndPersistOnIo(persistSignals = true)
         }
     }
 
@@ -328,29 +375,33 @@ class ListeningStatsRepository @Inject constructor(
         }
     }
 
-    private fun persistSignalsAsync(signals: TasteNegativeSignals) {
-        ioScope.launch {
-            runCatching {
-                val tmp = File(signalsFile.parentFile, "${signalsFile.name}.tmp")
-                tmp.writeText(json.encodeToString(signals))
-                if (!tmp.renameTo(signalsFile)) {
-                    signalsFile.writeText(json.encodeToString(signals))
-                    tmp.delete()
-                }
+    private fun writeSignalsToDisk(signals: TasteNegativeSignals) {
+        runCatching {
+            val encoded = json.encodeToString(signals)
+            val tmp = File(signalsFile.parentFile, "${signalsFile.name}.tmp")
+            tmp.writeText(encoded)
+            if (!tmp.renameTo(signalsFile)) {
+                signalsFile.writeText(encoded)
+                tmp.delete()
+            }
+        }
+    }
+
+    private fun writeEventsToDisk(snapshot: List<PlayEventRecord>) {
+        runCatching {
+            val encoded = json.encodeToString(snapshot)
+            val tmp = File(storeFile.parentFile, "${storeFile.name}.tmp")
+            tmp.writeText(encoded)
+            if (!tmp.renameTo(storeFile)) {
+                storeFile.writeText(encoded)
+                tmp.delete()
             }
         }
     }
 
     private fun persistAsync(snapshot: List<PlayEventRecord>) {
         ioScope.launch {
-            runCatching {
-                val tmp = File(storeFile.parentFile, "${storeFile.name}.tmp")
-                tmp.writeText(json.encodeToString(snapshot))
-                if (!tmp.renameTo(storeFile)) {
-                    storeFile.writeText(json.encodeToString(snapshot))
-                    tmp.delete()
-                }
-            }
+            writeEventsToDisk(snapshot)
         }
     }
 
@@ -711,5 +762,6 @@ class ListeningStatsRepository @Inject constructor(
 
     private companion object {
         const val MAX_EVENTS = 2500
+        const val SNAPSHOT_DEBOUNCE_MS = 450L
     }
 }
