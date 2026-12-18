@@ -139,7 +139,9 @@ fun UltraDynamicBackground(
         animationSpec = crossfadeSpec,
         label = "udG3",
     )
-    val oledStrengthFactor = if (isOled) 0.78f else 1.0f
+    // v7.1.1 OLED Luminous Balance: dasar tetap #000000 murni, tapi intensitas aura dijaga 0.94x (bukan 0.78x)
+    // agar warna UD tetap hidup & bercahaya di atas hitam pekat AMOLED tanpa meredup berlebihan.
+    val oledStrengthFactor = if (isOled) 0.94f else 1.0f
     val intensityState = animateFloatAsState(
         targetValue = (targetPalette.glowIntensity * strengthMultiplier * oledStrengthFactor).coerceIn(0f, 1.25f),
         animationSpec = MupaMotion.standardTween(750),
@@ -451,10 +453,12 @@ private object MupaAmbientShaderApi33 {
             float scrimAmt = smoothstep(0.08, 0.30, peakLuma) * smoothstep(0.50, 0.98, uv.y) * 0.22;
             col *= (1.0 - scrimAmt);
 
-            // Vignette lembut menjaga keterbacaan lirik & kontrol bawah
+            // Vignette lembut menjaga keterbacaan lirik & kontrol bawah (lebih ringan di OLED agar aura tidak tenggelam)
             float2 vDist = (uv - float2(0.5, 0.40)) * float2(1.05, 1.18);
             float vig = smoothstep(0.45, 1.05, length(vDist));
-            col *= (1.0 - vig * 0.36);
+            float bgLuma = dot(uBgDeep, float3(0.2126, 0.7152, 0.0722));
+            float vigStrength = mix(0.26, 0.36, smoothstep(0.004, 0.035, bgLuma));
+            col *= (1.0 - vig * vigStrength);
 
             // Blue-noise-like IGN dither 1.5/255 bebas color banding 10-bit OLED
             float grain = ign(fragCoord + float2(uPhase * 64.0, uPhase * 37.0));

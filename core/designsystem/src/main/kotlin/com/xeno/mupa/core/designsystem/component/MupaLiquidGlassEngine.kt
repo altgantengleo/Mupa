@@ -314,10 +314,10 @@ internal object MupaOpticalGlassShaderApi33 {
             half luma = dot(col, half3(0.2126, 0.7152, 0.0722));
             col = mix(half3(luma), col, half(1.18));
 
-            // Anti-washout adaptive darkening veil (tetap jernih di gelap, tidak silau di sampul terang)
+            // Anti-washout adaptive darkening veil (jernih di gelap/OLED, tidak silau di sampul terang)
             float lumFactor = clamp((uLuminance - 0.15) / 0.65, 0.0, 1.0);
-            float minVeil = mix(0.14, 0.20, uIsOled);
-            float maxVeil = mix(0.42, 0.46, uIsOled);
+            float minVeil = mix(0.14, 0.15, uIsOled);
+            float maxVeil = 0.42;
             float veilAlpha = mix(minVeil, maxVeil, lumFactor);
             half3 obsidianTint = half3(0.035, 0.045, 0.070);
             col = mix(col, obsidianTint, half(veilAlpha));

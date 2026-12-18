@@ -111,4 +111,38 @@ class MupaV71VisualContrastTest {
             MupaBlurEffectCache.compensatedDownsampledRadiusPx(200f, 0.5f, Build.VERSION_CODES.TIRAMISU) <= 54f,
         )
     }
+
+    @Test
+    fun oledModeUdBalance_staysVividAndStillExceedsWcagAa() {
+        val primaryText = Color(0xFFF6F4EF)
+        val secondaryText = primaryText.copy(alpha = 0.68f)
+        val chromaticCovers = listOf(
+            "Ocean Blue + Sand" to splitCover(0xFF1E88E5.toInt(), 0xFFE6C79C.toInt()),
+            "Saturated Red" to solidCover(0xFFFF2222.toInt()),
+            "Emerald Mint" to solidCover(0xFF34D399.toInt()),
+            "Warm Sunset Orange" to splitCover(0xFFFF7A18.toInt(), 0xFFFFD166.toInt()),
+            "Pastel White-Pink" to splitCover(0xFFFFF0F5.toInt(), 0xFFFFB6C1.toInt()),
+        )
+        for ((name, pixels) in chromaticCovers) {
+            val base = UltraDynamicExtractor.extractFromArgbPixels(pixels, 64, 64)
+            val oledPalette = base.copy(
+                bgDeep = Color.Black,
+                glowIntensity = (base.glowIntensity * 0.94f).coerceIn(0f, 1.25f),
+            )
+            val peak = UltraDynamicExtractor.simulateWorstCasePeakColor(oledPalette)
+            val primaryContrast = UltraDynamicExtractor.wcagContrastRatio(primaryText, peak)
+            val secondaryContrast = UltraDynamicExtractor.wcagContrastRatio(
+                UltraDynamicExtractor.compositeOver(secondaryText, peak),
+                peak,
+            )
+            val (peakL, peakChroma, _) = UltraDynamicExtractor.colorToOklch(peak)
+            println(
+                "[BENCH_V71_OLED] $name -> peakPrimary=${"%.2f".format(primaryContrast)}:1 | peakSecondary=${"%.2f".format(secondaryContrast)}:1 | L=${"%.3f".format(peakL)} | chroma=${"%.3f".format(peakChroma)}",
+            )
+            assertTrue("[$name OLED] primary contrast $primaryContrast < 5.5", primaryContrast >= 5.5f)
+            assertTrue("[$name OLED] secondary contrast $secondaryContrast < 3.5", secondaryContrast >= 3.5f)
+            assertTrue("[$name OLED] aura lightness $peakL too crushed/dark", peakL >= 0.28f)
+            assertTrue("[$name OLED] aura chroma $peakChroma too desaturated", peakChroma >= 0.030f)
+        }
+    }
 }

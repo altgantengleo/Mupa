@@ -910,9 +910,9 @@ fun MupaPlayerOverlayHost(
                             }
                             // Veil atmosferik halus: horizontal di Landscape (panel lirik kanan tajam), vertikal di Portrait
                             if (isLandscapeLayout) {
-                                val leftAlpha = if (appearance.isOledMode) 0.24f else 0.12f
-                                val midAlpha = if (appearance.isOledMode) 0.56f else 0.34f
-                                val rightAlpha = if (appearance.isOledMode) 0.84f else 0.58f
+                                val leftAlpha = if (appearance.isOledMode) 0.18f else 0.12f
+                                val midAlpha = if (appearance.isOledMode) 0.44f else 0.34f
+                                val rightAlpha = if (appearance.isOledMode) 0.70f else 0.58f
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -926,9 +926,9 @@ fun MupaPlayerOverlayHost(
                                         ),
                                 )
                             } else {
-                                val midAlpha = if (appearance.isOledMode) 0.58f else 0.34f
-                                val lowAlpha = if (appearance.isOledMode) 0.88f else 0.64f
-                                val botAlpha = if (appearance.isOledMode) 0.96f else 0.80f
+                                val midAlpha = if (appearance.isOledMode) 0.42f else 0.34f
+                                val lowAlpha = if (appearance.isOledMode) 0.72f else 0.64f
+                                val botAlpha = if (appearance.isOledMode) 0.88f else 0.80f
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
