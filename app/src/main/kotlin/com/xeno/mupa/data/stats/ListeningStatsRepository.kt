@@ -345,6 +345,30 @@ class ListeningStatsRepository @Inject constructor(
         }
     }
 
+    /** v7.0.0 Artwork Self-Healing: perbaiki artworkUrl mati (/mupa_offline_covers/ dsb) di riwayat putar. */
+    fun updateTrackArtworks(resolvedById: Map<String, String>): Int {
+        if (resolvedById.isEmpty()) return 0
+        var healedCount = 0
+        synchronized(lock) {
+            for (i in events.indices) {
+                val e = events[i]
+                val replacement = resolvedById[e.trackId]
+                if (replacement != null &&
+                    com.xeno.mupa.data.offline.OfflineDownloadRepository.isLocalFilePathMissing(e.artworkUrl)
+                ) {
+                    events[i] = e.copy(artworkUrl = replacement)
+                    healedCount++
+                }
+            }
+        }
+        if (healedCount > 0) {
+            ioScope.launch {
+                scheduleSnapshotAndPersistOnIo(persistEvents = true)
+            }
+        }
+        return healedCount
+    }
+
     private fun loadFromDisk() {
         runCatching {
             if (signalsFile.exists()) {

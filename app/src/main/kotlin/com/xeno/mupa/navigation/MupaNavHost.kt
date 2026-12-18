@@ -121,6 +121,7 @@ fun MupaNavHost(
     onClearImageAndLyricsCache: () -> Unit = {},
     onExportBackupUri: (android.net.Uri) -> Unit = {},
     onImportBackupUri: (android.net.Uri) -> Unit = {},
+    onRepairMissingArtworks: () -> Unit = {},
     externalArtistToOpen: Artist? = null,
     onExternalArtistConsumed: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -481,6 +482,8 @@ fun MupaNavHost(
                 onExportBackup = { exportBackupLauncher.launch("mupa-backup.json") },
                 onImportBackup = { importBackupLauncher.launch(arrayOf("*/*")) },
                 onClearImageAndLyricsCache = onClearImageAndLyricsCache,
+                artworkRepairProgress = uiState.artworkRepairProgress,
+                onRepairMissingArtworks = onRepairMissingArtworks,
                 onOpenAttribution = { navController.navigate(MupaRoutes.ATTRIBUTION) },
             )
         }

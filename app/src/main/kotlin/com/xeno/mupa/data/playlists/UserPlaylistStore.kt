@@ -351,8 +351,20 @@ class UserPlaylistStore @Inject constructor(
                 it.sourceType == source && it.name.equals(trimmed, ignoreCase = true)
             }
             val result = if (existing != null) {
-                val mergedTracks = (existing.tracks + uniqueIncoming).distinctBy { it.id }
-                existing.copy(tracks = mergedTracks)
+                val mergedById = LinkedHashMap<String, Track>(existing.tracks.size + uniqueIncoming.size)
+                existing.tracks.forEach { mergedById[it.id] = it }
+                uniqueIncoming.forEach { inc ->
+                    val prev = mergedById[inc.id]
+                    if (prev == null) {
+                        mergedById[inc.id] = inc
+                    } else if (
+                        com.xeno.mupa.data.offline.OfflineDownloadRepository.isLocalFilePathMissing(prev.artworkUrl) &&
+                        !com.xeno.mupa.data.offline.OfflineDownloadRepository.isLocalFilePathMissing(inc.artworkUrl)
+                    ) {
+                        mergedById[inc.id] = prev.copy(artworkUrl = inc.artworkUrl)
+                    }
+                }
+                existing.copy(tracks = mergedById.values.toList())
             } else {
                 MupaUserPlaylist(
                     id = "pl_sp_${UUID.randomUUID().toString().take(8)}",
@@ -399,6 +411,83 @@ class UserPlaylistStore @Inject constructor(
                 persistLocked(current)
             }
         }
+    }
+
+    /**
+     * v7.0.0 Artwork Self-Healing:
+     * Perbarui artworkUrl yang kosong atau menunjuk ke file lokal mati di seluruh playlist & koleksi tersimpan.
+     */
+    fun updateTrackArtworks(resolvedById: Map<String, String>): Int {
+        if (resolvedById.isEmpty()) return 0
+        var healedCount = 0
+        synchronized(lock) {
+            var playlistsChanged = false
+            val updatedPlaylists = _playlists.value.map { pl ->
+                var plChanged = false
+                val cleanedCustomCover = pl.customCoverPath?.takeIf { File(it).exists() }
+                if (cleanedCustomCover != pl.customCoverPath) {
+                    plChanged = true
+                }
+                val newTracks = pl.tracks.map { tr ->
+                    val replacement = resolvedById[tr.id]
+                    if (replacement != null &&
+                        com.xeno.mupa.data.offline.OfflineDownloadRepository.isLocalFilePathMissing(tr.artworkUrl)
+                    ) {
+                        plChanged = true
+                        healedCount++
+                        tr.copy(artworkUrl = replacement)
+                    } else {
+                        tr
+                    }
+                }
+                if (plChanged) {
+                    playlistsChanged = true
+                    pl.copy(tracks = newTracks, customCoverPath = cleanedCustomCover)
+                } else {
+                    pl
+                }
+            }
+            if (playlistsChanged) {
+                _playlists.value = updatedPlaylists
+                persistLocked(updatedPlaylists)
+            }
+
+            var collectionsChanged = false
+            val updatedCollections = _savedCollections.value.map { col ->
+                var colChanged = false
+                val newTracks = col.tracks.map { tr ->
+                    val replacement = resolvedById[tr.id]
+                    if (replacement != null &&
+                        com.xeno.mupa.data.offline.OfflineDownloadRepository.isLocalFilePathMissing(tr.artworkUrl)
+                    ) {
+                        colChanged = true
+                        healedCount++
+                        tr.copy(artworkUrl = replacement)
+                    } else {
+                        tr
+                    }
+                }
+                val newColCover = if (com.xeno.mupa.data.offline.OfflineDownloadRepository.isLocalFilePathMissing(col.artworkUrl)) {
+                    newTracks.firstNotNullOfOrNull { tr ->
+                        tr.artworkUrl?.takeUnless { com.xeno.mupa.data.offline.OfflineDownloadRepository.isLocalFilePathMissing(it) }
+                    } ?: col.artworkUrl
+                } else {
+                    col.artworkUrl
+                }
+                if (newColCover != col.artworkUrl) colChanged = true
+                if (colChanged) {
+                    collectionsChanged = true
+                    col.copy(artworkUrl = newColCover, tracks = newTracks)
+                } else {
+                    col
+                }
+            }
+            if (collectionsChanged) {
+                _savedCollections.value = updatedCollections
+                persistCollectionsLocked(updatedCollections)
+            }
+        }
+        return healedCount
     }
 
     private fun loadFromDisk() {

@@ -398,6 +398,7 @@ class MainActivity : ComponentActivity() {
                             gains.forEachIndexed { idx, gain -> playerViewModel.updateEqBand(idx, gain) }
                         }
                     },
+                    onRepairMissingArtworks = appViewModel::repairMissingArtworks,
                 )
 
                 val pulseBanner by MupaPulseReporter.activeBanner.collectAsStateWithLifecycle()

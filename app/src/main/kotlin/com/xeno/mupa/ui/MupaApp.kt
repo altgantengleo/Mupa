@@ -186,6 +186,7 @@ fun MupaApp(
     onClearImageAndLyricsCache: () -> Unit = {},
     onExportBackupUri: (android.net.Uri) -> Unit = {},
     onImportBackupUri: (android.net.Uri) -> Unit = {},
+    onRepairMissingArtworks: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showSplashIntro by rememberSaveable { mutableStateOf(true) }
@@ -385,6 +386,7 @@ fun MupaApp(
                     onClearImageAndLyricsCache = onClearImageAndLyricsCache,
                     onExportBackupUri = onExportBackupUri,
                     onImportBackupUri = onImportBackupUri,
+                    onRepairMissingArtworks = onRepairMissingArtworks,
                     externalArtistToOpen = pendingPlayerArtistToOpen,
                     onExternalArtistConsumed = { pendingPlayerArtistToOpen = null },
                     modifier = Modifier

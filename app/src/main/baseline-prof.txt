@@ -63,3 +63,9 @@ HSPLcom/xeno/mupa/ui/player/MupaPlayerMoreMenuOverlayKt;->**(**)**
 HSPLcom/xeno/mupa/playback/MupaMixDspProcessor;->**(**)**
 HSPLcom/xeno/mupa/playback/MupaCronetEngineHolder;->**(**)**
 HSPLcom/xeno/mupa/core/model/MupaLiveAudioTelemetry;->**(**)**
+# Mupa v7.0.0 Zero-Friction Heavy-Data & Self-Healing Artwork AOT Hot Paths
+HSPLcom/xeno/mupa/data/stats/ListeningStatsRepository;->**(**)**
+HSPLcom/xeno/mupa/data/favorites/FavoritesRepository;->**(**)**
+HSPLcom/xeno/mupa/data/playlists/UserPlaylistStore;->**(**)**
+HSPLcom/xeno/mupa/data/artwork/MupaArtworkSelfHealer;->**(**)**
+HSPLcom/xeno/mupa/data/backup/MupaBackupCodec;->**(**)**

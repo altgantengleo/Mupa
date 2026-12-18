@@ -181,6 +181,18 @@ class OfflineDownloadRepository @Inject constructor(
     private var offlinePathByDuplicateKey: Map<String, String> = emptyMap()
 
     @Volatile
+    private var remoteArtworkById: Map<String, String> = emptyMap()
+
+    @Volatile
+    private var remoteArtworkByLocalCoverPath: Map<String, String> = emptyMap()
+
+    @Volatile
+    private var remoteArtworkByDuplicateKey: Map<String, String> = emptyMap()
+
+    @Volatile
+    private var liveArtworkByDuplicateKey: Map<String, String> = emptyMap()
+
+    @Volatile
     private var localUriByDuplicateKey: Map<String, String> = emptyMap()
 
     private val _totalBytes = MutableStateFlow(0L)
@@ -249,6 +261,52 @@ class OfflineDownloadRepository @Inject constructor(
         val keys = buildDuplicateKeys(track)
         val locals = localTrackKeys
         return keys.any { it in locals }
+    }
+
+    fun resolvePortableArtworkUrl(trackId: String, currentUrl: String?, title: String = "", artistName: String = ""): String? {
+        val trimmed = currentUrl?.trim().orEmpty()
+        if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true) ||
+            trimmed.startsWith("content://", ignoreCase = true)
+        ) {
+            return trimmed
+        }
+        remoteArtworkById[trackId]?.let { return it }
+        if (trimmed.isNotEmpty()) {
+            val normalizedPath = trimmed.removePrefix("file://")
+            remoteArtworkByLocalCoverPath[normalizedPath]?.let { return it }
+        }
+        if (title.isNotBlank()) {
+            val keys = buildDuplicateKeys(Track(id = trackId, title = title, artistName = artistName))
+            val dupMap = remoteArtworkByDuplicateKey
+            for (k in keys) {
+                dupMap[k]?.let { return it }
+            }
+        }
+        if (com.xeno.mupa.streaming.api.VerifiedStreamIdStore.isYouTubeVideoId(trackId)) {
+            return "https://i.ytimg.com/vi/$trackId/hqdefault.jpg"
+        }
+        // Jangan pernah mengekspor path privat /mupa_offline_covers/ yang mati setelah reset/pindah HP
+        if (isPrivateOfflineCoverPath(trimmed)) return null
+        return trimmed.takeIf { it.isNotEmpty() && !isLocalFilePathMissing(it) }
+    }
+
+    fun resolveBestLiveArtworkUrl(track: Track): String? {
+        val fromId = synchronized(lock) {
+            val rec = recordsById[track.id]
+            rec?.localCoverPath?.takeIf { File(it).exists() } ?: rec?.remoteArtworkUrl?.takeIf { it.startsWith("http", true) }
+        }
+        if (!fromId.isNullOrBlank()) return fromId
+        val keys = buildDuplicateKeys(track)
+        val liveMap = liveArtworkByDuplicateKey
+        for (k in keys) {
+            liveMap[k]?.let { return it }
+        }
+        val remoteMap = remoteArtworkByDuplicateKey
+        for (k in keys) {
+            remoteMap[k]?.let { return it }
+        }
+        return null
     }
 
     fun getOfflineAudioPath(trackId: String): String? = synchronized(lock) {
@@ -939,11 +997,35 @@ class OfflineDownloadRepository @Inject constructor(
         _totalBytes.value = ordered.sumOf { it.fileSizeBytes }
         offlineTrackKeys = _offlineTracks.value.flatMapTo(HashSet()) { buildDuplicateKeys(it) }
         val pathMap = HashMap<String, String>(ordered.size * 2)
+        val remById = HashMap<String, String>(ordered.size)
+        val remByLocalCover = HashMap<String, String>(ordered.size)
+        val remByDupKey = HashMap<String, String>(ordered.size * 2)
+        val liveByDupKey = HashMap<String, String>(ordered.size * 2)
         ordered.forEach { rec ->
             val probe = Track(id = rec.id, title = rec.title, artistName = rec.artistName)
-            buildDuplicateKeys(probe).forEach { k -> pathMap.putIfAbsent(k, rec.audioFilePath) }
+            val dupKeys = buildDuplicateKeys(probe)
+            val remote = rec.remoteArtworkUrl?.trim()?.takeIf {
+                it.startsWith("http://", true) || it.startsWith("https://", true)
+            }
+            val liveLocal = rec.localCoverPath?.trim()?.takeIf { File(it).exists() }
+            if (remote != null) {
+                remById[rec.id] = remote
+                rec.localCoverPath?.trim()?.takeIf { it.isNotEmpty() }?.let { localPath ->
+                    remByLocalCover[localPath] = remote
+                }
+            }
+            val bestLive = liveLocal ?: remote
+            dupKeys.forEach { k ->
+                pathMap.putIfAbsent(k, rec.audioFilePath)
+                if (remote != null) remByDupKey.putIfAbsent(k, remote)
+                if (bestLive != null) liveByDupKey.putIfAbsent(k, bestLive)
+            }
         }
         offlinePathByDuplicateKey = pathMap
+        remoteArtworkById = remById
+        remoteArtworkByLocalCoverPath = remByLocalCover
+        remoteArtworkByDuplicateKey = remByDupKey
+        liveArtworkByDuplicateKey = liveByDupKey
         refreshOnDeviceKeys()
     }
 
@@ -958,6 +1040,25 @@ class OfflineDownloadRepository @Inject constructor(
 
         internal fun extractContentLengthFromUrl(url: String): Long? =
             clenParamRegex.find(url)?.groupValues?.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0L }
+
+        fun isPrivateOfflineCoverPath(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            val cleaned = url.trim().removePrefix("file://")
+            return cleaned.contains("/mupa_offline_covers/") || cleaned.contains("\\mupa_offline_covers\\")
+        }
+
+        fun isLocalFilePathMissing(url: String?): Boolean {
+            if (url.isNullOrBlank()) return true
+            val trimmed = url.trim()
+            if (trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true) ||
+                trimmed.startsWith("content://", ignoreCase = true)
+            ) {
+                return false
+            }
+            val path = trimmed.removePrefix("file://")
+            return !File(path).exists()
+        }
 
         private val unknownArtistTokens = setOf(
             "",

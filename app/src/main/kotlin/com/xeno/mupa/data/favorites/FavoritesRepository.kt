@@ -271,6 +271,29 @@ class FavoritesRepository internal constructor(
         return added
     }
 
+    /** v7.0.0 Artwork Self-Healing: perbaiki artworkUrl kosong/mati pada daftar Favorit secara atomik. */
+    fun updateTrackArtworks(resolvedById: Map<String, String>): Int {
+        if (resolvedById.isEmpty()) return 0
+        var healedCount = 0
+        synchronized(lock) {
+            val current = _favorites.value
+            val updated = current.map { tr ->
+                val replacement = resolvedById[tr.id]
+                if (replacement != null && OfflineDownloadRepository.isLocalFilePathMissing(tr.artworkUrl)) {
+                    healedCount++
+                    tr.copy(artworkUrl = replacement)
+                } else {
+                    tr
+                }
+            }
+            if (healedCount > 0) {
+                publishFavoritesLocked(updated)
+                persistLocked(updated)
+            }
+        }
+        return healedCount
+    }
+
     private fun loadFromDisk() {
         runCatching {
             if (!storeFile.exists()) return

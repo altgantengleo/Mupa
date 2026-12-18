@@ -42,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AddAPhoto
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
@@ -213,6 +214,8 @@ fun SettingsScreen(
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
     onClearImageAndLyricsCache: () -> Unit,
+    artworkRepairProgress: com.xeno.mupa.data.artwork.ArtworkRepairProgress? = null,
+    onRepairMissingArtworks: () -> Unit = {},
     onOpenAttribution: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -2547,6 +2550,40 @@ fun SettingsScreen(
                                         modifier = Modifier.weight(1f),
                                     )
                                 }
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            // v7.0.0 Self-Healing Artwork & Metadata Repair (1-tap)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Pemulihan Sampul & Metadata",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = artworkRepairProgress?.statusText
+                                        ?: "Pindai & pulihkan otomatis sampul kosong pada playlist offline hasil cadangan, favorit, & riwayat lalu simpan ke cache disk offline.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (artworkRepairProgress?.isRunning == true) themePrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val repairLabel = if (artworkRepairProgress?.isRunning == true) {
+                                    "Memulihkan (${artworkRepairProgress.checkedCount}/${artworkRepairProgress.totalBrokenCount})..."
+                                } else {
+                                    "Perbaiki Sampul Hilang"
+                                }
+                                MupaSecondaryButton(
+                                    text = repairLabel,
+                                    icon = Icons.Rounded.AutoFixHigh,
+                                    onClick = {
+                                        if (artworkRepairProgress?.isRunning != true) {
+                                            onRepairMissingArtworks()
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
                             }
 
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

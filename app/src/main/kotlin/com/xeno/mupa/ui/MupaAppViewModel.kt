@@ -22,10 +22,13 @@ import com.xeno.mupa.core.model.MupaThemePreset
 import com.xeno.mupa.core.model.SearchRegion
 import com.xeno.mupa.core.model.TopSheetStyle
 import com.xeno.mupa.core.model.UserPreferences
+import com.xeno.mupa.data.artwork.ArtworkRepairProgress
+import com.xeno.mupa.data.artwork.MupaArtworkSelfHealer
 import com.xeno.mupa.data.backup.MupaBackupCodec
 import com.xeno.mupa.data.favorites.FavoritesRepository
 import com.xeno.mupa.data.local.LocalLibraryRepository
 import com.xeno.mupa.data.local.db.LyricsCacheDao
+import com.xeno.mupa.data.offline.OfflineDownloadRepository
 import com.xeno.mupa.data.playlists.UserPlaylistStore
 import com.xeno.mupa.data.stats.ListeningStatsRepository
 import com.xeno.mupa.data.stats.ListeningStatsSnapshot
@@ -69,6 +72,7 @@ data class MupaAppUiState(
     val hardwareProfile: FlagshipHardwareProfile = FlagshipHyperEngine.currentProfile(),
     val isDeviceOffline: Boolean = false,
     val connectivityNotice: String? = null,
+    val artworkRepairProgress: ArtworkRepairProgress? = null,
 ) {
     val appearance: MupaAppearance
         get() = MupaAppearance(
@@ -97,6 +101,8 @@ class MupaAppViewModel @Inject constructor(
     private val networkMonitor: NetworkConnectivityMonitor,
     private val listenBrainzClient: com.xeno.mupa.data.streaming.ListenBrainzClient,
     private val audioCache: com.xeno.mupa.playback.MupaAudioCache,
+    private val offlineDownloadRepository: OfflineDownloadRepository,
+    private val artworkSelfHealer: MupaArtworkSelfHealer,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MupaAppUiState())
@@ -184,6 +190,22 @@ class MupaAppViewModel @Inject constructor(
         viewModelScope.launch {
             listeningStatsRepository.stats.collectLatest { snapshot ->
                 _uiState.update { it.copy(listeningStats = snapshot) }
+            }
+        }
+        viewModelScope.launch {
+            artworkSelfHealer.progress.collectLatest { prog ->
+                _uiState.update { it.copy(artworkRepairProgress = prog) }
+            }
+        }
+        // v7.0.0 Post-Cold-Start Self-Healing Artwork: cek cepat di IO setelah UI siap (<1ms scan),
+        // pulihkan otomatis bila ada path lokal /mupa_offline_covers/ mati dari cadangan lama.
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(1_800L)
+            if (artworkSelfHealer.hasBrokenArtworkQuickCheck()) {
+                artworkSelfHealer.healAllMissingArtwork(
+                    allowNetworkLookup = networkMonitor.checkCurrentlyOnline(),
+                    pinOfflinePlaylistCovers = true,
+                )
             }
         }
         viewModelScope.launch {
@@ -830,6 +852,29 @@ class MupaAppViewModel @Inject constructor(
         }
     }
 
+    fun repairMissingArtworks() {
+        viewModelScope.launch {
+            val online = withContext(Dispatchers.IO) { networkMonitor.checkCurrentlyOnline() }
+            val result = artworkSelfHealer.healAllMissingArtwork(
+                allowNetworkLookup = online,
+                pinOfflinePlaylistCovers = online,
+            )
+            val msg = when {
+                result.brokenTracksFound == 0 && result.pinnedOfflineCovers > 0 ->
+                    "Semua sampul sehat · ${result.pinnedOfflineCovers} sampul playlist offline disiapkan untuk mode offline."
+                result.brokenTracksFound == 0 ->
+                    "Semua sampul lagu di playlist, favorit, & riwayat sudah lengkap."
+                result.uniqueTracksHealed > 0 ->
+                    "Sampul dipulihkan: ${result.uniqueTracksHealed}/${result.brokenTracksFound} lagu (${result.totalSlotsUpdated} entri diperbarui)."
+                !online ->
+                    "Ditemukan ${result.brokenTracksFound} sampul hilang. Sambungkan internet sebentar lalu ketuk lagi untuk memulihkan."
+                else ->
+                    "Pemindaian selesai (${result.brokenTracksFound} lagu tidak memiliki sampul sumber)."
+            }
+            postTransientSettingsStatus(msg)
+        }
+    }
+
     fun exportBackupToUri(
         uri: Uri,
         eqPreset: EqPreset,
@@ -837,16 +882,57 @@ class MupaAppViewModel @Inject constructor(
     ) {
         viewModelScope.launch {
             val prefs = _uiState.value.preferences
-            val playlists = userPlaylistStore.playlists.value
-            val favoriteTracks = favoritesRepository.favorites.value
+            val rawPlaylists = userPlaylistStore.playlists.value
+            val rawFavoriteTracks = favoritesRepository.favorites.value
+            val rawSavedCollections = userPlaylistStore.savedCollections.value
+            val rawListeningEvents = listeningStatsRepository.exportPlayEventsForBackup()
+
+            // v7.0.0 Portable Backup Sanitizer: konversi path lokal privat (/mupa_offline_covers/)
+            // kembali ke URL HTTPS portabel sebelum menulis JSON agar cadangan tidak pernah kehilangan art.
+            val (playlists, favoriteTracks, savedCollections, listeningEvents) = withContext(Dispatchers.Default) {
+                fun sanitizeTrack(tr: com.xeno.mupa.core.model.Track): com.xeno.mupa.core.model.Track {
+                    val portable = offlineDownloadRepository.resolvePortableArtworkUrl(
+                        trackId = tr.id,
+                        currentUrl = tr.artworkUrl,
+                        title = tr.title,
+                        artistName = tr.artistName,
+                    )
+                    return if (portable != tr.artworkUrl) tr.copy(artworkUrl = portable) else tr
+                }
+                val cleanPlaylists = rawPlaylists.map { pl ->
+                    pl.copy(tracks = pl.tracks.map(::sanitizeTrack))
+                }
+                val cleanFavs = rawFavoriteTracks.map(::sanitizeTrack)
+                val cleanCols = rawSavedCollections.map { col ->
+                    val cleanTracks = col.tracks.map(::sanitizeTrack)
+                    val cleanColCover = offlineDownloadRepository.resolvePortableArtworkUrl(
+                        trackId = col.id,
+                        currentUrl = col.artworkUrl,
+                        title = col.title,
+                        artistName = col.subtitle,
+                    ) ?: cleanTracks.firstNotNullOfOrNull { it.artworkUrl }
+                    col.copy(artworkUrl = cleanColCover, tracks = cleanTracks)
+                }
+                val cleanEvents = rawListeningEvents.map { ev ->
+                    val portable = offlineDownloadRepository.resolvePortableArtworkUrl(
+                        trackId = ev.trackId,
+                        currentUrl = ev.artworkUrl,
+                        title = ev.title,
+                        artistName = ev.artistName,
+                    )
+                    if (portable != ev.artworkUrl) ev.copy(artworkUrl = portable) else ev
+                }
+                Quad4(cleanPlaylists, cleanFavs, cleanCols, cleanEvents)
+            }
+
             val payload = MupaBackupCodec.exportJson(
                 preferences = prefs,
                 eqPreset = eqPreset,
                 eqGainsDb = eqGainsDb,
                 playlists = playlists,
                 favoriteTracks = favoriteTracks,
-                savedCollections = userPlaylistStore.savedCollections.value,
-                listeningEvents = listeningStatsRepository.exportPlayEventsForBackup(),
+                savedCollections = savedCollections,
+                listeningEvents = listeningEvents,
             )
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -906,6 +992,14 @@ class MupaAppViewModel @Inject constructor(
                         postTransientSettingsStatus(
                             "Statistik dengar dipulihkan (${restored.listeningEvents.size} riwayat putar).",
                         )
+                        viewModelScope.launch(Dispatchers.IO) {
+                            if (artworkSelfHealer.hasBrokenArtworkQuickCheck()) {
+                                artworkSelfHealer.healAllMissingArtwork(
+                                    allowNetworkLookup = networkMonitor.checkCurrentlyOnline(),
+                                    pinOfflinePlaylistCovers = true,
+                                )
+                            }
+                        }
                     }
                 },
                 onFailure = { err ->
@@ -964,6 +1058,15 @@ class MupaAppViewModel @Inject constructor(
                     tracks = pl.tracks,
                     source = pl.sourceType,
                 )
+            }
+            // v7.0.0: Otomatis pulihkan sampul mati/hilang pada playlist offline & favorit hasil restore
+            viewModelScope.launch(Dispatchers.IO) {
+                if (artworkSelfHealer.hasBrokenArtworkQuickCheck()) {
+                    artworkSelfHealer.healAllMissingArtwork(
+                        allowNetworkLookup = networkMonitor.checkCurrentlyOnline(),
+                        pinOfflinePlaylistCovers = true,
+                    )
+                }
             }
         }
     }
