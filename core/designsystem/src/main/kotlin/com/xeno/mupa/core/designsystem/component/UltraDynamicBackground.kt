@@ -152,7 +152,7 @@ fun UltraDynamicBackground(
         label = "udInt",
     )
 
-    // v7.2.0 AGSL Mesh Aura v3 — Drift kalem 18 detik + Idle Frame-Pacing (20 fps hemat GPU/RenderThread, 15 fps Power Save, 0 fps jeda/thermal)
+    // v7.2.1 AGSL Mesh Aura v3 — Drift kalem 18 detik + VSync-Aligned Frame-Pacing (15 fps hemat GPU/RenderThread, 12 fps Power Save, 0 fps jeda/thermal/Vinyl)
     val shouldDrift = enableDrift && isPlaying && !headerOnly && isUdEnabled && !isPerformance && !isThermalSaver && isAppVisible && animatorScale > 0.01f
     val driftProgressState = remember { mutableFloatStateOf(0.5f) }
     val powerManager = remember(context) {
@@ -164,10 +164,12 @@ fun UltraDynamicBackground(
         val initialPhase = driftProgressState.floatValue.coerceIn(0f, 1f)
         val startAngle = kotlin.math.acos((1.0 - 2.0 * initialPhase).coerceIn(-1.0, 1.0))
         while (true) {
-            val elapsedMs = android.os.SystemClock.uptimeMillis() - startMs
-            val angle = startAngle + (elapsedMs.toDouble() / 18_000.0) * kotlin.math.PI
-            driftProgressState.floatValue = ((1.0 - cos(angle)) * 0.5).toFloat()
-            val frameDelayMs = if (powerManager?.isPowerSaveMode == true) 66L else 50L
+            androidx.compose.runtime.withFrameNanos {
+                val elapsedMs = android.os.SystemClock.uptimeMillis() - startMs
+                val angle = startAngle + (elapsedMs.toDouble() / 18_000.0) * kotlin.math.PI
+                driftProgressState.floatValue = ((1.0 - cos(angle)) * 0.5).toFloat()
+            }
+            val frameDelayMs = if (powerManager?.isPowerSaveMode == true) 80L else 62L
             kotlinx.coroutines.delay(frameDelayMs)
         }
     }

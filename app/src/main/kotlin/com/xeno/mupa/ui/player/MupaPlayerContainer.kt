@@ -839,10 +839,12 @@ fun MupaPlayerOverlayHost(
                     UltraDynamicBackground(
                         palette = udPalette,
                         headerOnly = false,
-                        // Hentikan animasi drift saat Full Bleed menutup layar penuh, dijeda, atau Thermal Saver aktif (v4.4.0)
+                        // v7.2.1: Hentikan ambient AGSL drift saat Full Bleed atau Portrait Vinyl (piringan sudah jadi gerakan utama)
+                        // agar 0 re-record AGSL FBO di belakang piringan & tidak memicu redraw ganda di luar fase 60 Hz!
                         enableDrift = !isThermalSaver &&
                             playerState.isPlaying &&
-                            !(isFullBleedMode && sheetState.isSettledExpanded && (!showInlineLyrics || isLandscapeLayout)),
+                            !(isFullBleedMode && sheetState.isSettledExpanded && (!showInlineLyrics || isLandscapeLayout)) &&
+                            !(isPortraitVinylMode && sheetState.isSettledExpanded && !showInlineLyrics),
                         isPlaying = playerState.isPlaying,
                     )
 
