@@ -1131,8 +1131,7 @@ fun MupaPlayerOverlayHost(
                         .testTag("mupa_morphing_cover")
                         .offset {
                             val m = MupaPlayerMorphMath.coverMorphFraction(progressProvider())
-                            val miniSwipeShift = animatedMiniSwipePx * (1f - m) * 0.25f
-                            val sx = (if (!measuredMiniX.isNaN()) measuredMiniX else defaultMiniX) + miniSwipeShift
+                            val sx = if (!measuredMiniX.isNaN()) measuredMiniX else defaultMiniX
                             val sy = if (!measuredMiniY.isNaN()) measuredMiniY else defaultMiniY
                             if (isBleedMorphActive) {
                                 IntOffset((sx * (1f - m)).roundToInt(), (sy * (1f - m)).roundToInt())

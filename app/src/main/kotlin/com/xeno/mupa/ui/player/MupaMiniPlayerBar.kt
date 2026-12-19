@@ -277,25 +277,33 @@ fun MiniPlayerBar(
                     }
                 }
 
-                Column(
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .graphicsLayer { translationX = swipeContentOffsetPx },
+                        .then(Modifier.let { m ->
+                            m.graphicsLayer { clip = true }
+                        }),
                 ) {
-                    com.xeno.mupa.core.designsystem.component.MupaSmoothMarqueeText(
-                        text = disp.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        isActive = isPlaying,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(
-                        text = disp.subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer { translationX = swipeContentOffsetPx },
+                    ) {
+                        com.xeno.mupa.core.designsystem.component.MupaSmoothMarqueeText(
+                            text = disp.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            isActive = isPlaying,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = disp.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
 
                 Box(
