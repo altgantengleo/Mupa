@@ -94,6 +94,7 @@ data class MupaPlayerUiState(
     val autoEqResults: List<com.xeno.mupa.data.audio.AutoEqHeadphoneEntry> = emptyList(),
     val isSearchingAutoEq: Boolean = false,
     val isPerSongTuningEnabled: Boolean = false,
+    val audioFxConfig: com.xeno.mupa.playback.fx.MupaAudioFxConfig = com.xeno.mupa.playback.fx.MupaAudioFxConfig(),
     val activeOverlay: PlayerOverlayPane = PlayerOverlayPane.NONE,
     val isCinemaMode: Boolean = false,
     val sleepTimerMinutes: Int? = null,

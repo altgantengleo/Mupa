@@ -161,13 +161,14 @@ private enum class SettingsCategory(
     val title: String,
     val icon: ImageVector,
 ) {
-    APPEARANCE("Tampilan & Tema", Icons.Rounded.Palette),
-    AUDIO("Audio & Pemutaran", Icons.Rounded.GraphicEq),
-    HAPTIC("Getaran & Haptik", Icons.Rounded.Vibration),
-    LIBRARY("Pustaka & Lokal", Icons.Rounded.LibraryMusic),
-    DATA("Data & Cadangan", Icons.Rounded.CloudSync),
-    ENGINE("MupaEngine", Icons.Rounded.Bolt),
-    ABOUT("Tentang & Lainnya", Icons.Rounded.Info),
+    AUDIO_LAB("Audio Lab", Icons.Rounded.GraphicEq),
+    APPEARANCE("Tampilan", Icons.Rounded.Palette),
+    PLAYBACK_ENGINE("Pemutaran & Mesin", Icons.Rounded.Bolt),
+    LIBRARY("Pustaka & Cari", Icons.Rounded.LibraryMusic),
+    DATA_ABOUT("Data & Tentang", Icons.Rounded.CloudSync),
+    // Sub-halaman internal di bawah Audio Lab (tidak muncul sebagai tile duplikat di Hub utama)
+    AUDIO_FX("Efek & Reverb", Icons.Rounded.Equalizer),
+    PLAYBACK_TRANSITION("Transisi & Pemutaran", Icons.Rounded.Speed),
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -191,6 +192,14 @@ fun SettingsScreen(
     onPerformanceModeChange: (Boolean) -> Unit,
     onStripArtistNameChange: (Boolean) -> Unit,
     onOpenEqualizer: () -> Unit,
+    eqPresetLabel: String = "Flat",
+    eqGainsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f),
+    audioFxConfig: com.xeno.mupa.playback.fx.MupaAudioFxConfig = com.xeno.mupa.playback.fx.MupaAudioFxConfig(),
+    activeOutputRouteName: String = "Speaker HP",
+    playbackSpeed: Float = 1.0f,
+    onUpdateAudioFxConfig: (com.xeno.mupa.playback.fx.MupaAudioFxConfig) -> Unit = {},
+    onApplyFxScenePreset: (com.xeno.mupa.playback.fx.MupaFxScenePreset) -> Unit = {},
+    onResetAudioFx: () -> Unit = {},
     onCrossfadeSecondsChange: (Int) -> Unit = {},
     onSuperCrossfadeEnabledChange: (Boolean) -> Unit = {},
     onHapticEnabledChange: (Boolean) -> Unit = {},
@@ -230,6 +239,7 @@ fun SettingsScreen(
     var secretCodeError by remember { mutableStateOf<String?>(null) }
     var activeCategory by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
     var showSearchRegionSheet by remember { mutableStateOf(false) }
+    var showSignalPathSheet by remember { mutableStateOf(false) }
     var showSpotifyConnect by remember { mutableStateOf(false) }
     var showListenBrainzDialog by remember { mutableStateOf(false) }
     var listenBrainzTokenInput by remember(preferences.listenBrainzToken) { mutableStateOf(preferences.listenBrainzToken) }
@@ -314,8 +324,19 @@ fun SettingsScreen(
         onDismiss = { showSearchRegionSheet = false },
     )
 
+    com.xeno.mupa.ui.screens.settings.SignalPathSheet(
+        visible = showSignalPathSheet,
+        outputRouteLabel = activeOutputRouteName,
+        eqPresetLabel = eqPresetLabel,
+        audioFxConfig = audioFxConfig,
+        onDismiss = { showSignalPathSheet = false },
+    )
+
     BackHandler(enabled = activeCategory != null) {
-        activeCategory = null
+        activeCategory = when (activeCategory) {
+            SettingsCategory.AUDIO_FX, SettingsCategory.PLAYBACK_TRANSITION -> SettingsCategory.AUDIO_LAB
+            else -> null
+        }
     }
 
     fun onBoltLogoTapped() {
@@ -414,18 +435,14 @@ fun SettingsScreen(
         GlassStyle.LIQUID_PLUS -> "Liquid Glass"
     }
     val crossfadeLabel = if (preferences.crossfadeSeconds <= 0) "Mati" else "${preferences.crossfadeSeconds} dtk"
-    val visibleCategories = remember(preferences.mupaEngineHiddenInSettings) {
-        buildList {
-            add(SettingsCategory.APPEARANCE)
-            add(SettingsCategory.AUDIO)
-            add(SettingsCategory.HAPTIC)
-            add(SettingsCategory.LIBRARY)
-            add(SettingsCategory.DATA)
-            if (!preferences.mupaEngineHiddenInSettings) {
-                add(SettingsCategory.ENGINE)
-            }
-            add(SettingsCategory.ABOUT)
-        }
+    val visibleCategories = remember {
+        listOf(
+            SettingsCategory.AUDIO_LAB,
+            SettingsCategory.APPEARANCE,
+            SettingsCategory.PLAYBACK_ENGINE,
+            SettingsCategory.LIBRARY,
+            SettingsCategory.DATA_ABOUT,
+        )
     }
 
     Column(
@@ -446,7 +463,10 @@ fun SettingsScreen(
             IconButton(
                 onClick = {
                     if (activeCategory != null) {
-                        activeCategory = null
+                        activeCategory = when (activeCategory) {
+                            SettingsCategory.AUDIO_FX, SettingsCategory.PLAYBACK_TRANSITION -> SettingsCategory.AUDIO_LAB
+                            else -> null
+                        }
                     } else {
                         onBack()
                     }
@@ -517,29 +537,25 @@ fun SettingsScreen(
                         ) {
                             rowItems.forEach { cat ->
                                 val summary = when (cat) {
-                                    SettingsCategory.APPEARANCE -> "${preferences.themePreset.displayName} · $glassLabel"
-                                    SettingsCategory.AUDIO -> "Crossfade $crossfadeLabel · EQ"
-                                    SettingsCategory.HAPTIC -> if (preferences.hapticEnabled) {
-                                        "Aktif · ${preferences.hapticIntensity.label}"
+                                    SettingsCategory.AUDIO_LAB -> if (audioFxConfig.hasAnyEffectEnabled) {
+                                        "EQ · ${audioFxConfig.activeEffectCount} FX aktif · Signal Path"
                                     } else {
-                                        "Nonaktif"
+                                        "EQ · Reverb · Crossfade $crossfadeLabel"
+                                    }
+                                    SettingsCategory.APPEARANCE -> "${preferences.themePreset.displayName} · $glassLabel · Haptik"
+                                    SettingsCategory.PLAYBACK_ENGINE -> if (!preferences.mupaEngineHiddenInSettings && preferences.flagshipHyperEngineEnabled) {
+                                        "Crossfade $crossfadeLabel · ${hardwareProfile.peakRefreshRateHz} Hz"
+                                    } else {
+                                        "Crossfade $crossfadeLabel · Performa"
                                     }
                                     SettingsCategory.LIBRARY -> if (preferences.listenBrainzUsername.isNotBlank()) {
                                         "Spotify · @${preferences.listenBrainzUsername} · ${preferences.searchRegion.displayName}"
                                     } else {
                                         "Spotify · ListenBrainz · ${preferences.searchRegion.displayName}"
                                     }
-                                    SettingsCategory.DATA -> if (preferences.dataSaverEnabled) {
-                                        "Hemat Kuota · Backup"
-                                    } else {
-                                        "Kuota, backup & cache"
-                                    }
-                                    SettingsCategory.ENGINE -> if (preferences.flagshipHyperEngineEnabled) {
-                                        "${hardwareProfile.peakRefreshRateHz} Hz · Aktif"
-                                    } else {
-                                        "Performa perangkat"
-                                    }
-                                    SettingsCategory.ABOUT -> "Mupa by KOVA · v${BuildConfig.VERSION_NAME} & Pembaruan"
+                                    SettingsCategory.DATA_ABOUT -> "Backup, cache · v${BuildConfig.VERSION_NAME}"
+                                    SettingsCategory.AUDIO_FX -> "Reverb · Spatial · 8D · Limiter"
+                                    SettingsCategory.PLAYBACK_TRANSITION -> "Crossfade $crossfadeLabel"
                                 }
                                 SettingsCategoryBox(
                                     title = cat.title,
@@ -553,8 +569,42 @@ fun SettingsScreen(
                     }
                 }
 
-                // Sub-halaman: MupaEngine (isi lengkap tetap sama)
-                if (currentCategory == SettingsCategory.ENGINE && !preferences.mupaEngineHiddenInSettings) {
+                // Sub-halaman: Audio Lab (2×2 hub visual ala Mochy)
+                if (currentCategory == SettingsCategory.AUDIO_LAB) {
+                    item(key = "group_audio_lab_hub") {
+                        com.xeno.mupa.ui.screens.settings.AudioLabHubContent(
+                            eqPresetLabel = eqPresetLabel,
+                            eqGainsDb = eqGainsDb,
+                            audioFxConfig = audioFxConfig,
+                            crossfadeLabel = crossfadeLabel,
+                            superCrossfadeEnabled = preferences.superCrossfadeEnabled,
+                            outputRouteLabel = activeOutputRouteName,
+                            playbackSpeed = playbackSpeed,
+                            onOpenEqualizer = onOpenEqualizer,
+                            onOpenAudioFx = { activeCategory = SettingsCategory.AUDIO_FX },
+                            onOpenCrossfade = { activeCategory = SettingsCategory.PLAYBACK_TRANSITION },
+                            onOpenSignalPath = { showSignalPathSheet = true },
+                            onApplyScene = onApplyFxScenePreset,
+                        )
+                    }
+                }
+
+                // Sub-halaman: Efek & Reverb (Pure Kotlin 32-bit Float DSP)
+                if (currentCategory == SettingsCategory.AUDIO_FX) {
+                    item(key = "group_audio_fx") {
+                        com.xeno.mupa.ui.screens.settings.AudioFxContent(
+                            config = audioFxConfig,
+                            activeDeviceLabel = activeOutputRouteName,
+                            playbackSpeed = playbackSpeed,
+                            onUpdateConfig = onUpdateAudioFxConfig,
+                            onApplyScene = onApplyFxScenePreset,
+                            onResetFx = onResetAudioFx,
+                        )
+                    }
+                }
+
+                // Sub-halaman: Pemutaran & Mesin (isi lengkap tetap sama)
+                if (currentCategory == SettingsCategory.PLAYBACK_ENGINE && !preferences.mupaEngineHiddenInSettings) {
                     item(key = "group_mupa_engine") {
                         val isEngineOn = preferences.flagshipHyperEngineEnabled
                         val isOverdriveOn = isEngineOn && preferences.secretFlagshipUnlocked && preferences.secretFlagshipActive
@@ -1560,8 +1610,8 @@ fun SettingsScreen(
                     }
                 }
 
-                // Sub-halaman: Audio & Pemutaran (isi lengkap tetap sama)
-                if (currentCategory == SettingsCategory.AUDIO) {
+                // Sub-halaman: Transisi & Pemutaran (dibuka dari Audio Lab maupun Pemutaran & Mesin)
+                if (currentCategory == SettingsCategory.PLAYBACK_TRANSITION || currentCategory == SettingsCategory.PLAYBACK_ENGINE) {
                     item(key = "group_playback") {
                         val settingsHaptics = LocalMupaHaptics.current
                         SettingsGroupCard(title = "Pemutaran") {
@@ -2025,8 +2075,8 @@ fun SettingsScreen(
                     }
                 }
 
-                // Sub-halaman: Getaran & Haptik (terpisah — Toggle + Slider Low / Mid / High)
-                if (currentCategory == SettingsCategory.HAPTIC) {
+                // Sub-halaman: Getaran & Haptik (digabung rapi di bawah Tampilan)
+                if (currentCategory == SettingsCategory.APPEARANCE) {
                     item(key = "group_haptic") {
                         val settingsHaptics = LocalMupaHaptics.current
                         SettingsGroupCard(title = "Getaran & Haptik") {
@@ -2406,8 +2456,8 @@ fun SettingsScreen(
                     }
                 }
 
-                // Sub-halaman: Data & Cadangan (Grafik Pemakaian Data minimalis + Hemat Kuota + Cadangkan & Pulihkan lengkap)
-                if (currentCategory == SettingsCategory.DATA) {
+                // Sub-halaman: Data & Cadangan (digabung dengan Tentang)
+                if (currentCategory == SettingsCategory.DATA_ABOUT) {
                     item(key = "group_data_usage_chart") {
                         MupaDataUsageChartCard(themePrimary = themePrimary)
                     }
@@ -2648,8 +2698,8 @@ fun SettingsScreen(
                     }
                 }
 
-                // Sub-halaman: Tentang & Pembaruan
-                if (currentCategory == SettingsCategory.ABOUT) {
+                // Sub-halaman: Tentang & Pembaruan (digabung di bawah Data & Tentang)
+                if (currentCategory == SettingsCategory.DATA_ABOUT) {
                     item(key = "group_about") {
                         SettingsGroupCard(title = "Tentang") {
                             Row(

@@ -29,6 +29,7 @@ import com.xeno.mupa.playback.MupaMixDspProcessor
 import com.xeno.mupa.playback.PlaybackServiceConfig
 import com.xeno.mupa.playback.QueuePersistenceStore
 import com.xeno.mupa.playback.eq.FiveBandEqualizerProcessor
+import com.xeno.mupa.playback.fx.MupaAudioFxChainProcessor
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
 import com.xeno.mupa.streaming.aggregator.ProviderRegistry
 import com.xeno.mupa.streaming.aggregator.providers.AudiusCatalogProvider
@@ -233,6 +234,12 @@ object AppInfrastructureModule {
 
     @Provides
     @Singleton
+    @OptIn(UnstableApi::class)
+    fun provideAudioFxChainProcessor(): MupaAudioFxChainProcessor =
+        MupaAudioFxChainProcessor()
+
+    @Provides
+    @Singleton
     fun provideLrcLibLyricsProvider(client: OkHttpClient): LrcLibLyricsProvider =
         LrcLibLyricsProvider(client)
 
@@ -245,8 +252,10 @@ object AppInfrastructureModule {
     @OptIn(UnstableApi::class)
     fun provideCustomAudioProcessors(
         equalizerProcessor: FiveBandEqualizerProcessor,
+        audioFxChainProcessor: MupaAudioFxChainProcessor,
     ): List<@JvmSuppressWildcards AudioProcessor> = listOf(
         equalizerProcessor,
+        audioFxChainProcessor,
         MupaMixDspProcessor(),
     )
 }

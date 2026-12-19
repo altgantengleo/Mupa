@@ -138,8 +138,9 @@ class S4S5SettingsAndPolishTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Pengaturan").assertIsDisplayed()
-        composeRule.onNodeWithText("Tampilan & Tema").assertIsDisplayed()
-        composeRule.onNodeWithText("Tentang & Lainnya").assertIsDisplayed()
+        composeRule.onNodeWithText("Audio Lab").assertIsDisplayed()
+        composeRule.onNodeWithText("Tampilan").assertIsDisplayed()
+        composeRule.onNodeWithText("Data & Tentang").assertIsDisplayed()
         saveScreenshot("s4s5/settings_360dp.png")
         // Scroll / verify attribution screen separately
         assertTrue(!openedAttribution)

@@ -42,6 +42,9 @@ import com.xeno.mupa.playback.MupaPlaybackService
 import com.xeno.mupa.playback.QueuePersistenceStore
 import com.xeno.mupa.playback.eq.EqPreset
 import com.xeno.mupa.playback.eq.FiveBandEqualizerProcessor
+import com.xeno.mupa.playback.fx.MupaAudioFxChainProcessor
+import com.xeno.mupa.playback.fx.MupaAudioFxConfig
+import com.xeno.mupa.playback.fx.MupaFxScenePreset
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
 import com.xeno.mupa.streaming.aggregator.ProviderRegistry
 import com.xeno.mupa.streaming.api.StreamLookupRequest
@@ -75,6 +78,7 @@ class MupaPlayerViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val queueStore: QueuePersistenceStore,
     private val equalizerProcessor: FiveBandEqualizerProcessor,
+    private val audioFxChainProcessor: MupaAudioFxChainProcessor,
     private val lyricsRepository: LyricsRepository,
     private val localLibraryRepository: LocalLibraryRepository,
     private val favoritesRepository: FavoritesRepository,
@@ -2118,9 +2122,11 @@ class MupaPlayerViewModel @Inject constructor(
         activeDeviceProfileKey = profileKey
         runCatching {
             val loaded = MupaAudioDeviceProfileHelper.loadProfile(appContext, profileKey)
+            val loadedFx = com.xeno.mupa.data.audio.MupaAudioFxStore.load(appContext, profileKey)
             equalizerProcessor.setBandGains(loaded.gainsDb)
             equalizerProcessor.setSubBassPunchDb(loaded.subBassDb)
             equalizerProcessor.setVolumeBoostPercent(loaded.volumeBoostPercent)
+            audioFxChainProcessor.updateConfig(loadedFx)
             _uiState.update {
                 it.copy(
                     eqPreset = loaded.preset,
@@ -2128,9 +2134,32 @@ class MupaPlayerViewModel @Inject constructor(
                     eqSubBassDb = loaded.subBassDb,
                     volumeBoostPercent = loaded.volumeBoostPercent,
                     activeAudioProfileLabel = displayLabel,
+                    audioFxConfig = loadedFx,
                 )
             }
             refreshOutputAudioInfo()
+        }
+    }
+
+    fun updateAudioFxConfig(newConfig: MupaAudioFxConfig) {
+        audioFxChainProcessor.updateConfig(newConfig)
+        _uiState.update { it.copy(audioFxConfig = newConfig) }
+        com.xeno.mupa.data.audio.MupaAudioFxStore.save(appContext, activeDeviceProfileKey, newConfig)
+    }
+
+    fun applyFxScenePreset(scene: MupaFxScenePreset) {
+        val next = scene.applyTo(_uiState.value.audioFxConfig)
+        updateAudioFxConfig(next)
+        scene.suggestedSpeed?.let { spd ->
+            setPlaybackSpeed(spd)
+        }
+    }
+
+    fun resetAudioFx() {
+        val wasSlowedScene = _uiState.value.audioFxConfig.activeSceneId == MupaFxScenePreset.SLOWED_REVERB.id
+        updateAudioFxConfig(MupaAudioFxConfig())
+        if (wasSlowedScene) {
+            setPlaybackSpeed(1.0f)
         }
     }
 

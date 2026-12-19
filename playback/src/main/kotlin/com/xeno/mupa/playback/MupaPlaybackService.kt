@@ -1147,18 +1147,23 @@ class MupaPlaybackService : MediaLibraryService() {
             loadErrorHandlingPolicy = resilientErrorPolicy,
             audioProcessorsFactory = {
                 val standbyMix = MupaMixDspProcessor()
-                val clonedEqs = customAudioProcessors.mapNotNull { processor ->
+                val clonedProcessors = customAudioProcessors.mapNotNull { processor ->
                     when (processor) {
                         is com.xeno.mupa.playback.eq.FiveBandEqualizerProcessor -> processor.createSyncedClone()
+                        is com.xeno.mupa.playback.fx.MupaAudioFxChainProcessor -> processor.createSyncedClone()
                         else -> null
                     }
                 }
-                (clonedEqs + standbyMix) to standbyMix
+                (clonedProcessors + standbyMix) to standbyMix
             },
             onReleaseProcessors = { clones ->
                 val eqMasters = customAudioProcessors.filterIsInstance<com.xeno.mupa.playback.eq.FiveBandEqualizerProcessor>()
                 clones.filterIsInstance<com.xeno.mupa.playback.eq.FiveBandEqualizerProcessor>().forEach { clone ->
                     eqMasters.forEach { master -> master.removeSyncedClone(clone) }
+                }
+                val fxMasters = customAudioProcessors.filterIsInstance<com.xeno.mupa.playback.fx.MupaAudioFxChainProcessor>()
+                clones.filterIsInstance<com.xeno.mupa.playback.fx.MupaAudioFxChainProcessor>().forEach { clone ->
+                    fxMasters.forEach { master -> master.removeSyncedClone(clone) }
                 }
             },
             onActivePlayerSwapped = { newActive ->
