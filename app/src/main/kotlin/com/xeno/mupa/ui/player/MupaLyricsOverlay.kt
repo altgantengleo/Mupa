@@ -1439,12 +1439,11 @@ private fun MupaKaraokeSweepText(
             }
             val carryMs = ((nowNs - lastReportChangeNs) / 1_000_000.0).coerceIn(0.0, 2_000.0)
             val heardMs = reportedMs + carryMs * safeSpeed
-            // PLL lembut eksponensial (PullTime 60 ms), snap instan jika seek > 250 ms
-            smoothPosMs = if (kotlin.math.abs(heardMs - smoothPosMs) > 250.0) {
-                heardMs
-            } else if (stalledMs >= 320.0) {
-                // Audio sedang buffering: hentikan prediksi maju agar sapuan tidak meluncur duluan
+            // Periksa stall buffering PALING ATAS agar carryMs tidak memicu snap maju di atas guard buffering!
+            smoothPosMs = if (stalledMs >= 320.0) {
                 reportedMs
+            } else if (kotlin.math.abs(heardMs - smoothPosMs) > 250.0) {
+                heardMs
             } else {
                 val predicted = smoothPosMs + dtMs * safeSpeed
                 val alpha = 1.0 - exp(-dtMs / 60.0)
@@ -1456,6 +1455,7 @@ private fun MupaKaraokeSweepText(
             if (stalledMs >= 320.0 || (nextLit >= totalChars && reportedMs >= line.timestampMs + lineVocalSpanMs)) {
                 delay(160L)
                 lastFrameNs = System.nanoTime()
+                lastReportChangeNs = lastFrameNs
             }
         }
     }

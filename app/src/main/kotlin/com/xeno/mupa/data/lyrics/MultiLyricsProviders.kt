@@ -221,6 +221,13 @@ class LrcRedBetterLyricsProvider @Inject constructor(
         if (parsed.lines.isEmpty()) {
             return@withContext Result.failure(StreamingError.Unavailable("TTML lrc.red kosong"))
         }
+        // Cegah lirik versi normal dipasangkan paksa pada upload sped-up/dipotong (>8 dtk melewati akhir trek)
+        val lastEndMs = parsed.lines.maxOfOrNull { line ->
+            line.wordTimings.maxOfOrNull { it.endMs } ?: line.endTimestampMs ?: line.timestampMs
+        } ?: 0L
+        if (parsed.isSynced && request.durationMs >= 60_000L && lastEndMs > request.durationMs + 8_000L) {
+            return@withContext Result.failure(StreamingError.Unavailable("Durasi lirik lrc.red tidak cocok"))
+        }
         val canonical = EnhancedLrcCodec.encode(parsed.lines, parsed.isSynced)
         Result.success(
             LyricsDocument(

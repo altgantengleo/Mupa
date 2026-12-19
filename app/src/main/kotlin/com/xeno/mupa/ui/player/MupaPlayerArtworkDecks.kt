@@ -622,7 +622,8 @@ fun MupaVinylTurntableStage(
         var lastNanos = 0L
         var pausedSinceNanos = 0L
         val pauseGraceNanos = 450_000_000L
-        val steadyMinIntervalNanos = 15_500_000L
+        // 14 ms gate + 12 ms delay menjaga kunci stabil 60 Hz pada VSync 16,67 ms tanpa skip 60<->40 fps
+        val steadyMinIntervalNanos = 14_000_000L
         while (isActive) {
             val isCarouselMoving = (carouselState?.away ?: 0f) > 0.01f
             val wantSpin = (latestIsPlaying || isCarouselMoving) && !latestIsScrubbing
@@ -663,7 +664,7 @@ fun MupaVinylTurntableStage(
                 lastNanos = frameNanos
             }
             if (steadyCruise) {
-                delay(15L)
+                delay(12L)
             }
         }
     }
@@ -1936,7 +1937,8 @@ fun MupaVinylTurntableArtwork(
         var angularVelocityDegPerSec = if (latestIsPlaying && latestAllowMotion) 36f else 0f
         var lastNanos = 0L
         var pausedSinceMs = 0L
-        val steadyMinIntervalNanos = 15_500_000L
+        // 14 ms gate + 12 ms delay menjaga kunci stabil 60 Hz pada VSync 16,67 ms tanpa skip 60<->40 fps
+        val steadyMinIntervalNanos = 14_000_000L
         while (isActive) {
             if (!latestAllowMotion || (!latestIsPlaying && angularVelocityDegPerSec < 0.15f)) {
                 angularVelocityDegPerSec = 0f
@@ -1968,7 +1970,7 @@ fun MupaVinylTurntableArtwork(
                 }
             }
             if (steadyCruise) {
-                delay(15L)
+                delay(12L)
             }
         }
     }
