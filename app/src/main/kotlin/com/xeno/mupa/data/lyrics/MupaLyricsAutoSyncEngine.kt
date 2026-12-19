@@ -99,7 +99,7 @@ object MupaLyricsAutoSyncEngine {
             return AutoSyncResult(
                 offsetMs = currentOffsetMs,
                 changed = false,
-                confidence = (1f - gain).coerceIn(0f, 1f),
+                confidence = if (baselineScore > 0f) baselineScore.coerceIn(0f, 1f) else 0f,
                 statusMessage = "Sudah pas",
             )
         }
@@ -117,7 +117,7 @@ object MupaLyricsAutoSyncEngine {
 
     private fun buildLyricIntervals(lines: List<LyricsLine>): List<LyricInterval> {
         if (lines.isEmpty()) return emptyList()
-        val out = ArrayList<LyricInterval>(lines.size)
+        val raw = ArrayList<LyricInterval>(lines.size)
         for (i in lines.indices) {
             val line = lines[i]
             val text = line.text.trim()
@@ -127,9 +127,24 @@ object MupaLyricsAutoSyncEngine {
             val rawEnd = line.endTimestampMs
                 ?: if (nextStart != null && nextStart > start) minOf(nextStart - 80L, start + 5_500L) else start + 3_500L
             val end = rawEnd.coerceAtLeast(start + 450L)
-            out.add(LyricInterval(start, end))
+            raw.add(LyricInterval(start, end))
         }
-        return out
+        if (raw.size <= 1) return raw
+        // Urutkan & gabungkan interval yang tumpang tindih (duet / vokal latar) agar binary search selalu eksak
+        raw.sortBy { it.startMs }
+        val merged = ArrayList<LyricInterval>(raw.size)
+        var cur = raw[0]
+        for (i in 1 until raw.size) {
+            val next = raw[i]
+            if (next.startMs <= cur.endMs) {
+                cur = LyricInterval(cur.startMs, maxOf(cur.endMs, next.endMs))
+            } else {
+                merged.add(cur)
+                cur = next
+            }
+        }
+        merged.add(cur)
+        return merged
     }
 
     private fun isInsideAnyInterval(posMs: Long, intervals: List<LyricInterval>): Boolean {

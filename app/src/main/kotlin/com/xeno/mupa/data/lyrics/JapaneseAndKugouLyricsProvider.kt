@@ -151,6 +151,10 @@ class KugouAndJapanLyricsProvider @Inject constructor(
             val candidates = json.parseToJsonElement(body).jsonObject["candidates"]?.jsonArray ?: return@use null
             val picked = if (durationMs > 0L) {
                 candidates.mapNotNull { runCatching { it.jsonObject }.getOrNull() }
+                    .filter { cand ->
+                        val candDur = cand["duration"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: return@filter true
+                        candDur <= 0L || kotlin.math.abs(candDur - durationMs) <= 15_000L
+                    }
                     .minByOrNull { cand ->
                         val candDur = cand["duration"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: durationMs
                         kotlin.math.abs(candDur - durationMs)
@@ -201,24 +205,14 @@ class KugouAndJapanLyricsProvider @Inject constructor(
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@use null
             val arr = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonArray
-            val targetSec = durationMs / 1000.0
-            val best = arr.mapNotNull { el ->
-                val obj = el.jsonObject
-                val synced = obj["syncedLyrics"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-                val plain = obj["plainLyrics"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-                val raw = synced ?: plain ?: return@mapNotNull null
-                val dur = obj["duration"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: 0.0
-                val durPenalty = if (targetSec > 10.0 && dur > 10.0) kotlin.math.abs(dur - targetSec) else 0.0
-                val score = (if (synced != null) 100.0 else 20.0) - durPenalty
-                Triple(raw, synced != null, score)
-            }.maxByOrNull { it.third } ?: return@use null
-
-            val parsed = LrcParser.parseDetailed(best.first)
-            if (parsed.lines.isEmpty()) return@use null
-            LyricsDocument(
-                lines = parsed.lines,
-                rawText = best.first,
-                isSynced = parsed.isSynced,
+                .mapNotNull { runCatching { it.jsonObject }.getOrNull() }
+            val matched = LrcLibLyricsProvider.selectBestCandidate(
+                candidates = arr,
+                targetDurationMs = durationMs,
+                expectedTitle = aliasTitle,
+                expectedArtist = aliasArtist,
+            ) ?: return@use null
+            matched.copy(
                 providerId = providerId,
                 providerLabel = label,
             )

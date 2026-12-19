@@ -62,11 +62,13 @@ object MupaAudioEnergyBridge {
         currentTrackPositionMs: Long,
         nowElapsedMs: Long = SystemClock.elapsedRealtime(),
         maxWindowMs: Long = 14_000L,
+        playbackSpeed: Float = 1.0f,
     ): List<TrackEnergySample> {
         val count = filledCount
         if (count == 0) return emptyList()
         val segStart = segmentStartElapsedMs
         val cursor = writeCursor
+        val safeSpeed = playbackSpeed.coerceIn(0.50f, 2.0f)
         val result = ArrayList<TrackEnergySample>(count)
         for (i in 0 until count) {
             val idx = (cursor - count + i + CAPACITY) % CAPACITY
@@ -74,7 +76,8 @@ object MupaAudioEnergyBridge {
             if (t <= 0L || t < segStart) continue
             val age = nowElapsedMs - t
             if (age < 0L || age > maxWindowMs) continue
-            val trackPos = currentTrackPositionMs - age
+            // Skala selisih waktu wall-clock ke posisi lagu sesuai playbackSpeed (anti-drift saat Slowed/Nightcore)
+            val trackPos = currentTrackPositionMs - (age * safeSpeed).toLong()
             if (trackPos < 0L) continue
             result.add(
                 TrackEnergySample(

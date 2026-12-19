@@ -617,6 +617,7 @@ fun MupaInlineLyricsPanel(
                         isPlain = playerState.lyricsIsPlain,
                         positionProvider = positionProvider,
                         offsetMs = playerState.lyricsOffsetMs,
+                        playbackSpeed = playerState.playbackSpeed,
                         isCinemaScale = false,
                         onSeekTo = onSeekTo,
                         isPlaying = playerState.isPlaying,
@@ -649,6 +650,7 @@ fun MupaSyncedLyricsList(
     isCinemaScale: Boolean,
     onSeekTo: (Long) -> Unit,
     isPlaying: Boolean = true,
+    playbackSpeed: Float = 1.0f,
     showTranslation: Boolean = false,
     showRomaji: Boolean = false,
     isLandscapeMode: Boolean = false,
@@ -704,7 +706,7 @@ fun MupaSyncedLyricsList(
                 liveEffectivePosMs = eff
                 activeLineProgress = computed.lineProgress
             }
-            if (userScrolledAway && System.currentTimeMillis() - lastUserScrollMs >= 3_500L) {
+            if (userScrolledAway && isPlaying && android.os.SystemClock.elapsedRealtime() - lastUserScrollMs >= 3_500L) {
                 userScrolledAway = false
             }
             val tickMs = when {
@@ -720,8 +722,14 @@ fun MupaSyncedLyricsList(
     val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
     LaunchedEffect(isUserDragging) {
         if (isUserDragging) {
-            lastUserScrollMs = System.currentTimeMillis()
+            lastUserScrollMs = android.os.SystemClock.elapsedRealtime()
             userScrolledAway = true
+        }
+    }
+    // Saat jeda -> putar ulang, reset timer scroll agar tidak langsung melompat di tick pertama
+    LaunchedEffect(isPlaying) {
+        if (isPlaying && userScrolledAway) {
+            lastUserScrollMs = android.os.SystemClock.elapsedRealtime()
         }
     }
 
@@ -853,10 +861,6 @@ fun MupaSyncedLyricsList(
         res.onSuccess { translatedLines = it }
     }
 
-    val hasActiveWordSync = remember(lines, activeIndex) {
-        lines.getOrNull(activeIndex)?.wordTimings?.isNotEmpty() == true
-    }
-
     Box(modifier = modifier) {
         MupaHighRefreshWhile(
             active = !isPlain && lines.isNotEmpty() && isAppForeground && isPlaying && !isThermalSaver &&
@@ -928,7 +932,7 @@ fun MupaSyncedLyricsList(
                         tint = activeAccentColor,
                         centered = isCinemaScale,
                         progress = introProg,
-                        isPlaying = isPlaying,
+                        isPlaying = isPlaying && isAppForeground && !isThermalSaver,
                     )
                 }
             }
@@ -1006,11 +1010,7 @@ fun MupaSyncedLyricsList(
                     animationSpec = MupaMotion.standardTween(260),
                     label = "lyrBlur_$index",
                 )
-                val baseInactiveColor by animateColorAsState(
-                    targetValue = Color.White.copy(alpha = animAlpha),
-                    animationSpec = MupaMotion.standardTween(220),
-                    label = "lyrColor_$index",
-                )
+                val baseInactiveColor = Color.White.copy(alpha = animAlpha)
 
                 // v3.8.0 Fix: Titik 3 interlude HANYA muncul saat jeda instrumental BENAR-BENAR nyata (tidak pernah saat vokal masih menyanyi!)
                 val nextLineTs = lines.getOrNull(index + 1)?.timestampMs
@@ -1166,6 +1166,7 @@ fun MupaSyncedLyricsList(
                                 nextLineTimestampMs = nextLineTs,
                                 positionProvider = positionProvider,
                                 offsetMs = offsetMs,
+                                playbackSpeed = playbackSpeed,
                                 isPlaying = isPlaying,
                                 isAppForeground = isAppForeground,
                                 isThermalSaver = isThermalSaver,
@@ -1210,7 +1211,7 @@ fun MupaSyncedLyricsList(
                                 } else {
                                     baseInactiveColor.copy(alpha = (animAlpha * 0.72f).coerceIn(0.18f, 0.65f))
                                 },
-                                textAlign = textAlign,
+                                textAlign = effectiveLineAlign,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -1228,7 +1229,7 @@ fun MupaSyncedLyricsList(
                                 } else {
                                     baseInactiveColor.copy(alpha = (animAlpha * 0.48f).coerceIn(0.12f, 0.34f))
                                 },
-                                textAlign = textAlign,
+                                textAlign = effectiveLineAlign,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -1239,7 +1240,7 @@ fun MupaSyncedLyricsList(
                             tint = activeAccentColor.copy(alpha = 0.90f),
                             centered = isCinemaScale,
                             progress = interludeProgress,
-                            isPlaying = isPlaying,
+                            isPlaying = isPlaying && isAppForeground && !isThermalSaver,
                         )
                     }
                 }
@@ -1261,9 +1262,15 @@ fun MupaSyncedLyricsList(
                     .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
                     .clickable {
                         userScrolledAway = false
-                        val targetOffset = (viewportHeightPx * 0.32f).toInt()
+                        val targetOffset = if (isLandscapeMode && !isCinemaScale) {
+                            (viewportHeightPx * 0.06f).toInt()
+                        } else {
+                            (viewportHeightPx * 0.32f).toInt()
+                        }
+                        val extraHeaderItems = (if (isIntroInstrumental) 1 else 0) + (if (isTerminalLyrics) 1 else 0)
+                        val lazyItemIndex = activeIndex.coerceAtLeast(0) + extraHeaderItems
                         scope.launch {
-                            listState.animateScrollToItem(index = activeIndex.coerceAtLeast(0), scrollOffset = -targetOffset)
+                            listState.animateScrollToItem(index = lazyItemIndex, scrollOffset = -targetOffset)
                         }
                     }
                     .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -1319,6 +1326,7 @@ private fun MupaKaraokeSweepText(
     nextLineTimestampMs: Long?,
     positionProvider: () -> Long,
     offsetMs: Long,
+    playbackSpeed: Float,
     isPlaying: Boolean,
     isAppForeground: Boolean,
     isThermalSaver: Boolean,
@@ -1342,7 +1350,8 @@ private fun MupaKaraokeSweepText(
         if (explicitEnd != null) rawSpan else estimateLineVocalSpanMs(displayText, rawSpan)
     }
 
-    LaunchedEffect(line, nextLineTimestampMs, offsetMs, isPlaying, isAppForeground, isThermalSaver) {
+    LaunchedEffect(line, nextLineTimestampMs, offsetMs, playbackSpeed, isPlaying, isAppForeground, isThermalSaver) {
+        val safeSpeed = playbackSpeed.coerceIn(0.50f, 2.0f).toDouble()
         val totalChars = displayText.length.toFloat()
         if (totalChars <= 0f) {
             litCharFloatState.floatValue = 0f
@@ -1421,7 +1430,8 @@ private fun MupaKaraokeSweepText(
                 // Audio sedang buffering: hentikan prediksi maju agar sapuan tidak meluncur duluan
                 reportedMs
             } else {
-                val predicted = smoothPosMs + dtMs
+                // Prediksi maju diskala playbackSpeed agar sapuan karaoke mulus tanpa overshoot saat Slowed/Nightcore
+                val predicted = smoothPosMs + dtMs * safeSpeed
                 predicted + (reportedMs - predicted) * 0.24
             }
             val nextLit = computeLitChars(smoothPosMs)
@@ -1493,35 +1503,65 @@ private fun MupaKaraokeSweepText(
                             )
                         } else {
                             // Baris sedang disapu kiri -> kanan dengan tepi gradasi halus (liquid feather)
+                            val isRtlLine = layout.getParagraphDirection(
+                                lineStart.coerceIn(0, (totalLen - 1).coerceAtLeast(0)),
+                            ) == androidx.compose.ui.text.style.ResolvedTextDirection.Rtl
                             val charFloor = floor(litChars).toInt().coerceIn(lineStart, (lineEnd - 1).coerceAtLeast(lineStart))
                             val charFrac = (litChars - charFloor.toFloat()).coerceIn(0f, 1f)
                             val box = layout.getBoundingBox(charFloor)
                             val charLeft = min(box.left, box.right)
-                            val charWidth = kotlin.math.abs(box.right - box.left)
-                            val sweepX = charLeft + charWidth * charFrac
-                            val fadeStart = (sweepX - featherPx * 0.55f).coerceAtLeast(-pad)
-                            val fadeEnd = (sweepX + featherPx * 0.45f).coerceAtLeast(fadeStart + 2f)
+                            val charRight = kotlin.math.max(box.left, box.right)
+                            val charWidth = charRight - charLeft
 
-                            // Gradasi lembut pada zona sapuan
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(Color.Black, Color.Transparent),
-                                    startX = fadeStart,
-                                    endX = fadeEnd,
-                                ),
-                                topLeft = Offset(fadeStart, top),
-                                size = androidx.compose.ui.geometry.Size((fadeEnd - fadeStart).coerceAtLeast(1f), bandHeight),
-                                blendMode = BlendMode.DstIn,
-                            )
-                            // Bersihkan sisi kanan setelah fadeEnd
-                            val clearRightWidth = (size.width + pad - fadeEnd).coerceAtLeast(0f)
-                            if (clearRightWidth > 0f) {
+                            if (isRtlLine) {
+                                val sweepX = charRight - charWidth * charFrac
+                                val fadeStart = (sweepX - featherPx * 0.45f).coerceAtLeast(-pad)
+                                val fadeEnd = (sweepX + featherPx * 0.55f).coerceAtLeast(fadeStart + 2f)
+                                // Bersihkan sisi kiri yang belum tersapu (RTL)
+                                val clearLeftWidth = (fadeStart + pad).coerceAtLeast(0f)
+                                if (clearLeftWidth > 0f) {
+                                    drawRect(
+                                        color = Color.Transparent,
+                                        topLeft = Offset(-pad, top),
+                                        size = androidx.compose.ui.geometry.Size(clearLeftWidth, bandHeight),
+                                        blendMode = BlendMode.Clear,
+                                    )
+                                }
                                 drawRect(
-                                    color = Color.Transparent,
-                                    topLeft = Offset(fadeEnd, top),
-                                    size = androidx.compose.ui.geometry.Size(clearRightWidth, bandHeight),
-                                    blendMode = BlendMode.Clear,
+                                    brush = Brush.horizontalGradient(
+                                        colors = listOf(Color.Transparent, Color.Black),
+                                        startX = fadeStart,
+                                        endX = fadeEnd,
+                                    ),
+                                    topLeft = Offset(fadeStart, top),
+                                    size = androidx.compose.ui.geometry.Size((fadeEnd - fadeStart).coerceAtLeast(1f), bandHeight),
+                                    blendMode = BlendMode.DstIn,
                                 )
+                            } else {
+                                val sweepX = charLeft + charWidth * charFrac
+                                val fadeStart = (sweepX - featherPx * 0.55f).coerceAtLeast(-pad)
+                                val fadeEnd = (sweepX + featherPx * 0.45f).coerceAtLeast(fadeStart + 2f)
+                                // Gradasi lembut pada zona sapuan
+                                drawRect(
+                                    brush = Brush.horizontalGradient(
+                                        colors = listOf(Color.Black, Color.Transparent),
+                                        startX = fadeStart,
+                                        endX = fadeEnd,
+                                    ),
+                                    topLeft = Offset(fadeStart, top),
+                                    size = androidx.compose.ui.geometry.Size((fadeEnd - fadeStart).coerceAtLeast(1f), bandHeight),
+                                    blendMode = BlendMode.DstIn,
+                                )
+                                // Bersihkan sisi kanan setelah fadeEnd
+                                val clearRightWidth = (size.width + pad - fadeEnd).coerceAtLeast(0f)
+                                if (clearRightWidth > 0f) {
+                                    drawRect(
+                                        color = Color.Transparent,
+                                        topLeft = Offset(fadeEnd, top),
+                                        size = androidx.compose.ui.geometry.Size(clearRightWidth, bandHeight),
+                                        blendMode = BlendMode.Clear,
+                                    )
+                                }
                             }
                         }
                     }

@@ -78,6 +78,7 @@ object MupaLyricsTranslator {
             if (current.isNotEmpty()) batches += current
 
             val sem = Semaphore(4)
+            var hadAnyNetworkFailure = false
             for (batch in batches) {
                 val joined = batch.joinToString(DELIMITER) { lines[it].text.trim() }
                 val batchTranslated = runCatching { translateRawText(joined, targetLang) }.getOrNull()
@@ -98,7 +99,11 @@ object MupaLyricsTranslator {
                             async {
                                 sem.withPermit {
                                     val orig = lines[origIdx].text.trim()
-                                    val tr = runCatching { translateRawText(orig, targetLang) }.getOrNull()?.trim().orEmpty()
+                                    val trRes = runCatching { translateRawText(orig, targetLang) }
+                                    if (trRes.isFailure) {
+                                        hadAnyNetworkFailure = true
+                                    }
+                                    val tr = trRes.getOrNull()?.trim().orEmpty()
                                     origIdx to if (tr.equals(orig, ignoreCase = true)) "" else tr
                                 }
                             }
@@ -108,8 +113,11 @@ object MupaLyricsTranslator {
                     }
                 }
             }
-            if (cache.size >= MAX_CACHE_ENTRIES) cache.clear()
-            cache[cacheKey] = out
+            // Jangan racuni cache memori dengan hasil kosong/gagal saat offline atau HTTP 429
+            if (!hadAnyNetworkFailure) {
+                if (cache.size >= MAX_CACHE_ENTRIES) cache.clear()
+                cache[cacheKey] = out
+            }
             out
         }
     }

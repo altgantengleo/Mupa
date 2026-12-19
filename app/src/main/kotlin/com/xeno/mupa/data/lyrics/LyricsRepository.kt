@@ -493,6 +493,10 @@ class LyricsRepository internal constructor(
         val finalDoc = bestEntry?.second
         if (finalDoc != null) {
             persistPositiveCache(key, finalDoc, now)
+            // Sinkronkan juga OfflineLyricsStore saat user menekan Muat Ulang agar lirik offline rusak tidak mengunci selamanya
+            if (forceRefresh && offlineLyricsStore?.hasLyrics(request.trackId) == true) {
+                offlineLyricsStore.save(request.trackId, finalDoc)
+            }
         } else if (!hadNetworkFailure) {
             persistNegativeCache(key, now, singleMode = false)
         }
@@ -651,6 +655,9 @@ class LyricsRepository internal constructor(
             providerLabel = label,
         )
         persistPositiveCache(buildCacheKey(request), doc, clockMs())
+        if (offlineLyricsStore?.hasLyrics(request.trackId) == true) {
+            offlineLyricsStore.save(request.trackId, doc)
+        }
         Result.success(doc)
     }
 

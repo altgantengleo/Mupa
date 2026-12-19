@@ -87,10 +87,119 @@ object EnhancedLrcCodec {
  */
 object TtmlLyricsParser {
     private val pTagRegex = Regex("""<p\b([^>]*)>([\s\S]*?)</p>""", RegexOption.IGNORE_CASE)
-    private val spanTagRegex = Regex("""<span\b([^>]*)>([\s\S]*?)</span>""", RegexOption.IGNORE_CASE)
     private val attrBeginRegex = Regex("""\bbegin\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
     private val attrEndRegex = Regex("""\bend\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
     private val stripAnyTagRegex = Regex("""<[^>]+>""")
+    private val bgRoleRegex = Regex("""ttm:role\s*=\s*["']x-bg["']""", RegexOption.IGNORE_CASE)
+
+    private data class TtmlSpanNode(
+        val attrs: String,
+        val body: String,
+        val startIndex: Int,
+        val endIndex: Int,
+    )
+
+    /**
+     * Memindai elemen `<span>...</span>` secara seimbang agar nested span Apple Music
+     * (`<span ttm:role="x-bg"><span begin="..." end="...">...</span></span>`) tidak terpotong di `</span>` pertama.
+     */
+    private fun extractTopLevelSpans(html: String): List<TtmlSpanNode> {
+        val out = ArrayList<TtmlSpanNode>()
+        var cursor = 0
+        while (cursor < html.length) {
+            val openIdx = html.indexOf("<span", cursor, ignoreCase = true)
+            if (openIdx < 0) break
+            val afterTagName = openIdx + 5
+            if (afterTagName < html.length && html[afterTagName].isLetterOrDigit()) {
+                cursor = afterTagName
+                continue
+            }
+            val openGt = html.indexOf('>', afterTagName)
+            if (openGt < 0) break
+            val selfClosing = openGt > openIdx && html[openGt - 1] == '/'
+            val attrs = html.substring(afterTagName, if (selfClosing) openGt - 1 else openGt)
+            if (selfClosing) {
+                cursor = openGt + 1
+                continue
+            }
+            var depth = 1
+            var scan = openGt + 1
+            var closeStart = -1
+            var closeEnd = -1
+            while (scan < html.length && depth > 0) {
+                val nextOpen = html.indexOf("<span", scan, ignoreCase = true)
+                val nextClose = html.indexOf("</span>", scan, ignoreCase = true)
+                if (nextClose < 0) break
+                val validNextOpen = nextOpen >= 0 && nextOpen < nextClose &&
+                    (nextOpen + 5 >= html.length || !html[nextOpen + 5].isLetterOrDigit())
+                if (validNextOpen) {
+                    val nestedGt = html.indexOf('>', nextOpen + 5)
+                    if (nestedGt < 0) break
+                    val isNestedSelfClose = nestedGt > nextOpen && html[nestedGt - 1] == '/'
+                    if (!isNestedSelfClose) depth++
+                    scan = nestedGt + 1
+                } else {
+                    depth--
+                    if (depth == 0) {
+                        closeStart = nextClose
+                        closeEnd = nextClose + 7
+                    }
+                    scan = nextClose + 7
+                }
+            }
+            if (closeStart < 0) break
+            out.add(
+                TtmlSpanNode(
+                    attrs = attrs,
+                    body = html.substring(openGt + 1, closeStart),
+                    startIndex = openIdx,
+                    endIndex = closeEnd,
+                ),
+            )
+            cursor = closeEnd
+        }
+        return out
+    }
+
+    private fun collectSpanWords(
+        container: String,
+        inheritBg: Boolean,
+        words: MutableList<LyricsWord>,
+        bgWords: MutableList<LyricsWord>,
+    ) {
+        val nodes = extractTopLevelSpans(container)
+        var lastEndIndex = 0
+        for (node in nodes) {
+            val isNodeBg = inheritBg || bgRoleRegex.containsMatchIn(node.attrs)
+            val sBegin = parseTtmlTimeMs(attrBeginRegex.find(node.attrs)?.groupValues?.getOrNull(1))
+            val sEnd = parseTtmlTimeMs(attrEndRegex.find(node.attrs)?.groupValues?.getOrNull(1))
+            val hasNestedSpan = node.body.contains("<span", ignoreCase = true)
+            if (hasNestedSpan) {
+                collectSpanWords(node.body, inheritBg = isNodeBg, words = words, bgWords = bgWords)
+            } else {
+                val innerRaw = stripAnyTagRegex.replace(node.body, "")
+                val unescaped = unescapeXml(innerRaw)
+                if (sBegin != null && unescaped.isNotBlank()) {
+                    val gapBefore = container.substring(lastEndIndex, node.startIndex)
+                    val hadSpaceBefore = gapBefore.any { it.isWhitespace() } || unescaped.first().isWhitespace()
+                    val tokenText = unescaped.trim()
+                    if (tokenText.isNotEmpty()) {
+                        val effectiveEnd = (sEnd ?: (sBegin + 360L)).coerceAtLeast(sBegin + 60L)
+                        val targetList = if (isNodeBg) bgWords else words
+                        targetList.add(
+                            LyricsWord(
+                                startMs = sBegin,
+                                endMs = effectiveEnd,
+                                text = tokenText,
+                                attachToPrevious = targetList.isNotEmpty() && !hadSpaceBefore,
+                            ),
+                        )
+                    }
+                }
+            }
+            lastEndIndex = node.endIndex
+        }
+    }
 
     fun looksLikeTtml(raw: String): Boolean {
         val trimmed = raw.trimStart()
@@ -115,36 +224,10 @@ object TtmlLyricsParser {
 
             val words = mutableListOf<LyricsWord>()
             val bgWords = mutableListOf<LyricsWord>()
-            val spanMatches = spanTagRegex.findAll(pBody).toList()
-
-            var lastEndIndex = 0
-            for (sMatch in spanMatches) {
-                val sAttrs = sMatch.groupValues[1]
-                val isSpanBg = Regex("""ttm:role\s*=\s*["']x-bg["']""", RegexOption.IGNORE_CASE)
-                    .containsMatchIn(sAttrs)
-                val sBegin = parseTtmlTimeMs(attrBeginRegex.find(sAttrs)?.groupValues?.getOrNull(1))
-                val sEnd = parseTtmlTimeMs(attrEndRegex.find(sAttrs)?.groupValues?.getOrNull(1))
-                val innerRaw = stripAnyTagRegex.replace(sMatch.groupValues[2], "")
-                val unescaped = unescapeXml(innerRaw)
-
-                if (sBegin != null && unescaped.isNotBlank()) {
-                    val gapBefore = pBody.substring(lastEndIndex, sMatch.range.first)
-                    val hadSpaceBefore = gapBefore.any { it.isWhitespace() } || unescaped.first().isWhitespace()
-                    val tokenText = unescaped.trim()
-                    if (tokenText.isNotEmpty()) {
-                        val effectiveEnd = (sEnd ?: (sBegin + 360L)).coerceAtLeast(sBegin + 60L)
-                        val targetList = if (isSpanBg) bgWords else words
-                        targetList.add(
-                            LyricsWord(
-                                startMs = sBegin,
-                                endMs = effectiveEnd,
-                                text = tokenText,
-                                attachToPrevious = targetList.isNotEmpty() && !hadSpaceBefore,
-                            ),
-                        )
-                    }
-                }
-                lastEndIndex = sMatch.range.last + 1
+            collectSpanWords(pBody, inheritBg = isParagraphBg, words = if (isParagraphBg) bgWords else words, bgWords = bgWords)
+            if (isParagraphBg && words.isEmpty() && bgWords.isNotEmpty()) {
+                words.addAll(bgWords)
+                bgWords.clear()
             }
 
             // Perbaiki endMs kata yang tidak punya atribut `end` eksplisit

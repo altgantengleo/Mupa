@@ -159,21 +159,40 @@ class OfflineLyricsStore internal constructor(
         return f.exists() && f.length() > 4L
     }
 
-    fun readTranslation(trackId: String, expectedLineCount: Int, targetLang: String = "id"): List<String>? {
+    fun readTranslation(
+        trackId: String,
+        expectedLineCount: Int,
+        targetLang: String = "id",
+        expectedLinesHash: String? = null,
+    ): List<String>? {
         val f = File(lyricsDir, "${sha1Hex(trackId)}.tr_${targetLang.lowercase()}.json")
         if (!f.exists() || f.length() <= 4L) return null
         val payload = runCatching {
             json.decodeFromString<OfflineLyricsExtrasPayload>(f.readText(Charsets.UTF_8))
         }.getOrNull() ?: return null
+        val metaHash = synchronized(lock) { entriesByTrackId[trackId]?.linesHash.orEmpty() }
+        val requiredHash = expectedLinesHash?.takeIf { it.isNotBlank() } ?: metaHash.takeIf { it.isNotBlank() }
+        if (requiredHash != null && payload.linesHash.isNotBlank() && payload.linesHash != requiredHash) {
+            return null
+        }
         return payload.values.takeIf { it.size == expectedLineCount }
     }
 
-    fun readRomaji(trackId: String, expectedLineCount: Int): List<String?>? {
+    fun readRomaji(
+        trackId: String,
+        expectedLineCount: Int,
+        expectedLinesHash: String? = null,
+    ): List<String?>? {
         val f = File(lyricsDir, "${sha1Hex(trackId)}.rm.json")
         if (!f.exists() || f.length() <= 4L) return null
         val payload = runCatching {
             json.decodeFromString<OfflineLyricsExtrasPayload>(f.readText(Charsets.UTF_8))
         }.getOrNull() ?: return null
+        val metaHash = synchronized(lock) { entriesByTrackId[trackId]?.linesHash.orEmpty() }
+        val requiredHash = expectedLinesHash?.takeIf { it.isNotBlank() } ?: metaHash.takeIf { it.isNotBlank() }
+        if (requiredHash != null && payload.linesHash.isNotBlank() && payload.linesHash != requiredHash) {
+            return null
+        }
         if (payload.values.size != expectedLineCount) return null
         return payload.values.map { it.ifBlank { null } }
     }
@@ -182,14 +201,14 @@ class OfflineLyricsStore internal constructor(
         if (lines.isEmpty()) return null
         val hash = computeLinesHash(lines)
         val trackId = synchronized(lock) { trackIdByLinesHash[hash] } ?: return null
-        return readTranslation(trackId, lines.size, targetLang)
+        return readTranslation(trackId, lines.size, targetLang, expectedLinesHash = hash)
     }
 
     fun readRomajiByLines(lines: List<LyricsLine>): List<String?>? {
         if (lines.isEmpty()) return null
         val hash = computeLinesHash(lines)
         val trackId = synchronized(lock) { trackIdByLinesHash[hash] } ?: return null
-        return readRomaji(trackId, lines.size)
+        return readRomaji(trackId, lines.size, expectedLinesHash = hash)
     }
 
     private fun writeJsonAtomic(target: File, payload: OfflineLyricsExtrasPayload): Boolean {
@@ -234,8 +253,7 @@ class OfflineLyricsStore internal constructor(
             if (removed.linesHash.isNotBlank()) trackIdByLinesHash.remove(removed.linesHash)
             val base = sha1Hex(trackId)
             runCatching { File(lyricsDir, removed.fileName).delete() }
-            runCatching { File(lyricsDir, "$base.tr_id.json").delete() }
-            runCatching { File(lyricsDir, "$base.rm.json").delete() }
+            runCatching { deleteExtraFilesLocked(base) }
             publishAndPersistLocked()
         }
     }
@@ -245,13 +263,18 @@ class OfflineLyricsStore internal constructor(
             entriesByTrackId.values.forEach { entry ->
                 val base = sha1Hex(entry.trackId)
                 runCatching { File(lyricsDir, entry.fileName).delete() }
-                runCatching { File(lyricsDir, "$base.tr_id.json").delete() }
-                runCatching { File(lyricsDir, "$base.rm.json").delete() }
+                runCatching { deleteExtraFilesLocked(base) }
             }
             entriesByTrackId.clear()
             trackIdByLinesHash.clear()
             publishAndPersistLocked()
         }
+    }
+
+    private fun deleteExtraFilesLocked(baseHash: String) {
+        lyricsDir.listFiles { _, name ->
+            name.startsWith("$baseHash.tr_") && name.endsWith(".json") || name == "$baseHash.rm.json"
+        }?.forEach { runCatching { it.delete() } }
     }
 
     private fun loadMetaFromDisk() {

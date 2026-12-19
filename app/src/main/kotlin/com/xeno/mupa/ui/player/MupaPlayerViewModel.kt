@@ -2090,6 +2090,7 @@ class MupaPlayerViewModel @Inject constructor(
         com.xeno.mupa.playback.MupaAudioEnergyBridge.captureEnabled = true
         val samples = com.xeno.mupa.playback.MupaAudioEnergyBridge.snapshotRecentTrackSamples(
             currentTrackPositionMs = currentPlaybackPositionMs(),
+            playbackSpeed = state.playbackSpeed,
         )
         val res = com.xeno.mupa.data.lyrics.MupaLyricsAutoSyncEngine.estimateOptimalOffset(
             samples = samples,
@@ -2330,6 +2331,10 @@ class MupaPlayerViewModel @Inject constructor(
                     lyricsProviderAttempts = emptyList(),
                 )
             }
+            if (forceRefresh) {
+                com.xeno.mupa.data.lyrics.MupaLyricsOffsetStore.save(appContext, track.id, 0L)
+                _uiState.update { it.copy(lyricsOffsetMs = 0L, lyricsAutoSyncNote = null) }
+            }
             if (!forceRefresh && track.sourceType == AudioSourceType.STREAMING) {
                 // Beri jalur penuh ke audio lagu aktif dulu (~1-2 detik) sebelum memicu multi-provider lirik
                 awaitActiveTrackReady(track.id, minBufferedMs = 1_500L, maxWaitMs = 2_200L)
@@ -2400,6 +2405,14 @@ class MupaPlayerViewModel @Inject constructor(
         val chosen = _uiState.value.lyricsProviderAttempts
             .firstOrNull { it.providerId == providerId && it.isFound && it.document != null }
             ?.document ?: return
+        val providerChanged = _uiState.value.lyricsProviderId != chosen.providerId
+        com.xeno.mupa.playback.MupaAudioEnergyBridge.captureEnabled = chosen.isSynced && _uiState.value.isPlaying
+        if (chosen.isSynced) {
+            com.xeno.mupa.playback.MupaAudioEnergyBridge.markPlaybackSegmentBoundary()
+        }
+        if (providerChanged) {
+            com.xeno.mupa.data.lyrics.MupaLyricsOffsetStore.save(appContext, track.id, 0L)
+        }
         _uiState.update {
             it.copy(
                 lyrics = chosen.lines,
@@ -2407,6 +2420,8 @@ class MupaPlayerViewModel @Inject constructor(
                 lyricsProviderId = chosen.providerId,
                 lyricsProviderLabel = chosen.providerLabel,
                 lyricsSyncQuality = chosen.syncQuality(),
+                lyricsOffsetMs = if (providerChanged) 0L else it.lyricsOffsetMs,
+                lyricsAutoSyncNote = if (providerChanged) null else it.lyricsAutoSyncNote,
                 lyricsLoading = false,
                 lyricsError = null,
             )
@@ -2429,7 +2444,13 @@ class MupaPlayerViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             val text = runCatching {
                 appContext.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull()?.takeIf { it.isNotBlank() } ?: return@launch
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+            if (text == null) {
+                if (_uiState.value.currentTrack?.id == track.id) {
+                    _uiState.update { it.copy(lyricsAutoSyncNote = "File lirik kosong atau gagal dibaca") }
+                }
+                return@launch
+            }
             val displayName = uri.lastPathSegment?.substringAfterLast('/')
             val request = LyricsRequest(
                 trackId = track.id,
@@ -2441,6 +2462,11 @@ class MupaPlayerViewModel @Inject constructor(
             )
             lyricsRepository.importManualLyrics(request, text, displayName).onSuccess { doc ->
                 if (_uiState.value.currentTrack?.id == track.id) {
+                    com.xeno.mupa.data.lyrics.MupaLyricsOffsetStore.save(appContext, track.id, 0L)
+                    com.xeno.mupa.playback.MupaAudioEnergyBridge.captureEnabled = doc.isSynced && _uiState.value.isPlaying
+                    if (doc.isSynced) {
+                        com.xeno.mupa.playback.MupaAudioEnergyBridge.markPlaybackSegmentBoundary()
+                    }
                     _uiState.update {
                         it.copy(
                             lyrics = doc.lines,
@@ -2448,9 +2474,17 @@ class MupaPlayerViewModel @Inject constructor(
                             lyricsProviderId = doc.providerId,
                             lyricsProviderLabel = doc.providerLabel,
                             lyricsSyncQuality = doc.syncQuality(),
+                            lyricsOffsetMs = 0L,
+                            lyricsAutoSyncNote = null,
                             lyricsLoading = false,
                             lyricsError = null,
                         )
+                    }
+                }
+            }.onFailure { err ->
+                if (_uiState.value.currentTrack?.id == track.id) {
+                    _uiState.update {
+                        it.copy(lyricsAutoSyncNote = err.message ?: "Gagal mengimpor file lirik")
                     }
                 }
             }
@@ -2487,6 +2521,7 @@ class MupaPlayerViewModel @Inject constructor(
         val clamped = (kotlin.math.round(speed * 20f) / 20f).coerceIn(0.50f, 2.0f)
         val pitchNow = _uiState.value.playbackPitch.coerceIn(0.75f, 1.25f)
         MupaCrossfadeConfig.setUserPlaybackParameters(clamped, pitchNow)
+        com.xeno.mupa.playback.MupaAudioEnergyBridge.markPlaybackSegmentBoundary()
         _uiState.update { it.copy(playbackSpeed = clamped) }
         val st = _uiState.value
         val trackId = st.currentTrack?.id
@@ -2552,6 +2587,7 @@ class MupaPlayerViewModel @Inject constructor(
         val clampedSpeed = (kotlin.math.round(speed * 100f) / 100f).coerceIn(0.50f, 2.0f)
         val clampedPitch = (kotlin.math.round(pitch * 100f) / 100f).coerceIn(0.75f, 1.25f)
         MupaCrossfadeConfig.setUserPlaybackParameters(clampedSpeed, clampedPitch)
+        com.xeno.mupa.playback.MupaAudioEnergyBridge.markPlaybackSegmentBoundary()
         _uiState.update { it.copy(playbackSpeed = clampedSpeed, playbackPitch = clampedPitch) }
         val st = _uiState.value
         val trackId = st.currentTrack?.id

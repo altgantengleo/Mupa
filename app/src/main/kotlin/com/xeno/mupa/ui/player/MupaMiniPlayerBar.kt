@@ -282,12 +282,12 @@ fun MiniPlayerBar(
                         .weight(1f)
                         .graphicsLayer { translationX = swipeContentOffsetPx },
                 ) {
-                    Text(
+                    com.xeno.mupa.core.designsystem.component.MupaSmoothMarqueeText(
                         text = disp.title,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        isActive = isPlaying,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
                         text = disp.subtitle,

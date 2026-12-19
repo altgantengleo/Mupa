@@ -171,6 +171,7 @@ object MupaLyricsRomanizer {
 
             val dominantLang = detectDominantScriptLang(lines)
             val sem = Semaphore(4)
+            var usedOfflineFallback = false
             for (batch in batches) {
                 val joined = batch.joinToString(DELIMITER) { lines[it].text.trim() }
                 val raw = runCatching { fetchTransliterationRaw(joined, dominantLang) }.getOrNull()
@@ -181,6 +182,7 @@ object MupaLyricsRomanizer {
                 if (split != null && split.size == batch.size) {
                     batch.forEachIndexed { pos, origIdx ->
                         val rm = split[pos].takeIf { it.isNotBlank() && it != lines[origIdx].text.trim() }
+                        if (rm == null && raw == null) usedOfflineFallback = true
                         out[origIdx] = rm ?: romanize(lines[origIdx].text)
                     }
                 } else {
@@ -190,10 +192,12 @@ object MupaLyricsRomanizer {
                                 sem.withPermit {
                                     val orig = lines[origIdx].text.trim()
                                     val lineLang = detectDominantScriptLang(listOf(lines[origIdx]))
-                                    val rm = runCatching { fetchTransliterationRaw(orig, lineLang) }
+                                    val rmRes = runCatching { fetchTransliterationRaw(orig, lineLang) }
+                                    val rm = rmRes
                                         .getOrNull()
                                         ?.trim()
                                         ?.takeIf { it.isNotBlank() && it != orig }
+                                    if (rmRes.isFailure || rm == null) usedOfflineFallback = true
                                     origIdx to (rm ?: romanize(orig))
                                 }
                             }
@@ -203,8 +207,11 @@ object MupaLyricsRomanizer {
                     }
                 }
             }
-            if (onlineCache.size >= MAX_CACHE_ENTRIES) onlineCache.clear()
-            onlineCache[cacheKey] = out
+            // Jangan simpan fallback kasar offline ke onlineCache agar otomatis upgrade saat jaringan pulih
+            if (!usedOfflineFallback) {
+                if (onlineCache.size >= MAX_CACHE_ENTRIES) onlineCache.clear()
+                onlineCache[cacheKey] = out
+            }
             out
         }
     }

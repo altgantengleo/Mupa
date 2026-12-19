@@ -247,6 +247,8 @@ fun MupaCinemaOverlay(
                     lastTouchMs = System.currentTimeMillis()
                     onSeekTo(it)
                 },
+                isPlaying = playerState.isPlaying,
+                playbackSpeed = playerState.playbackSpeed,
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
@@ -280,13 +282,13 @@ fun MupaCinemaOverlay(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(
+                        com.xeno.mupa.core.designsystem.component.MupaSmoothMarqueeText(
                             text = display.title,
                             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                             color = Color.White,
                             textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                            isActive = playerState.isPlaying,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         Text(
                             text = display.subtitle,

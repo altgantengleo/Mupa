@@ -70,8 +70,8 @@ interface LyricsProvider {
  * - Fallback lirik teks polos (isSynced = false, timestampMs = 0L)
  */
 object LrcParser {
-    private val lineTimestampRegex = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
-    private val wordTimestampRegex = Regex("""<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>""")
+    private val lineTimestampRegex = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,4}))?]""")
+    private val wordTimestampRegex = Regex("""<(\d{1,3}):(\d{2})(?:[.:](\d{1,4}))?>""")
     private val offsetRegex = Regex("""\[offset:\s*([+-]?\d+)\s*]""", RegexOption.IGNORE_CASE)
     private val metadataTagRegex = Regex("""^\s*\[[a-zA-Z]{2,12}\s*:.*]\s*$""")
 
@@ -114,7 +114,8 @@ object LrcParser {
                 return@forEach
             }
 
-            val (cleanText, words) = parseEnhancedWords(bodyRaw, offsetMs)
+            val firstLineTs = validTimestamps.minOrNull() ?: 0L
+            val (cleanText, words) = parseEnhancedWords(bodyRaw, offsetMs, firstLineTs)
             if (cleanText.isEmpty()) {
                 spacerTimestamps.addAll(validTimestamps)
                 return@forEach
@@ -182,7 +183,11 @@ object LrcParser {
         return (min * 60_000L + sec * 1_000L + fracMs + offsetMs).coerceAtLeast(0L)
     }
 
-    private fun parseEnhancedWords(bodyRaw: String, offsetMs: Long): Pair<String, List<LyricsWord>> {
+    private fun parseEnhancedWords(
+        bodyRaw: String,
+        offsetMs: Long,
+        fallbackStartMs: Long = 0L,
+    ): Pair<String, List<LyricsWord>> {
         val wordMatches = wordTimestampRegex.findAll(bodyRaw).toList()
         if (wordMatches.isEmpty()) {
             return bodyRaw.replace(Regex("""\s+"""), " ").trim() to emptyList()
@@ -192,6 +197,14 @@ object LrcParser {
         val rawWords = mutableListOf<RawToken>()
         var trailingEndMs: Long? = null
         var prevEndedWithSpace = true
+
+        // Pertahankan kata pertama bila Enhanced LRC tidak memberi tag <ts> di awal baris (mis. [00:10.00]Hello <00:10.50>world)
+        val leadingRaw = bodyRaw.substring(0, wordMatches.first().range.first)
+        val leadingTrim = leadingRaw.trim()
+        if (leadingTrim.isNotEmpty()) {
+            rawWords.add(RawToken(fallbackStartMs.coerceAtLeast(0L), leadingTrim, attachToPrev = false))
+            prevEndedWithSpace = leadingRaw.lastOrNull()?.isWhitespace() ?: false
+        }
 
         for (i in wordMatches.indices) {
             val match = wordMatches[i]
@@ -445,17 +458,20 @@ class LrcLibLyricsProvider(
                 var score = 0
                 if (doc.isSynced) score += 50
 
-                // Toleransi durasi bertingkat (cocok untuk perbedaan intro/outro YouTube vs studio)
+                // Toleransi durasi bertingkat (cocok untuk perbedaan intro/outro YouTube vs studio, tapi tolak versi salah saat artis kosong!)
                 if (targetDurationMs > 0L) {
                     val durSec = obj["duration"]?.jsonPrimitive?.doubleOrNull
                     if (durSec != null && durSec > 0.0) {
                         val diffMs = abs((durSec * 1_000.0).roundToLong() - targetDurationMs)
+                        if (normExpectedArtist.isEmpty() && diffMs > 12_000L) {
+                            return@mapNotNull null
+                        }
                         score += when {
                             diffMs <= DURATION_TOLERANCE_MS -> 35
                             diffMs <= 6_000L -> 24
                             diffMs <= 12_000L -> 12
-                            diffMs <= 20_000L -> 0
-                            else -> -25
+                            diffMs <= 20_000L -> -10
+                            else -> -60
                         }
                     }
                 }

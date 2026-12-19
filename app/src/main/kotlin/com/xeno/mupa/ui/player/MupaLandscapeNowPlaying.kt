@@ -412,7 +412,7 @@ internal fun MupaLandscapeNowPlayingContent(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Text(
+                        com.xeno.mupa.core.designsystem.component.MupaSmoothMarqueeText(
                             text = dispTitle,
                             style = MaterialTheme.typography.titleLarge.copy(
                                 fontSize = 19.sp,
@@ -420,8 +420,8 @@ internal fun MupaLandscapeNowPlayingContent(
                                 fontWeight = FontWeight.Bold,
                             ),
                             color = MupaPalette.LogoCream,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                            isActive = playerState.isPlaying,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -508,7 +508,7 @@ internal fun MupaLandscapeNowPlayingContent(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text(
+                        com.xeno.mupa.core.designsystem.component.MupaSmoothMarqueeText(
                             text = dispTitle,
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontSize = 18.sp,
@@ -516,8 +516,8 @@ internal fun MupaLandscapeNowPlayingContent(
                                 fontWeight = FontWeight.Bold,
                             ),
                             color = MupaPalette.LogoCream,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                            isActive = playerState.isPlaying,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,

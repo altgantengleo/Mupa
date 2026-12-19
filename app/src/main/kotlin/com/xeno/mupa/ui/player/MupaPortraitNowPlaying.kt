@@ -608,12 +608,12 @@ internal fun FullNowPlayingContent(
                     },
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Text(
+                com.xeno.mupa.core.designsystem.component.MupaSmoothMarqueeText(
                     text = displayedDisp.title,
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                     color = MupaPalette.LogoCream,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    isActive = playerState.isPlaying,
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 val primaryArtistName = remember(track.artistName) {
                     track.artistName
