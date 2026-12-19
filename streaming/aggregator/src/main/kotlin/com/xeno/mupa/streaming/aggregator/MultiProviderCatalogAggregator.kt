@@ -697,8 +697,14 @@ class MultiProviderCatalogAggregator(
                     val prev = deduped[dedupeKey]
                     if (prev == null) {
                         deduped[dedupeKey] = t
-                    } else if (prev.artworkUrl.isNullOrBlank() && !t.artworkUrl.isNullOrBlank()) {
-                        deduped[dedupeKey] = t
+                    } else {
+                        val prevIsYt = com.xeno.mupa.streaming.api.VerifiedStreamIdStore.isYouTubeVideoId(prev.id)
+                        val curIsStudio = t.id.startsWith("dz_") || t.id.startsWith("it_") || t.id.startsWith("sp_")
+                        val prevIsLongerMv = prevIsYt && curIsStudio &&
+                            t.durationMs >= 60_000L && prev.durationMs > t.durationMs + 7_000L
+                        if (prevIsLongerMv || (prev.artworkUrl.isNullOrBlank() && !t.artworkUrl.isNullOrBlank())) {
+                            deduped[dedupeKey] = t
+                        }
                     }
                 }
                 deduped.values.toList()

@@ -60,6 +60,13 @@ object EnhancedLrcCodec {
                         append(formatTs(w.startMs))
                         append('>')
                         append(w.text)
+                        // Pertahankan jeda napas/hening nyata antar kata (>= 25 ms) agar cache roundtrip tetap akurat
+                        val nextWordStart = words.getOrNull(idx + 1)?.startMs
+                        if (nextWordStart != null && w.endMs > w.startMs && nextWordStart - w.endMs >= 25L) {
+                            append('<')
+                            append(formatTs(w.endMs))
+                            append('>')
+                        }
                     }
                     // Tag penutup waktu akhir kata terakhir agar durasi kata terakhir tetap akurat 100%
                     words.lastOrNull()?.endMs?.takeIf { it > 0L }?.let { endMs ->
@@ -370,7 +377,7 @@ object LyricsPlusParser {
                     val sObj = runCatching { sEl.jsonObject }.getOrNull() ?: continue
                     val wRaw = sObj["text"]?.jsonPrimitive?.contentOrNull ?: continue
                     val wTime = sObj["time"]?.jsonPrimitive?.longOrNull ?: continue
-                    val wDur = (sObj["duration"]?.jsonPrimitive?.longOrNull ?: 320L).coerceAtLeast(60L)
+                    val wDur = (sObj["duration"]?.jsonPrimitive?.longOrNull ?: 320L).coerceAtLeast(1L)
                     val trimmed = wRaw.trim()
                     if (trimmed.isNotEmpty()) {
                         val leadingSpace = wRaw.first().isWhitespace()
@@ -378,7 +385,7 @@ object LyricsPlusParser {
                         words.add(
                             LyricsWord(
                                 startMs = wTime.coerceAtLeast(0L),
-                                endMs = (wTime + wDur).coerceAtLeast(wTime + 60L),
+                                endMs = (wTime + wDur).coerceAtLeast(wTime + 1L),
                                 text = trimmed,
                                 attachToPrevious = attach,
                             ),

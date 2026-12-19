@@ -1367,7 +1367,18 @@ private fun MupaKaraokeSweepText(
                     if (idx > 0 && !w.attachToPrevious) cursor += 1f
                     val len = w.text.length.toFloat()
                     when {
-                        effMs >= w.endMs.toDouble() -> lit = cursor + len
+                        effMs >= w.endMs.toDouble() -> {
+                            lit = cursor + len
+                            val nextWord = words.getOrNull(idx + 1)
+                            if (nextWord != null && effMs < nextWord.startMs.toDouble()) {
+                                val gapMs = (nextWord.startMs - w.endMs).toDouble()
+                                if (gapMs > 0.0 && !nextWord.attachToPrevious) {
+                                    val t = ((effMs - w.endMs.toDouble()) / gapMs).toFloat().coerceIn(0f, 1f)
+                                    lit = cursor + len + (t * t * (3f - 2f * t))
+                                }
+                                break
+                            }
+                        }
                         effMs <= w.startMs.toDouble() -> {
                             lit = lit.coerceAtLeast(cursor)
                             break
@@ -1403,6 +1414,7 @@ private fun MupaKaraokeSweepText(
 
         var lastFrameNs = withFrameNanos { it }
         var lastReportedMs = smoothPosMs
+        var lastReportChangeNs = lastFrameNs
         var stalledMs = 0.0
         var thermalSkip = false
         while (true) {
@@ -1412,7 +1424,7 @@ private fun MupaKaraokeSweepText(
             if (isThermalSaver) {
                 thermalSkip = !thermalSkip
                 if (thermalSkip) {
-                    smoothPosMs += dtMs
+                    smoothPosMs += dtMs * safeSpeed
                     continue
                 }
             }
@@ -1420,19 +1432,23 @@ private fun MupaKaraokeSweepText(
             if (kotlin.math.abs(reportedMs - lastReportedMs) < 0.5) {
                 stalledMs += dtMs
             } else {
+                // Mid-interval carry ala Mochy PlaybackClock: tempatkan perubahan posisi di tengah jeda antar frame
                 lastReportedMs = reportedMs
+                lastReportChangeNs = nowNs - ((dtMs * 0.5) * 1_000_000.0).toLong()
                 stalledMs = 0.0
             }
-            // PLL lembut: maju mulus antar tick ExoPlayer, snap instan jika seek > 280ms
-            smoothPosMs = if (kotlin.math.abs(reportedMs - smoothPosMs) > 280.0) {
-                reportedMs
+            val carryMs = ((nowNs - lastReportChangeNs) / 1_000_000.0).coerceIn(0.0, 2_000.0)
+            val heardMs = reportedMs + carryMs * safeSpeed
+            // PLL lembut eksponensial (PullTime 60 ms), snap instan jika seek > 250 ms
+            smoothPosMs = if (kotlin.math.abs(heardMs - smoothPosMs) > 250.0) {
+                heardMs
             } else if (stalledMs >= 320.0) {
                 // Audio sedang buffering: hentikan prediksi maju agar sapuan tidak meluncur duluan
                 reportedMs
             } else {
-                // Prediksi maju diskala playbackSpeed agar sapuan karaoke mulus tanpa overshoot saat Slowed/Nightcore
                 val predicted = smoothPosMs + dtMs * safeSpeed
-                predicted + (reportedMs - predicted) * 0.24
+                val alpha = 1.0 - exp(-dtMs / 60.0)
+                predicted + (heardMs - predicted) * alpha
             }
             val nextLit = computeLitChars(smoothPosMs)
             litCharFloatState.floatValue = nextLit

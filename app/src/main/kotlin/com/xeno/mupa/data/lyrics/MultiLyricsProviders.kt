@@ -45,7 +45,6 @@ class LyricsPlusLyricsProvider @Inject constructor(
 
     private val mirrors = listOf(
         "https://lyricsplus.binimum.org",
-        "https://lyricsplus.prjktla.my.id",
     )
 
     private val mirrorCooldownUntilMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -107,6 +106,14 @@ class LyricsPlusLyricsProvider @Inject constructor(
             if (attempt.isSuccess) {
                 val parsed = LyricsPlusParser.parse(attempt.getOrThrow())
                 if (parsed != null && parsed.parsed.lines.isNotEmpty()) {
+                    // Cegah lirik versi normal dipasangkan paksa pada upload sped-up/dipotong (>8 dtk melewati akhir trek)
+                    val lastEndMs = parsed.parsed.lines.maxOfOrNull { line ->
+                        line.wordTimings.maxOfOrNull { it.endMs } ?: line.endTimestampMs ?: line.timestampMs
+                    } ?: 0L
+                    if (parsed.parsed.isSynced && request.durationMs >= 60_000L && lastEndMs > request.durationMs + 8_000L) {
+                        gotDefinitiveNotFound = true
+                        break
+                    }
                     val canonical = EnhancedLrcCodec.encode(parsed.parsed.lines, parsed.parsed.isSynced)
                     val label = parsed.metadataSource
                         ?.takeIf { it.isNotBlank() }

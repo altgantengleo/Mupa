@@ -154,6 +154,9 @@ object LyricsSyncCalculator {
         val lineProgress: Float,
     )
 
+    /** Antisipasi pergantian baris 300 ms lebih awal (setara Mochy `LineLeadInMs = 300L`). */
+    const val LINE_LEAD_IN_MS = 300L
+
     fun compute(
         lines: List<LyricsLine>,
         positionMs: Long,
@@ -161,14 +164,15 @@ object LyricsSyncCalculator {
     ): ActiveLineState {
         if (lines.isEmpty()) return ActiveLineState(index = -1, lineProgress = 0f)
         val effectivePos = (positionMs + offsetMs).coerceAtLeast(0L)
+        val leadPos = effectivePos + LINE_LEAD_IN_MS
 
-        // Binary search O(log n) agar perpindahan baris cepat tanpa scan linear tiap tick
+        // Binary search O(log n) agar perpindahan baris responsif tanpa scan linear tiap tick
         var low = 0
         var high = lines.lastIndex
         var activeIndex = -1
         while (low <= high) {
             val mid = (low + high) ushr 1
-            if (lines[mid].timestampMs <= effectivePos) {
+            if (lines[mid].timestampMs <= leadPos) {
                 activeIndex = mid
                 low = mid + 1
             } else {

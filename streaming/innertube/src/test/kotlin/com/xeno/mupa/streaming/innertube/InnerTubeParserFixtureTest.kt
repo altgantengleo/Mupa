@@ -131,4 +131,29 @@ class InnerTubeParserFixtureTest {
         val visitorJson = """{"responseContext":{"visitorData":"CgtVisitor12345"}}"""
         assertEquals("CgtVisitor12345", InnerTubeParser.extractVisitorData(visitorJson))
     }
+
+    @Test
+    fun prefersOfficialSongsOverBroadExceptUnmatchedOrExplicitVideoQueries() {
+        val molAtv = com.xeno.mupa.core.model.Track(
+            id = "MURua52_YPg",
+            title = "My Ordinary Life",
+            artistName = "The Living Tombstone",
+            durationMs = 231_000L,
+            sourceType = com.xeno.mupa.core.model.AudioSourceType.STREAMING,
+        )
+        val unrelated = com.xeno.mupa.core.model.Track(
+            id = "xxxxxxxxxxx",
+            title = "Random Song",
+            artistName = "Unknown",
+            durationMs = 200_000L,
+            sourceType = com.xeno.mupa.core.model.AudioSourceType.STREAMING,
+        )
+        assertTrue(InnerTubeProvider.shouldPreferSongsOverBroad("my ordinary life", listOf(molAtv)))
+        assertTrue(InnerTubeProvider.shouldPreferSongsOverBroad("my ordinary life the living tombstone", listOf(molAtv)))
+        // OST/anime query missing from ATV shelf keeps broad Top Result at #0 (v6.3.8 rescue intact)
+        org.junit.Assert.assertFalse(InnerTubeProvider.shouldPreferSongsOverBroad("amu to imu no uta", listOf(unrelated)))
+        // Explicit MV/slowed/lyric queries keep broad results first
+        org.junit.Assert.assertFalse(InnerTubeProvider.shouldPreferSongsOverBroad("my ordinary life mv", listOf(molAtv)))
+        org.junit.Assert.assertFalse(InnerTubeProvider.shouldPreferSongsOverBroad("my ordinary life slowed", listOf(molAtv)))
+    }
 }

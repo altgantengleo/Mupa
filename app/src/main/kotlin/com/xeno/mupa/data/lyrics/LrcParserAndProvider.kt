@@ -193,7 +193,12 @@ object LrcParser {
             return bodyRaw.replace(Regex("""\s+"""), " ").trim() to emptyList()
         }
 
-        data class RawToken(val startMs: Long, val text: String, val attachToPrev: Boolean)
+        data class RawToken(
+            val startMs: Long,
+            val text: String,
+            val attachToPrev: Boolean,
+            var explicitEndMs: Long? = null,
+        )
         val rawWords = mutableListOf<RawToken>()
         var trailingEndMs: Long? = null
         var prevEndedWithSpace = true
@@ -221,8 +226,15 @@ object LrcParser {
                 trailingEndMs = null
             } else if (i == wordMatches.lastIndex && rawWords.isNotEmpty()) {
                 trailingEndMs = startMs
-            } else if (rawSeg.any { it.isWhitespace() }) {
-                prevEndedWithSpace = true
+            } else {
+                // Tag <endMs> per-kata di tengah baris dari EnhancedLrcCodec (jeda hening nyata antar kata)
+                val prevTok = rawWords.lastOrNull()
+                if (prevTok != null && prevTok.explicitEndMs == null && startMs > prevTok.startMs) {
+                    prevTok.explicitEndMs = startMs
+                }
+                if (rawSeg.any { it.isWhitespace() }) {
+                    prevEndedWithSpace = true
+                }
             }
         }
         val cleanText = buildString {
@@ -239,10 +251,10 @@ object LrcParser {
         val words = rawWords.mapIndexed { idx, token ->
             val nextStart = rawWords.getOrNull(idx + 1)?.startMs
                 ?: if (idx == rawWords.lastIndex) trailingEndMs else null
-            val end = nextStart ?: (token.startMs + 450L)
+            val end = token.explicitEndMs ?: nextStart ?: (token.startMs + 450L)
             LyricsWord(
                 startMs = token.startMs,
-                endMs = end.coerceAtLeast(token.startMs + 80L),
+                endMs = end.coerceAtLeast(token.startMs + 1L),
                 text = token.text,
                 attachToPrevious = token.attachToPrev,
             )

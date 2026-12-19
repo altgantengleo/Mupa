@@ -150,12 +150,15 @@ class InnerTubeProvider(
                 val broadRes = broadDeferred.await()
                 val songsList = songsRes.getOrDefault(emptyList())
                 val broadList = broadRes.getOrDefault(emptyList())
-                // Top Result dari pencarian bebas (musicCardShelfRenderer / exact video song) ditaruh paling depan (#0)
-                // agar lagu OST/anime/indie yang hanya ada di Video/Top Result YTM (mis. "amu to imu no uta") selalu terindeks #0!
+                // Prioritaskan shelf Lagu resmi (MUSIC_VIDEO_TYPE_ATV, durasi studio identik Apple/YouLyPlus)
+                // agar MV ber-intro panjang (mis. My Ordinary Life 245s dgn intro 13.9s vs ATV 231s) atau UGC slowed/sped-up
+                // tidak menggeser lirik 14-25+ detik. Tetap angkat topBroad ke #0 jika songsList tidak cocok (mis. "amu to imu no uta").
                 val topBroad = broadList.take(3)
-                val combined = (topBroad + songsList + broadList.drop(3))
-                    .distinctBy { it.id }
-                    .take(limit)
+                val combined = if (shouldPreferSongsOverBroad(cleanedQuery, songsList)) {
+                    songsList + topBroad + broadList.drop(3)
+                } else {
+                    topBroad + songsList + broadList.drop(3)
+                }.distinctBy { it.id }.take(limit)
 
                 if (combined.isNotEmpty()) {
                     Result.success(combined)
@@ -980,6 +983,35 @@ class InnerTubeProvider(
 
         fun isLikelyYouTubeVideoId(id: String): Boolean =
             Regex("""^[A-Za-z0-9_-]{11}$""").matches(id)
+
+        private val EXPLICIT_VIDEO_OR_ALT_QUERY_REGEX = Regex(
+            """(?i)\b(?:mv|m/v|music\s+video|official\s+video|lyric\s+video|lyrics?|lirik|slowed|sped\s*up|nightcore|remix|live|acoustic|cover|karaoke|instrumental|extended|1\s*hour|1\s*jam)\b""",
+        )
+        private val NON_ALNUM_QUERY_REGEX = Regex("""[^\p{L}\p{N}]+""")
+
+        /**
+         * Menentukan apakah shelf Lagu resmi (`songsList`, ATV) lebih tepat ditempatkan di atas
+         * pencarian bebas (`broadList`, rawan Music Video ber-intro panjang atau upload UGC).
+         */
+        internal fun shouldPreferSongsOverBroad(query: String, songsList: List<Track>): Boolean {
+            if (songsList.isEmpty()) return false
+            val q = query.trim().lowercase()
+            if (q.isEmpty() || EXPLICIT_VIDEO_OR_ALT_QUERY_REGEX.containsMatchIn(q)) return false
+            val qTokens = NON_ALNUM_QUERY_REGEX.replace(q, " ")
+                .trim()
+                .split(' ')
+                .filter { it.length >= 2 }
+                .distinct()
+            if (qTokens.isEmpty()) return true
+            return songsList.take(3).any { cand ->
+                val hay = NON_ALNUM_QUERY_REGEX.replace("${cand.title} ${cand.artistName}".lowercase(), " ")
+                val hayTokens = hay.trim().split(' ').filter { it.isNotEmpty() }.toSet()
+                val titleNorm = NON_ALNUM_QUERY_REGEX.replace(cand.title.lowercase(), " ").trim()
+                val qNorm = qTokens.joinToString(" ")
+                val hits = qTokens.count { tok -> tok in hayTokens || hay.contains(tok) }
+                titleNorm == qNorm || (hits.toFloat() / qTokens.size.toFloat()) >= 0.75f
+            }
+        }
 
         private fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
