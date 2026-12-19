@@ -139,7 +139,6 @@ class S4S5SettingsAndPolishTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Pengaturan").assertIsDisplayed()
         composeRule.onNodeWithText("Tampilan & Tema").assertIsDisplayed()
-        composeRule.onNodeWithText("Audio & Pemutaran").assertIsDisplayed()
         composeRule.onNodeWithText("Audio Lab").assertIsDisplayed()
         composeRule.onNodeWithText("Getaran & Haptik").assertIsDisplayed()
         composeRule.onNodeWithText("MupaEngine").assertIsDisplayed()

@@ -120,23 +120,34 @@ internal fun FxStageBox(
     modifier: Modifier = Modifier,
     height: Dp = 136.dp,
     hint: String? = null,
-    content: @Composable () -> Unit,
+    content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
 ) {
     val isOled = LocalMupaAppearance.current.isOledMode
     val stageBg = if (isOled) {
-        Color(0xFF070709)
+        Color(0xFF060608)
     } else {
-        MaterialTheme.colorScheme.background.copy(alpha = 0.72f)
+        MaterialTheme.colorScheme.background.copy(alpha = 0.78f)
     }
-    val rimColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
-    val shape = RoundedCornerShape(18.dp)
+    val topHighlight = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    val rimColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f)
+    val shape = RoundedCornerShape(20.dp)
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
             .clip(shape)
-            .background(stageBg)
-            .border(1.dp, rimColor, shape),
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    colors = listOf(stageBg.copy(alpha = (stageBg.alpha * 0.92f).coerceAtLeast(0.70f)), stageBg),
+                ),
+            )
+            .border(
+                width = 1.dp,
+                brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                    colors = listOf(topHighlight, rimColor),
+                ),
+                shape = shape,
+            ),
     ) {
         content()
         if (!hint.isNullOrBlank()) {
@@ -783,6 +794,26 @@ internal fun SeatPanStageVisual(
         height = 148.dp,
         hint = if (config.enabled) "Geser titik duduk · 2× ketuk untuk tengah" else "Geser untuk aktifkan posisi duduk",
     ) {
+        // Label mikro L / C / R di dinding panggung atas agar mudah dibaca sekilas
+        Text(
+            text = "L",
+            fontSize = 9.sp,
+            color = LeftChannelColor.copy(alpha = 0.72f),
+            modifier = Modifier.align(Alignment.TopStart).padding(start = 14.dp, top = 5.dp),
+        )
+        Text(
+            text = "PANGGUNG",
+            fontSize = 8.sp,
+            letterSpacing = 1.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.48f),
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 5.dp),
+        )
+        Text(
+            text = "R",
+            fontSize = 9.sp,
+            color = RightChannelColor.copy(alpha = 0.72f),
+            modifier = Modifier.align(Alignment.TopEnd).padding(end = 14.dp, top = 5.dp),
+        )
         FxStageCanvas(animate = false) {
             val w = size.width
             val h = size.height

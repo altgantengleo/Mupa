@@ -162,8 +162,7 @@ private enum class SettingsCategory(
     val icon: ImageVector,
 ) {
     APPEARANCE("Tampilan & Tema", Icons.Rounded.Palette),
-    AUDIO("Audio & Pemutaran", Icons.Rounded.GraphicEq),
-    AUDIO_LAB("Audio Lab", Icons.Rounded.Equalizer),
+    AUDIO_LAB("Audio Lab", Icons.Rounded.GraphicEq),
     HAPTIC("Getaran & Haptik", Icons.Rounded.Vibration),
     LIBRARY("Pustaka & Lokal", Icons.Rounded.LibraryMusic),
     DATA("Data & Cadangan", Icons.Rounded.CloudSync),
@@ -441,7 +440,6 @@ fun SettingsScreen(
     val visibleCategories = remember(preferences.mupaEngineHiddenInSettings) {
         buildList {
             add(SettingsCategory.APPEARANCE)
-            add(SettingsCategory.AUDIO)
             add(SettingsCategory.AUDIO_LAB)
             add(SettingsCategory.HAPTIC)
             add(SettingsCategory.LIBRARY)
@@ -546,11 +544,10 @@ fun SettingsScreen(
                             rowItems.forEach { cat ->
                                 val summary = when (cat) {
                                     SettingsCategory.APPEARANCE -> "${preferences.themePreset.displayName} · $glassLabel"
-                                    SettingsCategory.AUDIO -> "Crossfade $crossfadeLabel · EQ"
                                     SettingsCategory.AUDIO_LAB -> if (audioFxConfig.hasAnyEffectEnabled) {
-                                        "EQ · ${audioFxConfig.activeEffectCount} FX aktif · Signal Path"
+                                        "EQ · ${audioFxConfig.activeEffectCount} FX · Crossfade $crossfadeLabel"
                                     } else {
-                                        "EQ · Reverb · Signal Path"
+                                        "EQ · Reverb · Crossfade $crossfadeLabel"
                                     }
                                     SettingsCategory.HAPTIC -> if (preferences.hapticEnabled) {
                                         "Aktif · ${preferences.hapticIntensity.label}"
@@ -1629,8 +1626,8 @@ fun SettingsScreen(
                     }
                 }
 
-                // Sub-halaman: Audio & Pemutaran / Transisi (dibuka dari Hub lama maupun Audio Lab)
-                if (currentCategory == SettingsCategory.AUDIO || currentCategory == SettingsCategory.PLAYBACK_TRANSITION) {
+                // Sub-halaman: Transisi & Pemutaran (tergabung rapi di bawah Audio Lab)
+                if (currentCategory == SettingsCategory.PLAYBACK_TRANSITION) {
                     item(key = "group_playback") {
                         val settingsHaptics = LocalMupaHaptics.current
                         SettingsGroupCard(title = "Pemutaran") {

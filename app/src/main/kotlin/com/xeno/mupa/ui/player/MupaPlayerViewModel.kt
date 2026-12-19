@@ -650,7 +650,7 @@ class MupaPlayerViewModel @Inject constructor(
                 if (fg) {
                     com.xeno.mupa.performance.MupaLiveIslandLyricsManager.cancel(appContext)
                     val ctrl = mediaController
-                    if (ctrl != null) {
+                    if (ctrl != null && ctrl.mediaItemCount > 0) {
                         val pos = ctrl.currentPosition.coerceAtLeast(0L)
                         val buf = ctrl.bufferedPosition.coerceAtLeast(0L)
                         val dur = ctrl.duration.takeIf { it > 0L } ?: _uiState.value.durationMs
@@ -659,6 +659,14 @@ class MupaPlayerViewModel @Inject constructor(
                             bufferedPositionMs = buf,
                             durationMs = dur,
                         )
+                        _uiState.update { state ->
+                            state.copy(
+                                isPlaying = ctrl.isPlaying,
+                                positionMs = pos,
+                                bufferedPositionMs = buf,
+                                durationMs = dur,
+                            )
+                        }
                         if (ctrl.isPlaying) {
                             positionSyncJob?.cancel()
                             positionSyncJob = null
@@ -666,8 +674,17 @@ class MupaPlayerViewModel @Inject constructor(
                         }
                     }
                 } else {
-                    // Saat berpindah ke background saat memutar: bangunkan loop agar Live Island Lyrics langsung muncul!
+                    // v7.3.2: Simpan detik terakhir seketika saat keluar ke background/Recent Apps (tanpa delay 350ms!)
                     val ctrl = mediaController
+                    val snapPos = if (ctrl != null && ctrl.mediaItemCount > 0) {
+                        ctrl.currentPosition.coerceAtLeast(0L)
+                    } else {
+                        maxOf(_playbackProgress.value.positionMs, _uiState.value.positionMs).coerceAtLeast(0L)
+                    }
+                    if (_uiState.value.queue.isNotEmpty() && snapPos > 0L) {
+                        persistCurrentQueue(positionOverrideMs = snapPos)
+                    }
+                    // Saat berpindah ke background saat memutar: bangunkan loop agar Live Island Lyrics langsung muncul!
                     if (ctrl != null && ctrl.isPlaying && com.xeno.mupa.performance.MupaLiveIslandLyricsManager.isEnabled(appContext)) {
                         positionSyncJob?.cancel()
                         positionSyncJob = null
@@ -726,6 +743,14 @@ class MupaPlayerViewModel @Inject constructor(
     }
 
     private fun syncFromController(controller: MediaController) {
+        // v7.3.2 Fix Resume: saat service baru hidup (mediaItemCount == 0), JANGAN timpa posisi
+        // terakhir hasil restorePersistedQueue() dengan 0L!
+        if (controller.mediaItemCount == 0) {
+            _uiState.update { state ->
+                state.copy(isPlaying = false, isBuffering = false)
+            }
+            return
+        }
         val playing = controller.isPlaying
         val buffering = controller.playbackState == Player.STATE_BUFFERING
         val pos = controller.currentPosition.coerceAtLeast(0L)
@@ -783,14 +808,10 @@ class MupaPlayerViewModel @Inject constructor(
                 }
                 val restoredPos = restored.positionMs.coerceIn(0L, current.durationMs.coerceAtLeast(1L))
                 val restoredDur = current.durationMs.coerceAtLeast(0L)
-                lastSavedPositionMs = restoredPos
-                _playbackProgress.value = PlaybackProgressState(
-                    positionMs = restoredPos,
-                    bufferedPositionMs = restoredPos,
-                    durationMs = restoredDur,
-                )
+                var appliedRestore = false
                 _uiState.update { state ->
                     if (state.queue.isNotEmpty()) return@update state
+                    appliedRestore = true
                     state.copy(
                         queue = restoredTracks,
                         currentIndex = safeIndex,
@@ -806,8 +827,16 @@ class MupaPlayerViewModel @Inject constructor(
                         durationMs = restoredDur,
                     )
                 }
-                // Ekstrak & pra-panas Ultra Dynamic segera untuk lagu yang dipulihkan + antrean berikutnya
-                extractUltraDynamicForTrack(current)
+                if (appliedRestore) {
+                    lastSavedPositionMs = restoredPos
+                    _playbackProgress.value = PlaybackProgressState(
+                        positionMs = restoredPos,
+                        bufferedPositionMs = restoredPos,
+                        durationMs = restoredDur,
+                    )
+                    // Ekstrak & pra-panas Ultra Dynamic segera untuk lagu yang dipulihkan + antrean berikutnya
+                    extractUltraDynamicForTrack(current)
+                }
             }
         }
     }
@@ -1504,7 +1533,7 @@ class MupaPlayerViewModel @Inject constructor(
                     it.copy(isBuffering = current.sourceType == AudioSourceType.STREAMING, errorMessage = null)
                 }
                 applyDesiredPlaybackParameters(ctrl)
-                ctrl.setMediaItems(toMediaItems(state.queue), state.currentIndex, state.positionMs)
+                ctrl.setMediaItems(toMediaItems(state.queue), state.currentIndex, maxOf(state.positionMs, _playbackProgress.value.positionMs).coerceAtLeast(0L))
                 ctrl.prepare()
                 ctrl.play()
             } else if (ctrl.isPlaying || ctrl.playWhenReady) {
@@ -1560,6 +1589,7 @@ class MupaPlayerViewModel @Inject constructor(
         com.xeno.mupa.playback.MupaAudioEnergyBridge.markPlaybackSegmentBoundary()
         _playbackProgress.value = _playbackProgress.value.copy(positionMs = clamped, durationMs = dur)
         _uiState.update { it.copy(positionMs = clamped) }
+        persistCurrentQueue(positionOverrideMs = clamped)
         withController { it.seekTo(clamped) }
     }
 
@@ -2887,8 +2917,8 @@ class MupaPlayerViewModel @Inject constructor(
                     if (dur != null && dur != _uiState.value.durationMs) {
                         _uiState.update { state -> state.copy(durationMs = dur) }
                     }
-                    // v5.6.1: Checkpoint posisi tiap 5 dtk agar hapus dari Recent Apps tetap memulihkan progress bar!
-                    if (pos > 0L && kotlin.math.abs(pos - lastSavedPositionMs) >= 5_000L) {
+                    // v7.3.2: Checkpoint posisi tiap 2.5 dtk + instan saat background agar selalu lanjut tepat di detik terakhir!
+                    if (pos > 0L && kotlin.math.abs(pos - lastSavedPositionMs) >= 2_500L) {
                         persistCurrentQueue(positionOverrideMs = pos)
                     }
                     delay(250L)
