@@ -104,10 +104,13 @@ internal class MupaReverbStage {
         val dMix = (targetMix - mix) * invFrames
 
         var maxWet = 0f
+        var sawNonFinite = false
         var idx = 0
         for (f in 0 until frames) {
-            val inL = buffer[idx]
-            val inR = if (channels == 2) buffer[idx + 1] else inL
+            val rawL = buffer[idx]
+            val rawR = if (channels == 2) buffer[idx + 1] else rawL
+            val inL = if (rawL.isFinite()) rawL else 0f
+            val inR = if (rawR.isFinite()) rawR else 0f
 
             amount = if (target > amount) min(target, amount + toggleStep) else max(target, amount - toggleStep)
             wet1 += dWet1
@@ -120,10 +123,18 @@ internal class MupaReverbStage {
             var readIdx = preDelayIndex - delayFrames
             if (readIdx < 0) readIdx += preDelay.size
             preDelayIndex = if (preDelayIndex + 1 == preDelay.size) 0 else preDelayIndex + 1
-            val delayed = preDelay[readIdx]
+            val rawDelayed = preDelay[readIdx]
+            val delayed = if (rawDelayed.isFinite()) rawDelayed else 0f
 
-            lowCutState = lowCut * (lowCutState + delayed - lowCutInput)
-            lowCutInput = delayed
+            val nextLowCut = lowCut * (lowCutState + delayed - lowCutInput)
+            if (nextLowCut.isFinite()) {
+                lowCutState = nextLowCut
+                lowCutInput = delayed
+            } else {
+                lowCutState = 0f
+                lowCutInput = 0f
+                sawNonFinite = true
+            }
             val input = lowCutState + ANTI_DENORMAL
 
             var accL = 0f
@@ -134,6 +145,11 @@ internal class MupaReverbStage {
                 for (c in combsR) accR += c.process(input)
                 for (a in allpassR) accR = a.process(accR)
             }
+            if (!accL.isFinite() || !accR.isFinite()) {
+                sawNonFinite = true
+                accL = 0f
+                accR = 0f
+            }
 
             val wetMag = max(abs(accL), abs(accR))
             if (wetMag > maxWet) maxWet = wetMag
@@ -142,12 +158,15 @@ internal class MupaReverbStage {
             if (channels == 2) {
                 val roomL = accL * wet1 + accR * wet2 + inL * dryGain
                 val roomR = accR * wet1 + accL * wet2 + inR * dryGain
-                buffer[idx] = inL + (roomL - inL) * g
-                buffer[idx + 1] = inR + (roomR - inR) * g
+                val outL = inL + (roomL - inL) * g
+                val outR = inR + (roomR - inR) * g
+                buffer[idx] = if (outL.isFinite()) outL else inL
+                buffer[idx + 1] = if (outR.isFinite()) outR else inR
                 idx += 2
             } else {
                 val room = accL * (wet1 + wet2) + inL * dryGain
-                buffer[idx] = inL + (room - inL) * g
+                val out = inL + (room - inL) * g
+                buffer[idx] = if (out.isFinite()) out else inL
                 idx++
             }
         }
@@ -155,8 +174,8 @@ internal class MupaReverbStage {
         wet2 = targetWet2
         dryGain = targetDry
         mix = targetMix
-        tailPeak = maxWet
-        if (target == 0f && amount <= 0.0005f && tailPeak < SILENT_TAIL_EPS) {
+        tailPeak = if (maxWet.isFinite()) maxWet else 0f
+        if (sawNonFinite || (target == 0f && amount <= 0.0005f && tailPeak < SILENT_TAIL_EPS)) {
             reset()
         }
     }
@@ -176,10 +195,13 @@ internal class MupaReverbStage {
         }
 
         fun process(input: Float): Float {
-            val output = buf[pos]
-            filterStore = output * damp2 + filterStore * damp1 + ANTI_DENORMAL
-            val next = input + filterStore * feedback
-            buf[pos] = if (abs(next) < 1e-12f) 0f else next
+            val rawOut = buf[pos]
+            val output = if (rawOut.isFinite()) rawOut else 0f
+            val nextStore = output * damp2 + filterStore * damp1 + ANTI_DENORMAL
+            filterStore = if (nextStore.isFinite()) nextStore else 0f
+            val safeIn = if (input.isFinite()) input else 0f
+            val next = safeIn + filterStore * feedback
+            buf[pos] = if (!next.isFinite() || abs(next) < 1e-12f) 0f else next
             pos++
             if (pos == buf.size) pos = 0
             return output
@@ -197,13 +219,15 @@ internal class MupaReverbStage {
         private var pos = 0
 
         fun process(input: Float): Float {
-            val bufOut = buf[pos]
-            val out = -input + bufOut
-            val next = input + bufOut * ALLPASS_FEEDBACK + ANTI_DENORMAL
-            buf[pos] = if (abs(next) < 1e-12f) 0f else next
+            val rawBufOut = buf[pos]
+            val bufOut = if (rawBufOut.isFinite()) rawBufOut else 0f
+            val safeIn = if (input.isFinite()) input else 0f
+            val out = -safeIn + bufOut
+            val next = safeIn + bufOut * ALLPASS_FEEDBACK + ANTI_DENORMAL
+            buf[pos] = if (!next.isFinite() || abs(next) < 1e-12f) 0f else next
             pos++
             if (pos == buf.size) pos = 0
-            return out
+            return if (out.isFinite()) out else 0f
         }
 
         fun clear() {

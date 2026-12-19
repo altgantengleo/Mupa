@@ -168,7 +168,7 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
         for (i in 0 until totalSamples) {
             val ch = i % channels
             var x = if (isFloatPcm) {
-                inputBuffer.float.toDouble()
+                inputBuffer.float.toDouble().let { if (it.isFinite()) it else 0.0 }
             } else {
                 inputBuffer.short.toDouble() / 32768.0
             }
@@ -179,17 +179,31 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
                 for (b in 0 until BAND_COUNT) {
                     val c = activeCoeffs[b]
                     val y = c.b0 * x + chZ1[b]
-                    chZ1[b] = c.b1 * x - c.a1 * y + chZ2[b]
-                    chZ2[b] = c.b2 * x - c.a2 * y
-                    x = y
+                    val nz1 = c.b1 * x - c.a1 * y + chZ2[b]
+                    val nz2 = c.b2 * x - c.a2 * y
+                    if (y.isFinite() && nz1.isFinite() && nz2.isFinite()) {
+                        chZ1[b] = nz1
+                        chZ2[b] = nz2
+                        x = y
+                    } else {
+                        chZ1[b] = 0.0
+                        chZ2[b] = 0.0
+                    }
                 }
             }
 
             if (hasSubBass) {
                 val y = sbCoeff.b0 * x + subZ1[ch]
-                subZ1[ch] = sbCoeff.b1 * x - sbCoeff.a1 * y + subZ2[ch]
-                subZ2[ch] = sbCoeff.b2 * x - sbCoeff.a2 * y
-                x = y
+                val nz1 = sbCoeff.b1 * x - sbCoeff.a1 * y + subZ2[ch]
+                val nz2 = sbCoeff.b2 * x - sbCoeff.a2 * y
+                if (y.isFinite() && nz1.isFinite() && nz2.isFinite()) {
+                    subZ1[ch] = nz1
+                    subZ2[ch] = nz2
+                    x = y
+                } else {
+                    subZ1[ch] = 0.0
+                    subZ2[ch] = 0.0
+                }
             }
 
             if (boostGain > 1.0) {

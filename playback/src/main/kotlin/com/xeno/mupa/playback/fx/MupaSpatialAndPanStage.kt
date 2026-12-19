@@ -120,8 +120,8 @@ internal class MupaSpatialAndPanStage {
                     var idx = 0
                     for (f in 0 until frames) {
                         spatialAmount = approach(spatialAmount, targetAmt, toggleStep)
-                        val inL = buffer[idx]
-                        val inR = buffer[idx + 1]
+                        val inL = buffer[idx].let { if (it.isFinite()) it else 0f }
+                        val inR = buffer[idx + 1].let { if (it.isFinite()) it else 0f }
 
                         delayL[delayPos] = inL
                         delayR[delayPos] = inR
@@ -132,8 +132,8 @@ internal class MupaSpatialAndPanStage {
 
                         val dL = delayL[readIdx]
                         val dR = delayR[readIdx]
-                        lpCrossL = dL + (lpCrossL - dL) * lpKeep
-                        lpCrossR = dR + (lpCrossR - dR) * lpKeep
+                        lpCrossL = (dL + (lpCrossL - dL) * lpKeep).let { if (it.isFinite()) it else 0f }
+                        lpCrossR = (dR + (lpCrossR - dR) * lpKeep).let { if (it.isFinite()) it else 0f }
 
                         // Head shadow: sisi seberang masuk teredam frekuensi tinggi + sedikit delay ITD
                         val outL = (inL + lpCrossR * feedGain) * directGain
@@ -189,10 +189,10 @@ internal class MupaSpatialAndPanStage {
                 val gR = min(1.05f, (sin(theta.toDouble()) / CENTER_GAIN).toFloat()) * distGain
                 val shade = max(abs(seatPanCurrent) / MAX_SEAT_PAN * 0.25f, max(0f, -seatDepthCurrent) * 0.45f)
 
-                val l = buffer[idx]
-                val r = buffer[idx + 1]
-                seatLowL = l + (seatLowL - l) * lpKeep
-                seatLowR = r + (seatLowR - r) * lpKeep
+                val l = buffer[idx].let { if (it.isFinite()) it else 0f }
+                val r = buffer[idx + 1].let { if (it.isFinite()) it else 0f }
+                seatLowL = (l + (seatLowL - l) * lpKeep).let { if (it.isFinite()) it else 0f }
+                seatLowR = (r + (seatLowR - r) * lpKeep).let { if (it.isFinite()) it else 0f }
                 val shapedL = l + (seatLowL - l) * shade
                 val shapedR = r + (seatLowR - r) * shade
                 buffer[idx] = shapedL * gL

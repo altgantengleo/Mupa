@@ -131,19 +131,21 @@ internal class MupaDynamicsStage {
                 } else {
                     max(targetComp, compAmount - toggleStep)
                 }
-                val l = buffer[idx]
-                val r = if (channels == 2) buffer[idx + 1] else l
+                val l = buffer[idx].let { if (it.isFinite()) it else 0f }
+                val r = (if (channels == 2) buffer[idx + 1] else l).let { if (it.isFinite()) it else 0f }
                 val inst = max(abs(l), abs(r))
                 val coeff = if (inst > rmsEnv) compAttack else compRelease
-                rmsEnv = inst + (rmsEnv - inst) * coeff
+                val nextEnv = inst + (rmsEnv - inst) * coeff
+                rmsEnv = if (nextEnv.isFinite()) nextEnv else 0f
                 val targetGain = if (rmsEnv > threshold && rmsEnv > 1e-5f) {
                     val over = rmsEnv / threshold
                     val reduced = over.toDouble().pow((1.0 / ratio) - 1.0).toFloat()
-                    reduced * boostLinear
+                    if (reduced.isFinite()) reduced * boostLinear else boostLinear
                 } else {
                     boostLinear
                 }
-                compGain += (targetGain - compGain) * 0.015f
+                val nextCompGain = compGain + (targetGain - compGain) * 0.015f
+                compGain = if (nextCompGain.isFinite()) nextCompGain else 1f
                 val effGain = 1f + (compGain - 1f) * compAmount
                 if (effGain < minAppliedGain) minAppliedGain = effGain
                 buffer[idx] = l * effGain
@@ -158,7 +160,10 @@ internal class MupaDynamicsStage {
             for (f in 0 until frames) {
                 var framePeak = 0f
                 for (c in 0 until channels) {
-                    val s = abs(buffer[idx + c])
+                    val raw = buffer[idx + c]
+                    val safe = if (raw.isFinite()) raw else 0f
+                    if (safe !== raw) buffer[idx + c] = safe
+                    val s = abs(safe)
                     if (s > framePeak) framePeak = s
                 }
                 val needed = if (framePeak > CEILING_LINEAR) CEILING_LINEAR / framePeak else 1f
@@ -169,7 +174,8 @@ internal class MupaDynamicsStage {
                     holdLeft > 0 -> limEnvelope
                     else -> recovered
                 }
-                limEnvelope = min(needed, resting).coerceIn(0.05f, 1f)
+                val nextEnv = min(needed, resting)
+                limEnvelope = if (nextEnv.isFinite()) nextEnv.coerceIn(0.05f, 1f) else 1f
 
                 val smoothGain = pushWindowAndAverage(pushMinDeque(frameCounter, limEnvelope))
                 if (smoothGain < minAppliedGain) minAppliedGain = smoothGain
@@ -224,13 +230,20 @@ internal class MupaDynamicsStage {
     }
 
     private fun pushWindowAndAverage(gainVal: Float): Float {
+        val safeGain = if (gainVal.isFinite()) gainVal.coerceIn(0.05f, 1f) else 1f
         val old = held[heldPos]
         if (old >= 0.9999f) heldOnes--
-        if (gainVal >= 0.9999f) heldOnes++
-        heldSum += gainVal.toDouble() - old.toDouble()
-        held[heldPos] = gainVal
+        if (safeGain >= 0.9999f) heldOnes++
+        heldSum += safeGain.toDouble() - old.toDouble()
+        held[heldPos] = safeGain
         heldPos++
         if (heldPos == window) heldPos = 0
+        if (!heldSum.isFinite() || heldSum < 0.0) {
+            held.fill(1f)
+            heldSum = window.toDouble()
+            heldOnes = window
+            return 1f
+        }
         return (heldSum / window.toDouble()).toFloat().coerceIn(0.05f, 1f)
     }
 

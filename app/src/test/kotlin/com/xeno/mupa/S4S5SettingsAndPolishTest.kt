@@ -138,9 +138,12 @@ class S4S5SettingsAndPolishTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Pengaturan").assertIsDisplayed()
+        composeRule.onNodeWithText("Tampilan & Tema").assertIsDisplayed()
+        composeRule.onNodeWithText("Audio & Pemutaran").assertIsDisplayed()
         composeRule.onNodeWithText("Audio Lab").assertIsDisplayed()
-        composeRule.onNodeWithText("Tampilan").assertIsDisplayed()
-        composeRule.onNodeWithText("Data & Tentang").assertIsDisplayed()
+        composeRule.onNodeWithText("Getaran & Haptik").assertIsDisplayed()
+        composeRule.onNodeWithText("MupaEngine").assertIsDisplayed()
+        composeRule.onNodeWithText("Tentang & Lainnya").assertIsDisplayed()
         saveScreenshot("s4s5/settings_360dp.png")
         // Scroll / verify attribution screen separately
         assertTrue(!openedAttribution)

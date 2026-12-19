@@ -210,4 +210,69 @@ class MupaAudioFxChainTest {
         val secondDrainBytes = clone.output.remaining()
         assertEquals("Second EOS drain must emit 0 bytes (prevent infinite loop)", 0, secondDrainBytes)
     }
+
+    @Test
+    fun reverbBathroomAllPresetsAndNanInjectionStayAudibleAndFinite() {
+        val fx = MupaAudioFxChainProcessor()
+        val fmtStereo = AudioProcessor.AudioFormat(44_100, 2, C.ENCODING_PCM_FLOAT)
+        val fmtMono = AudioProcessor.AudioFormat(44_100, 1, C.ENCODING_PCM_FLOAT)
+        fx.configure(fmtStereo)
+        fx.flush()
+
+        val frames = 1_024
+        MupaReverbPreset.entries.forEach { preset ->
+            fx.updateConfig(
+                MupaAudioFxConfig(
+                    reverb = MupaReverbConfig().withPreset(preset),
+                    loudness = MupaLoudnessConfig(enabled = false, limiterEnabled = true),
+                ),
+            )
+            // Feed 1 NaN + Infinity spike in block 0, then 20 blocks of music-like sine
+            var lastBlockEnergy = 0.0
+            repeat(20) { blockIdx ->
+                val data = FloatArray(frames * 2) { idx ->
+                    if (blockIdx == 0 && idx == 10) Float.NaN
+                    else if (blockIdx == 0 && idx == 11) Float.POSITIVE_INFINITY
+                    else (sin(2.0 * PI * 440.0 * (blockIdx * frames + idx / 2) / 44_100.0) * 0.45).toFloat()
+                }
+                fx.queueInput(pcmFloatBuffer(data))
+                val out = fx.output.order(ByteOrder.nativeOrder())
+                var energy = 0.0
+                var count = 0
+                while (out.hasRemaining()) {
+                    val s = out.float
+                    assertTrue("Non-finite output for preset=$preset block=$blockIdx", s.isFinite())
+                    energy += abs(s)
+                    count++
+                }
+                lastBlockEnergy = if (count > 0) energy / count else 0.0
+            }
+            assertTrue("Preset $preset collapsed to silence after NaN spike: avg=$lastBlockEnergy", lastBlockEnergy > 0.05)
+        }
+
+        // Switch stereo -> mono -> stereo with Bathroom active (matches real stream transition)
+        fx.updateConfig(MupaAudioFxConfig(reverb = MupaReverbConfig().withPreset(MupaReverbPreset.BATHROOM)))
+        listOf(fmtMono, fmtStereo).forEach { fmt ->
+            fx.configure(fmt)
+            fx.flush()
+            val data = FloatArray(frames * fmt.channelCount) { i ->
+                (sin(2.0 * PI * 440.0 * (i / fmt.channelCount) / 44_100.0) * 0.4).toFloat()
+            }
+            var avg = 0.0
+            repeat(6) {
+                fx.queueInput(pcmFloatBuffer(data))
+                val out = fx.output.order(ByteOrder.nativeOrder())
+                var sum = 0.0
+                var cnt = 0
+                while (out.hasRemaining()) {
+                    val s = out.float
+                    assertTrue(s.isFinite())
+                    sum += abs(s)
+                    cnt++
+                }
+                avg = if (cnt > 0) sum / cnt else 0.0
+            }
+            assertTrue("Expected audible output on ch=${fmt.channelCount}, got $avg", avg > 0.05)
+        }
+    }
 }

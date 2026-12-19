@@ -516,17 +516,6 @@ fun AccountScreen(
             }
         }
 
-        // 2.6. Kartu Maskot Miyu bergaya Mochy (duduk rata di tepi bawah kartu, lega, 0 overlap)
-        item(key = "acc_miyu_banner_card") {
-            com.xeno.mupa.ui.components.MiyuBannerCard(
-                pose = com.xeno.mupa.ui.components.MiyuPose.HERO_VINYL,
-                eyebrow = "Mupa by KOVA · Edisi Miyu",
-                title = "Tampilan & Maskot",
-                subtitle = "Ganti 7 Whole-App Look Themes, pose Miyu, atau ikon aplikasi anime.",
-                onClick = onOpenSettings,
-            )
-        }
-
         if (showAdminShortcut) {
             item(key = "acc_mupa_admin_shortcut") {
                 Row(
