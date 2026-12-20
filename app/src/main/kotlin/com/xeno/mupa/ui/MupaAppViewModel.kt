@@ -364,6 +364,15 @@ class MupaAppViewModel @Inject constructor(
         viewModelScope.launch { preferencesRepository.setSearchRegion(region) }
     }
 
+    fun setAppLanguage(language: com.xeno.mupa.core.model.MupaAppLanguage) {
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(appLanguage = language),
+            )
+        }
+        viewModelScope.launch { preferencesRepository.setAppLanguage(language) }
+    }
+
     fun setOledMode(enabled: Boolean) {
         viewModelScope.launch { preferencesRepository.setOledMode(enabled) }
     }

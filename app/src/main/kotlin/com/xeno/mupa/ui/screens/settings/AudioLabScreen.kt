@@ -112,6 +112,7 @@ internal fun AudioLabHubContent(
     onResetActiveProfile: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val s = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current
     val accent = MaterialTheme.colorScheme.primary
     val eqActive = eqGainsDb.any { abs(it) > 0.25f } || !eqPresetLabel.equals("Flat", ignoreCase = true)
     val fxActive = audioFxConfig.hasAnyEffectEnabled
@@ -224,7 +225,7 @@ internal fun AudioLabHubContent(
         // Row 1 — Big Card: Equalizer
         BigLabRowCard(
             title = "Equalizer",
-            subtitle = "5-Band RBJ · AutoEQ TWS",
+            subtitle = s.audioLabEqSubtitle,
             status = "$eqPresetLabel · AUTOEQ".uppercase(Locale.US),
             active = eqActive,
             onClick = onOpenEqualizer,
@@ -234,7 +235,7 @@ internal fun AudioLabHubContent(
 
         // Row 2 — Big Card: Efek & Reverb
         BigLabRowCard(
-            title = "Efek & Reverb",
+            title = s.audioLabFxTitle,
             subtitle = "Spatial · Freeverb+ · 8D · Limiter",
             status = fxStatus,
             active = fxActive,
@@ -245,7 +246,7 @@ internal fun AudioLabHubContent(
 
         // Row 3 — Compact Card: Transisi & Pemutaran (menggantikan kotak Audio & Pemutaran lama)
         CompactLabRowCard(
-            title = "Transisi & Pemutaran",
+            title = s.audioLabTransitionTitle,
             status = transitionStatus,
             active = transitionActive,
             onClick = onOpenCrossfade,
@@ -255,7 +256,7 @@ internal fun AudioLabHubContent(
 
         // Row 4 — Compact Card: Signal Path
         CompactLabRowCard(
-            title = "Signal Path",
+            title = s.audioLabSignalPathTitle,
             status = outputRouteLabel.uppercase(Locale.US),
             active = true,
             onClick = onOpenSignalPath,
@@ -677,7 +678,11 @@ private fun ActiveDeviceProfileBanner(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = if (isProfileSaved) "Profil tersimpan khusus perangkat ini" else "Default · Belum diatur untuk perangkat ini",
+                text = if (isProfileSaved) {
+                    com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current.deviceSavedProfile
+                } else {
+                    com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current.deviceDefaultProfile
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = if (isProfileSaved) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -702,7 +707,7 @@ private fun ActiveDeviceProfileBanner(
                         modifier = Modifier.size(13.dp),
                     )
                     Text(
-                        text = "Salin",
+                        text = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current.copyAction,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                         color = MaterialTheme.colorScheme.onSurface,
                     )

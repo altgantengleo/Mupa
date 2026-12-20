@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mupa</string>
+
+    <!-- Bottom Navigation Tabs -->
+    <string name="nav_home">首页</string>
+    <string name="nav_search">搜索</string>
+    <string name="nav_library">音乐库</string>
+    <string name="nav_account">我的</string>
+
+    <!-- Accessibility -->
+    <string name="cd_bottom_nav">Mupa 主导航</string>
+    <string name="cd_tab_selected">%1$s，已选中</string>
+
+    <!-- Home Screen Widgets -->
+    <string name="widget_label_2x2">Mupa 迷你 (2×2)</string>
+    <string name="widget_desc_2x2">精简封面卡片，含播放与下一首按钮。</string>
+    <string name="widget_label_4x1">Mupa 长条 (4×1)</string>
+    <string name="widget_desc_4x1">精简横向播放器条，含完整控制。</string>
+    <string name="widget_label_4x2">Mupa 完整 (4×2)</string>
+    <string name="widget_desc_4x2">完整播放器卡片，含大封面、收藏与控制按钮。</string>
+</resources>

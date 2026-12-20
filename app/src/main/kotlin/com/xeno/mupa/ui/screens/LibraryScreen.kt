@@ -963,25 +963,6 @@ fun LibraryScreen(
                 )
             }
 
-            var isActiveTabScrolled by remember { mutableStateOf(false) }
-            val showHeaderScrim = isActiveTabScrolled || isInlineSearchOpen
-            val headerScrimAlpha by animateFloatAsState(
-                targetValue = if (showHeaderScrim) 0.94f else 0f,
-                animationSpec = MupaMotion.standardTween(180),
-                label = "lib_pinned_scrim_alpha",
-            )
-            val dividerAlpha by animateFloatAsState(
-                targetValue = if (isActiveTabScrolled) 0.24f else 0f,
-                animationSpec = MupaMotion.standardTween(160),
-                label = "lib_pinned_divider_alpha",
-            )
-            val density = LocalDensity.current
-            var headerHeightPx by remember { mutableIntStateOf(0) }
-            val measuredHeaderTopDp = if (headerHeightPx > 0) {
-                with(density) { headerHeightPx.toDp() }
-            } else {
-                topPad + 114.dp
-            }
             val searchFocusRequester = remember { FocusRequester() }
             LaunchedEffect(isInlineSearchOpen) {
                 if (isInlineSearchOpen) {
@@ -989,29 +970,295 @@ fun LibraryScreen(
                 }
             }
 
-            val listContentPadding = PaddingValues(
-                start = startPad,
-                end = endPad,
-                top = measuredHeaderTopDp + 4.dp,
-                bottom = bottomPad,
-            )
-
-            Box(modifier = Modifier.fillMaxSize()) {
-                if (!showLibraryContent) {
-                    val emptyScrolled by remember(listState) {
-                        derivedStateOf {
-                            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8
+            // Header Pustaka natural di dalam LazyColumn (ikut tergulir ke atas tanpa sticky/overlay/scrim!)
+            val libHeader: @Composable () -> Unit = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current.libraryTitle,
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isInlineSearchOpen) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        },
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isInlineSearchOpen) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        },
+                                        CircleShape,
+                                    )
+                                    .clickable {
+                                        if (isInlineSearchOpen) {
+                                            isInlineSearchOpen = false
+                                            inlineSearchQuery = ""
+                                        } else {
+                                            isInlineSearchOpen = true
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = if (isInlineSearchOpen) "Tutup pencarian pustaka" else "Cari di pustaka",
+                                    tint = if (isInlineSearchOpen) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            if (uiState.activeSource == AudioSourceType.STREAMING && showSpotifyHeaderBtn) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF1DB954).copy(alpha = 0.14f))
+                                        .border(1.dp, Color(0xFF34D399).copy(alpha = 0.42f), CircleShape)
+                                        .clickable { showSpotifyImport = true },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CloudSync,
+                                        contentDescription = "Impor dari Spotify",
+                                        tint = Color(0xFF34D399),
+                                        modifier = Modifier.size(18.dp).offset(x = (-0.75).dp),
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                    .clickable {
+                                        if (uiState.activeSource == AudioSourceType.LOCAL) {
+                                            offlineBuilderInitialName = ""
+                                            showOfflinePlaylistBuilder = true
+                                        } else {
+                                            showNewPlaylistDialog = true
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Buat playlist baru",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            MupaSourceSwitch(
+                                activeSource = uiState.activeSource,
+                                onSwitch = onSwitchSource,
+                            )
                         }
                     }
-                    LaunchedEffect(emptyScrolled) {
-                        isActiveTabScrolled = emptyScrolled
-                    }
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = listContentPadding,
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+
+                    // Input Pencarian Inline (gaya SearchInputPill, tenang & OLED-friendly)
+                    AnimatedVisibility(
+                        visible = isInlineSearchOpen,
+                        enter = expandVertically(
+                            animationSpec = MupaMotion.emphasizedTween(240),
+                            expandFrom = Alignment.Top,
+                        ) + fadeIn(animationSpec = MupaMotion.standardTween(160)),
+                        exit = shrinkVertically(
+                            animationSpec = MupaMotion.emphasizedTween(200),
+                            shrinkTowards = Alignment.Top,
+                        ) + fadeOut(animationSpec = MupaMotion.standardTween(140)),
                     ) {
+                        BasicTextField(
+                            value = inlineSearchQuery,
+                            onValueChange = { inlineSearchQuery = it },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(searchFocusRequester),
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { }),
+                            decorationBox = { inner ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 44.dp)
+                                        .clip(MupaRadii.Pill)
+                                        .background(
+                                            if (isOled) Color(0xFF0E0E13) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        )
+                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
+                                        .padding(start = 4.dp, end = if (inlineSearchQuery.isNotEmpty()) 4.dp else 14.dp),
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            isInlineSearchOpen = false
+                                            inlineSearchQuery = ""
+                                        },
+                                        modifier = Modifier.size(36.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                            contentDescription = "Tutup pencarian",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        if (inlineSearchQuery.isEmpty()) {
+                                            Text(
+                                                text = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current.libraryInlineSearchPlaceholder,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        inner()
+                                    }
+                                    if (inlineSearchQuery.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = { inlineSearchQuery = "" },
+                                            modifier = Modifier.size(36.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Hapus kata kunci",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    }
+
+                    // Baris Filter Chip + trailing fade mask 28.dp + tombol cepat Grid/List
+                    if (showLibraryContent) {
+                        val folderCount = uiState.connectedFolders.size +
+                            if (uiState.localTracksByFolder[OfflineArtistGrouping.SINGLE_IMPORTS_FOLDER_KEY]?.isNotEmpty() == true) 1 else 0
+                        val chipLabels = visibleChips.map { chip ->
+                            when (chip) {
+                                LibraryFilterChip.DOWNLOADS -> when {
+                                    uiState.activeDownloads.isNotEmpty() -> "Unduhan · ↓${uiState.activeDownloads.size}"
+                                    uiState.offlineTracks.isNotEmpty() -> "Unduhan (${uiState.offlineTracks.size})"
+                                    else -> chip.label
+                                }
+                                LibraryFilterChip.FOLDERS -> if (folderCount > 0) "Folder ($folderCount)" else chip.label
+                                else -> chip.label
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            MupaChipRow(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                                    .drawWithContent {
+                                        drawContent()
+                                        val fadePx = 28.dp.toPx().coerceAtMost(size.width * 0.25f)
+                                        drawRect(
+                                            brush = Brush.horizontalGradient(
+                                                colors = listOf(Color.Black, Color.Transparent),
+                                                startX = size.width - fadePx,
+                                                endX = size.width,
+                                            ),
+                                            topLeft = Offset(size.width - fadePx, 0f),
+                                            size = androidx.compose.ui.geometry.Size(fadePx, size.height),
+                                            blendMode = BlendMode.DstIn,
+                                        )
+                                    },
+                            ) {
+                                MupaSegmentedTabs(
+                                    items = chipLabels,
+                                    selectedIndex = visibleChips.indexOf(effectiveActiveFilter).coerceAtLeast(0),
+                                    onSelect = { idx ->
+                                        visibleChips.getOrNull(idx)?.let(onSelectFilterChip)
+                                    },
+                                    minimal = true,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isGridView) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        },
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isGridView) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        },
+                                        CircleShape,
+                                    )
+                                    .clickable(onClick = onToggleGridView),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = if (isGridView) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
+                                    contentDescription = if (isGridView) "Tampilan daftar" else "Tampilan grid",
+                                    tint = if (isGridView) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!showLibraryContent) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = contentPadding,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    item(key = "lib_header") { libHeader() }
                         if (uiState.activeSource == AudioSourceType.LOCAL && (uiState.importProgress.isRunning || !uiState.importProgress.message.isNullOrBlank())) {
                             item(key = "lib_import_status") {
                                 Column(
@@ -1081,16 +1328,6 @@ fun LibraryScreen(
                         modifier = Modifier.fillMaxSize(),
                     ) { tabFilter ->
                         val tabListState = rememberLazyListState()
-                        val tabScrolled by remember(tabListState) {
-                            derivedStateOf {
-                                tabListState.firstVisibleItemIndex > 0 || tabListState.firstVisibleItemScrollOffset > 8
-                            }
-                        }
-                        LaunchedEffect(tabScrolled, tabFilter, effectiveActiveFilter) {
-                            if (tabFilter == effectiveActiveFilter) {
-                                isActiveTabScrolled = tabScrolled
-                            }
-                        }
                         LaunchedEffect(scrollToTopSignal) {
                             if (scrollToTopSignal > 0 && tabFilter == effectiveActiveFilter &&
                                 (tabListState.firstVisibleItemIndex > 0 || tabListState.firstVisibleItemScrollOffset > 0)
@@ -1305,9 +1542,10 @@ fun LibraryScreen(
                         LazyColumn(
                             state = tabListState,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = listContentPadding,
+                            contentPadding = contentPadding,
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
+                            item(key = "lib_header") { libHeader() }
                             if (uiState.activeSource == AudioSourceType.LOCAL && (uiState.importProgress.isRunning || !uiState.importProgress.message.isNullOrBlank())) {
                                 item(key = "lib_import_status") {
                                     Column(
@@ -3059,311 +3297,6 @@ fun LibraryScreen(
                         }
                     }
                 }
-
-                // Header sticky/pinned overlay: transparan saat di puncak (tanpa seam memotong aura UD!),
-                // memudar mulus menjadi scrim gelap + divider tipis hanya ketika daftar di-scroll.
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to pinnedBg.copy(alpha = headerScrimAlpha),
-                                0.86f to pinnedBg.copy(alpha = headerScrimAlpha * 0.92f),
-                                1f to pinnedBg.copy(alpha = headerScrimAlpha * 0.72f),
-                            ),
-                        )
-                        .onSizeChanged { headerHeightPx = it.height },
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                start = startPad,
-                                end = endPad,
-                                top = topPad,
-                                bottom = 10.dp,
-                            ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = "Pustaka",
-                                style = MaterialTheme.typography.headlineLarge,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isInlineSearchOpen) {
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceContainerHigh
-                                            },
-                                        )
-                                        .border(
-                                            1.dp,
-                                            if (isInlineSearchOpen) {
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                                            } else {
-                                                MaterialTheme.colorScheme.outlineVariant
-                                            },
-                                            CircleShape,
-                                        )
-                                        .clickable {
-                                            if (isInlineSearchOpen) {
-                                                isInlineSearchOpen = false
-                                                inlineSearchQuery = ""
-                                            } else {
-                                                isInlineSearchOpen = true
-                                            }
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Search,
-                                        contentDescription = if (isInlineSearchOpen) "Tutup pencarian pustaka" else "Cari di pustaka",
-                                        tint = if (isInlineSearchOpen) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                                if (uiState.activeSource == AudioSourceType.STREAMING && showSpotifyHeaderBtn) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF1DB954).copy(alpha = 0.14f))
-                                            .border(1.dp, Color(0xFF34D399).copy(alpha = 0.42f), CircleShape)
-                                            .clickable { showSpotifyImport = true },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.CloudSync,
-                                            contentDescription = "Impor dari Spotify",
-                                            tint = Color(0xFF34D399),
-                                            modifier = Modifier.size(18.dp).offset(x = (-0.75).dp),
-                                        )
-                                    }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                                        .clickable {
-                                            if (uiState.activeSource == AudioSourceType.LOCAL) {
-                                                offlineBuilderInitialName = ""
-                                                showOfflinePlaylistBuilder = true
-                                            } else {
-                                                showNewPlaylistDialog = true
-                                            }
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Add,
-                                        contentDescription = "Buat playlist baru",
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                                MupaSourceSwitch(
-                                    activeSource = uiState.activeSource,
-                                    onSwitch = onSwitchSource,
-                                )
-                            }
-                        }
-
-                        // Input Pencarian Inline (gaya SearchInputPill, tenang & OLED-friendly)
-                        AnimatedVisibility(
-                            visible = isInlineSearchOpen,
-                            enter = expandVertically(
-                                animationSpec = MupaMotion.emphasizedTween(240),
-                                expandFrom = Alignment.Top,
-                            ) + fadeIn(animationSpec = MupaMotion.standardTween(160)),
-                            exit = shrinkVertically(
-                                animationSpec = MupaMotion.emphasizedTween(200),
-                                shrinkTowards = Alignment.Top,
-                            ) + fadeOut(animationSpec = MupaMotion.standardTween(140)),
-                        ) {
-                            BasicTextField(
-                                value = inlineSearchQuery,
-                                onValueChange = { inlineSearchQuery = it },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(searchFocusRequester),
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                ),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { }),
-                                decorationBox = { inner ->
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 44.dp)
-                                            .clip(MupaRadii.Pill)
-                                            .background(
-                                                if (isOled) Color(0xFF0E0E13) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            )
-                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
-                                            .padding(start = 4.dp, end = if (inlineSearchQuery.isNotEmpty()) 4.dp else 14.dp),
-                                    ) {
-                                        IconButton(
-                                            onClick = {
-                                                isInlineSearchOpen = false
-                                                inlineSearchQuery = ""
-                                            },
-                                            modifier = Modifier.size(36.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                                contentDescription = "Tutup pencarian",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(19.dp),
-                                            )
-                                        }
-                                        Box(modifier = Modifier.weight(1f)) {
-                                            if (inlineSearchQuery.isEmpty()) {
-                                                Text(
-                                                    text = "Cari playlist, artis, album, lagu...",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                            inner()
-                                        }
-                                        if (inlineSearchQuery.isNotEmpty()) {
-                                            IconButton(
-                                                onClick = { inlineSearchQuery = "" },
-                                                modifier = Modifier.size(36.dp),
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Close,
-                                                    contentDescription = "Hapus kata kunci",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                            }
-                                        }
-                                    }
-                                },
-                            )
-                        }
-
-                        // Baris Filter Chip pinned + trailing fade mask (tanpa potongan keras) + tombol cepat Grid/List
-                        if (showLibraryContent) {
-                            val folderCount = uiState.connectedFolders.size +
-                                if (uiState.localTracksByFolder[OfflineArtistGrouping.SINGLE_IMPORTS_FOLDER_KEY]?.isNotEmpty() == true) 1 else 0
-                            val chipLabels = visibleChips.map { chip ->
-                                when (chip) {
-                                    LibraryFilterChip.DOWNLOADS -> when {
-                                        uiState.activeDownloads.isNotEmpty() -> "Unduhan · ↓${uiState.activeDownloads.size}"
-                                        uiState.offlineTracks.isNotEmpty() -> "Unduhan (${uiState.offlineTracks.size})"
-                                        else -> chip.label
-                                    }
-                                    LibraryFilterChip.FOLDERS -> if (folderCount > 0) "Folder ($folderCount)" else chip.label
-                                    else -> chip.label
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                MupaChipRow(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                                        .drawWithContent {
-                                            drawContent()
-                                            val fadePx = 28.dp.toPx().coerceAtMost(size.width * 0.25f)
-                                            drawRect(
-                                                brush = Brush.horizontalGradient(
-                                                    colors = listOf(Color.Black, Color.Transparent),
-                                                    startX = size.width - fadePx,
-                                                    endX = size.width,
-                                                ),
-                                                topLeft = Offset(size.width - fadePx, 0f),
-                                                size = androidx.compose.ui.geometry.Size(fadePx, size.height),
-                                                blendMode = BlendMode.DstIn,
-                                            )
-                                        },
-                                ) {
-                                    MupaSegmentedTabs(
-                                        items = chipLabels,
-                                        selectedIndex = visibleChips.indexOf(effectiveActiveFilter).coerceAtLeast(0),
-                                        onSelect = { idx ->
-                                            visibleChips.getOrNull(idx)?.let(onSelectFilterChip)
-                                        },
-                                        minimal = true,
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isGridView) {
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceContainerHigh
-                                            },
-                                        )
-                                        .border(
-                                            1.dp,
-                                            if (isGridView) {
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)
-                                            } else {
-                                                MaterialTheme.colorScheme.outlineVariant
-                                            },
-                                            CircleShape,
-                                        )
-                                        .clickable(onClick = onToggleGridView),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = if (isGridView) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
-                                        contentDescription = if (isGridView) "Tampilan daftar" else "Tampilan grid",
-                                        tint = if (isGridView) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = dividerAlpha),
-                    )
-                }
-            }
         }
     }
 }

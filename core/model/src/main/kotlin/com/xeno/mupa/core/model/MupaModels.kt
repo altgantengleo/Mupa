@@ -216,4 +216,20 @@ data class UserPreferences(
     val listenBrainzScrobbleEnabled: Boolean = true,
     val mascotEnabled: Boolean = true,
     val appIconStyle: MupaAppIconStyle = MupaAppIconStyle.CLASSIC,
+    val appLanguage: MupaAppLanguage = MupaAppLanguage.ID,
 )
+
+enum class MupaAppLanguage(
+    val bcp47Tag: String,
+    val nativeLabel: String,
+    val shortBadge: String,
+) {
+    ID("id", "Indonesia", "ID"),
+    EN("en", "English", "EN"),
+    ZH_CN("zh-CN", "简体中文", "简中");
+
+    companion object {
+        fun fromPersistedName(raw: String?): MupaAppLanguage =
+            entries.firstOrNull { it.name == raw || it.bcp47Tag.equals(raw, ignoreCase = true) } ?: ID
+    }
+}

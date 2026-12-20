@@ -187,42 +187,6 @@ private enum class SearchViewLayer {
     RELEASE_DETAIL,
 }
 
-private data class ExploreGenreItem(
-    val id: String,
-    val title: String,
-    val subtitle: String,
-    val query: String,
-    val startColor: Color,
-    val endColor: Color,
-    val icon: ImageVector,
-)
-
-private data class QuickExploreItem(
-    val id: String,
-    val label: String,
-    val query: String,
-    val icon: ImageVector,
-    val tint: Color,
-)
-
-private val QuickExploreItems = listOf(
-    QuickExploreItem("chill", "Chill", "chill", Icons.Rounded.Headphones, Color(0xFF7FA6C9)),
-    QuickExploreItem("fokus", "Fokus", "fokus instrumental", Icons.Rounded.AutoAwesome, Color(0xFF9E8FC7)),
-    QuickExploreItem("jpop", "J-Pop", "j-pop", Icons.Rounded.Public, Color(0xFF7CB29E)),
-    QuickExploreItem("slowed", "Slowed", "slowed reverb", Icons.Rounded.Nightlight, Color(0xFFC4929E)),
-    QuickExploreItem("akustik", "Akustik", "akustik", Icons.Rounded.MusicNote, Color(0xFFC9A67A)),
-    QuickExploreItem("viral", "Viral", "viral hits", Icons.Rounded.Whatshot, Color(0xFFC98A7A)),
-)
-
-private val ExploreGenres = listOf(
-    ExploreGenreItem("phonk", "Phonk & Drift", "Bass, drift & slowed", "phonk drift", Color(0xFF2B201F), Color(0xFF171519), Icons.Rounded.Whatshot),
-    ExploreGenreItem("montagem", "Funk & Montagem", "Brazilian phonk & EP", "montagem phonk funk", Color(0xFF281F26), Color(0xFF16151B), Icons.Rounded.Bolt),
-    ExploreGenreItem("anime", "J-Pop & Anime", "OST, Yoasobi & Radwimps", "anime ost jpop", Color(0xFF1E242E), Color(0xFF15161C), Icons.Rounded.Public),
-    ExploreGenreItem("galau", "Indo Galau", "Pop & balada Indonesia", "lagu pop galau indonesia", Color(0xFF272125), Color(0xFF16151B), Icons.Rounded.Nightlight),
-    ExploreGenreItem("chill", "Santai & Lo-Fi", "Akustik & chill beats", "chill acoustic lofi", Color(0xFF1F2729), Color(0xFF15181C), Icons.Rounded.Headphones),
-    ExploreGenreItem("indie", "Indie & K-Pop", "Alternatif & populer Asia", "indie kpop hits", Color(0xFF26231D), Color(0xFF16161B), Icons.Rounded.MusicNote),
-)
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(
@@ -595,7 +559,7 @@ private fun SearchMainResultsView(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Cari",
+                    text = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current.searchTitle,
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
@@ -650,9 +614,9 @@ private fun SearchMainResultsView(
                 SearchInputPill(
                     value = uiState.query,
                     placeholder = if (uiState.source == AudioSourceType.LOCAL) {
-                        "Cari di pustaka lokal..."
+                        com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current.searchPlaceholderLocal
                     } else {
-                        "Judul lagu, artis, album, atau lirik..."
+                        com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current.searchPlaceholderStreaming
                     },
                     onValueChange = onQueryChange,
                     onSubmit = { onSubmitQuery(uiState.query) },
@@ -812,8 +776,8 @@ private fun SearchMainResultsView(
                     if (uiState.recentTracks.isNotEmpty() || uiState.recentQueries.isNotEmpty()) {
                         item(key = "recent_header") {
                             MupaSectionHeader(
-                                title = "Pencarian terakhir",
-                                actionText = "Hapus",
+                                title = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current.recentSearches,
+                                actionText = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current.clearAction,
                                 onActionClick = onClearAllRecent,
                                 modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
                             )
@@ -868,14 +832,6 @@ private fun SearchMainResultsView(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                if (recentTrack.id == currentPlayingTrackId) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.GraphicEq,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp),
                                     )
                                 }
                                 Row(
@@ -964,8 +920,8 @@ private fun SearchMainResultsView(
                     if (favoriteArtists.isNotEmpty()) {
                         item(key = "search_fav_artists_header") {
                             MupaSectionHeader(
-                                title = "Artis Favoritmu",
-                                subtitle = "Ketuk langsung untuk diskografi resmi",
+                                title = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current.favoriteArtistsTitle,
+                                subtitle = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current.favoriteArtistsSubtitle,
                                 modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
                             )
                         }
@@ -982,85 +938,6 @@ private fun SearchMainResultsView(
                                         artist = artist,
                                         onClick = { onOpenArtist(artist) },
                                     )
-                                }
-                            }
-                        }
-                    }
-
-                    // 2.2. Jelajahi Cepat (grid 2 kolom tenang & ramah OLED)
-                    item(key = "quick_explore_header") {
-                        MupaSectionHeader(
-                            title = "Jelajahi Cepat",
-                            subtitle = "Langsung mulai dari suasana pilihan",
-                            modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
-                        )
-                    }
-                    item(key = "quick_explore_grid") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            QuickExploreItems.chunked(2).forEach { pair ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    pair.forEach { item ->
-                                        val cardGradient = if (isOled) {
-                                            Brush.horizontalGradient(
-                                                colors = listOf(
-                                                    item.tint.copy(alpha = 0.12f),
-                                                    Color(0xFF0A0A0E),
-                                                ),
-                                            )
-                                        } else {
-                                            Brush.horizontalGradient(
-                                                colors = listOf(
-                                                    item.tint.copy(alpha = 0.16f),
-                                                    MaterialTheme.colorScheme.surfaceContainer,
-                                                ),
-                                            )
-                                        }
-                                        val borderColor = if (isOled) {
-                                            item.tint.copy(alpha = 0.20f)
-                                        } else {
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                                        }
-                                        Row(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(54.dp)
-                                                .clip(MupaRadii.ArtworkMedium)
-                                                .background(cardGradient)
-                                                .border(1.dp, borderColor, MupaRadii.ArtworkMedium)
-                                                .clickable { onSubmitQuery(item.query) }
-                                                .padding(horizontal = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(30.dp)
-                                                    .clip(CircleShape)
-                                                    .background(item.tint.copy(alpha = if (isOled) 0.16f else 0.18f)),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    imageVector = item.icon,
-                                                    contentDescription = null,
-                                                    tint = item.tint,
-                                                    modifier = Modifier.size(16.dp),
-                                                )
-                                            }
-                                            Text(
-                                                text = item.label,
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-                                    if (pair.size == 1) {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
                                 }
                             }
                         }
@@ -1089,40 +966,6 @@ private fun SearchMainResultsView(
                                             selected = false,
                                             onClick = { onSubmitQuery(tag.removePrefix("#")) },
                                         )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 3. Grid Jelajahi Mood & Genre (2 kolom bergaya Ember Editorial)
-                    item(key = "explore_genres_header") {
-                        MupaSectionHeader(
-                            title = "Jelajahi Mood & Genre",
-                            subtitle = "Temukan suasana baru dengan satu ketukan",
-                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
-                        )
-                    }
-                    item(key = "explore_genres_grid") {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            ExploreGenres.chunked(2).forEach { pair ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    pair.forEach { genre ->
-                                        MupaGenreCard(
-                                            title = genre.title,
-                                            subtitle = genre.subtitle,
-                                            gradientStart = genre.startColor,
-                                            gradientEnd = genre.endColor,
-                                            icon = genre.icon,
-                                            onClick = { onSubmitQuery(genre.query) },
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                    }
-                                    if (pair.size == 1) {
-                                        Spacer(modifier = Modifier.weight(1f))
                                     }
                                 }
                             }

@@ -388,7 +388,7 @@ fun AccountScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Akun",
+                    text = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current.accountTitle,
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                 )

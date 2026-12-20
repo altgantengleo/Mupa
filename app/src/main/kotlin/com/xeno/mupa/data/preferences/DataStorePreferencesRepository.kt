@@ -95,6 +95,7 @@ class DataStorePreferencesRepository @Inject constructor(
                 listenBrainzScrobbleEnabled = prefs[KEY_LISTENBRAINZ_SCROBBLE] ?: true,
                 mascotEnabled = prefs[KEY_MASCOT_ENABLED] ?: true,
                 appIconStyle = com.xeno.mupa.core.model.MupaAppIconStyle.fromPersistedName(prefs[KEY_APP_ICON_STYLE]),
+                appLanguage = com.xeno.mupa.core.model.MupaAppLanguage.fromPersistedName(prefs[KEY_APP_LANGUAGE]),
             )
         }
 
@@ -157,6 +158,12 @@ class DataStorePreferencesRepository @Inject constructor(
         MupaSearchRegionConfig.activeRegion = region
         dataStore.edit { prefs ->
             prefs[KEY_SEARCH_REGION] = region.name
+        }
+    }
+
+    override suspend fun setAppLanguage(language: com.xeno.mupa.core.model.MupaAppLanguage) {
+        dataStore.edit { prefs ->
+            prefs[KEY_APP_LANGUAGE] = language.name
         }
     }
 
@@ -346,5 +353,6 @@ class DataStorePreferencesRepository @Inject constructor(
         val KEY_LISTENBRAINZ_SCROBBLE = booleanPreferencesKey("listenbrainz_scrobble_enabled")
         val KEY_MASCOT_ENABLED = booleanPreferencesKey("mascot_enabled")
         val KEY_APP_ICON_STYLE = stringPreferencesKey("app_icon_style")
+        val KEY_APP_LANGUAGE = stringPreferencesKey("app_language")
     }
 }

@@ -318,6 +318,15 @@ class MainActivity : ComponentActivity() {
                     onFullPlayerStyleChange = appViewModel::setFullPlayerStyle,
                     onTopSheetStyleChange = appViewModel::setTopSheetStyle,
                     onSearchRegionChange = appViewModel::setSearchRegion,
+                    onAppLanguageChange = { lang ->
+                        appViewModel.setAppLanguage(lang)
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                            runCatching {
+                                val lm = applicationContext.getSystemService(android.app.LocaleManager::class.java)
+                                lm?.applicationLocales = android.os.LocaleList.forLanguageTags(lang.bcp47Tag)
+                            }
+                        }
+                    },
                     onOledModeChange = appViewModel::setOledMode,
                     onAuroraEnabledChange = appViewModel::setAuroraEnabled,
                     onPerformanceModeChange = appViewModel::setPerformanceMode,

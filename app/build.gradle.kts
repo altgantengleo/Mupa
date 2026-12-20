@@ -36,15 +36,15 @@ android {
         applicationId = "com.xeno.mupa"
         minSdk = 26
         targetSdk = 35
-        versionCode = 122
-        versionName = "7.3.5"
+        versionCode = 123
+        versionName = "7.3.6"
         buildConfigField("String", "MUPA_PULSE_BASE_URL", "\"$mupaPulseBaseUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     androidResources {
-        localeFilters += listOf("id", "en")
+        localeFilters += listOf("id", "en", "zh-rCN")
     }
 
     experimentalProperties["android.experimental.art-profile-r8-rewriting"] = true

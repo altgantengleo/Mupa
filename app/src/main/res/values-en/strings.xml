@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mupa</string>
+
+    <!-- Bottom Navigation Tabs -->
+    <string name="nav_home">Home</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_library">Library</string>
+    <string name="nav_account">Account</string>
+
+    <!-- Accessibility -->
+    <string name="cd_bottom_nav">Mupa main navigation</string>
+    <string name="cd_tab_selected">%1$s, selected</string>
+
+    <!-- Home Screen Widgets -->
+    <string name="widget_label_2x2">Mupa Mini (2×2)</string>
+    <string name="widget_desc_2x2">Compact cover card with Play and Next controls.</string>
+    <string name="widget_label_4x1">Mupa Bar (4×1)</string>
+    <string name="widget_desc_4x1">Compact horizontal player bar with full controls.</string>
+    <string name="widget_label_4x2">Mupa Full (4×2)</string>
+    <string name="widget_desc_4x2">Full player card with large cover, Favorite, and playback controls.</string>
+</resources>

@@ -111,7 +111,8 @@ fun MupaFloatingBottomBar(
     val activeContentColor = primaryAccent
     val inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant
 
-    val navContentDescription = stringResource(R.string.cd_bottom_nav)
+    val mupaStrings = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current
+    val navContentDescription = mupaStrings.navContentDesc
 
     // State Liquid Lens saat pengguna menahan & menggeser di atas nav bar
     var isLensActive by remember { mutableStateOf(false) }
@@ -493,10 +494,16 @@ private fun MupaBottomBarTabsRow(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val mupaStrings = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current
         destinations.forEach { destination ->
             val isSelected = destination == currentDestination
-            val label = stringResource(destination.labelRes)
-            val selectedDescription = stringResource(R.string.cd_tab_selected, label)
+            val label = when (destination) {
+                MupaTopLevelDestination.HOME -> mupaStrings.navHome
+                MupaTopLevelDestination.SEARCH -> mupaStrings.navSearch
+                MupaTopLevelDestination.LIBRARY -> mupaStrings.navLibrary
+                MupaTopLevelDestination.ACCOUNT -> mupaStrings.navAccount
+            }
+            val selectedDescription = "$label, ${mupaStrings.navSelectedSuffix}"
             val itemColor = if (forceWhitePortal) {
                 Color.White
             } else {

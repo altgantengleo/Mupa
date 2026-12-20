@@ -195,6 +195,7 @@ fun SettingsScreen(
     onFullPlayerStyleChange: (FullPlayerStyle) -> Unit = {},
     onTopSheetStyleChange: (TopSheetStyle) -> Unit = {},
     onSearchRegionChange: (SearchRegion) -> Unit = {},
+    onAppLanguageChange: (com.xeno.mupa.core.model.MupaAppLanguage) -> Unit = {},
     onOledModeChange: (Boolean) -> Unit,
     onUltraDynamicChange: (Boolean) -> Unit,
     onPerformanceModeChange: (Boolean) -> Unit,
@@ -499,8 +500,20 @@ fun SettingsScreen(
                     tint = MaterialTheme.colorScheme.onBackground,
                 )
             }
+            val mupaStrings = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current
             Text(
-                text = activeCategory?.title ?: "Pengaturan",
+                text = when (activeCategory) {
+                    null -> mupaStrings.settingsTitle
+                    SettingsCategory.APPEARANCE -> mupaStrings.settingsAppearance
+                    SettingsCategory.AUDIO_LAB -> mupaStrings.settingsAudioLab
+                    SettingsCategory.HAPTIC -> mupaStrings.settingsHaptic
+                    SettingsCategory.LIBRARY -> mupaStrings.settingsLibrary
+                    SettingsCategory.DATA -> mupaStrings.settingsData
+                    SettingsCategory.ENGINE -> mupaStrings.settingsEngine
+                    SettingsCategory.ABOUT -> mupaStrings.settingsAbout
+                    SettingsCategory.AUDIO_FX -> mupaStrings.settingsAudioFx
+                    SettingsCategory.PLAYBACK_TRANSITION -> mupaStrings.settingsTransition
+                },
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
@@ -586,8 +599,20 @@ fun SettingsScreen(
                                     SettingsCategory.AUDIO_FX -> "Reverb · Spatial · 8D · Limiter"
                                     SettingsCategory.PLAYBACK_TRANSITION -> "Crossfade $crossfadeLabel"
                                 }
+                                val mupaStrings = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current
+                                val catTitle = when (cat) {
+                                    SettingsCategory.APPEARANCE -> mupaStrings.settingsAppearance
+                                    SettingsCategory.AUDIO_LAB -> mupaStrings.settingsAudioLab
+                                    SettingsCategory.HAPTIC -> mupaStrings.settingsHaptic
+                                    SettingsCategory.LIBRARY -> mupaStrings.settingsLibrary
+                                    SettingsCategory.DATA -> mupaStrings.settingsData
+                                    SettingsCategory.ENGINE -> mupaStrings.settingsEngine
+                                    SettingsCategory.ABOUT -> mupaStrings.settingsAbout
+                                    SettingsCategory.AUDIO_FX -> mupaStrings.settingsAudioFx
+                                    SettingsCategory.PLAYBACK_TRANSITION -> mupaStrings.settingsTransition
+                                }
                                 SettingsCategoryBox(
-                                    title = cat.title,
+                                    title = catTitle,
                                     subtitle = summary,
                                     icon = cat.icon,
                                     onClick = { activeCategory = cat },
@@ -1162,8 +1187,55 @@ fun SettingsScreen(
                     }
                 }
 
-                // Sub-halaman: Tampilan & Tema (isi Themes + Tampilan tetap sama)
+                // Sub-halaman: Tampilan & Tema (isi Themes + Bahasa + Tampilan tetap sama)
                 if (currentCategory == SettingsCategory.APPEARANCE) {
+                    item(key = "group_app_language") {
+                        val mupaStrings = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current
+                        SettingsGroupCard(title = mupaStrings.languageTitle) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = mupaStrings.languageSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    com.xeno.mupa.core.model.MupaAppLanguage.entries.forEach { lang ->
+                                        val selected = preferences.appLanguage == lang
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(MupaRadii.Pill)
+                                                .background(
+                                                    if (selected) themePrimary.copy(alpha = 0.22f)
+                                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+                                                )
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = if (selected) themePrimary.copy(alpha = 0.60f)
+                                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                                    shape = MupaRadii.Pill,
+                                                )
+                                                .clickable { onAppLanguageChange(lang) }
+                                                .padding(vertical = 10.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = lang.nativeLabel,
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                ),
+                                                color = if (selected) themePrimary else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     item(key = "group_themes") {
                         SettingsGroupCard(title = "Themes") {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

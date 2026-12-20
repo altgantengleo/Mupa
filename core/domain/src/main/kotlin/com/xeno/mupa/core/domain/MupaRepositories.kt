@@ -61,6 +61,7 @@ interface PreferencesRepository {
     suspend fun setFullPlayerStyle(style: FullPlayerStyle) = Unit
     suspend fun setTopSheetStyle(style: TopSheetStyle) = Unit
     suspend fun setSearchRegion(region: SearchRegion) = Unit
+    suspend fun setAppLanguage(language: com.xeno.mupa.core.model.MupaAppLanguage) = Unit
     suspend fun setOledMode(enabled: Boolean)
     suspend fun setAuroraEnabled(enabled: Boolean)
     suspend fun setPerformanceMode(enabled: Boolean)

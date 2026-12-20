@@ -109,6 +109,7 @@ fun MupaApp(
     onFullPlayerStyleChange: (com.xeno.mupa.core.model.FullPlayerStyle) -> Unit = {},
     onTopSheetStyleChange: (TopSheetStyle) -> Unit = {},
     onSearchRegionChange: (com.xeno.mupa.core.model.SearchRegion) -> Unit = {},
+    onAppLanguageChange: (com.xeno.mupa.core.model.MupaAppLanguage) -> Unit = {},
     onOledModeChange: (Boolean) -> Unit,
     onAuroraEnabledChange: (Boolean) -> Unit,
     onPerformanceModeChange: (Boolean) -> Unit,
@@ -282,6 +283,10 @@ fun MupaApp(
         intensity = uiState.preferences.hapticIntensity,
     )
 
+    val mupaStrings = remember(uiState.preferences.appLanguage) {
+        com.xeno.mupa.core.designsystem.theme.MupaStrings.forLanguage(uiState.preferences.appLanguage)
+    }
+
     CompositionLocalProvider(
         LocalPlayerChromeInsets provides chromeInsets,
         LocalMupaHazeState provides hazeState,
@@ -289,6 +294,7 @@ fun MupaApp(
         LocalMupaThermalSaver provides isThermalSaver,
         LocalMupaHomeTopBlurAlpha provides homeTopBlurAlpha,
         LocalMupaHaptics provides mupaHaptics,
+        com.xeno.mupa.core.designsystem.theme.LocalMupaStrings provides mupaStrings,
     ) {
         Box(
             modifier = modifier
@@ -344,6 +350,7 @@ fun MupaApp(
                     onFullPlayerStyleChange = onFullPlayerStyleChange,
                     onTopSheetStyleChange = onTopSheetStyleChange,
                     onSearchRegionChange = onSearchRegionChange,
+                    onAppLanguageChange = onAppLanguageChange,
                     onOledModeChange = onOledModeChange,
                     onAuroraEnabledChange = onAuroraEnabledChange,
                     onPerformanceModeChange = onPerformanceModeChange,
