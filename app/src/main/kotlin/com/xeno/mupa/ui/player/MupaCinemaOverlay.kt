@@ -69,6 +69,7 @@ import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
@@ -331,7 +332,11 @@ fun MupaCinemaOverlay(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Keluar dari mode Cinema",
+                            contentDescription = mupaTr(
+                                id = "Keluar dari mode Cinema",
+                                en = "Exit Cinema mode",
+                                zh = "退出影院模式",
+                            ),
                             tint = Color.White,
                             modifier = Modifier.size(28.dp),
                         )
@@ -343,7 +348,7 @@ fun MupaCinemaOverlay(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            text = "CINEMA",
+                            text = mupaTr(id = "CINEMA", en = "CINEMA", zh = "影院"),
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.72f),
                         )
@@ -396,7 +401,7 @@ fun MupaCinemaOverlay(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.SkipPrevious,
-                                contentDescription = "Sebelumnya",
+                                contentDescription = mupaTr(id = "Sebelumnya", en = "Previous", zh = "上一首"),
                                 tint = Color.White,
                                 modifier = Modifier.size(32.dp),
                             )
@@ -415,7 +420,11 @@ fun MupaCinemaOverlay(
                         ) {
                             Icon(
                                 imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (playerState.isPlaying) "Jeda" else "Putar",
+                                contentDescription = if (playerState.isPlaying) {
+                                    mupaTr(id = "Jeda", en = "Pause", zh = "暂停")
+                                } else {
+                                    mupaTr(id = "Putar", en = "Play", zh = "播放")
+                                },
                                 tint = MupaPalette.LogoCharcoal,
                                 modifier = Modifier.size(32.dp),
                             )
@@ -430,7 +439,7 @@ fun MupaCinemaOverlay(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.SkipNext,
-                                contentDescription = "Berikutnya",
+                                contentDescription = mupaTr(id = "Berikutnya", en = "Next", zh = "下一首"),
                                 tint = Color.White,
                                 modifier = Modifier.size(32.dp),
                             )

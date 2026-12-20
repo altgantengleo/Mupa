@@ -124,12 +124,15 @@ import com.xeno.mupa.core.designsystem.component.MupaSourceSwitch
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
 import com.xeno.mupa.core.designsystem.component.UltraDynamicBackground
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
+import com.xeno.mupa.core.designsystem.theme.LocalMupaLanguage
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaSpacing
 import com.xeno.mupa.core.designsystem.theme.UltraDynamicPalette
 import com.xeno.mupa.core.designsystem.theme.UltraDynamicPaletteCache
+import com.xeno.mupa.core.designsystem.theme.mupaText
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.domain.ArtistRepository
 import com.xeno.mupa.core.domain.MusicSource
 import com.xeno.mupa.core.domain.PreferencesRepository
@@ -166,6 +169,115 @@ enum class HomeMood(val id: String, val label: String) {
     VIRAL("viral", "Viral"),
     FOCUS("focus", "Fokus"),
     INDIE("indie", "Indie"),
+}
+
+@Composable
+private fun HomeMood.localizedLabel(): String = when (this) {
+    HomeMood.FOR_YOU -> mupaTr(id = "Untukmu", en = "For You", zh = "为你推荐")
+    HomeMood.CHILL -> mupaTr(id = "Santai", en = "Chill", zh = "放松")
+    HomeMood.ENERGETIC -> mupaTr(id = "Energi", en = "Energy", zh = "活力")
+    HomeMood.VIRAL -> mupaTr(id = "Viral", en = "Viral", zh = "热门")
+    HomeMood.FOCUS -> mupaTr(id = "Fokus", en = "Focus", zh = "专注")
+    HomeMood.INDIE -> mupaTr(id = "Indie", en = "Indie", zh = "独立")
+}
+
+@Composable
+private fun com.xeno.mupa.data.offline.OfflineArtistOriginFilter.localizedLabel(): String = when (this) {
+    com.xeno.mupa.data.offline.OfflineArtistOriginFilter.ALL -> mupaTr(id = "Semua", en = "All", zh = "全部")
+    com.xeno.mupa.data.offline.OfflineArtistOriginFilter.DOWNLOADS -> mupaTr(id = "Unduhan", en = "Downloads", zh = "已下载")
+    com.xeno.mupa.data.offline.OfflineArtistOriginFilter.FOLDERS -> mupaTr(id = "Folder", en = "Folders", zh = "文件夹")
+}
+
+@Composable
+private fun localizeHomeGreeting(raw: String): String = when (raw) {
+    "Selamat datang", "Welcome", "欢迎" -> mupaTr(id = "Selamat datang", en = "Welcome", zh = "欢迎")
+    "Selamat pagi", "Selamat siang", "Selamat sore", "Selamat malam",
+    "Good morning", "Good afternoon", "Good evening",
+    "早上好", "中午好", "下午好", "晚上好",
+    -> when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+        in 4..10 -> mupaTr(id = "Selamat pagi", en = "Good morning", zh = "早上好")
+        in 11..14 -> mupaTr(id = "Selamat siang", en = "Good afternoon", zh = "中午好")
+        in 15..17 -> mupaTr(id = "Selamat sore", en = "Good afternoon", zh = "下午好")
+        else -> mupaTr(id = "Selamat malam", en = "Good evening", zh = "晚上好")
+    }
+    else -> raw
+}
+
+@Composable
+private fun localizeHomeError(raw: String?): String? = when (raw) {
+    "Gagal memuat beranda.", "Failed to load Home.", "加载首页失败。" -> mupaTr(
+        id = "Gagal memuat beranda.",
+        en = "Failed to load Home.",
+        zh = "加载首页失败。",
+    )
+    else -> raw
+}
+
+@Composable
+private fun localizeHomeShelfTitle(shelf: Playlist): String = when {
+    shelf.id == "shelf_mix_mupa" -> mupaTr(id = "Mix Offline Mupa", en = "Mupa Offline Mix", zh = "Mupa 离线混音")
+    shelf.id == "shelf_offline_downloads" -> mupaTr(id = "Unduhan Offline", en = "Offline Downloads", zh = "离线下载")
+    shelf.id == "shelf_local_imported" -> mupaTr(id = "Lagu Diimpor", en = "Imported Songs", zh = "已导入歌曲")
+    shelf.id == "shelf_offline_favorites" -> mupaTr(id = "Favorit Offline", en = "Offline Favorites", zh = "离线收藏")
+    shelf.id == "shelf_offline_top_artist" -> {
+        val artistName = shelf.title
+            .removePrefix("Pilihan ")
+            .removePrefix("Top Pick: ")
+            .removePrefix("精选 · ")
+        mupaTr(id = "Pilihan $artistName", en = "Top Pick: $artistName", zh = "精选 · $artistName")
+    }
+    shelf.id.startsWith("shelf_taste_") -> {
+        val sceneLabel = shelf.title.substringAfter(" · ", shelf.title)
+        mupaTr(id = "Sesuai Seleramu · $sceneLabel", en = "Your Taste · $sceneLabel", zh = "符合口味 · $sceneLabel")
+    }
+    else -> shelf.title
+}
+
+@Composable
+private fun localizeHomeShelfSubtitle(shelf: Playlist): String {
+    val rawSubtitle = shelf.subtitle.orEmpty()
+    val countStr = Regex("\\d+").find(rawSubtitle)?.value ?: "${shelf.tracks.size}"
+    return when {
+        shelf.id == "shelf_mix_mupa" -> mupaTr(
+            id = "$countStr lagu siap putar tanpa internet",
+            en = "$countStr songs ready to play offline",
+            zh = "$countStr 首歌曲可离线播放",
+        )
+        shelf.id == "shelf_offline_downloads" -> mupaTr(
+            id = "$countStr lagu tersimpan · 0 kuota",
+            en = "$countStr songs saved · 0 data used",
+            zh = "已保存 $countStr 首 · 零流量",
+        )
+        shelf.id == "shelf_local_imported" -> mupaTr(
+            id = "$countStr file audio lokal dari perangkatmu",
+            en = "$countStr local audio files from your device",
+            zh = "$countStr 个设备本地音频文件",
+        )
+        shelf.id == "shelf_offline_top_artist" -> mupaTr(
+            id = "$countStr lagu offline dari artis teratasmu",
+            en = "$countStr offline songs from your top artist",
+            zh = "来自你最常听艺人的 $countStr 首离线歌曲",
+        )
+        shelf.id == "shelf_offline_favorites" -> mupaTr(
+            id = "$countStr lagu kesukaanmu yang siap diputar",
+            en = "$countStr favorite songs ready to play",
+            zh = "$countStr 首收藏歌曲随时可播",
+        )
+        shelf.id.startsWith("shelf_taste_") -> {
+            val tag = rawSubtitle.substringBefore(" (")
+            val pct = Regex("(\\d+)%").find(rawSubtitle)?.groupValues?.get(1)
+            if (pct != null) {
+                mupaTr(
+                    id = "$tag ($pct% di DNA seleramu)",
+                    en = "$tag ($pct% of your taste DNA)",
+                    zh = "$tag（占你音乐偏好 $pct%）",
+                )
+            } else {
+                rawSubtitle
+            }
+        }
+        else -> rawSubtitle
+    }
 }
 
 enum class HomeHeroKind {
@@ -511,8 +623,12 @@ class HomeViewModel @Inject constructor(
         val mixHero = if (heroPool.isNotEmpty()) {
             Playlist(
                 id = "shelf_mix_mupa",
-                title = "Mix Offline Mupa",
-                subtitle = "${heroPool.size} lagu siap putar tanpa internet",
+                title = mupaText(id = "Mix Offline Mupa", en = "Mupa Offline Mix", zh = "Mupa 离线混音"),
+                subtitle = mupaText(
+                    id = "${heroPool.size} lagu siap putar tanpa internet",
+                    en = "${heroPool.size} songs ready to play offline",
+                    zh = "${heroPool.size} 首歌曲可离线播放",
+                ),
                 tracks = heroPool.take(24),
                 isSystemGenerated = true,
             )
@@ -564,8 +680,12 @@ class HomeViewModel @Inject constructor(
                 add(
                     Playlist(
                         id = "shelf_offline_downloads",
-                        title = "Unduhan Offline",
-                        subtitle = "${offlineTracks.size} lagu tersimpan · 0 kuota",
+                        title = mupaText(id = "Unduhan Offline", en = "Offline Downloads", zh = "离线下载"),
+                        subtitle = mupaText(
+                            id = "${offlineTracks.size} lagu tersimpan · 0 kuota",
+                            en = "${offlineTracks.size} songs saved · 0 data used",
+                            zh = "已保存 ${offlineTracks.size} 首 · 零流量",
+                        ),
                         tracks = offlineTracks.take(20),
                         isSystemGenerated = true,
                     ),
@@ -576,8 +696,12 @@ class HomeViewModel @Inject constructor(
                 add(
                     Playlist(
                         id = "shelf_local_imported",
-                        title = "Lagu Diimpor",
-                        subtitle = "${localTracks.size} file audio lokal dari perangkatmu",
+                        title = mupaText(id = "Lagu Diimpor", en = "Imported Songs", zh = "已导入歌曲"),
+                        subtitle = mupaText(
+                            id = "${localTracks.size} file audio lokal dari perangkatmu",
+                            en = "${localTracks.size} local audio files from your device",
+                            zh = "${localTracks.size} 个设备本地音频文件",
+                        ),
                         tracks = newestImported.take(20),
                         isSystemGenerated = true,
                     ),
@@ -588,8 +712,16 @@ class HomeViewModel @Inject constructor(
                 add(
                     Playlist(
                         id = "shelf_offline_top_artist",
-                        title = "Pilihan ${topLocalArtist.artist.name}",
-                        subtitle = "${topLocalArtist.tracks.size} lagu offline dari artis teratasmu",
+                        title = mupaText(
+                            id = "Pilihan ${topLocalArtist.artist.name}",
+                            en = "Top Pick: ${topLocalArtist.artist.name}",
+                            zh = "精选 · ${topLocalArtist.artist.name}",
+                        ),
+                        subtitle = mupaText(
+                            id = "${topLocalArtist.tracks.size} lagu offline dari artis teratasmu",
+                            en = "${topLocalArtist.tracks.size} offline songs from your top artist",
+                            zh = "来自你最常听艺人的 ${topLocalArtist.tracks.size} 首离线歌曲",
+                        ),
                         tracks = topLocalArtist.tracks.take(15),
                         isSystemGenerated = true,
                     ),
@@ -600,8 +732,12 @@ class HomeViewModel @Inject constructor(
                 add(
                     Playlist(
                         id = "shelf_offline_favorites",
-                        title = "Favorit Offline",
-                        subtitle = "${favOffline.size} lagu kesukaanmu yang siap diputar",
+                        title = mupaText(id = "Favorit Offline", en = "Offline Favorites", zh = "离线收藏"),
+                        subtitle = mupaText(
+                            id = "${favOffline.size} lagu kesukaanmu yang siap diputar",
+                            en = "${favOffline.size} favorite songs ready to play",
+                            zh = "${favOffline.size} 首收藏歌曲随时可播",
+                        ),
                         tracks = favOffline.take(20),
                         isSystemGenerated = true,
                     ),
@@ -824,8 +960,16 @@ class HomeViewModel @Inject constructor(
                         if (tasteTracks.size >= 3) {
                             Playlist(
                                 id = "shelf_taste_${topTaste.scene.name.lowercase()}",
-                                title = "Sesuai Seleramu · ${topTaste.scene.label}",
-                                subtitle = "${topTaste.scene.tag} (${topTaste.percentage}% di DNA seleramu)",
+                                title = mupaText(
+                                    id = "Sesuai Seleramu · ${topTaste.scene.label}",
+                                    en = "Your Taste · ${topTaste.scene.label}",
+                                    zh = "符合口味 · ${topTaste.scene.label}",
+                                ),
+                                subtitle = mupaText(
+                                    id = "${topTaste.scene.tag} (${topTaste.percentage}% di DNA seleramu)",
+                                    en = "${topTaste.scene.tag} (${topTaste.percentage}% of your taste DNA)",
+                                    zh = "${topTaste.scene.tag}（占你音乐偏好 ${topTaste.percentage}%）",
+                                ),
                                 tracks = tasteTracks,
                                 isSystemGenerated = true,
                             )
@@ -878,7 +1022,11 @@ class HomeViewModel @Inject constructor(
                             activeSource = source,
                             isLoading = false,
                             isRefreshing = false,
-                            errorMessage = err.message ?: "Gagal memuat beranda.",
+                            errorMessage = err.message ?: mupaText(
+                                id = "Gagal memuat beranda.",
+                                en = "Failed to load Home.",
+                                zh = "加载首页失败。",
+                            ),
                         )
                     }
                 }
@@ -900,9 +1048,13 @@ class HomeViewModel @Inject constructor(
         return HomeHeroPage(
             id = "hero_artist_${spotlightArtist.id}",
             kind = HomeHeroKind.ARTIST_SPOTLIGHT,
-            kicker = "SOROTAN ARTIS",
+            kicker = mupaText(id = "SOROTAN ARTIS", en = "ARTIST SPOTLIGHT", zh = "艺人精选"),
             title = spotlightArtist.name,
-            subtitle = "${tracks.size} lagu pilihan · Bergilir harian dari artis favoritmu",
+            subtitle = mupaText(
+                id = "${tracks.size} lagu pilihan · Bergilir harian dari artis favoritmu",
+                en = "${tracks.size} picked songs · Rotates daily from your favorite artists",
+                zh = "${tracks.size} 首精选歌曲 · 每日从你关注的艺人中轮换",
+            ),
             artworkUrl = spotlightArtist.artworkUrl ?: tracks.firstOrNull()?.artworkUrl,
             tracks = tracks,
             canReshuffle = false,
@@ -912,10 +1064,10 @@ class HomeViewModel @Inject constructor(
     private fun computeGreeting(): String {
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         return when (hour) {
-            in 4..10 -> "Selamat pagi"
-            in 11..14 -> "Selamat siang"
-            in 15..17 -> "Selamat sore"
-            else -> "Selamat malam"
+            in 4..10 -> mupaText(id = "Selamat pagi", en = "Good morning", zh = "早上好")
+            in 11..14 -> mupaText(id = "Selamat siang", en = "Good afternoon", zh = "中午好")
+            in 15..17 -> mupaText(id = "Selamat sore", en = "Good afternoon", zh = "下午好")
+            else -> mupaText(id = "Selamat malam", en = "Good evening", zh = "晚上好")
         }
     }
 }
@@ -1079,7 +1231,11 @@ fun HomeScreen(
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            text = "PLAYLIST OFFLINE · ${displayTracks.size} LAGU",
+                            text = mupaTr(
+                                id = "PLAYLIST OFFLINE · ${displayTracks.size} LAGU",
+                                en = "OFFLINE PLAYLIST · ${displayTracks.size} SONGS",
+                                zh = "离线歌单 · ${displayTracks.size} 首歌曲",
+                            ),
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -1091,7 +1247,11 @@ fun HomeScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "Siap diputar tanpa koneksi internet",
+                            text = mupaTr(
+                                id = "Siap diputar tanpa koneksi internet",
+                                en = "Ready to play without internet",
+                                zh = "无需联网即可播放",
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1103,7 +1263,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         MupaPrimaryButton(
-                            text = "Putar Semua",
+                            text = mupaTr(id = "Putar Semua", en = "Play All", zh = "播放全部"),
                             icon = Icons.Rounded.PlayArrow,
                             onClick = {
                                 onPlayTrack(displayTracks, 0)
@@ -1112,7 +1272,7 @@ fun HomeScreen(
                             modifier = Modifier.weight(1f),
                         )
                         MupaSecondaryButton(
-                            text = "Acak",
+                            text = mupaTr(id = "Acak", en = "Shuffle", zh = "随机"),
                             icon = Icons.Rounded.Shuffle,
                             onClick = {
                                 onPlayTrack(displayTracks.shuffled(), 0)
@@ -1130,7 +1290,7 @@ fun HomeScreen(
                             key = { idx, tr -> "off_pl_trk_${pl.id}_${tr.id}_$idx" },
                         ) { idx, tr ->
                             val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
-                            val tag = if (tr.sourceType == AudioSourceType.LOCAL) "Lokal" else "Offline"
+                            val tag = if (tr.sourceType == AudioSourceType.LOCAL) mupaTr(id = "Lokal", en = "Local", zh = "本地") else mupaTr(id = "Offline", en = "Offline", zh = "离线")
                             MupaTrackRow(
                                 title = disp.title,
                                 subtitle = "$tag · ${disp.subtitle}",
@@ -1149,8 +1309,16 @@ fun HomeScreen(
                 } else {
                     MupaEmptyState(
                         icon = Icons.Rounded.LibraryMusic,
-                        title = "Playlist belum memiliki lagu offline",
-                        subtitle = "Unduh lagu atau tambahkan file lokal ke playlist ini.",
+                        title = mupaTr(
+                            id = "Playlist belum memiliki lagu offline",
+                            en = "No offline songs in this playlist",
+                            zh = "此歌单暂无离线歌曲",
+                        ),
+                        subtitle = mupaTr(
+                            id = "Unduh lagu atau tambahkan file lokal ke playlist ini.",
+                            en = "Download songs or add local files to this playlist.",
+                            zh = "请下载歌曲或向此歌单添加本地文件。",
+                        ),
                     )
                 }
             }
@@ -1185,7 +1353,11 @@ fun HomeScreen(
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            text = "DI PERANGKATMU · ${group.tracks.size} LAGU",
+                            text = mupaTr(
+                                id = "DI PERANGKATMU · ${group.tracks.size} LAGU",
+                                en = "ON DEVICE · ${group.tracks.size} SONGS",
+                                zh = "设备本地 · ${group.tracks.size} 首歌曲",
+                            ),
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -1197,7 +1369,11 @@ fun HomeScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "Hanya lagu offline & impor yang tersimpan di HP ini",
+                            text = mupaTr(
+                                id = "Hanya lagu offline & impor yang tersimpan di HP ini",
+                                en = "Only offline & imported songs stored on this device",
+                                zh = "仅显示保存在此设备上的离线与导入歌曲",
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1208,7 +1384,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     MupaPrimaryButton(
-                        text = "Putar Semua",
+                        text = mupaTr(id = "Putar Semua", en = "Play All", zh = "播放全部"),
                         icon = Icons.Rounded.PlayArrow,
                         onClick = {
                             onPlayTrack(group.tracks, 0)
@@ -1217,7 +1393,7 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f),
                     )
                     MupaSecondaryButton(
-                        text = "Acak",
+                        text = mupaTr(id = "Acak", en = "Shuffle", zh = "随机"),
                         icon = Icons.Rounded.Shuffle,
                         onClick = {
                             onPlayTrack(group.tracks.shuffled(), 0)
@@ -1235,7 +1411,7 @@ fun HomeScreen(
                         key = { _, tr -> "off_art_trk_${tr.id}" },
                     ) { idx, tr ->
                         val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
-                        val tag = if (tr.sourceType == AudioSourceType.LOCAL) "Lokal" else "Offline"
+                        val tag = if (tr.sourceType == AudioSourceType.LOCAL) mupaTr(id = "Lokal", en = "Local", zh = "本地") else mupaTr(id = "Offline", en = "Offline", zh = "离线")
                         MupaTrackRow(
                             title = disp.title,
                             subtitle = "$tag · ${disp.subtitle}",
@@ -1273,7 +1449,9 @@ fun HomeScreen(
         topBlurAlphaState?.floatValue = statusScrimAlpha
     }
 
-    val heroPages = remember(uiState.mixHero, uiState.shelves, uiState.recentlyPlayedTracks, continueTrack, continueQueue, continueIndex, stripArtistName) {
+    val appLanguage = LocalMupaLanguage.current
+    val localizedGreeting = localizeHomeGreeting(uiState.greeting)
+    val heroPages = remember(uiState.mixHero, uiState.shelves, uiState.recentlyPlayedTracks, continueTrack, continueQueue, continueIndex, stripArtistName, appLanguage) {
         // Hero Beranda menampilkan HANYA lagu terakhir yang diputar (bukan Mix Mupa) sesuai arahan user.
         // Bila belum ada lagu yang diputar pada sesi ini, fallback ke lagu pertama yang tersedia agar Hero tetap rapi.
         val fallbackPool = uiState.mixHero?.tracks?.takeIf { it.isNotEmpty() }
@@ -1301,12 +1479,24 @@ fun HomeScreen(
                     id = "hero_last_played_${targetTrack.id}",
                     trackId = targetTrack.id,
                     kind = HomeHeroKind.CONTINUE_LISTENING,
-                    kicker = if (continueTrack != null) "TERAKHIR DIPUTAR" else "SIAP DIPUTAR",
+                    kicker = if (continueTrack != null) {
+                        mupaText(id = "TERAKHIR DIPUTAR", en = "LAST PLAYED", zh = "最近播放")
+                    } else {
+                        mupaText(id = "SIAP DIPUTAR", en = "READY TO PLAY", zh = "随时可播")
+                    },
                     title = display.title,
                     subtitle = if (continueTrack != null) {
-                        "Lanjutkan mendengarkan · ${display.subtitle}"
+                        mupaText(
+                            id = "Lanjutkan mendengarkan · ${display.subtitle}",
+                            en = "Continue listening · ${display.subtitle}",
+                            zh = "继续收听 · ${display.subtitle}",
+                        )
                     } else {
-                        "${display.subtitle} · Putar sekarang"
+                        mupaText(
+                            id = "${display.subtitle} · Putar sekarang",
+                            en = "${display.subtitle} · Play now",
+                            zh = "${display.subtitle} · 立即播放",
+                        )
                     },
                     artworkUrl = targetTrack.artworkUrl,
                     tracks = queueToPlay,
@@ -1371,7 +1561,7 @@ fun HomeScreen(
                         item(key = "home_hero_carousel", contentType = "home_hero") {
                             HomeEdgeToEdgeHeroCarousel(
                                 pages = heroPages,
-                                greeting = uiState.greeting,
+                                greeting = localizedGreeting,
                                 activeSource = uiState.activeSource,
                                 heroHeight = heroHeight,
                                 topInset = topInset,
@@ -1396,7 +1586,7 @@ fun HomeScreen(
                     } else {
                         item(key = "home_offline_topbar") {
                             HomeFallbackTopBar(
-                                greeting = uiState.greeting,
+                                greeting = localizedGreeting,
                                 activeSource = uiState.activeSource,
                                 topInset = topInset,
                                 onSwitchSource = onToggleSource,
@@ -1418,7 +1608,7 @@ fun HomeScreen(
                     item(key = "home_loading_hero") {
                         Column {
                             HomeFallbackTopBar(
-                                greeting = uiState.greeting,
+                                greeting = localizedGreeting,
                                 activeSource = uiState.activeSource,
                                 topInset = topInset,
                                 onSwitchSource = onToggleSource,
@@ -1449,7 +1639,7 @@ fun HomeScreen(
                 uiState.errorMessage != null && !hasContent -> {
                     item(key = "home_error_top") {
                         HomeFallbackTopBar(
-                            greeting = uiState.greeting,
+                            greeting = localizedGreeting,
                             activeSource = uiState.activeSource,
                             topInset = topInset,
                             onSwitchSource = onToggleSource,
@@ -1457,7 +1647,7 @@ fun HomeScreen(
                     }
                     item(key = "home_error") {
                         MupaErrorState(
-                            message = uiState.errorMessage,
+                            message = localizeHomeError(uiState.errorMessage).orEmpty(),
                             onRetry = onRetry,
                             modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                         )
@@ -1467,7 +1657,7 @@ fun HomeScreen(
                 !hasContent -> {
                     item(key = "home_empty_top") {
                         HomeFallbackTopBar(
-                            greeting = uiState.greeting,
+                            greeting = localizedGreeting,
                             activeSource = uiState.activeSource,
                             topInset = topInset,
                             onSwitchSource = onToggleSource,
@@ -1478,19 +1668,35 @@ fun HomeScreen(
                             if (uiState.activeSource == AudioSourceType.LOCAL) {
                                 MupaEmptyState(
                                     icon = Icons.Rounded.LibraryMusic,
-                                    title = "Pustaka lokal masih kosong",
-                                    subtitle = "Import file audio atau folder musik dari perangkatmu untuk mulai meracik Mix Mupa offline.",
-                                    actionLabel = "Import Lagu",
+                                    title = mupaTr(
+                                        id = "Pustaka lokal masih kosong",
+                                        en = "Local library is empty",
+                                        zh = "本地曲库为空",
+                                    ),
+                                    subtitle = mupaTr(
+                                        id = "Import file audio atau folder musik dari perangkatmu untuk mulai meracik Mix Mupa offline.",
+                                        en = "Import audio files or a music folder from your device to build your offline Mupa Mix.",
+                                        zh = "从设备导入音频文件或音乐文件夹，开启 Mupa 离线混音。",
+                                    ),
+                                    actionLabel = mupaTr(id = "Import Lagu", en = "Import Songs", zh = "导入歌曲"),
                                     onAction = onImportLocalFiles,
-                                    secondaryActionLabel = "Import Folder",
+                                    secondaryActionLabel = mupaTr(id = "Import Folder", en = "Import Folder", zh = "导入文件夹"),
                                     onSecondaryAction = onImportLocalFolder,
                                 )
                             } else {
                                 MupaEmptyState(
                                     icon = Icons.Rounded.Cloud,
-                                    title = "Belum ada rekomendasi",
-                                    subtitle = "Periksa koneksi internetmu atau muat ulang Beranda.",
-                                    actionLabel = "Coba lagi",
+                                    title = mupaTr(
+                                        id = "Belum ada rekomendasi",
+                                        en = "No recommendations yet",
+                                        zh = "暂无推荐",
+                                    ),
+                                    subtitle = mupaTr(
+                                        id = "Periksa koneksi internetmu atau muat ulang Beranda.",
+                                        en = "Check your internet connection or reload Home.",
+                                        zh = "请检查网络连接或刷新首页。",
+                                    ),
+                                    actionLabel = mupaTr(id = "Coba lagi", en = "Try again", zh = "重试"),
                                     onAction = onRetry,
                                 )
                             }
@@ -1503,7 +1709,7 @@ fun HomeScreen(
                         item(key = "home_hero_carousel", contentType = "home_hero") {
                             HomeEdgeToEdgeHeroCarousel(
                                 pages = heroPages,
-                                greeting = uiState.greeting,
+                                greeting = localizedGreeting,
                                 activeSource = uiState.activeSource,
                                 heroHeight = heroHeight,
                                 topInset = topInset,
@@ -1528,7 +1734,7 @@ fun HomeScreen(
                     } else {
                         item(key = "home_header_fallback") {
                             HomeFallbackTopBar(
-                                greeting = uiState.greeting,
+                                greeting = localizedGreeting,
                                 activeSource = uiState.activeSource,
                                 topInset = topInset,
                                 onSwitchSource = onToggleSource,
@@ -1546,7 +1752,11 @@ fun HomeScreen(
                                 if (uiState.allOfflinePlayableTracks.isNotEmpty()) {
                                     item(key = "off_shuffle_all") {
                                         MupaFilterChip(
-                                            label = "Acak Offline (${uiState.allOfflinePlayableTracks.size})",
+                                            label = mupaTr(
+                                                id = "Acak Offline (${uiState.allOfflinePlayableTracks.size})",
+                                                en = "Shuffle Offline (${uiState.allOfflinePlayableTracks.size})",
+                                                zh = "离线随机 (${uiState.allOfflinePlayableTracks.size})",
+                                            ),
                                             selected = true,
                                             leadingIcon = Icons.Rounded.Shuffle,
                                             onClick = { onPlayTrack(uiState.allOfflinePlayableTracks.shuffled(), 0) },
@@ -1555,7 +1765,7 @@ fun HomeScreen(
                                 }
                                 item(key = "off_import_files") {
                                     MupaFilterChip(
-                                        label = "Import Lagu",
+                                        label = mupaTr(id = "Import Lagu", en = "Import Songs", zh = "导入歌曲"),
                                         selected = false,
                                         leadingIcon = Icons.Rounded.FileUpload,
                                         onClick = onImportLocalFiles,
@@ -1563,7 +1773,7 @@ fun HomeScreen(
                                 }
                                 item(key = "off_import_folder") {
                                     MupaFilterChip(
-                                        label = "Import Folder",
+                                        label = mupaTr(id = "Import Folder", en = "Import Folder", zh = "导入文件夹"),
                                         selected = false,
                                         leadingIcon = Icons.Rounded.CreateNewFolder,
                                         onClick = onImportLocalFolder,
@@ -1571,7 +1781,7 @@ fun HomeScreen(
                                 }
                                 item(key = "off_create_playlist") {
                                     MupaFilterChip(
-                                        label = "+ Playlist Offline",
+                                        label = mupaTr(id = "+ Playlist Offline", en = "+ Offline Playlist", zh = "+ 离线歌单"),
                                         selected = false,
                                         leadingIcon = Icons.Rounded.LibraryMusic,
                                         onClick = { showOfflinePlaylistBuilder = true },
@@ -1591,7 +1801,7 @@ fun HomeScreen(
                                 ) {
                                     MupaChipRow(modifier = Modifier.weight(1f)) {
                                         MupaSegmentedTabs(
-                                            items = HomeMood.entries.map { it.label },
+                                            items = HomeMood.entries.map { it.localizedLabel() },
                                             selectedIndex = HomeMood.entries.indexOf(uiState.selectedMood).coerceAtLeast(0),
                                             onSelect = { idx ->
                                                 HomeMood.entries.getOrNull(idx)?.let(onSelectMood)
@@ -1610,7 +1820,11 @@ fun HomeScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Refresh,
-                                            contentDescription = "Segarkan rekomendasi",
+                                            contentDescription = mupaTr(
+                                                id = "Segarkan rekomendasi",
+                                                en = "Refresh recommendations",
+                                                zh = "刷新推荐",
+                                            ),
                                             tint = if (uiState.isRefreshing) {
                                                 MaterialTheme.colorScheme.primary
                                             } else {
@@ -1659,11 +1873,19 @@ fun HomeScreen(
                         item(key = "home_recently_played", contentType = "shelf_row") {
                             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 MupaSectionHeader(
-                                    title = "Baru Diputar",
+                                    title = mupaTr(id = "Baru Diputar", en = "Recently Played", zh = "最近播放"),
                                     subtitle = if (uiState.activeSource == AudioSourceType.LOCAL) {
-                                        "Riwayat putar lokal terbarumu"
+                                        mupaTr(
+                                            id = "Riwayat putar lokal terbarumu",
+                                            en = "Your latest local listening history",
+                                            zh = "你最近的本地播放记录",
+                                        )
                                     } else {
-                                        "Lagu yang baru saja kamu dengarkan"
+                                        mupaTr(
+                                            id = "Lagu yang baru saja kamu dengarkan",
+                                            en = "Songs you listened to recently",
+                                            zh = "你刚刚听过的歌曲",
+                                        )
                                     },
                                     modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                 )
@@ -1701,8 +1923,12 @@ fun HomeScreen(
                         item(key = "home_offline_playlists", contentType = "playlist_row") {
                             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 MupaSectionHeader(
-                                    title = "Playlist Offline Kamu",
-                                    subtitle = "${offlinePlaylists.size} playlist siap diputar · Ketuk untuk buka daftar lagu",
+                                    title = mupaTr(id = "Playlist Offline Kamu", en = "Your Offline Playlists", zh = "你的离线歌单"),
+                                    subtitle = mupaTr(
+                                        id = "${offlinePlaylists.size} playlist siap diputar · Ketuk untuk buka daftar lagu",
+                                        en = "${offlinePlaylists.size} playlists ready · Tap to view songs",
+                                        zh = "${offlinePlaylists.size} 个歌单可播放 · 点击查看曲目",
+                                    ),
                                     modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                 )
                                 LazyRow(
@@ -1752,7 +1978,11 @@ fun HomeScreen(
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
                                                 Text(
-                                                    text = "${offlineReadyTracks.size.takeIf { it > 0 } ?: pl.tracks.size} lagu · Offline",
+                                                    text = mupaTr(
+                                                        id = "${offlineReadyTracks.size.takeIf { it > 0 } ?: pl.tracks.size} lagu · Offline",
+                                                        en = "${offlineReadyTracks.size.takeIf { it > 0 } ?: pl.tracks.size} songs · Offline",
+                                                        zh = "${offlineReadyTracks.size.takeIf { it > 0 } ?: pl.tracks.size} 首 · 离线",
+                                                    ),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.primary,
                                                     maxLines = 1,
@@ -1783,8 +2013,12 @@ fun HomeScreen(
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 MupaSectionHeader(
-                                    title = "Daily Mix Untukmu",
-                                    subtitle = "Diracik otomatis on-device dari pola dengarmu",
+                                    title = mupaTr(id = "Daily Mix Untukmu", en = "Daily Mix for You", zh = "每日推荐混音"),
+                                    subtitle = mupaTr(
+                                        id = "Diracik otomatis on-device dari pola dengarmu",
+                                        en = "Curated on-device from your listening habits",
+                                        zh = "根据你的听歌习惯在本地自动生成",
+                                    ),
                                     modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                 )
                                 LazyRow(
@@ -1818,8 +2052,12 @@ fun HomeScreen(
                         item(key = "home_on_repeat", contentType = "shelf_row") {
                             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 MupaSectionHeader(
-                                    title = "Sering Kamu Putar",
-                                    subtitle = "Lagu favorit yang paling sering kamu ulang saat ini",
+                                    title = mupaTr(id = "Sering Kamu Putar", en = "On Repeat", zh = "常听推荐"),
+                                    subtitle = mupaTr(
+                                        id = "Lagu favorit yang paling sering kamu ulang saat ini",
+                                        en = "Favorite songs you replay the most right now",
+                                        zh = "你最近单曲循环最多的喜爱歌曲",
+                                    ),
                                     modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                 )
                                 LazyRow(
@@ -1869,13 +2107,17 @@ fun HomeScreen(
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 MupaSectionHeader(
-                                    title = "Artis di Perangkatmu",
-                                    subtitle = "${filteredHomeArtists.size} artis siap offline · Ketuk untuk lihat lagunya",
+                                    title = mupaTr(id = "Artis di Perangkatmu", en = "Artists on Device", zh = "设备上的艺人"),
+                                    subtitle = mupaTr(
+                                        id = "${filteredHomeArtists.size} artis siap offline · Ketuk untuk lihat lagunya",
+                                        en = "${filteredHomeArtists.size} artists ready offline · Tap to view songs",
+                                        zh = "${filteredHomeArtists.size} 位离线艺人 · 点击查看歌曲",
+                                    ),
                                     modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                 )
                                 Box(modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal)) {
                                     MupaSegmentedTabs(
-                                        items = com.xeno.mupa.data.offline.OfflineArtistOriginFilter.entries.map { it.label },
+                                        items = com.xeno.mupa.data.offline.OfflineArtistOriginFilter.entries.map { it.localizedLabel() },
                                         selectedIndex = homeOfflineOrigin.ordinal,
                                         onSelect = { idx ->
                                             com.xeno.mupa.data.offline.OfflineArtistOriginFilter.entries.getOrNull(idx)?.let { homeOfflineOrigin = it }
@@ -1894,9 +2136,9 @@ fun HomeScreen(
                                         val hasDl = group.tracks.any { it.sourceType == AudioSourceType.STREAMING }
                                         val hasLocal = group.tracks.any { it.sourceType == AudioSourceType.LOCAL }
                                         val originTag = when {
-                                            hasDl && hasLocal -> "Unduhan · Folder"
-                                            hasDl -> "Unduhan"
-                                            else -> "Folder"
+                                            hasDl && hasLocal -> mupaTr(id = "Unduhan · Folder", en = "Downloads · Folders", zh = "下载 · 文件夹")
+                                            hasDl -> mupaTr(id = "Unduhan", en = "Downloads", zh = "已下载")
+                                            else -> mupaTr(id = "Folder", en = "Folders", zh = "文件夹")
                                         }
                                         Column(
                                             modifier = Modifier
@@ -1942,8 +2184,12 @@ fun HomeScreen(
                         item(key = "home_spotify_recent") {
                             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 MupaSectionHeader(
-                                    title = "Lanjut dari Spotify",
-                                    subtitle = "Baru diputar di akun Spotify-mu · putar instan di Mupa",
+                                    title = mupaTr(id = "Lanjut dari Spotify", en = "Continue from Spotify", zh = "继续播放 Spotify"),
+                                    subtitle = mupaTr(
+                                        id = "Baru diputar di akun Spotify-mu · putar instan di Mupa",
+                                        en = "Recently played on Spotify · play instantly in Mupa",
+                                        zh = "Spotify 最近播放 · 在 Mupa 即刻收听",
+                                    ),
                                     modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                 )
                                 LazyRow(
@@ -1975,8 +2221,12 @@ fun HomeScreen(
                         item(key = "home_spotify_top") {
                             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 MupaSectionHeader(
-                                    title = "Favoritmu di Spotify",
-                                    subtitle = "Top Tracks pilihan dari riwayat dengarmu di Spotify",
+                                    title = mupaTr(id = "Favoritmu di Spotify", en = "Your Spotify Favorites", zh = "你在 Spotify 的最爱"),
+                                    subtitle = mupaTr(
+                                        id = "Top Tracks pilihan dari riwayat dengarmu di Spotify",
+                                        en = "Top tracks picked from your Spotify listening history",
+                                        zh = "精选自你的 Spotify 听歌记录",
+                                    ),
                                     modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                 )
                                 LazyRow(
@@ -2009,10 +2259,14 @@ fun HomeScreen(
                         item(key = shelf.id, contentType = "shelf_row") {
                             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 MupaSectionHeader(
-                                    title = shelf.title,
-                                    subtitle = shelf.subtitle,
+                                    title = localizeHomeShelfTitle(shelf),
+                                    subtitle = localizeHomeShelfSubtitle(shelf),
                                     actionText = if (shelfIdx == 0 && uiState.activeSource == AudioSourceType.STREAMING) {
-                                        if (uiState.isRefreshing) "Memuat…" else "Segarkan"
+                                        if (uiState.isRefreshing) {
+                                            mupaTr(id = "Memuat…", en = "Loading…", zh = "加载中…")
+                                        } else {
+                                            mupaTr(id = "Segarkan", en = "Refresh", zh = "刷新")
+                                        }
                                     } else {
                                         null
                                     },
@@ -2049,8 +2303,12 @@ fun HomeScreen(
                             item(key = "home_related_artists") {
                                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                     MupaSectionHeader(
-                                        title = "Artis Mirip Favoritmu",
-                                        subtitle = "Ketuk untuk melihat diskografi resmi mereka",
+                                        title = mupaTr(id = "Artis Mirip Favoritmu", en = "Artists Like Your Favorites", zh = "类似你喜欢的艺人"),
+                                        subtitle = mupaTr(
+                                            id = "Ketuk untuk melihat diskografi resmi mereka",
+                                            en = "Tap to explore their official discography",
+                                            zh = "点击查看他们的官方作品集",
+                                        ),
                                         modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                     )
                                     LazyRow(
@@ -2303,7 +2561,7 @@ private fun HomeDailyMixMosaicCard(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = "Putar ${mix.title}",
+                    contentDescription = mupaTr(id = "Putar ${mix.title}", en = "Play ${mix.title}", zh = "播放 ${mix.title}"),
                     tint = Color.Black,
                     modifier = Modifier.size(20.dp),
                 )
@@ -2364,7 +2622,11 @@ private fun HomeNoInternetNotice(
                 com.xeno.mupa.ui.components.MupaPoppingMascot(
                     pose = com.xeno.mupa.ui.components.MiyuPose.CHIBI_BOX,
                     size = 74.dp,
-                    quips = listOf("Offline aman! :3", "Putar unduhanmu~", "Sinyal lagi istirahat"),
+                    quips = listOf(
+                        mupaTr(id = "Offline aman! :3", en = "Offline ready! :3", zh = "离线安心听！:3"),
+                        mupaTr(id = "Putar unduhanmu~", en = "Play your downloads~", zh = "播放你的下载吧~"),
+                        mupaTr(id = "Sinyal lagi istirahat", en = "Signal's taking a nap", zh = "信号正在休息"),
+                    ),
                 )
             } else {
                 Box(
@@ -2377,7 +2639,7 @@ private fun HomeNoInternetNotice(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.WifiOff,
-                        contentDescription = "Tidak ada internet",
+                        contentDescription = mupaTr(id = "Tidak ada internet", en = "No internet", zh = "无网络连接"),
                         tint = Color(0xFFFCA5A5),
                         modifier = Modifier.size(22.dp),
                     )
@@ -2388,14 +2650,18 @@ private fun HomeNoInternetNotice(
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
-                    text = "Kamu sedang offline",
+                    text = mupaTr(id = "Kamu sedang offline", en = "You're offline", zh = "当前处于离线状态"),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "Mode Awan butuh internet. Beralih ke Ponsel untuk putar lagu lokal & unduhan offline.",
+                    text = mupaTr(
+                        id = "Mode Awan butuh internet. Beralih ke Ponsel untuk putar lagu lokal & unduhan offline.",
+                        en = "Cloud mode needs internet. Switch to Device for local songs & offline downloads.",
+                        zh = "云端模式需要联网，切换至本地模式可播放本地与已下载歌曲。",
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
@@ -2417,7 +2683,7 @@ private fun HomeNoInternetNotice(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "Pindah ke Ponsel",
+                    text = mupaTr(id = "Pindah ke Ponsel", en = "Switch to Device", zh = "切换至本地"),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onPrimary,
                     maxLines = 1,
@@ -2434,7 +2700,7 @@ private fun HomeNoInternetNotice(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "Coba Lagi",
+                    text = mupaTr(id = "Coba Lagi", en = "Try Again", zh = "重试"),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -3053,7 +3319,7 @@ private fun HomeEdgeToEdgeHeroCarousel(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             MupaPrimaryButton(
-                                text = "Putar",
+                                text = mupaTr(id = "Putar", en = "Play", zh = "播放"),
                                 icon = Icons.Rounded.PlayArrow,
                                 onClick = { onPlayPage(page) },
                             )
@@ -3068,7 +3334,11 @@ private fun HomeEdgeToEdgeHeroCarousel(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = "Racik ulang Mix Mupa",
+                                        contentDescription = mupaTr(
+                                            id = "Racik ulang Mix Mupa",
+                                            en = "Remix Mupa Mix",
+                                            zh = "重新生成 Mupa 混音",
+                                        ),
                                         tint = MupaPalette.TextPrimary,
                                         modifier = Modifier.size(22.dp),
                                     )

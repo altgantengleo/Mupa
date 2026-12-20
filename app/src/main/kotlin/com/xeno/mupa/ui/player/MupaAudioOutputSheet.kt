@@ -66,6 +66,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.xeno.mupa.core.designsystem.theme.mupaText
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 
 enum class MupaAudioOutputKind {
     SPEAKER,
@@ -93,12 +95,12 @@ data class MupaAudioOutputSnapshot(
 
     val compactLabel: String
         get() = when (activeDevice.kind) {
-            MupaAudioOutputKind.SPEAKER -> "Output"
+            MupaAudioOutputKind.SPEAKER -> mupaText(id = "Output", en = "Output", zh = "输出")
             MupaAudioOutputKind.BLUETOOTH -> activeDevice.name
                 .takeIf { it.isNotBlank() && !it.equals("Bluetooth", ignoreCase = true) }
                 ?.take(10)
                 ?: "Bluetooth"
-            MupaAudioOutputKind.WIRED -> "Headset"
+            MupaAudioOutputKind.WIRED -> mupaText(id = "Headset", en = "Headset", zh = "耳机")
             MupaAudioOutputKind.USB -> "USB Audio"
         }
 
@@ -149,7 +151,9 @@ private fun inspectAudioOutputs(context: Context): MupaAudioOutputSnapshot {
             AudioDeviceInfo.TYPE_BLE_HEADSET,
             AudioDeviceInfo.TYPE_BLE_SPEAKER,
             -> {
-                val label = rawName.ifBlank { btNameFallback ?: "Audio Bluetooth" }
+                val label = rawName.ifBlank {
+                    btNameFallback ?: mupaText(id = "Audio Bluetooth", en = "Bluetooth Audio", zh = "蓝牙音频")
+                }
                 if (btDevices.none { it.name.equals(label, ignoreCase = true) }) {
                     btDevices += MupaAudioOutputDevice(dev.id, label, MupaAudioOutputKind.BLUETOOTH, false)
                 }
@@ -157,7 +161,9 @@ private fun inspectAudioOutputs(context: Context): MupaAudioOutputSnapshot {
             AudioDeviceInfo.TYPE_WIRED_HEADSET,
             AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
             -> {
-                val label = rawName.ifBlank { "Headset Kabel" }
+                val label = rawName.ifBlank {
+                    mupaText(id = "Headset Kabel", en = "Wired Headset", zh = "有线耳机")
+                }
                 if (wiredDevices.none { it.name.equals(label, ignoreCase = true) }) {
                     wiredDevices += MupaAudioOutputDevice(dev.id, label, MupaAudioOutputKind.WIRED, false)
                 }
@@ -188,7 +194,7 @@ private fun inspectAudioOutputs(context: Context): MupaAudioOutputSnapshot {
         add(
             MupaAudioOutputDevice(
                 id = -1,
-                name = "Speaker Ponsel",
+                name = mupaText(id = "Speaker Ponsel", en = "Phone Speaker", zh = "手机扬声器"),
                 kind = MupaAudioOutputKind.SPEAKER,
                 isActive = activeKind == MupaAudioOutputKind.SPEAKER,
             ),
@@ -268,6 +274,14 @@ fun openBluetoothSettings(context: Context) {
     }
 }
 
+@Composable
+private fun localizedOutputDeviceName(name: String): String = when (name) {
+    "Speaker Ponsel" -> mupaTr(id = "Speaker Ponsel", en = "Phone Speaker", zh = "手机扬声器")
+    "Headset Kabel" -> mupaTr(id = "Headset Kabel", en = "Wired Headset", zh = "有线耳机")
+    "Audio Bluetooth" -> mupaTr(id = "Audio Bluetooth", en = "Bluetooth Audio", zh = "蓝牙音频")
+    else -> name
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MupaAudioOutputSheet(
@@ -312,12 +326,17 @@ fun MupaAudioOutputSheet(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Output Audio",
+                        text = mupaTr(id = "Output Audio", en = "Audio Output", zh = "音频输出"),
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
+                    val activeName = localizedOutputDeviceName(snapshot.activeDevice.name)
                     Text(
-                        text = "Aktif: ${snapshot.activeDevice.name}",
+                        text = mupaTr(
+                            id = "Aktif: $activeName",
+                            en = "Active: $activeName",
+                            zh = "当前：$activeName",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = if (snapshot.isExternalConnected) Color(0xFF34D399) else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -332,7 +351,11 @@ fun MupaAudioOutputSheet(
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         Text(
-                            text = "Izin Bluetooth",
+                            text = mupaTr(
+                                id = "Izin Bluetooth",
+                                en = "Bluetooth Permission",
+                                zh = "蓝牙权限",
+                            ),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary,
@@ -389,7 +412,7 @@ fun MupaAudioOutputSheet(
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             Text(
-                                text = dev.name,
+                                text = localizedOutputDeviceName(dev.name),
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
@@ -397,10 +420,26 @@ fun MupaAudioOutputSheet(
                             )
                             Text(
                                 text = when (dev.kind) {
-                                    MupaAudioOutputKind.BLUETOOTH -> "Bluetooth Audio"
-                                    MupaAudioOutputKind.WIRED -> "Jack 3.5mm"
-                                    MupaAudioOutputKind.USB -> "USB-C DAC / Audio"
-                                    MupaAudioOutputKind.SPEAKER -> "Ponsel ini"
+                                    MupaAudioOutputKind.BLUETOOTH -> mupaTr(
+                                        id = "Bluetooth Audio",
+                                        en = "Bluetooth Audio",
+                                        zh = "蓝牙音频",
+                                    )
+                                    MupaAudioOutputKind.WIRED -> mupaTr(
+                                        id = "Jack 3.5mm",
+                                        en = "3.5mm Jack",
+                                        zh = "3.5mm 接口",
+                                    )
+                                    MupaAudioOutputKind.USB -> mupaTr(
+                                        id = "USB-C DAC / Audio",
+                                        en = "USB-C DAC / Audio",
+                                        zh = "USB-C DAC / 音频",
+                                    )
+                                    MupaAudioOutputKind.SPEAKER -> mupaTr(
+                                        id = "Ponsel ini",
+                                        en = "This phone",
+                                        zh = "本机扬声器",
+                                    )
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -409,7 +448,7 @@ fun MupaAudioOutputSheet(
                         if (dev.isActive) {
                             Icon(
                                 imageVector = Icons.Rounded.Check,
-                                contentDescription = "Aktif",
+                                contentDescription = mupaTr(id = "Aktif", en = "Active", zh = "当前"),
                                 tint = activeColor,
                                 modifier = Modifier.size(20.dp),
                             )
@@ -431,7 +470,7 @@ fun MupaAudioOutputSheet(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.VolumeUp,
-                    contentDescription = "Volume Media",
+                    contentDescription = mupaTr(id = "Volume Media", en = "Media Volume", zh = "媒体音量"),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
                 )
@@ -473,7 +512,12 @@ fun MupaAudioOutputSheet(
                 ) {
                     Icon(Icons.Rounded.Tune, contentDescription = null, tint = Color(0xFF111318), modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.size(6.dp))
-                    Text("Ganti Output", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111318))
+                    Text(
+                        text = mupaTr(id = "Ganti Output", en = "Switch Output", zh = "切换输出"),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF111318),
+                    )
                 }
                 Row(
                     modifier = Modifier
@@ -493,7 +537,12 @@ fun MupaAudioOutputSheet(
                 ) {
                     Icon(Icons.Rounded.Bluetooth, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.size(5.dp))
-                    Text("Bluetooth", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                    Text(
+                        text = mupaTr(id = "Bluetooth", en = "Bluetooth", zh = "蓝牙"),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(2.dp))

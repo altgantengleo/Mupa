@@ -166,6 +166,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaTheme
 import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.Track
@@ -292,7 +293,11 @@ internal fun MupaLandscapeNowPlayingContent(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "Ciutkan pemutar",
+                        contentDescription = mupaTr(
+                            id = "Ciutkan pemutar",
+                            en = "Collapse player",
+                            zh = "收起播放器",
+                        ),
                         tint = MupaPalette.LogoCream,
                         modifier = Modifier.size(24.dp),
                     )
@@ -339,7 +344,11 @@ internal fun MupaLandscapeNowPlayingContent(
                     if (audioOutput.isExternalConnected) {
                         Icon(
                             imageVector = audioOutput.icon,
-                            contentDescription = "Output Audio",
+                            contentDescription = mupaTr(
+                                id = "Output Audio",
+                                en = "Audio Output",
+                                zh = "音频输出",
+                            ),
                             tint = Color(0xFF34D399),
                             modifier = Modifier.size(14.dp),
                         )
@@ -347,15 +356,18 @@ internal fun MupaLandscapeNowPlayingContent(
                     val isPlayingFlacLandscape = com.xeno.mupa.playback.MupaMediaSessionBridge.latestAudioStats.let { st ->
                         st.mediaId == track.id && st.mimeType.contains("flac", ignoreCase = true)
                     }
+                    val sourceOrDeviceText = if (audioOutput.isExternalConnected) {
+                        when (audioOutput.activeDevice.name) {
+                            "Headset Kabel" -> mupaTr(id = "Headset Kabel", en = "Wired Headset", zh = "有线耳机")
+                            "Audio Bluetooth" -> mupaTr(id = "Audio Bluetooth", en = "Bluetooth Audio", zh = "蓝牙音频")
+                            else -> audioOutput.activeDevice.name
+                        }
+                    } else {
+                        localizedQueueSourceLabel(playerState.queueSource).ifBlank { dispSourceLabel }
+                    }
                     Text(
                         text = buildString {
-                            append(
-                                if (audioOutput.isExternalConnected) {
-                                    audioOutput.activeDevice.name
-                                } else {
-                                    playerState.queueSource.displayLabel.ifBlank { dispSourceLabel }
-                                },
-                            )
+                            append(sourceOrDeviceText)
                             if (isPlayingFlacLandscape) append(" · FLAC")
                         },
                         style = MaterialTheme.typography.labelMedium,
@@ -616,7 +628,7 @@ internal fun MupaLandscapeNowPlayingContent(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Shuffle,
-                        contentDescription = "Mode acak",
+                        contentDescription = mupaTr(id = "Mode acak", en = "Shuffle", zh = "随机播放"),
                         tint = if (playerState.isShuffleEnabled) MaterialTheme.colorScheme.primary else MupaPalette.LogoCream.copy(alpha = 0.76f),
                         modifier = Modifier.size(20.dp),
                     )
@@ -633,7 +645,7 @@ internal fun MupaLandscapeNowPlayingContent(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipPrevious,
-                        contentDescription = "Sebelumnya",
+                        contentDescription = mupaTr(id = "Sebelumnya", en = "Previous", zh = "上一首"),
                         tint = MupaPalette.LogoCream,
                         modifier = Modifier.size(28.dp),
                     )
@@ -651,7 +663,11 @@ internal fun MupaLandscapeNowPlayingContent(
                 ) {
                     Icon(
                         imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (playerState.isPlaying) "Jeda" else "Putar",
+                        contentDescription = if (playerState.isPlaying) {
+                            mupaTr(id = "Jeda", en = "Pause", zh = "暂停")
+                        } else {
+                            mupaTr(id = "Putar", en = "Play", zh = "播放")
+                        },
                         tint = MupaPalette.LogoCharcoal,
                         modifier = Modifier.size(30.dp),
                     )
@@ -668,7 +684,7 @@ internal fun MupaLandscapeNowPlayingContent(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "Berikutnya",
+                        contentDescription = mupaTr(id = "Berikutnya", en = "Next", zh = "下一首"),
                         tint = MupaPalette.LogoCream,
                         modifier = Modifier.size(28.dp),
                     )
@@ -685,7 +701,7 @@ internal fun MupaLandscapeNowPlayingContent(
                 ) {
                     Icon(
                         imageVector = if (playerState.repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                        contentDescription = "Mode ulangi",
+                        contentDescription = mupaTr(id = "Mode ulangi", en = "Repeat", zh = "循环模式"),
                         tint = if (playerState.repeatMode != RepeatMode.OFF) MaterialTheme.colorScheme.primary else MupaPalette.LogoCream.copy(alpha = 0.76f),
                         modifier = Modifier.size(20.dp),
                     )
@@ -702,7 +718,7 @@ internal fun MupaLandscapeNowPlayingContent(
             ) {
                 LandscapeMiniActionChip(
                     icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                    label = "Antrean",
+                    label = mupaTr(id = "Antrean", en = "Queue", zh = "队列"),
                     badgeCount = playerState.queue.size.takeIf { it > 0 },
                     active = playerState.activeOverlay == PlayerOverlayPane.QUEUE,
                     translucentBackdrop = showBleedVisual,
@@ -726,7 +742,7 @@ internal fun MupaLandscapeNowPlayingContent(
                 )
                 LandscapeMiniActionChip(
                     icon = Icons.Rounded.Movie,
-                    label = "Cinema",
+                    label = mupaTr(id = "Cinema", en = "Cinema", zh = "影院"),
                     active = playerState.isCinemaMode,
                     translucentBackdrop = showBleedVisual,
                     onClick = {
@@ -787,7 +803,7 @@ internal fun MupaLandscapeNowPlayingContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "Lirik",
+                        text = mupaTr(id = "Lirik", en = "Lyrics", zh = "歌词"),
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MupaPalette.LogoCream.copy(alpha = 0.94f),
                         maxLines = 1,
@@ -834,7 +850,11 @@ internal fun MupaLandscapeNowPlayingContent(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Translate,
-                                contentDescription = "Terjemahkan lirik",
+                                contentDescription = mupaTr(
+                                    id = "Terjemahkan lirik",
+                                    en = "Translate lyrics",
+                                    zh = "翻译歌词",
+                                ),
                                 tint = if (showLyricsTranslation) MaterialTheme.colorScheme.primary else MupaPalette.LogoCream.copy(alpha = 0.78f),
                                 modifier = Modifier.size(18.dp),
                             )
@@ -852,7 +872,7 @@ internal fun MupaLandscapeNowPlayingContent(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = "Romaji",
+                                    text = mupaTr(id = "Romaji", en = "Romaji", zh = "罗马音"),
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = if (showLyricsRomaji) MaterialTheme.colorScheme.primary else MupaPalette.LogoCream.copy(alpha = 0.84f),
                                 )
@@ -878,7 +898,11 @@ internal fun MupaLandscapeNowPlayingContent(
                         } else {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Muat ulang lirik",
+                                contentDescription = mupaTr(
+                                    id = "Muat ulang lirik",
+                                    en = "Reload lyrics",
+                                    zh = "重新加载歌词",
+                                ),
                                 tint = MupaPalette.LogoCream.copy(alpha = 0.78f),
                                 modifier = Modifier.size(18.dp),
                             )
@@ -897,7 +921,11 @@ internal fun MupaLandscapeNowPlayingContent(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Tune,
-                                contentDescription = "Sumber & offset lirik",
+                                contentDescription = mupaTr(
+                                    id = "Sumber & offset lirik",
+                                    en = "Lyrics sources & offset",
+                                    zh = "歌词来源与偏移",
+                                ),
                                 tint = MupaPalette.LogoCream.copy(alpha = 0.78f),
                                 modifier = Modifier.size(18.dp),
                             )
@@ -923,7 +951,11 @@ internal fun MupaLandscapeNowPlayingContent(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "Menu lainnya",
+                            contentDescription = mupaTr(
+                                id = "Menu lainnya",
+                                en = "More menu",
+                                zh = "更多菜单",
+                            ),
                             tint = MupaPalette.LogoCream,
                             modifier = Modifier.size(19.dp),
                         )
@@ -986,7 +1018,11 @@ private fun LandscapeDownloadButton(
             isDownloaded -> {
                 Icon(
                     imageVector = Icons.Rounded.DownloadDone,
-                    contentDescription = "Tersimpan offline",
+                    contentDescription = mupaTr(
+                        id = "Tersimpan offline",
+                        en = "Saved offline",
+                        zh = "已离线缓存",
+                    ),
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp),
                 )
@@ -994,7 +1030,11 @@ private fun LandscapeDownloadButton(
             else -> {
                 Icon(
                     imageVector = Icons.Rounded.DownloadForOffline,
-                    contentDescription = "Unduh lagu",
+                    contentDescription = mupaTr(
+                        id = "Unduh lagu",
+                        en = "Download track",
+                        zh = "下载歌曲",
+                    ),
                     tint = MupaPalette.LogoCream.copy(alpha = 0.78f),
                     modifier = Modifier.size(20.dp),
                 )

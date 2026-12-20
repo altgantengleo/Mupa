@@ -146,6 +146,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaSpacing
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.domain.MusicSource
 import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.Artist
@@ -256,7 +257,7 @@ internal fun TopArtistSpotlightCard(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = "HASIL TERBAIK · ARTIS",
+                    text = mupaTr(id = "HASIL TERBAIK · ARTIS", en = "TOP RESULT · ARTIST", zh = "最佳结果 · 艺人"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold,
@@ -271,9 +272,17 @@ internal fun TopArtistSpotlightCard(
                 )
                 Text(
                     text = if (releasesCount > 0) {
-                        "Artis · $releasesCount rilisan · Ketuk untuk profil"
+                        mupaTr(
+                            id = "Artis · $releasesCount rilisan · Ketuk untuk profil",
+                            en = "Artist · $releasesCount releases · Tap for profile",
+                            zh = "艺人 · $releasesCount 张发行 · 点击查看主页",
+                        )
                     } else {
-                        "Artis · Ketuk untuk lagu & rilisan"
+                        mupaTr(
+                            id = "Artis · Ketuk untuk lagu & rilisan",
+                            en = "Artist · Tap for songs & releases",
+                            zh = "艺人 · 点击查看歌曲与发行",
+                        )
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -291,7 +300,11 @@ internal fun TopArtistSpotlightCard(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = "Putar ${artist.name}",
+                    contentDescription = mupaTr(
+                        id = "Putar ${artist.name}",
+                        en = "Play ${artist.name}",
+                        zh = "播放 ${artist.name}",
+                    ),
                     tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(24.dp),
                 )
@@ -302,7 +315,11 @@ internal fun TopArtistSpotlightCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             MupaFilterChip(
-                label = if (isFollowed) "Diikuti" else "Ikuti",
+                label = if (isFollowed) {
+                    mupaTr(id = "Diikuti", en = "Following", zh = "已关注")
+                } else {
+                    mupaTr(id = "Ikuti", en = "Follow", zh = "关注")
+                },
                 selected = isFollowed,
                 leadingIcon = if (isFollowed) Icons.Rounded.Check else Icons.Rounded.FavoriteBorder,
                 onClick = onToggleFollow,
@@ -348,7 +365,11 @@ internal fun TopTrackSpotlightCard(
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Text(
-                text = if (isPlaying) "SEDANG DIPUTAR · HASIL TERBAIK" else "HASIL TERBAIK · LAGU",
+                text = if (isPlaying) {
+                    mupaTr(id = "SEDANG DIPUTAR · HASIL TERBAIK", en = "NOW PLAYING · TOP RESULT", zh = "正在播放 · 最佳结果")
+                } else {
+                    mupaTr(id = "HASIL TERBAIK · LAGU", en = "TOP RESULT · SONG", zh = "最佳结果 · 歌曲")
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.SemiBold,
@@ -382,7 +403,11 @@ internal fun TopTrackSpotlightCard(
         ) {
             Icon(
                 imageVector = Icons.Rounded.MoreVert,
-                contentDescription = "Opsi ${disp.title}",
+                contentDescription = mupaTr(
+                    id = "Opsi ${disp.title}",
+                    en = "Options for ${disp.title}",
+                    zh = "${disp.title} 的选项",
+                ),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -396,7 +421,11 @@ internal fun TopTrackSpotlightCard(
         ) {
             Icon(
                 imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = "Putar ${disp.title}",
+                contentDescription = mupaTr(
+                    id = "Putar ${disp.title}",
+                    en = "Play ${disp.title}",
+                    zh = "播放 ${disp.title}",
+                ),
                 tint = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier.size(24.dp),
             )
@@ -437,16 +466,32 @@ internal fun ModeMaxSearchFooterCard(
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (isMaxModeActive) "Mode Max Search Aktif" else "Belum menemukan lagumu?",
+                    text = if (isMaxModeActive) {
+                        mupaTr(id = "Mode Max Search Aktif", en = "Max Search Mode Active", zh = "最大搜索模式已开启")
+                    } else {
+                        mupaTr(id = "Belum menemukan lagumu?", en = "Can't find your song?", zh = "没找到想听的歌？")
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                     text = when {
-                        isLoadingMax -> "Menyisir hingga 120 hasil lintas Deezer, iTunes, YouTube Music & Audius..."
-                        isMaxModeActive -> "Menampilkan $resultCount hasil terdalam (maks. 120 lagu lintas semua katalog)."
-                        else -> "Aktifkan Mode Max Search untuk menggali hingga 120 lagu lintas semua katalog."
+                        isLoadingMax -> mupaTr(
+                            id = "Menyisir hingga 120 hasil lintas Deezer, iTunes, YouTube Music & Audius...",
+                            en = "Scanning up to 120 results across Deezer, iTunes, YouTube Music & Audius...",
+                            zh = "正在 Deezer、iTunes、YouTube Music 和 Audius 中扫描最多 120 条结果...",
+                        )
+                        isMaxModeActive -> mupaTr(
+                            id = "Menampilkan $resultCount hasil terdalam (maks. 120 lagu lintas semua katalog).",
+                            en = "Showing $resultCount deep results (up to 120 songs across all catalogs).",
+                            zh = "已显示 $resultCount 条深度结果（跨曲库最多 120 首）。",
+                        )
+                        else -> mupaTr(
+                            id = "Aktifkan Mode Max Search untuk menggali hingga 120 lagu lintas semua katalog.",
+                            en = "Enable Max Search Mode to explore up to 120 songs across all catalogs.",
+                            zh = "开启最大搜索模式，跨曲库挖掘最多 120 首歌曲。",
+                        )
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -474,13 +519,21 @@ internal fun ModeMaxSearchFooterCard(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = "Menyisir hingga 120 hasil...",
+                        text = mupaTr(
+                            id = "Menyisir hingga 120 hasil...",
+                            en = "Scanning up to 120 results...",
+                            zh = "正在扫描最多 120 条结果...",
+                        ),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 } else {
                     Text(
-                        text = "Mode Max Search (Hingga 120)",
+                        text = mupaTr(
+                            id = "Mode Max Search (Hingga 120)",
+                            en = "Max Search Mode (Up to 120)",
+                            zh = "最大搜索模式（最多 120 首）",
+                        ),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onPrimary,
                         fontWeight = FontWeight.Bold,
@@ -601,7 +654,9 @@ internal fun ArtistListRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = artist.genre?.takeIf { it.isNotBlank() }?.let { "Artis · $it" } ?: "Artis",
+                text = artist.genre?.takeIf { it.isNotBlank() }?.let {
+                    mupaTr(id = "Artis · $it", en = "Artist · $it", zh = "艺人 · $it")
+                } ?: mupaTr(id = "Artis", en = "Artist", zh = "艺人"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -772,7 +827,7 @@ internal fun SearchArtistDetailView(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Kembali ke pencarian",
+                        contentDescription = mupaTr(id = "Kembali ke pencarian", en = "Back to search", zh = "返回搜索"),
                         tint = MupaPalette.LogoCream,
                     )
                 }
@@ -800,7 +855,7 @@ internal fun SearchArtistDetailView(
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Text(
-                                text = "KATALOG RESMI",
+                                text = mupaTr(id = "KATALOG RESMI", en = "OFFICIAL CATALOG", zh = "官方曲库"),
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -813,9 +868,17 @@ internal fun SearchArtistDetailView(
                             )
                             Text(
                                 text = if (isLoading) {
-                                    "Memuat diskografi resmi..."
+                                    mupaTr(
+                                        id = "Memuat diskografi resmi...",
+                                        en = "Loading official discography...",
+                                        zh = "正在加载官方作品集...",
+                                    )
                                 } else {
-                                    "${topTracks.size} lagu populer · ${releases.size} rilisan"
+                                    mupaTr(
+                                        id = "${topTracks.size} lagu populer · ${releases.size} rilisan",
+                                        en = "${topTracks.size} popular songs · ${releases.size} releases",
+                                        zh = "${topTracks.size} 首热门歌曲 · ${releases.size} 张发行",
+                                    )
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MupaPalette.LogoCream.copy(alpha = 0.75f),
@@ -830,20 +893,24 @@ internal fun SearchArtistDetailView(
                     ) {
                         if (topTracks.isNotEmpty()) {
                             MupaPrimaryButton(
-                                text = "Putar",
+                                text = mupaTr(id = "Putar", en = "Play", zh = "播放"),
                                 icon = Icons.Rounded.PlayArrow,
                                 onClick = { onPlayTrack(topTracks, 0) },
                                 modifier = Modifier.weight(1f),
                             )
                             MupaSecondaryButton(
-                                text = "Acak",
+                                text = mupaTr(id = "Acak", en = "Shuffle", zh = "随机"),
                                 icon = Icons.Rounded.Shuffle,
                                 onClick = { onPlayShuffled(topTracks) },
                                 modifier = Modifier.weight(1f),
                             )
                         }
                         MupaFilterChip(
-                            label = if (isFollowed) "Diikuti" else "Ikuti",
+                            label = if (isFollowed) {
+                                mupaTr(id = "Diikuti", en = "Following", zh = "已关注")
+                            } else {
+                                mupaTr(id = "Ikuti", en = "Follow", zh = "关注")
+                            },
                             selected = isFollowed,
                             leadingIcon = if (isFollowed) Icons.Rounded.Check else Icons.Rounded.FavoriteBorder,
                             onClick = onToggleFollow,
@@ -858,7 +925,11 @@ internal fun SearchArtistDetailView(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.DownloadForOffline,
-                                    contentDescription = "Unduh semua lagu ${artist.name}",
+                                    contentDescription = mupaTr(
+                                        id = "Unduh semua lagu ${artist.name}",
+                                        en = "Download all ${artist.name} songs",
+                                        zh = "下载 ${artist.name} 的全部歌曲",
+                                    ),
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp),
                                 )
@@ -872,10 +943,22 @@ internal fun SearchArtistDetailView(
         // Lagu Populer (5 teratas + tombol Lihat Semua)
         item(key = "artist_songs_header") {
             MupaSectionHeader(
-                title = "Lagu Populer",
-                subtitle = if (isLoading && topTracks.isEmpty()) "Memuat lagu..." else "${topTracks.size} lagu resmi",
+                title = mupaTr(id = "Lagu Populer", en = "Popular Songs", zh = "热门歌曲"),
+                subtitle = if (isLoading && topTracks.isEmpty()) {
+                    mupaTr(id = "Memuat lagu...", en = "Loading songs...", zh = "正在加载歌曲...")
+                } else {
+                    mupaTr(
+                        id = "${topTracks.size} lagu resmi",
+                        en = "${topTracks.size} official songs",
+                        zh = "${topTracks.size} 首官方歌曲",
+                    )
+                },
                 actionText = if (topTracks.size > 5) {
-                    if (showAllTracks) "Ringkas" else "Lihat semua"
+                    if (showAllTracks) {
+                        mupaTr(id = "Ringkas", en = "Show less", zh = "收起")
+                    } else {
+                        mupaTr(id = "Lihat semua", en = "See all", zh = "查看全部")
+                    }
                 } else {
                     null
                 },
@@ -899,8 +982,12 @@ internal fun SearchArtistDetailView(
                 Box(modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal)) {
                     MupaEmptyState(
                         icon = Icons.Rounded.Search,
-                        title = "Belum ada lagu dimuat",
-                        subtitle = "Coba kembali dan ketuk ulang artis ini.",
+                        title = mupaTr(id = "Belum ada lagu dimuat", en = "No songs loaded yet", zh = "暂无已加载歌曲"),
+                        subtitle = mupaTr(
+                            id = "Coba kembali dan ketuk ulang artis ini.",
+                            en = "Go back and tap this artist again.",
+                            zh = "请返回并重新点击该艺人。",
+                        ),
                     )
                 }
             }
@@ -932,11 +1019,19 @@ internal fun SearchArtistDetailView(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     MupaSectionHeader(
-                        title = "Diskografi",
-                        subtitle = "${releases.size} album, EP & single resmi",
+                        title = mupaTr(id = "Diskografi", en = "Discography", zh = "音乐作品"),
+                        subtitle = mupaTr(
+                            id = "${releases.size} album, EP & single resmi",
+                            en = "${releases.size} official albums, EPs & singles",
+                            zh = "${releases.size} 张官方专辑、EP 与单曲",
+                        ),
                     )
                     MupaChipRow {
-                        listOf("Semua", "Album", "Single & EP").forEachIndexed { idx, label ->
+                        listOf(
+                            mupaTr(id = "Semua", en = "All", zh = "全部"),
+                            mupaTr(id = "Album", en = "Albums", zh = "专辑"),
+                            mupaTr(id = "Single & EP", en = "Singles & EPs", zh = "单曲与 EP"),
+                        ).forEachIndexed { idx, label ->
                             MupaFilterChip(
                                 label = label,
                                 selected = releaseFilter == idx,
@@ -967,8 +1062,12 @@ internal fun SearchArtistDetailView(
         if (relatedArtists.isNotEmpty()) {
             item(key = "artist_related_header") {
                 MupaSectionHeader(
-                    title = "Artis Serupa",
-                    subtitle = "Penggemar ${artist.name} juga mendengarkan",
+                    title = mupaTr(id = "Artis Serupa", en = "Similar Artists", zh = "相似艺人"),
+                    subtitle = mupaTr(
+                        id = "Penggemar ${artist.name} juga mendengarkan",
+                        en = "Fans of ${artist.name} also listen to",
+                        zh = "${artist.name} 的听众也在听",
+                    ),
                     modifier = Modifier
                         .padding(horizontal = MupaSpacing.ScreenHorizontal)
                         .padding(top = 8.dp),
@@ -1029,7 +1128,7 @@ internal fun SearchReleaseDetailView(
                 IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Kembali",
+                        contentDescription = mupaTr(id = "Kembali", en = "Back", zh = "返回"),
                         tint = MaterialTheme.colorScheme.onBackground,
                     )
                 }
@@ -1042,8 +1141,8 @@ internal fun SearchReleaseDetailView(
                 MupaKineticSavePillButton(
                     isSaved = isSaved,
                     onToggle = onToggleSave,
-                    savedLabel = "Tersimpan",
-                    unsavedLabel = "Simpan",
+                    savedLabel = mupaTr(id = "Tersimpan", en = "Saved", zh = "已保存"),
+                    unsavedLabel = mupaTr(id = "Simpan", en = "Save", zh = "保存"),
                 )
             }
         }
@@ -1087,16 +1186,21 @@ internal fun SearchReleaseDetailView(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val count = tracks.size.takeIf { it > 0 } ?: release.trackCount
+                        val countLabel = if (count > 0) {
+                            mupaTr(id = "$count lagu", en = "$count songs", zh = "$count 首歌曲")
+                        } else {
+                            null
+                        }
                         val meta = buildString {
                             append(release.releaseType)
                             if (!release.releaseYear.isNullOrBlank()) {
                                 append(" · ")
                                 append(release.releaseYear)
                             }
-                            val count = tracks.size.takeIf { it > 0 } ?: release.trackCount
-                            if (count > 0) {
+                            if (countLabel != null) {
                                 append(" · ")
-                                append("$count lagu")
+                                append(countLabel)
                             }
                         }
                         Text(
@@ -1112,13 +1216,13 @@ internal fun SearchReleaseDetailView(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         MupaPrimaryButton(
-                            text = "Putar",
+                            text = mupaTr(id = "Putar", en = "Play", zh = "播放"),
                             icon = Icons.Rounded.PlayArrow,
                             onClick = { onPlayAll(tracks, 0) },
                             modifier = Modifier.weight(1f),
                         )
                         MupaSecondaryButton(
-                            text = "Acak",
+                            text = mupaTr(id = "Acak", en = "Shuffle", zh = "随机"),
                             icon = Icons.Rounded.Shuffle,
                             onClick = { onPlayShuffled(tracks) },
                             modifier = Modifier.weight(1f),
@@ -1132,7 +1236,11 @@ internal fun SearchReleaseDetailView(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.DownloadForOffline,
-                                contentDescription = "Unduh semua lagu album",
+                                contentDescription = mupaTr(
+                                    id = "Unduh semua lagu album",
+                                    en = "Download all album songs",
+                                    zh = "下载专辑全部歌曲",
+                                ),
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(22.dp),
                             )
@@ -1148,8 +1256,12 @@ internal fun SearchReleaseDetailView(
             item(key = "rel_tracks_empty") {
                 MupaEmptyState(
                     icon = Icons.Rounded.Album,
-                    title = "Daftar lagu belum tersedia",
-                    subtitle = "Rilisan ini belum mengembalikan daftar lagu.",
+                    title = mupaTr(id = "Daftar lagu belum tersedia", en = "Tracklist unavailable", zh = "曲目列表暂不可用"),
+                    subtitle = mupaTr(
+                        id = "Rilisan ini belum mengembalikan daftar lagu.",
+                        en = "This release didn't return a tracklist.",
+                        zh = "该发行暂未返回曲目列表。",
+                    ),
                 )
             }
         } else {

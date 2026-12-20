@@ -166,6 +166,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaTheme
 import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.Track
@@ -202,6 +203,11 @@ fun MiniPlayerBar(
         22.dp
     }
     val miniShape = if (lookSpec.usesSharpGeometry) RoundedCornerShape(miniCornerDp) else MupaRadii.MiniPlayer
+    val miniPlayerContentDesc = mupaTr(
+        id = "Mini player: ${disp.title}, ${disp.subtitle}. Ketuk untuk membuka pemutar penuh",
+        en = "Mini player: ${disp.title}, ${disp.subtitle}. Tap to open full player",
+        zh = "迷你播放器：${disp.title}，${disp.subtitle}。轻点展开完整播放器",
+    )
 
     MupaGlassSurface(
         shape = miniShape,
@@ -210,7 +216,7 @@ fun MiniPlayerBar(
         pressedScale = 1.0f,
         modifier = modifier
             .testTag("mupa_mini_player")
-            .semantics { contentDescription = "Mini player: ${disp.title}, ${disp.subtitle}. Ketuk untuk membuka pemutar penuh" }
+            .semantics { contentDescription = miniPlayerContentDesc }
             .clickable(onClick = onExpand),
     ) {
         Box(
@@ -324,7 +330,11 @@ fun MiniPlayerBar(
                     } else {
                         Icon(
                             imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (isPlaying) "Jeda" else "Putar",
+                            contentDescription = if (isPlaying) {
+                                mupaTr(id = "Jeda", en = "Pause", zh = "暂停")
+                            } else {
+                                mupaTr(id = "Putar", en = "Play", zh = "播放")
+                            },
                             tint = MupaPalette.LogoCharcoal,
                             modifier = Modifier.size(20.dp),
                         )
@@ -337,7 +347,7 @@ fun MiniPlayerBar(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "Lagu berikutnya",
+                        contentDescription = mupaTr(id = "Lagu berikutnya", en = "Next track", zh = "下一首"),
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(22.dp),
                     )

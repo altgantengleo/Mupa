@@ -247,7 +247,7 @@ private fun WelcomeEditorialPage(
             Spacer(modifier = Modifier.height(26.dp))
 
             Text(
-                text = "Selamat datang\ndi Mupa",
+                text = com.xeno.mupa.core.designsystem.theme.mupaTr("Selamat datang\ndi Mupa", "Welcome\nto Mupa", "欢迎来到\nMupa"),
                 color = MupaPalette.LogoCream,
                 fontSize = 36.sp,
                 lineHeight = 40.sp,
@@ -258,7 +258,11 @@ private fun WelcomeEditorialPage(
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = "Streaming musik dan pustaka lokal dalam satu ruang yang bersih, cepat, dan tenang.",
+                text = com.xeno.mupa.core.designsystem.theme.mupaTr(
+                    "Streaming musik dan pustaka lokal dalam satu ruang yang bersih, cepat, dan tenang.",
+                    "Streaming music and your local library in one clean, fast, and calm space.",
+                    "在简洁、快速而宁静的空间里，畅听在线与本地音乐。",
+                ),
                 color = OpeningSheetTokens.SubtitleColor,
                 fontSize = 17.sp,
                 lineHeight = 23.sp,
@@ -271,20 +275,28 @@ private fun WelcomeEditorialPage(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 WelcomeFeatureCard(
                     icon = Icons.Rounded.GraphicEq,
-                    title = "Streaming & Lirik Adaptif",
-                    description = "Pemutaran instan dengan cache pintar, lirik sinkron, dan equalizer 5-band.",
+                    title = com.xeno.mupa.core.designsystem.theme.mupaTr("Streaming & Lirik Adaptif", "Streaming & Adaptive Lyrics", "在线串流与动态歌词"),
+                    description = com.xeno.mupa.core.designsystem.theme.mupaTr(
+                        "Pemutaran instan dengan cache pintar, lirik sinkron, dan equalizer 5-band.",
+                        "Instant playback with smart caching, synced lyrics, and a 5-band equalizer.",
+                        "智能缓存秒开播放、实时同步歌词与 5 段均衡器。",
+                    ),
                 )
                 WelcomeFeatureCard(
                     icon = Icons.Rounded.LibraryMusic,
-                    title = "Pustaka Lokal & Mix Mupa",
-                    description = "Pindai musik perangkatmu dengan rapi dan racik rekomendasi personal setiap hari.",
+                    title = com.xeno.mupa.core.designsystem.theme.mupaTr("Pustaka Lokal & Mix Mupa", "Local Library & Mupa Mix", "本地音乐库与 Mupa 精选"),
+                    description = com.xeno.mupa.core.designsystem.theme.mupaTr(
+                        "Pindai musik perangkatmu dengan rapi dan racik rekomendasi personal setiap hari.",
+                        "Scan your device music cleanly and enjoy personalized recommendations every day.",
+                        "整洁扫描本地音乐，每日生成个性化推荐。",
+                    ),
                 )
             }
 
             Spacer(modifier = Modifier.weight(1f))
 
             EditorialPillButton(
-                text = "Mulai",
+                text = com.xeno.mupa.core.designsystem.theme.mupaTr("Mulai", "Get Started", "开始使用"),
                 enabled = true,
                 onClick = onStart,
             )
@@ -388,7 +400,7 @@ private fun ArtistPickerEditorialPage(
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Kembali",
+                                    contentDescription = com.xeno.mupa.core.designsystem.theme.mupaTr("Kembali", "Back", "返回"),
                                     tint = MupaPalette.LogoCream,
                                     modifier = Modifier.size(20.dp),
                                 )
@@ -422,7 +434,11 @@ private fun ArtistPickerEditorialPage(
                     }
 
                     Text(
-                        text = if (isEditMode) "Ubah artis favorit" else "Pilih artis favoritmu",
+                        text = if (isEditMode) {
+                            com.xeno.mupa.core.designsystem.theme.mupaTr("Ubah artis favorit", "Edit favorite artists", "编辑喜爱歌手")
+                        } else {
+                            com.xeno.mupa.core.designsystem.theme.mupaTr("Pilih artis favoritmu", "Pick your favorite artists", "选择你喜爱的歌手")
+                        },
                         color = MupaPalette.LogoCream,
                         fontSize = 30.sp,
                         lineHeight = 34.sp,
@@ -432,11 +448,23 @@ private fun ArtistPickerEditorialPage(
 
                     val helperText = when {
                         uiState.selectedCount < ArtistOnboardingUiState.MIN_ARTISTS ->
-                            "Pilih minimal ${ArtistOnboardingUiState.MIN_ARTISTS} artis (anjuran ${ArtistOnboardingUiState.RECOMMENDED_ARTISTS}) untuk meracik Beranda."
+                            com.xeno.mupa.core.designsystem.theme.mupaTr(
+                                "Pilih minimal ${ArtistOnboardingUiState.MIN_ARTISTS} artis (anjuran ${ArtistOnboardingUiState.RECOMMENDED_ARTISTS}) untuk meracik Beranda.",
+                                "Pick at least ${ArtistOnboardingUiState.MIN_ARTISTS} artists (${ArtistOnboardingUiState.RECOMMENDED_ARTISTS} recommended) to personalize Home.",
+                                "至少选择 ${ArtistOnboardingUiState.MIN_ARTISTS} 位歌手（推荐 ${ArtistOnboardingUiState.RECOMMENDED_ARTISTS} 位）以定制首页。",
+                            )
                         uiState.reachedLimit ->
-                            "Batas maksimal ${ArtistOnboardingUiState.MAX_ARTISTS} artis tercapai — siap lanjut."
+                            com.xeno.mupa.core.designsystem.theme.mupaTr(
+                                "Batas maksimal ${ArtistOnboardingUiState.MAX_ARTISTS} artis tercapai — siap lanjut.",
+                                "Maximum of ${ArtistOnboardingUiState.MAX_ARTISTS} artists reached — ready to continue.",
+                                "已达上限 ${ArtistOnboardingUiState.MAX_ARTISTS} 位歌手，可以继续。",
+                            )
                         else ->
-                            "Pilihan mantap! Kamu bisa menambah hingga ${ArtistOnboardingUiState.MAX_ARTISTS} artis."
+                            com.xeno.mupa.core.designsystem.theme.mupaTr(
+                                "Pilihan mantap! Kamu bisa menambah hingga ${ArtistOnboardingUiState.MAX_ARTISTS} artis.",
+                                "Great picks! You can add up to ${ArtistOnboardingUiState.MAX_ARTISTS} artists.",
+                                "很棒的选择！最多可添加 ${ArtistOnboardingUiState.MAX_ARTISTS} 位歌手。",
+                            )
                     }
                     Text(
                         text = helperText,
@@ -450,7 +478,7 @@ private fun ArtistPickerEditorialPage(
                     EditorialSearchField(
                         value = uiState.query,
                         onValueChange = onQueryChange,
-                        placeholder = "Cari artis favoritmu...",
+                        placeholder = com.xeno.mupa.core.designsystem.theme.mupaTr("Cari artis favoritmu...", "Search favorite artists...", "搜索喜爱的歌手..."),
                     )
                 }
 
@@ -493,13 +521,17 @@ private fun ArtistPickerEditorialPage(
                                     textAlign = TextAlign.Center,
                                 )
                                 OutlinedButton(onClick = onRetry) {
-                                    Text("Coba Lagi")
+                                    Text(com.xeno.mupa.core.designsystem.theme.mupaTr("Coba Lagi", "Try Again", "重试"))
                                 }
                             }
                         }
                         uiState.artists.isEmpty() -> {
                             Text(
-                                text = "Artis tidak ditemukan untuk \"${uiState.query}\".",
+                                text = com.xeno.mupa.core.designsystem.theme.mupaTr(
+                                    "Artis tidak ditemukan untuk \"${uiState.query}\".",
+                                    "No artists found for \"${uiState.query}\".",
+                                    "未找到与“${uiState.query}”相关的歌手。",
+                                ),
                                 color = OpeningSheetTokens.MutedColor,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier
@@ -557,9 +589,13 @@ private fun ArtistPickerEditorialPage(
                             .padding(horizontal = sidePadding, vertical = 16.dp),
                     ) {
                         val buttonText = when {
-                            isEditMode -> "Simpan Pilihan (${uiState.selectedCount})"
-                            uiState.canContinue -> "Lanjut (${uiState.selectedCount})"
-                            else -> "Pilih ${ArtistOnboardingUiState.MIN_ARTISTS - uiState.selectedCount} artis lagi"
+                            isEditMode -> com.xeno.mupa.core.designsystem.theme.mupaTr("Simpan Pilihan (${uiState.selectedCount})", "Save Selection (${uiState.selectedCount})", "保存选择 (${uiState.selectedCount})")
+                            uiState.canContinue -> com.xeno.mupa.core.designsystem.theme.mupaTr("Lanjut (${uiState.selectedCount})", "Continue (${uiState.selectedCount})", "继续 (${uiState.selectedCount})")
+                            else -> com.xeno.mupa.core.designsystem.theme.mupaTr(
+                                "Pilih ${ArtistOnboardingUiState.MIN_ARTISTS - uiState.selectedCount} artis lagi",
+                                "Pick ${ArtistOnboardingUiState.MIN_ARTISTS - uiState.selectedCount} more",
+                                "再选择 ${ArtistOnboardingUiState.MIN_ARTISTS - uiState.selectedCount} 位歌手",
+                            )
                         }
                         EditorialPillButton(
                             text = buttonText,
@@ -625,7 +661,7 @@ private fun EditorialSearchField(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Hapus pencarian",
+                            contentDescription = com.xeno.mupa.core.designsystem.theme.mupaTr("Hapus pencarian", "Clear search", "清空搜索"),
                             tint = OpeningSheetTokens.MutedColor,
                             modifier = Modifier.size(18.dp),
                         )
@@ -725,7 +761,11 @@ private fun ArtistPortraitItem(
             .fillMaxWidth()
             .semantics {
                 selected = isSelected
-                contentDescription = if (isSelected) "${artist.name}, dipilih" else "Pilih ${artist.name}"
+                contentDescription = if (isSelected) {
+                    com.xeno.mupa.core.designsystem.theme.mupaText("${artist.name}, dipilih", "${artist.name}, selected", "${artist.name}，已选中")
+                } else {
+                    com.xeno.mupa.core.designsystem.theme.mupaText("Pilih ${artist.name}", "Select ${artist.name}", "选择 ${artist.name}")
+                }
             }
             .clickable(
                 enabled = !isDisabled,

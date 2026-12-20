@@ -103,6 +103,7 @@ import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.LyricsLine
 import com.xeno.mupa.data.lyrics.LyricsSyncQuality
 import com.xeno.mupa.data.lyrics.MupaLyricsRomanizer
@@ -210,12 +211,16 @@ fun MupaInlineLyricsPanel(
                 ) {
                     Column {
                         Text(
-                            text = "Sumber Lirik",
+                            text = mupaTr(id = "Sumber Lirik", en = "Lyrics Sources", zh = "歌词来源"),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = Color.White,
                         )
                         Text(
-                            text = "Utamakan Word Sync · Ketuk sumber hijau untuk pindah",
+                            text = mupaTr(
+                                id = "Utamakan Word Sync · Ketuk sumber hijau untuk pindah",
+                                en = "Word Sync preferred · Tap green source to switch",
+                                zh = "优先逐字同步 · 轻点绿色来源切换",
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.62f),
                         )
@@ -223,7 +228,11 @@ fun MupaInlineLyricsPanel(
                     IconButton(onClick = onRetry) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Muat ulang semua sumber",
+                            contentDescription = mupaTr(
+                                id = "Muat ulang semua sumber",
+                                en = "Refresh all sources",
+                                zh = "刷新全部来源",
+                            ),
                             tint = Color.White.copy(alpha = 0.85f),
                         )
                     }
@@ -258,12 +267,16 @@ fun MupaInlineLyricsPanel(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Bagikan Kartu Lirik",
+                                text = mupaTr(id = "Bagikan Kartu Lirik", en = "Share Lyric Card", zh = "分享歌词卡片"),
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = Color.White,
                             )
                             Text(
-                                text = "Buat gambar estetik (atau tekan-tahan baris lirik)",
+                                text = mupaTr(
+                                    id = "Buat gambar estetik (atau tekan-tahan baris lirik)",
+                                    en = "Create a lyric image (or long-press a line)",
+                                    zh = "生成精美歌词图（或长按歌词行）",
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White.copy(alpha = 0.65f),
                             )
@@ -293,12 +306,16 @@ fun MupaInlineLyricsPanel(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Tambah Lirik",
+                            text = mupaTr(id = "Tambah Lirik", en = "Import Lyrics", zh = "导入歌词"),
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = Color.White,
                         )
                         Text(
-                            text = "File .lrc, .ttml atau .txt dari perangkat",
+                            text = mupaTr(
+                                id = "File .lrc, .ttml atau .txt dari perangkat",
+                                en = ".lrc, .ttml or .txt file from device",
+                                zh = "从设备选择 .lrc、.ttml 或 .txt 文件",
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.58f),
                         )
@@ -317,10 +334,18 @@ fun MupaInlineLyricsPanel(
                                 else -> Color(0xFFF87171)
                             }
                             val statusText = when {
-                                attempt.isSearching -> "Mencari…"
-                                isActive -> "In use · ${attempt.syncQuality?.badgeLabel ?: ""}".trimEnd(' ', '·')
-                                attempt.isFound -> attempt.syncQuality?.badgeLabel ?: "Ditemukan"
-                                else -> "Not found"
+                                attempt.isSearching -> mupaTr(id = "Mencari…", en = "Searching…", zh = "搜索中…")
+                                isActive -> {
+                                    val base = "In use · ${attempt.syncQuality?.badgeLabel ?: ""}".trimEnd(' ', '·')
+                                    val zhBase = "使用中 · ${attempt.syncQuality?.badgeLabel ?: ""}".trimEnd(' ', '·')
+                                    mupaTr(id = base, en = base, zh = zhBase)
+                                }
+                                attempt.isFound -> attempt.syncQuality?.badgeLabel ?: mupaTr(
+                                    id = "Ditemukan",
+                                    en = "Found",
+                                    zh = "已找到",
+                                )
+                                else -> mupaTr(id = "Not found", en = "Not found", zh = "未找到")
                             }
                             Row(
                                 modifier = Modifier
@@ -406,12 +431,20 @@ fun MupaInlineLyricsPanel(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Terjemahan Bahasa Indonesia",
+                                text = mupaTr(
+                                    id = "Terjemahan Bahasa Indonesia",
+                                    en = "Indonesian Translation",
+                                    zh = "印尼语翻译",
+                                ),
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = Color.White,
                             )
                             Text(
-                                text = "Terjemahkan setiap baris lirik secara otomatis",
+                                text = mupaTr(
+                                    id = "Terjemahkan setiap baris lirik secara otomatis",
+                                    en = "Automatically translate each lyric line",
+                                    zh = "自动翻译每一行歌词",
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White.copy(alpha = 0.58f),
                             )
@@ -449,12 +482,20 @@ fun MupaInlineLyricsPanel(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Romanisasi (Korea / Jepang / Mandarin)",
+                                    text = mupaTr(
+                                        id = "Romanisasi (Korea / Jepang / Mandarin)",
+                                        en = "Romanization (Korean / Japanese / Chinese)",
+                                        zh = "罗马音（韩语 / 日语 / 中文）",
+                                    ),
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = Color.White,
                                 )
                                 Text(
-                                    text = "Tampilkan pelafalan alfabet di bawah lirik asli",
+                                    text = mupaTr(
+                                        id = "Tampilkan pelafalan alfabet di bawah lirik asli",
+                                        en = "Show phonetic reading below original lyrics",
+                                        zh = "在原歌词下方显示拉丁注音",
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.58f),
                                 )
@@ -488,7 +529,7 @@ fun MupaInlineLyricsPanel(
                     ) {
                         Column(modifier = Modifier.weight(1f, fill = false)) {
                             Text(
-                                text = "Sinkronisasi Waktu",
+                                text = mupaTr(id = "Sinkronisasi Waktu", en = "Timing Sync", zh = "时间轴同步"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color.White.copy(alpha = 0.78f),
                                 maxLines = 1,
@@ -516,7 +557,7 @@ fun MupaInlineLyricsPanel(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = "Auto",
+                                    text = mupaTr(id = "Auto", en = "Auto", zh = "自动"),
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1,
@@ -529,7 +570,16 @@ fun MupaInlineLyricsPanel(
                                     .clickable { onAdjustOffset(-250L) },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(Icons.Rounded.Remove, contentDescription = "Mundur 0.25 dtk", tint = Color.White, modifier = Modifier.size(18.dp))
+                                Icon(
+                                    Icons.Rounded.Remove,
+                                    contentDescription = mupaTr(
+                                        id = "Mundur 0.25 dtk",
+                                        en = "Shift -0.25s",
+                                        zh = "偏移 -0.25 秒",
+                                    ),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
                             val secStr = String.format(Locale.US, "%+.2fs", playerState.lyricsOffsetMs / 1000f)
                             Text(
@@ -545,7 +595,16 @@ fun MupaInlineLyricsPanel(
                                     .clickable { onAdjustOffset(250L) },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = "Maju 0.25 dtk", tint = Color.White, modifier = Modifier.size(18.dp))
+                                Icon(
+                                    Icons.Rounded.Add,
+                                    contentDescription = mupaTr(
+                                        id = "Maju 0.25 dtk",
+                                        en = "Shift +0.25s",
+                                        zh = "偏移 +0.25 秒",
+                                    ),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
                         }
                     }
@@ -597,15 +656,23 @@ fun MupaInlineLyricsPanel(
                         com.xeno.mupa.ui.components.MupaPoppingMascot(
                             pose = com.xeno.mupa.ui.components.MiyuPose.HERO_VINYL,
                             size = 104.dp,
-                            quips = listOf("Nikmati musiknya aja~", "Lirik lagi dicari :3", "Instrumental vibes!"),
+                            quips = listOf(
+                                mupaTr(id = "Nikmati musiknya aja~", en = "Just enjoy the music~", zh = "先享受音乐吧~"),
+                                mupaTr(id = "Lirik lagi dicari :3", en = "Still hunting lyrics :3", zh = "正在找歌词 :3"),
+                                mupaTr(id = "Instrumental vibes!", en = "Instrumental vibes!", zh = "纯音乐氛围！"),
+                            ),
                         )
                         MupaEmptyState(
                             icon = Icons.Rounded.Lyrics,
-                            title = "Lirik tidak tersedia",
-                            subtitle = "Belum ada lirik yang cocok untuk lagu ini.",
-                            actionLabel = "Cari ulang",
+                            title = mupaTr(id = "Lirik tidak tersedia", en = "Lyrics unavailable", zh = "暂无歌词"),
+                            subtitle = mupaTr(
+                                id = "Belum ada lirik yang cocok untuk lagu ini.",
+                                en = "No matching lyrics found for this track.",
+                                zh = "暂未找到适合此曲的歌词。",
+                            ),
+                            actionLabel = mupaTr(id = "Cari ulang", en = "Search again", zh = "重试搜索"),
                             onAction = onRetry,
-                            secondaryActionLabel = "Impor File",
+                            secondaryActionLabel = mupaTr(id = "Impor File", en = "Import File", zh = "导入文件"),
                             onSecondaryAction = onOpenSourcesSheet,
                         )
                     }
@@ -1279,12 +1346,16 @@ fun MupaSyncedLyricsList(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.MyLocation,
-                    contentDescription = "Kembali ke baris aktif",
+                    contentDescription = mupaTr(
+                        id = "Kembali ke baris aktif",
+                        en = "Back to active line",
+                        zh = "回到当前行",
+                    ),
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(15.dp),
                 )
                 Text(
-                    text = "Ikuti",
+                    text = mupaTr(id = "Ikuti", en = "Sync", zh = "跟随"),
                     style = MaterialTheme.typography.labelMedium,
                     color = Color.White,
                 )

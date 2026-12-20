@@ -286,6 +286,7 @@ fun MupaApp(
     val mupaStrings = remember(uiState.preferences.appLanguage) {
         com.xeno.mupa.core.designsystem.theme.MupaStrings.forLanguage(uiState.preferences.appLanguage)
     }
+    com.xeno.mupa.core.designsystem.theme.MupaAppLanguageState.current = uiState.preferences.appLanguage
 
     CompositionLocalProvider(
         LocalPlayerChromeInsets provides chromeInsets,
@@ -295,6 +296,7 @@ fun MupaApp(
         LocalMupaHomeTopBlurAlpha provides homeTopBlurAlpha,
         LocalMupaHaptics provides mupaHaptics,
         com.xeno.mupa.core.designsystem.theme.LocalMupaStrings provides mupaStrings,
+        com.xeno.mupa.core.designsystem.theme.LocalMupaLanguage provides uiState.preferences.appLanguage,
     ) {
         Box(
             modifier = modifier
@@ -532,18 +534,18 @@ fun MupaApp(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.WifiOff,
-                            contentDescription = "Tidak ada internet",
+                            contentDescription = com.xeno.mupa.core.designsystem.theme.mupaTr("Tidak ada internet", "No internet", "无网络连接"),
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(15.dp),
                         )
                         Text(
-                            text = "Tanpa internet · Mode Awan",
+                            text = com.xeno.mupa.core.designsystem.theme.mupaTr("Tanpa internet · Mode Awan", "No internet · Cloud Mode", "无网络 · 云端模式"),
                             style = MaterialTheme.typography.labelMedium,
                             color = Color.White,
                             maxLines = 1,
                         )
                         Text(
-                            text = "Ke Lokal",
+                            text = com.xeno.mupa.core.designsystem.theme.mupaTr("Ke Lokal", "Go Local", "切到本地"),
                             style = MaterialTheme.typography.labelSmall,
                             color = com.xeno.mupa.core.designsystem.theme.MupaPalette.LogoCharcoal,
                             modifier = Modifier

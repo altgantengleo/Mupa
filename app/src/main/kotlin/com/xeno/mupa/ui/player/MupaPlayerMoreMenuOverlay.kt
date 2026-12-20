@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.unit.dp
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.Track
@@ -110,7 +111,7 @@ internal fun BoxScope.MupaPlayerMoreMenuOverlay(
         ) {
             FullPlayerMenuActionRow(
                 icon = Icons.Rounded.Layers,
-                title = "Gaya",
+                title = mupaTr(id = "Gaya", en = "Style", zh = "样式"),
                 badgeText = activeFullPlayerStyle.displayName,
                 active = activeFullPlayerStyle != FullPlayerStyle.MUPA_AURA,
                 onClick = {
@@ -120,18 +121,22 @@ internal fun BoxScope.MupaPlayerMoreMenuOverlay(
             )
 
             val sleepBadge = when {
-                playerState.sleepTimerEndOfTrack -> "Akhir Lagu"
+                playerState.sleepTimerEndOfTrack -> mupaTr(id = "Akhir Lagu", en = "End of Track", zh = "本曲结束")
                 playerState.sleepTimerRemainingSeconds != null -> {
                     val rem = playerState.sleepTimerRemainingSeconds
                     val base = if (rem >= 60) "${(rem + 59) / 60}m" else "0:${rem.toString().padStart(2, '0')}"
-                    if (playerState.sleepTimerPaused) "$base · Jeda" else base
+                    if (playerState.sleepTimerPaused) {
+                        mupaTr(id = "$base · Jeda", en = "$base · Paused", zh = "$base · 已暂停")
+                    } else {
+                        base
+                    }
                 }
                 playerState.sleepTimerMinutes != null -> "${playerState.sleepTimerMinutes}m"
-                else -> "Mati"
+                else -> mupaTr(id = "Mati", en = "Off", zh = "关闭")
             }
             FullPlayerMenuActionRow(
                 icon = Icons.Rounded.Timer,
-                title = "Timer tidur Pro",
+                title = mupaTr(id = "Timer tidur Pro", en = "Sleep timer Pro", zh = "睡眠定时 Pro"),
                 badgeText = sleepBadge,
                 active = playerState.sleepTimerMinutes != null || playerState.sleepTimerEndOfTrack,
                 onClick = {
@@ -146,7 +151,7 @@ internal fun BoxScope.MupaPlayerMoreMenuOverlay(
             )
             FullPlayerMenuActionRow(
                 icon = Icons.Rounded.Speed,
-                title = "Kecepatan & Nada",
+                title = mupaTr(id = "Kecepatan & Nada", en = "Speed & Pitch", zh = "倍速与音调"),
                 badgeText = studioBadge ?: "1.0×",
                 active = studioBadge != null,
                 onClick = {
@@ -158,15 +163,18 @@ internal fun BoxScope.MupaPlayerMoreMenuOverlay(
             if (track.sourceType == AudioSourceType.STREAMING) {
                 val prog = playerState.currentTrackDownloadProgress
                 val dlTitle = when {
-                    prog != null -> "Unduh ${(prog * 100).toInt().coerceIn(1, 99)}%"
-                    playerState.isCurrentTrackDownloaded -> "Hapus Offline"
-                    playerState.isCurrentTrackInLocalImports -> "Di Perangkat"
-                    else -> "Simpan Offline"
+                    prog != null -> {
+                        val pct = (prog * 100).toInt().coerceIn(1, 99)
+                        mupaTr(id = "Unduh $pct%", en = "Downloading $pct%", zh = "下载中 $pct%")
+                    }
+                    playerState.isCurrentTrackDownloaded -> mupaTr(id = "Hapus Offline", en = "Remove Offline", zh = "移除离线")
+                    playerState.isCurrentTrackInLocalImports -> mupaTr(id = "Di Perangkat", en = "On Device", zh = "已在本地")
+                    else -> mupaTr(id = "Simpan Offline", en = "Save Offline", zh = "离线缓存")
                 }
                 val dlBadge = when {
                     prog != null -> null
-                    playerState.isCurrentTrackDownloaded -> "Aktif"
-                    playerState.isCurrentTrackInLocalImports -> "Lokal"
+                    playerState.isCurrentTrackDownloaded -> mupaTr(id = "Aktif", en = "Saved", zh = "已保存")
+                    playerState.isCurrentTrackInLocalImports -> mupaTr(id = "Lokal", en = "Local", zh = "本地")
                     else -> null
                 }
                 FullPlayerMenuActionRow(
@@ -188,7 +196,7 @@ internal fun BoxScope.MupaPlayerMoreMenuOverlay(
             if (showInlineLyrics) {
                 FullPlayerMenuActionRow(
                     icon = Icons.Rounded.Lyrics,
-                    title = "Sumber Lirik",
+                    title = mupaTr(id = "Sumber Lirik", en = "Lyrics Sources", zh = "歌词来源"),
                     badgeText = if (playerState.lyricsOffsetMs != 0L) "${playerState.lyricsOffsetMs}ms" else null,
                     active = playerState.lyricsOffsetMs != 0L,
                     onClick = {
@@ -200,8 +208,10 @@ internal fun BoxScope.MupaPlayerMoreMenuOverlay(
 
             FullPlayerMenuActionRow(
                 icon = Icons.Rounded.GraphicEq,
-                title = "Equalizer",
-                badgeText = playerState.eqPreset.takeIf { it != EqPreset.FLAT }?.label,
+                title = mupaTr(id = "Equalizer", en = "Equalizer", zh = "均衡器"),
+                badgeText = playerState.eqPreset.takeIf { it != EqPreset.FLAT }?.let {
+                    if (it == EqPreset.CUSTOM) mupaTr(id = it.label, en = "Custom", zh = "自定义") else it.label
+                },
                 active = playerState.eqPreset != EqPreset.FLAT,
                 onClick = {
                     onDismiss()
@@ -211,7 +221,7 @@ internal fun BoxScope.MupaPlayerMoreMenuOverlay(
 
             FullPlayerMenuActionRow(
                 icon = Icons.Rounded.AutoAwesome,
-                title = "DNA Lagu",
+                title = mupaTr(id = "DNA Lagu", en = "Song DNA", zh = "歌曲 DNA"),
                 badgeText = null,
                 active = showSongDnaSheet,
                 onClick = {
@@ -222,7 +232,7 @@ internal fun BoxScope.MupaPlayerMoreMenuOverlay(
 
             FullPlayerMenuActionRow(
                 icon = Icons.Rounded.Movie,
-                title = "Cinema",
+                title = mupaTr(id = "Cinema", en = "Cinema", zh = "影院"),
                 badgeText = null,
                 active = playerState.isCinemaMode,
                 onClick = {

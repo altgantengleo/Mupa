@@ -65,12 +65,12 @@ enum class MiyuPose(@DrawableRes val drawableRes: Int, val label: String) {
     HERO_VINYL(R.drawable.miyu_hero_vinyl, "Miyu Vinyl"),
 }
 
-private val MIYU_QUIPS = listOf(
-    "Ketuk untuk ganti gaya · :3",
-    "120 Hz mulus tanpa patah!",
-    "Lagi muter lagu favoritmu~",
-    "Offline & unduhan aman!",
-    "Mupa by KOVA · Miyu siap!",
+private fun localizedMiyuQuips(): List<String> = listOf(
+    com.xeno.mupa.core.designsystem.theme.mupaText("Ketuk untuk ganti gaya · :3", "Tap to switch pose · :3", "点按切换造型 · :3"),
+    com.xeno.mupa.core.designsystem.theme.mupaText("120 Hz mulus tanpa patah!", "Silky smooth 120 Hz!", "120 Hz 丝滑流畅！"),
+    com.xeno.mupa.core.designsystem.theme.mupaText("Lagi muter lagu favoritmu~", "Spinning your favorites~", "正在播放你喜欢的歌~"),
+    com.xeno.mupa.core.designsystem.theme.mupaText("Offline & unduhan aman!", "Offline & downloads ready!", "离线下载随时听！"),
+    com.xeno.mupa.core.designsystem.theme.mupaText("Mupa by KOVA · Miyu siap!", "Mupa by KOVA · Miyu ready!", "Mupa by KOVA · Miyu 待命！"),
 )
 
 /**
@@ -84,7 +84,7 @@ fun MupaPoppingMascot(
     modifier: Modifier = Modifier,
     size: Dp = 120.dp,
     interactive: Boolean = true,
-    quips: List<String> = MIYU_QUIPS,
+    quips: List<String> = localizedMiyuQuips(),
     ignoreGlobalToggle: Boolean = false,
     onTapQuip: ((String) -> Unit)? = null,
 ) {
@@ -99,7 +99,7 @@ fun MupaPoppingMascot(
         intensity = com.xeno.mupa.core.model.HapticIntensity.MID,
     )
     val scope = rememberCoroutineScope()
-    val effectiveQuips = if (quips.isEmpty()) MIYU_QUIPS else quips
+    val effectiveQuips = if (quips.isEmpty()) localizedMiyuQuips() else quips
 
     val allowIdleMotion = !appearance.isPerformanceMode && !isThermalSaver
     val entranceScale = remember { Animatable(0.90f) }
@@ -341,7 +341,7 @@ fun MiyuShowcaseBanner(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = "Maskot Miyu :3",
+                text = com.xeno.mupa.core.designsystem.theme.mupaTr("Maskot Miyu :3", "Miyu Mascot :3", "Miyu 吉祥物 :3"),
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -349,9 +349,9 @@ fun MiyuShowcaseBanner(
             )
             Text(
                 text = if (mascotEnabled) {
-                    "Pose aktif: ${activePose.label}"
+                    com.xeno.mupa.core.designsystem.theme.mupaTr("Pose aktif: ${activePose.label}", "Active pose: ${activePose.label}", "当前造型：${activePose.label}")
                 } else {
-                    "Nonaktif · Ketuk untuk menampilkan Miyu"
+                    com.xeno.mupa.core.designsystem.theme.mupaTr("Nonaktif · Ketuk untuk menampilkan Miyu", "Off · Tap to show Miyu", "已关闭 · 点击显示 Miyu")
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

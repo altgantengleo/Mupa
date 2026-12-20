@@ -316,7 +316,7 @@ fun MupaRankedTrackRow(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "Opsi lainnya",
+                    contentDescription = com.xeno.mupa.core.designsystem.theme.mupaTr("Opsi lainnya", "More options", "更多选项"),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp),
                 )
@@ -418,7 +418,7 @@ fun MupaTrackContextSheet(
     onAddToQueue: (() -> Unit)? = null,
     onOpenArtist: (() -> Unit)? = null,
     onRemoveLocal: (() -> Unit)? = null,
-    removeLabel: String = "Hapus dari pustaka lokal",
+    removeLabel: String = com.xeno.mupa.core.designsystem.theme.mupaText("Hapus dari pustaka lokal", "Remove from local library", "从本地音乐库移除"),
 ) {
     if (!visible) return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -493,7 +493,11 @@ fun MupaTrackContextSheet(
             ) {
                 ContextQuickTile(
                     icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    label = if (isFavorite) "Favorit" else "Suka",
+                    label = if (isFavorite) {
+                        com.xeno.mupa.core.designsystem.theme.mupaTr("Favorit", "Favorited", "已收藏")
+                    } else {
+                        com.xeno.mupa.core.designsystem.theme.mupaTr("Suka", "Like", "喜欢")
+                    },
                     active = isFavorite,
                     onClick = {
                         onToggleFavorite()
@@ -504,7 +508,7 @@ fun MupaTrackContextSheet(
                 if (onPlayNext != null) {
                     ContextQuickTile(
                         icon = Icons.Rounded.QueuePlayNext,
-                        label = "Berikutnya",
+                        label = com.xeno.mupa.core.designsystem.theme.mupaTr("Berikutnya", "Play Next", "下一首"),
                         active = false,
                         onClick = {
                             onPlayNext()
@@ -516,9 +520,9 @@ fun MupaTrackContextSheet(
                 if (onToggleDownload != null) {
                     val quickDlLabel = when {
                         downloadProgress != null -> "${(downloadProgress * 100).toInt().coerceIn(1, 99)}%"
-                        isDownloaded -> "Offline"
-                        isAlreadyInLocal -> "Lokal"
-                        else -> "Unduh"
+                        isDownloaded -> com.xeno.mupa.core.designsystem.theme.mupaTr("Offline", "Offline", "已离线")
+                        isAlreadyInLocal -> com.xeno.mupa.core.designsystem.theme.mupaTr("Lokal", "Local", "本地")
+                        else -> com.xeno.mupa.core.designsystem.theme.mupaTr("Unduh", "Download", "下载")
                     }
                     ContextQuickTile(
                         icon = if (isDownloaded || isAlreadyInLocal) {
@@ -550,7 +554,7 @@ fun MupaTrackContextSheet(
                 if (onAddToPlaylist != null) {
                     ContextActionItem(
                         icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                        label = "Tambahkan ke Playlist",
+                        label = com.xeno.mupa.core.designsystem.theme.mupaTr("Tambahkan ke Playlist", "Add to Playlist", "添加到歌单"),
                         onClick = {
                             onAddToPlaylist()
                             onDismiss()
@@ -560,7 +564,7 @@ fun MupaTrackContextSheet(
                 if (onAddToQueue != null) {
                     ContextActionItem(
                         icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                        label = "Tambahkan ke antrean",
+                        label = com.xeno.mupa.core.designsystem.theme.mupaTr("Tambahkan ke antrean", "Add to queue", "添加到播放队列"),
                         onClick = {
                             onAddToQueue()
                             onDismiss()
@@ -570,7 +574,7 @@ fun MupaTrackContextSheet(
                 if (onOpenArtist != null) {
                     ContextActionItem(
                         icon = Icons.Rounded.Person,
-                        label = "Lihat profil artis",
+                        label = com.xeno.mupa.core.designsystem.theme.mupaTr("Lihat profil artis", "View artist profile", "查看歌手主页"),
                         onClick = {
                             onOpenArtist()
                             onDismiss()
@@ -580,7 +584,11 @@ fun MupaTrackContextSheet(
                 if (onToggleDownload != null && (isDownloaded || isAlreadyInLocal)) {
                     ContextActionItem(
                         icon = Icons.Rounded.DownloadDone,
-                        label = if (isDownloaded) "Tersimpan Offline (Hapus Unduhan)" else "Sudah Ada di Perangkat (Impor Lokal)",
+                        label = if (isDownloaded) {
+                            com.xeno.mupa.core.designsystem.theme.mupaTr("Tersimpan Offline (Hapus Unduhan)", "Saved Offline (Remove Download)", "已离线保存（删除下载）")
+                        } else {
+                            com.xeno.mupa.core.designsystem.theme.mupaTr("Sudah Ada di Perangkat (Impor Lokal)", "Already on Device (Import Local)", "已在设备中（本地导入）")
+                        },
                         tint = if (isDownloaded) accent else MupaPalette.WarmAmber,
                         onClick = {
                             if (downloadProgress == null) {

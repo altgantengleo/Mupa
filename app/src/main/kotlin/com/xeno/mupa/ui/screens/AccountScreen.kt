@@ -127,17 +127,20 @@ import com.xeno.mupa.core.designsystem.component.MupaWeeklyBarChart
 import com.xeno.mupa.core.designsystem.component.mupaPress3D
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
+import com.xeno.mupa.core.designsystem.theme.LocalMupaLanguage
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaSpacing
 import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.designsystem.theme.paletteSpec
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.HapticIntensity
+import com.xeno.mupa.core.model.MupaAppLanguage
 import com.xeno.mupa.core.model.MupaThemePreset
 import com.xeno.mupa.core.model.SearchRegion
 import com.xeno.mupa.core.model.Track
@@ -239,15 +242,37 @@ fun AccountScreen(
             else -> "MP"
         }
     }
-    val sinceLabel = remember(listeningStats.firstEventEpochMs) {
+    val currentLang = LocalMupaLanguage.current
+    val firstEventDateText = remember(listeningStats.firstEventEpochMs, currentLang) {
         if (listeningStats.firstEventEpochMs > 0L) {
-            val fmt = SimpleDateFormat("MMM yyyy", Locale("id", "ID"))
-            "Mupa by KOVA · Sejak ${fmt.format(Date(listeningStats.firstEventEpochMs))}"
+            val dateLocale = when (currentLang) {
+                MupaAppLanguage.ID -> Locale("id", "ID")
+                MupaAppLanguage.EN -> Locale.ENGLISH
+                MupaAppLanguage.ZH_CN -> Locale.SIMPLIFIED_CHINESE
+            }
+            SimpleDateFormat("MMM yyyy", dateLocale).format(Date(listeningStats.firstEventEpochMs))
         } else {
-            "Mupa by KOVA · Lokal di perangkat"
+            null
         }
     }
-    val sourceTracksLabel = if (preferences.activeSource == AudioSourceType.LOCAL) "Lagu Lokal" else "Lagu"
+    val sinceLabel = if (firstEventDateText != null) {
+        mupaTr(
+            id = "Mupa by KOVA · Sejak $firstEventDateText",
+            en = "Mupa by KOVA · Since $firstEventDateText",
+            zh = "Mupa by KOVA · 始于 $firstEventDateText",
+        )
+    } else {
+        mupaTr(
+            id = "Mupa by KOVA · Lokal di perangkat",
+            en = "Mupa by KOVA · Local on device",
+            zh = "Mupa by KOVA · 仅存本机",
+        )
+    }
+    val sourceTracksLabel = if (preferences.activeSource == AudioSourceType.LOCAL) {
+        mupaTr(id = "Lagu Lokal", en = "Local Songs", zh = "本地歌曲")
+    } else {
+        mupaTr(id = "Lagu", en = "Songs", zh = "歌曲")
+    }
 
     if (showMupaWrappedStory) {
         com.xeno.mupa.ui.wrapped.MupaWrappedStoryDialog(
@@ -269,7 +294,7 @@ fun AccountScreen(
         AlertDialog(
             onDismissRequest = { showEditProfileDialog = false },
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            title = { Text("Ubah Profil Lokal", color = MaterialTheme.colorScheme.onSurface) },
+            title = { Text(mupaTr(id = "Ubah Profil Lokal", en = "Edit Local Profile", zh = "编辑本地资料"), color = MaterialTheme.colorScheme.onSurface) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     // Pratinjau Avatar + tombol Pilih Foto / Hapus Foto
@@ -293,7 +318,7 @@ fun AccountScreen(
                                         .size(256)
                                         .crossfade(160)
                                         .build(),
-                                    contentDescription = "Foto profil",
+                                    contentDescription = mupaTr(id = "Foto profil", en = "Profile photo", zh = "头像"),
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize(),
                                 )
@@ -310,14 +335,18 @@ fun AccountScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             MupaSecondaryButton(
-                                text = if (avatarFile != null) "Ganti Foto" else "Pilih Foto",
+                                text = if (avatarFile != null) {
+                                    mupaTr(id = "Ganti Foto", en = "Change Photo", zh = "更换照片")
+                                } else {
+                                    mupaTr(id = "Pilih Foto", en = "Choose Photo", zh = "选择照片")
+                                },
                                 icon = Icons.Rounded.AddAPhoto,
                                 onClick = { avatarPickerLauncher.launch(arrayOf("image/*")) },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             if (avatarFile != null) {
                                 MupaTextButton(
-                                    text = "Hapus Foto (Pakai Monogram)",
+                                    text = mupaTr(id = "Hapus Foto (Pakai Monogram)", en = "Remove Photo (Use Monogram)", zh = "移除照片（使用字母头像）"),
                                     onClick = onClearProfileAvatar,
                                 )
                             }
@@ -327,13 +356,13 @@ fun AccountScreen(
                     OutlinedTextField(
                         value = draftName,
                         onValueChange = { if (it.length <= 28) draftName = it },
-                        label = { Text("Nama tampilan") },
+                        label = { Text(mupaTr(id = "Nama tampilan", en = "Display name", zh = "显示名称")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Warna aksen profil",
+                            text = mupaTr(id = "Warna aksen profil", en = "Profile accent color", zh = "资料强调色"),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -359,7 +388,7 @@ fun AccountScreen(
             },
             confirmButton = {
                 MupaPrimaryButton(
-                    text = "Simpan",
+                    text = mupaTr(id = "Simpan", en = "Save", zh = "保存"),
                     onClick = {
                         onUpdateProfileIdentity(draftName, draftAccent)
                         showEditProfileDialog = false
@@ -367,7 +396,7 @@ fun AccountScreen(
                 )
             },
             dismissButton = {
-                MupaTextButton(text = "Batal", onClick = { showEditProfileDialog = false })
+                MupaTextButton(text = mupaTr(id = "Batal", en = "Cancel", zh = "取消"), onClick = { showEditProfileDialog = false })
             },
         )
     }
@@ -400,7 +429,7 @@ fun AccountScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Settings,
-                        contentDescription = "Buka Pengaturan",
+                        contentDescription = mupaTr(id = "Buka Pengaturan", en = "Open Settings", zh = "打开设置"),
                         tint = MaterialTheme.colorScheme.onBackground,
                     )
                 }
@@ -437,7 +466,11 @@ fun AccountScreen(
                                 .size(256)
                                 .crossfade(160)
                                 .build(),
-                            contentDescription = "Foto profil ${preferences.profileDisplayName}",
+                            contentDescription = mupaTr(
+                                id = "Foto profil ${preferences.profileDisplayName}",
+                                en = "Profile photo of ${preferences.profileDisplayName}",
+                                zh = "${preferences.profileDisplayName}的头像",
+                            ),
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -460,28 +493,46 @@ fun AccountScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val storageChip = if (preferences.activeSource == AudioSourceType.LOCAL) {
+                        mupaTr(id = "Ponsel", en = "Device", zh = "本机")
+                    } else {
+                        mupaTr(id = "Awan", en = "Cloud", zh = "云端")
+                    }
                     Text(
-                        text = "$sinceLabel · ${if (preferences.activeSource == AudioSourceType.LOCAL) "Ponsel" else "Awan"}",
+                        text = "$sinceLabel · $storageChip",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (listeningStats.totalPlays > 0) {
-                        val personaMicro = remember(listeningStats.peakHour, listeningStats.longestStreakDays, listeningStats.totalPlays) {
+                        val personaKind = remember(listeningStats.peakHour, listeningStats.longestStreakDays, listeningStats.totalPlays, listeningStats.topArtists) {
                             val topArtistPlays = listeningStats.topArtists.firstOrNull()?.playCount ?: 0
                             val loyalty = topArtistPlays.toFloat() / listeningStats.totalPlays.coerceAtLeast(1).toFloat()
-                            val label = when {
-                                listeningStats.peakHour >= 22 || listeningStats.peakHour <= 3 -> "Burung Hantu Malam"
-                                listeningStats.peakHour in 5..10 -> "Pencinta Melodi Pagi"
-                                loyalty >= 0.35f -> "Loyalis Artis"
-                                listeningStats.longestStreakDays >= 7 -> "Penjaga Ritme"
-                                else -> "Kurator Bebas"
+                            when {
+                                listeningStats.peakHour >= 22 || listeningStats.peakHour <= 3 -> 0
+                                listeningStats.peakHour in 5..10 -> 1
+                                loyalty >= 0.35f -> 2
+                                listeningStats.longestStreakDays >= 7 -> 3
+                                else -> 4
                             }
-                            "$label · Puncak ${String.format(Locale.US, "%02d:00", listeningStats.peakHour)}"
+                        }
+                        val personaLabel = when (personaKind) {
+                            0 -> mupaTr(id = "Burung Hantu Malam", en = "Night Owl", zh = "夜猫子")
+                            1 -> mupaTr(id = "Pencinta Melodi Pagi", en = "Morning Listener", zh = "晨间听众")
+                            2 -> mupaTr(id = "Loyalis Artis", en = "Artist Loyalist", zh = "忠实乐迷")
+                            3 -> mupaTr(id = "Penjaga Ritme", en = "Rhythm Keeper", zh = "节奏守护者")
+                            else -> mupaTr(id = "Kurator Bebas", en = "Free Curator", zh = "自由策展人")
+                        }
+                        val peakTime = remember(listeningStats.peakHour) {
+                            String.format(Locale.US, "%02d:00", listeningStats.peakHour)
                         }
                         Text(
-                            text = personaMicro,
+                            text = mupaTr(
+                                id = "$personaLabel · Puncak $peakTime",
+                                en = "$personaLabel · Peak $peakTime",
+                                zh = "$personaLabel · 高峰 $peakTime",
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = accentPair.first.copy(alpha = 0.90f),
                             maxLines = 1,
@@ -498,7 +549,7 @@ fun AccountScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Edit,
-                        contentDescription = "Ubah profil",
+                        contentDescription = mupaTr(id = "Ubah profil", en = "Edit profile", zh = "编辑资料"),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
                     )
@@ -550,7 +601,11 @@ fun AccountScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Lihat online, profil & kirim notifikasi",
+                            text = mupaTr(
+                                id = "Lihat online, profil & kirim notifikasi",
+                                en = "View online status, profiles & send notifications",
+                                zh = "查看在线状态、资料并发送通知",
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -564,7 +619,7 @@ fun AccountScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.VisibilityOff,
-                            contentDescription = "Sembunyikan pintasan",
+                            contentDescription = mupaTr(id = "Sembunyikan pintasan", en = "Hide shortcut", zh = "隐藏快捷入口"),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(17.dp),
                         )
@@ -585,12 +640,12 @@ fun AccountScreen(
                     modifier = Modifier.weight(1f),
                 )
                 MupaStatTile(
-                    label = "Favorit",
+                    label = mupaTr(id = "Favorit", en = "Favorites", zh = "收藏"),
                     value = "$favoriteTracksCount",
                     modifier = Modifier.weight(1f),
                 )
                 MupaStatTile(
-                    label = "Artis Diikuti",
+                    label = mupaTr(id = "Artis Diikuti", en = "Following", zh = "已关注"),
                     value = "${followedArtists.size}",
                     modifier = Modifier.weight(1f),
                 )
@@ -615,15 +670,23 @@ fun AccountScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Minggu Ini",
+                            text = mupaTr(id = "Minggu Ini", en = "This Week", zh = "本周"),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
                             text = if (listeningStats.weeklyMinutes > 0) {
-                                "${listeningStats.weeklyMinutes} menit mendengarkan · ${listeningStats.totalPlays} putar"
+                                mupaTr(
+                                    id = "${listeningStats.weeklyMinutes} menit mendengarkan · ${listeningStats.totalPlays} putar",
+                                    en = "${listeningStats.weeklyMinutes} min listened · ${listeningStats.totalPlays} plays",
+                                    zh = "收听 ${listeningStats.weeklyMinutes} 分钟 · ${listeningStats.totalPlays} 次播放",
+                                )
                             } else {
-                                "Mulai putar lagu untuk melihat grafik mendengarkanmu"
+                                mupaTr(
+                                    id = "Mulai putar lagu untuk melihat grafik mendengarkanmu",
+                                    en = "Play songs to see your listening chart",
+                                    zh = "开始播放歌曲即可查看收听曲线",
+                                )
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -645,7 +708,11 @@ fun AccountScreen(
                                 modifier = Modifier.size(14.dp),
                             )
                             Text(
-                                text = "${listeningStats.streakDays} hr",
+                                text = mupaTr(
+                                    id = "${listeningStats.streakDays} hr",
+                                    en = "${listeningStats.streakDays}d",
+                                    zh = "${listeningStats.streakDays}天",
+                                ),
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     fontFeatureSettings = TABULAR_NUMS_FEATURE,
@@ -674,8 +741,8 @@ fun AccountScreen(
                 val topList = listeningStats.topTracks.take(3)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     MupaSectionHeader(
-                        title = "Sering Kamu Putar",
-                        subtitle = "Berdasarkan riwayat di perangkat ini",
+                        title = mupaTr(id = "Sering Kamu Putar", en = "Most Played", zh = "最常播放"),
+                        subtitle = mupaTr(id = "Berdasarkan riwayat di perangkat ini", en = "Based on history on this device", zh = "基于本机播放记录"),
                     )
                     Column(
                         modifier = Modifier
@@ -705,14 +772,22 @@ fun AccountScreen(
         item(key = "acc_artists") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 MupaSectionHeader(
-                    title = "Artis Disukai",
-                    subtitle = "Pilihan utama (maks. 8) · Memengaruhi racikan Beranda & radio",
-                    actionText = "Atur",
+                    title = mupaTr(id = "Artis Disukai", en = "Favorite Artists", zh = "喜爱的歌手"),
+                    subtitle = mupaTr(
+                        id = "Pilihan utama (maks. 8) · Memengaruhi racikan Beranda & radio",
+                        en = "Top picks (max 8) · Shapes Home mix & radio",
+                        zh = "精选最多 8 位 · 影响首页推荐与电台",
+                    ),
+                    actionText = mupaTr(id = "Atur", en = "Edit", zh = "管理"),
                     onActionClick = onEditFavoriteArtists,
                 )
                 if (favoriteArtists.isEmpty()) {
                     Text(
-                        text = "Belum ada artis disukai terpilih.",
+                        text = mupaTr(
+                            id = "Belum ada artis disukai terpilih.",
+                            en = "No favorite artists selected yet.",
+                            zh = "尚未选择喜爱的歌手。",
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -760,16 +835,28 @@ fun AccountScreen(
         item(key = "acc_followed_artists") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 MupaSectionHeader(
-                    title = "Artis Diikuti",
+                    title = mupaTr(id = "Artis Diikuti", en = "Followed Artists", zh = "关注的歌手"),
                     subtitle = if (followedArtists.isEmpty()) {
-                        "Ketuk Ikuti di halaman Artis · Tanpa batas jumlah"
+                        mupaTr(
+                            id = "Ketuk Ikuti di halaman Artis · Tanpa batas jumlah",
+                            en = "Tap Follow on any artist page · Unlimited",
+                            zh = "在歌手页点击关注 · 无数量限制",
+                        )
                     } else {
-                        "${followedArtists.size} artis diikuti · Tanpa batas jumlah"
+                        mupaTr(
+                            id = "${followedArtists.size} artis diikuti · Tanpa batas jumlah",
+                            en = "${followedArtists.size} artists followed · Unlimited",
+                            zh = "已关注 ${followedArtists.size} 位歌手 · 无数量限制",
+                        )
                     },
                 )
                 if (followedArtists.isEmpty()) {
                     Text(
-                        text = "Belum ada artis yang kamu ikuti. Buka halaman artis di Pencarian lalu ketuk Ikuti.",
+                        text = mupaTr(
+                            id = "Belum ada artis yang kamu ikuti. Buka halaman artis di Pencarian lalu ketuk Ikuti.",
+                            en = "You're not following any artists yet. Open an artist in Search and tap Follow.",
+                            zh = "尚未关注任何歌手。在搜索中打开歌手页并点击关注。",
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -821,13 +908,13 @@ fun AccountScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     MupaFilterChip(
-                        label = "Equalizer",
+                        label = mupaTr(id = "Equalizer", en = "Equalizer", zh = "均衡器"),
                         selected = false,
                         leadingIcon = Icons.Rounded.Equalizer,
                         onClick = onOpenEqualizer,
                     )
                     MupaFilterChip(
-                        label = "Atribusi & Lisensi",
+                        label = mupaTr(id = "Atribusi & Lisensi", en = "Attribution & Licenses", zh = "致谢与许可"),
                         selected = false,
                         leadingIcon = Icons.Rounded.Gavel,
                         onClick = onOpenAttribution,
@@ -865,12 +952,16 @@ fun AccountScreen(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = "Pengaturan Lengkap",
+                            text = mupaTr(id = "Pengaturan Lengkap", en = "All Settings", zh = "全部设置"),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Tampilan, Splash Screen, crossfade, pustaka & cadangan",
+                            text = mupaTr(
+                                id = "Tampilan, Splash Screen, crossfade, pustaka & cadangan",
+                                en = "Appearance, Splash Screen, crossfade, library & backup",
+                                zh = "外观、启动页、淡入淡出、音乐库与备份",
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,

@@ -1,6 +1,7 @@
 package com.xeno.mupa.ui.player
 
 import androidx.compose.runtime.Immutable
+import com.xeno.mupa.core.designsystem.theme.mupaText
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.data.stats.ListeningStatsSnapshot
@@ -62,15 +63,15 @@ object MupaSongDnaCalculator {
             audioStats.mimeType.contains("opus", true) || audioStats.codecs.contains("opus", true) -> "Opus"
             audioStats.mimeType.contains("mp4a", true) || audioStats.mimeType.contains("aac", true) || audioStats.codecs.contains("mp4a", true) -> "AAC"
             audioStats.mimeType.contains("mpeg", true) -> "MP3"
-            track.sourceType == AudioSourceType.LOCAL -> "Audio Lokal"
+            track.sourceType == AudioSourceType.LOCAL -> mupaText(id = "Audio Lokal", en = "Local Audio", zh = "本地音频")
             else -> "Opus / AAC"
         }
         val bitrateLabel = if (audioStats.bitrateBps > 10_000) {
             "${audioStats.bitrateBps / 1000} kbps"
         } else if (track.sourceType == AudioSourceType.LOCAL) {
-            "Lokal"
+            mupaText(id = "Lokal", en = "Local", zh = "本地")
         } else {
-            "Adaptif"
+            mupaText(id = "Adaptif", en = "Adaptive", zh = "自适应")
         }
         val sampleRateLabel = if (audioStats.sampleRateHz > 0) {
             String.format(java.util.Locale.US, "%.1f kHz", audioStats.sampleRateHz / 1000f)
@@ -78,8 +79,16 @@ object MupaSongDnaCalculator {
             "48.0 kHz"
         }
         val transportLabel = transportLabelOverride ?: when {
-            track.sourceType == AudioSourceType.LOCAL -> "Penyimpanan Lokal"
-            isDownloadedOffline -> "Offline Tersimpan (0 ms)"
+            track.sourceType == AudioSourceType.LOCAL -> mupaText(
+                id = "Penyimpanan Lokal",
+                en = "Local Storage",
+                zh = "本地存储",
+            )
+            isDownloadedOffline -> mupaText(
+                id = "Offline Tersimpan (0 ms)",
+                en = "Saved Offline (0 ms)",
+                zh = "已离线缓存 (0 ms)",
+            )
             else -> MupaMediaSessionBridge.streamingTransportLabel
         }
 
@@ -103,15 +112,35 @@ object MupaSongDnaCalculator {
         val lower = title.lowercase()
         return when {
             lower.contains("acoustic") || lower.contains("unplugged") || lower.contains("piano") ->
-                "Acoustic Warm" to "Intim, organik, & jernih"
+                "Acoustic Warm" to mupaText(
+                    id = "Intim, organik, & jernih",
+                    en = "Intimate, organic & clear",
+                    zh = "细腻、自然且通透",
+                )
             bpm >= 124 && energyPercent >= 72 ->
-                "High Energy" to "Ritme cepat & dorongan bass kuat"
+                "High Energy" to mupaText(
+                    id = "Ritme cepat & dorongan bass kuat",
+                    en = "Fast rhythm & punchy bass",
+                    zh = "节奏明快，低音澎湃",
+                )
             energyPercent >= 68 ->
-                "Euphoric" to "Terang, megah, & penuh energi"
+                "Euphoric" to mupaText(
+                    id = "Terang, megah, & penuh energi",
+                    en = "Bright, grand & energetic",
+                    zh = "明亮开阔，充满活力",
+                )
             bpm <= 92 && energyPercent <= 48 ->
-                "Midnight Chill" to "Tenang, lembut, & cocok larut malam"
+                "Midnight Chill" to mupaText(
+                    id = "Tenang, lembut, & cocok larut malam",
+                    en = "Calm, soft & late-night ready",
+                    zh = "轻柔舒缓，适合深夜",
+                )
             else ->
-                "Smooth Groove" to "Seimbang & nyaman diputar berulang"
+                "Smooth Groove" to mupaText(
+                    id = "Seimbang & nyaman diputar berulang",
+                    en = "Balanced & easy to replay",
+                    zh = "均衡耐听，适合循环",
+                )
         }
     }
 

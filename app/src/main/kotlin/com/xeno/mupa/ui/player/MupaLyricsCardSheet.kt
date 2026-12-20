@@ -76,6 +76,8 @@ import coil3.request.allowHardware
 import coil3.toBitmap
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
+import com.xeno.mupa.core.designsystem.theme.mupaText
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.LyricsLine
 import com.xeno.mupa.core.model.Track
 import kotlinx.coroutines.Dispatchers
@@ -215,18 +217,26 @@ fun MupaLyricsCardSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Kartu Lirik Mupa",
+                        text = mupaTr(id = "Kartu Lirik Mupa", en = "Mupa Lyric Card", zh = "Mupa 歌词卡片"),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = Color.White,
                     )
                     Text(
-                        text = "Pilih ${selectedIndices.size}/${MupaLyricsCardHelper.MAX_SELECTED_LINES} baris lirik untuk dibagikan",
+                        text = mupaTr(
+                            id = "Pilih ${selectedIndices.size}/${MupaLyricsCardHelper.MAX_SELECTED_LINES} baris lirik untuk dibagikan",
+                            en = "Pick ${selectedIndices.size}/${MupaLyricsCardHelper.MAX_SELECTED_LINES} lyric lines to share",
+                            zh = "选择 ${selectedIndices.size}/${MupaLyricsCardHelper.MAX_SELECTED_LINES} 行歌词以分享",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.65f),
                     )
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Tutup", tint = Color.White)
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = mupaTr(id = "Tutup", en = "Close", zh = "关闭"),
+                        tint = Color.White,
+                    )
                 }
             }
 
@@ -334,7 +344,7 @@ fun MupaLyricsCardSheet(
                                 includeTranslation = !includeTranslation
                                 if (includeTranslation) includeRomaji = false
                             },
-                            label = { Text("Terjemahan ID") },
+                            label = { Text(mupaTr(id = "Terjemahan ID", en = "ID Translation", zh = "印尼语翻译")) },
                         )
                     }
                 }
@@ -346,7 +356,7 @@ fun MupaLyricsCardSheet(
                                 includeRomaji = !includeRomaji
                                 if (includeRomaji) includeTranslation = false
                             },
-                            label = { Text("Romaji") },
+                            label = { Text(mupaTr(id = "Romaji", en = "Romaji", zh = "罗马音")) },
                         )
                     }
                 }
@@ -421,7 +431,19 @@ fun MupaLyricsCardSheet(
                         scope.launch {
                             val ok = saveLyricsCardToGallery(context, track, previewSnippet, activeTheme)
                             isExporting = false
-                            statusMessage = if (ok) "Kartu lirik tersimpan ke Galeri!" else "Gagal menyimpan gambar."
+                            statusMessage = if (ok) {
+                                mupaText(
+                                    id = "Kartu lirik tersimpan ke Galeri!",
+                                    en = "Lyric card saved to Gallery!",
+                                    zh = "歌词卡片已保存到相册！",
+                                )
+                            } else {
+                                mupaText(
+                                    id = "Gagal menyimpan gambar.",
+                                    en = "Failed to save image.",
+                                    zh = "保存图片失败。",
+                                )
+                            }
                         }
                     },
                     shape = MupaRadii.Pill,
@@ -429,7 +451,7 @@ fun MupaLyricsCardSheet(
                 ) {
                     Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Simpan", maxLines = 1)
+                    Text(mupaTr(id = "Simpan", en = "Save", zh = "保存"), maxLines = 1)
                 }
 
                 Button(
@@ -451,7 +473,15 @@ fun MupaLyricsCardSheet(
                 ) {
                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (isExporting) "Membuat…" else "Bagikan Kartu", fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(
+                        text = if (isExporting) {
+                            mupaTr(id = "Membuat…", en = "Creating…", zh = "生成中…")
+                        } else {
+                            mupaTr(id = "Bagikan Kartu", en = "Share Card", zh = "分享卡片")
+                        },
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
                 }
             }
         }
@@ -614,7 +644,12 @@ private suspend fun shareLyricsCardPng(
         putExtra(Intent.EXTRA_TEXT, "\"${track.title}\" — ${track.artistName} · via Mupa")
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    context.startActivity(Intent.createChooser(intent, "Bagikan Kartu Lirik"))
+    context.startActivity(
+        Intent.createChooser(
+            intent,
+            mupaText(id = "Bagikan Kartu Lirik", en = "Share Lyric Card", zh = "分享歌词卡片"),
+        ),
+    )
 }
 
 private suspend fun saveLyricsCardToGallery(

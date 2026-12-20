@@ -57,6 +57,8 @@ import com.xeno.mupa.core.designsystem.theme.MupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaTheme
+import com.xeno.mupa.core.designsystem.theme.mupaText
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.data.audio.AutoEqHeadphoneEntry
 import com.xeno.mupa.playback.MupaMediaSessionBridge
 import com.xeno.mupa.playback.eq.EqPreset
@@ -89,7 +91,11 @@ fun formatStudioSpeedPitchBadge(speed: Float, pitch: Float): String? {
         val raw = String.format(java.util.Locale.US, "%.2f", speed).trimEnd('0').trimEnd('.')
         if (raw.contains('.')) "${raw}×" else "${raw}.0×"
     } else {
-        String.format(java.util.Locale.US, "Nada %.2f×", pitch)
+        String.format(
+            java.util.Locale.US,
+            mupaText(id = "Nada %.2f×", en = "Pitch %.2f×", zh = "音调 %.2f×"),
+            pitch,
+        )
     }
 }
 
@@ -130,6 +136,21 @@ fun MupaEqualizerOverlay(
 ) {
     val appearance = LocalMupaAppearance.current
     val bg = if (appearance.isOledMode) MupaPalette.OledBackground else MaterialTheme.colorScheme.background
+    val presetLabel = if (activePreset == EqPreset.CUSTOM) {
+        mupaTr(id = activePreset.label, en = "Custom", zh = "自定义")
+    } else {
+        activePreset.label
+    }
+    val profileLabel = if (activeAudioProfileLabel == "Speaker HP") {
+        mupaTr(id = "Speaker HP", en = "Phone Speaker", zh = "手机扬声器")
+    } else {
+        activeAudioProfileLabel
+    }
+    val outputRouteLabel = if (activeOutputRouteName == "Speaker HP") {
+        mupaTr(id = "Speaker HP", en = "Phone Speaker", zh = "手机扬声器")
+    } else {
+        activeOutputRouteName
+    }
 
     Column(
         modifier = modifier
@@ -149,12 +170,16 @@ fun MupaEqualizerOverlay(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Equalizer 5-Band",
+                    text = mupaTr(id = "Equalizer 5-Band", en = "5-Band Equalizer", zh = "5段均衡器"),
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "Preset: ${activePreset.label} · Profil: $activeAudioProfileLabel",
+                    text = mupaTr(
+                        id = "Preset: $presetLabel · Profil: $profileLabel",
+                        en = "Preset: $presetLabel · Profile: $profileLabel",
+                        zh = "预设：$presetLabel · 配置：$profileLabel",
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -162,7 +187,7 @@ fun MupaEqualizerOverlay(
             IconButton(onClick = onClose) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = "Tutup Equalizer",
+                    contentDescription = mupaTr(id = "Tutup Equalizer", en = "Close Equalizer", zh = "关闭均衡器"),
                     tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
@@ -175,7 +200,15 @@ fun MupaEqualizerOverlay(
             FilterChip(
                 selected = isPerSongTuningEnabled,
                 onClick = onTogglePerSongTuning,
-                label = { Text(if (isPerSongTuningEnabled) "Khusus Lagu Ini · Aktif" else "Khusus Lagu Ini") },
+                label = {
+                    Text(
+                        if (isPerSongTuningEnabled) {
+                            mupaTr(id = "Khusus Lagu Ini · Aktif", en = "This Song · On", zh = "仅当前歌曲 · 开启")
+                        } else {
+                            mupaTr(id = "Khusus Lagu Ini", en = "This Song", zh = "仅当前歌曲")
+                        },
+                    )
+                },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
                     selectedLabelColor = MaterialTheme.colorScheme.primary,
@@ -247,12 +280,20 @@ fun MupaEqualizerOverlay(
             ) {
                 Column {
                     Text(
-                        text = "Sub-Bass Punch (45 Hz)",
+                        text = mupaTr(
+                            id = "Sub-Bass Punch (45 Hz)",
+                            en = "Sub-Bass Punch (45 Hz)",
+                            zh = "超低音冲击 (45 Hz)",
+                        ),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Tersimpan otomatis untuk $activeAudioProfileLabel",
+                        text = mupaTr(
+                            id = "Tersimpan otomatis untuk $profileLabel",
+                            en = "Auto-saved for $profileLabel",
+                            zh = "已为 $profileLabel 自动保存",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -291,12 +332,24 @@ fun MupaEqualizerOverlay(
             ) {
                 Column {
                     Text(
-                        text = "Penguat Volume",
+                        text = mupaTr(id = "Penguat Volume", en = "Volume Boost", zh = "音量增强"),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = if (volumeBoostPercent > 100) "Soft-limiter aktif · lebih lantang tanpa pecah" else "Normal (100% · tanpa penguatan)",
+                        text = if (volumeBoostPercent > 100) {
+                            mupaTr(
+                                id = "Soft-limiter aktif · lebih lantang tanpa pecah",
+                                en = "Soft-limiter on · louder without clipping",
+                                zh = "软限幅已开启 · 响亮不破音",
+                            )
+                        } else {
+                            mupaTr(
+                                id = "Normal (100% · tanpa penguatan)",
+                                en = "Normal (100% · no boost)",
+                                zh = "正常（100% · 无增益）",
+                            )
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -370,19 +423,27 @@ fun MupaEqualizerOverlay(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Studio Kecepatan & Nada",
+                        text = mupaTr(
+                            id = "Studio Kecepatan & Nada",
+                            en = "Speed & Pitch Studio",
+                            zh = "倍速与音调工作室",
+                        ),
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Mode Slowed, Dreamy, Nightcore, atau atur manual",
+                        text = mupaTr(
+                            id = "Mode Slowed, Dreamy, Nightcore, atau atur manual",
+                            en = "Slowed, Dreamy, Nightcore, or manual tuning",
+                            zh = "Slowed、Dreamy、Nightcore 或手动调节",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 if (isCustomSpeedOrPitch) {
                     Text(
-                        text = "Reset",
+                        text = mupaTr(id = "Reset", en = "Reset", zh = "重置"),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
@@ -444,7 +505,7 @@ fun MupaEqualizerOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Kecepatan",
+                        text = mupaTr(id = "Kecepatan", en = "Speed", zh = "倍速"),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -489,7 +550,7 @@ fun MupaEqualizerOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Nada (Pitch)",
+                        text = mupaTr(id = "Nada (Pitch)", en = "Pitch", zh = "音调"),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -549,12 +610,22 @@ fun MupaEqualizerOverlay(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "AutoEQ Headphone & TWS (9.000+)",
+                        text = mupaTr(
+                            id = "AutoEQ Headphone & TWS (9.000+)",
+                            en = "AutoEQ Headphones & TWS (9,000+)",
+                            zh = "AutoEQ 耳机配置 (9,000+)",
+                        ),
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = activeAutoEqName?.let { "Aktif: $it" } ?: "Cari model TWS / IEM / Headphone kamu",
+                        text = activeAutoEqName?.let {
+                            mupaTr(id = "Aktif: $it", en = "Active: $it", zh = "当前：$it")
+                        } ?: mupaTr(
+                            id = "Cari model TWS / IEM / Headphone kamu",
+                            en = "Search your TWS / IEM / Headphone model",
+                            zh = "搜索你的 TWS / IEM / 头戴耳机型号",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = if (activeAutoEqName != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -569,7 +640,11 @@ fun MupaEqualizerOverlay(
             if (connectedSuggestions.isNotEmpty() && autoEqQuery.isBlank()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Terdeteksi di perangkat aktif — ketuk 1× untuk terapkan:",
+                        text = mupaTr(
+                            id = "Terdeteksi di perangkat aktif — ketuk 1× untuk terapkan:",
+                            en = "Detected on active device — tap to apply:",
+                            zh = "已匹配当前设备 — 轻点应用：",
+                        ),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -594,12 +669,23 @@ fun MupaEqualizerOverlay(
             OutlinedTextField(
                 value = autoEqQuery,
                 onValueChange = onAutoEqQueryChange,
-                placeholder = { Text("mis. OPPO Enco Buds 3 Pro, Redmi Buds, WH-1000XM5...") },
+                placeholder = {
+                    Text(
+                        mupaTr(
+                            id = "mis. OPPO Enco Buds 3 Pro, Redmi Buds, WH-1000XM5...",
+                            en = "e.g. OPPO Enco Buds 3 Pro, Redmi Buds, WH-1000XM5...",
+                            zh = "例如 OPPO Enco Buds 3 Pro、Redmi Buds、WH-1000XM5...",
+                        ),
+                    )
+                },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (autoEqQuery.isNotEmpty()) {
                         IconButton(onClick = { onAutoEqQueryChange("") }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Hapus")
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = mupaTr(id = "Hapus", en = "Clear", zh = "清除"),
+                            )
                         }
                     }
                 },
@@ -657,16 +743,26 @@ fun MupaEqualizerOverlay(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = "Info Audio & Codec Aktif",
+                text = mupaTr(
+                    id = "Info Audio & Codec Aktif",
+                    en = "Active Audio & Codec Info",
+                    zh = "当前音频与编解码信息",
+                ),
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "Output: $activeOutputRouteName · $activeOutputCodecLabel",
+                text = mupaTr(
+                    id = "Output: $outputRouteLabel · $activeOutputCodecLabel",
+                    en = "Output: $outputRouteLabel · $activeOutputCodecLabel",
+                    zh = "输出：$outputRouteLabel · $activeOutputCodecLabel",
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary,
             )
-            val codecLabel = stats.mimeType.substringAfter("/", stats.mimeType).uppercase().ifBlank { "Menunggu stream" }
+            val codecLabel = stats.mimeType.substringAfter("/", stats.mimeType).uppercase().ifBlank {
+                mupaTr(id = "Menunggu stream", en = "Waiting for stream", zh = "等待音频流")
+            }
             val bitrateLabel = if (stats.bitrateBps > 0) "${stats.bitrateBps / 1000} kbps" else "—"
             val sampleLabel = if (stats.sampleRateHz > 0) "${stats.sampleRateHz / 1000.0} kHz" else "—"
             val chLabel = when (stats.channelCount) {
@@ -676,13 +772,21 @@ fun MupaEqualizerOverlay(
                 else -> "—"
             }
             Text(
-                text = "Stream: $codecLabel · $bitrateLabel · $sampleLabel · $chLabel",
+                text = mupaTr(
+                    id = "Stream: $codecLabel · $bitrateLabel · $sampleLabel · $chLabel",
+                    en = "Stream: $codecLabel · $bitrateLabel · $sampleLabel · $chLabel",
+                    zh = "音频流：$codecLabel · $bitrateLabel · $sampleLabel · $chLabel",
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (stats.decoderName.isNotBlank()) {
                 Text(
-                    text = "Decoder: ${stats.decoderName}",
+                    text = mupaTr(
+                        id = "Decoder: ${stats.decoderName}",
+                        en = "Decoder: ${stats.decoderName}",
+                        zh = "解码器：${stats.decoderName}",
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                     maxLines = 1,
@@ -696,7 +800,13 @@ fun MupaEqualizerOverlay(
             onClick = onReset,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("Reset Semua (Flat · 100% · 1×)")
+            Text(
+                mupaTr(
+                    id = "Reset Semua (Flat · 100% · 1×)",
+                    en = "Reset All (Flat · 100% · 1×)",
+                    zh = "全部重置 (Flat · 100% · 1×)",
+                ),
+            )
         }
     }
 }

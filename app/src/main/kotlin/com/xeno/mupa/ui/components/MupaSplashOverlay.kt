@@ -279,7 +279,7 @@ fun MupaSplashOverlay(
                     }
                 } else {
                     Text(
-                        text = "Musik tenang, tanpa batas",
+                        text = com.xeno.mupa.core.designsystem.theme.mupaTr("Musik tenang, tanpa batas", "Calm music, without limits", "静谧音乐，无界随行"),
                         style = MaterialTheme.typography.bodySmall.copy(letterSpacing = 0.45.sp),
                         color = MupaPalette.LogoCream.copy(alpha = 0.62f),
                     )

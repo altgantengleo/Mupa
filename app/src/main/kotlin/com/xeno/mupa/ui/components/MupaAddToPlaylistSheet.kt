@@ -81,7 +81,7 @@ fun MupaAddToPlaylistSheet(
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Tambahkan ke Playlist",
+                        text = com.xeno.mupa.core.designsystem.theme.mupaTr("Tambahkan ke Playlist", "Add to Playlist", "添加到歌单"),
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -94,7 +94,11 @@ fun MupaAddToPlaylistSheet(
                     )
                 }
                 MupaTextButton(
-                    text = if (isCreatingNew) "Tutup" else "+ Baru",
+                    text = if (isCreatingNew) {
+                        com.xeno.mupa.core.designsystem.theme.mupaTr("Tutup", "Close", "关闭")
+                    } else {
+                        com.xeno.mupa.core.designsystem.theme.mupaTr("+ Baru", "+ New", "+ 新建")
+                    },
                     accent = true,
                     onClick = { isCreatingNew = !isCreatingNew },
                 )
@@ -109,12 +113,12 @@ fun MupaAddToPlaylistSheet(
                     OutlinedTextField(
                         value = newName,
                         onValueChange = { if (it.length <= 40) newName = it },
-                        placeholder = { Text("Nama playlist baru...") },
+                        placeholder = { Text(com.xeno.mupa.core.designsystem.theme.mupaTr("Nama playlist baru...", "New playlist name...", "新歌单名称...")) },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
                     MupaPrimaryButton(
-                        text = "Simpan",
+                        text = com.xeno.mupa.core.designsystem.theme.mupaTr("Simpan", "Save", "保存"),
                         enabled = newName.trim().isNotEmpty(),
                         onClick = {
                             onCreatePlaylistWithTrack(newName.trim(), track)
@@ -164,14 +168,22 @@ fun MupaAddToPlaylistSheet(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "${pl.tracks.size} lagu",
+                                    text = com.xeno.mupa.core.designsystem.theme.mupaTr(
+                                        "${pl.tracks.size} lagu",
+                                        "${pl.tracks.size} songs",
+                                        "${pl.tracks.size} 首歌曲",
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             Icon(
                                 imageVector = if (alreadyIn) Icons.Rounded.Check else Icons.Rounded.Add,
-                                contentDescription = if (alreadyIn) "Sudah ada" else "Tambahkan",
+                                contentDescription = if (alreadyIn) {
+                                    com.xeno.mupa.core.designsystem.theme.mupaTr("Sudah ada", "Already added", "已添加")
+                                } else {
+                                    com.xeno.mupa.core.designsystem.theme.mupaTr("Tambahkan", "Add", "添加")
+                                },
                                 tint = if (alreadyIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp),
                             )

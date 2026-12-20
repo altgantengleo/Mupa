@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xeno.mupa.core.designsystem.haptic.rememberMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.LocalMupaHapticEnabled
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.HapticIntensity
 import kotlinx.coroutines.CoroutineScope
@@ -694,7 +695,7 @@ fun MupaFullPlayerStylePickerOverlay(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Kembali",
+                    contentDescription = mupaTr(id = "Kembali", en = "Back", zh = "返回"),
                     tint = Color.White,
                     modifier = Modifier.size(20.dp),
                 )
@@ -707,7 +708,7 @@ fun MupaFullPlayerStylePickerOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    text = "Gaya Pemutar",
+                    text = mupaTr(id = "Gaya Pemutar", en = "Player Style", zh = "播放器样式"),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.2).sp,
@@ -825,7 +826,7 @@ fun MupaFullPlayerStylePickerOverlay(
                 label = "styleDockDescription",
             ) { style ->
                 Text(
-                    text = style.description,
+                    text = localizedStyleDescription(style),
                     style = MaterialTheme.typography.labelMedium,
                     color = Color.White.copy(alpha = 0.65f),
                     textAlign = TextAlign.Center,
@@ -862,7 +863,15 @@ fun MupaFullPlayerStylePickerOverlay(
                     Spacer(modifier = Modifier.width(6.dp))
                 }
                 Text(
-                    text = if (isCurrentlyActive) "Selesai" else "Pakai ${focusedStyle.displayName}",
+                    text = if (isCurrentlyActive) {
+                        mupaTr(id = "Selesai", en = "Done", zh = "完成")
+                    } else {
+                        mupaTr(
+                            id = "Pakai ${focusedStyle.displayName}",
+                            en = "Use ${focusedStyle.displayName}",
+                            zh = "应用 ${focusedStyle.displayName}",
+                        )
+                    },
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontWeight = FontWeight.SemiBold,
                     ),
@@ -872,4 +881,23 @@ fun MupaFullPlayerStylePickerOverlay(
             }
         }
     }
+}
+
+@Composable
+private fun localizedStyleDescription(style: FullPlayerStyle): String = when (style) {
+    FullPlayerStyle.MUPA_AURA -> mupaTr(
+        id = style.description,
+        en = "Mupa signature — framed cover with Ultra Dynamic aura",
+        zh = "Mupa 经典 — 精致边框封面配超动态光晕",
+    )
+    FullPlayerStyle.FULL_BLEED -> mupaTr(
+        id = style.description,
+        en = "Edge-to-edge cover blending smoothly into controls",
+        zh = "沉浸全幅 — 封面无边延伸并柔和融入控制区",
+    )
+    FullPlayerStyle.VINYL_TURNTABLE -> mupaTr(
+        id = style.description,
+        en = "Large vinyl disc on left with 120 Hz sheen & tonearm",
+        zh = "黑胶唱盘 — 左侧大唱盘配 120 Hz 光泽与唱臂",
+    )
 }

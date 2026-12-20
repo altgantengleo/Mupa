@@ -74,6 +74,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaTheme
 import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
 import kotlinx.coroutines.delay
@@ -307,15 +308,30 @@ fun MupaQueueOverlay(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Antrean",
+                    text = mupaTr(id = "Antrean", en = "Queue", zh = "播放队列"),
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                val summary = buildString {
-                    if (!queueSourceLabel.isNullOrBlank()) {
-                        append("$queueSourceLabel · ")
+                val localizedSource = queueSourceLabel?.takeIf { it.isNotBlank() }?.let { raw ->
+                    when {
+                        raw == "Pustaka Lokal" -> mupaTr(id = "Pustaka Lokal", en = "Local Library", zh = "本地音乐库")
+                        raw.startsWith("Radio dari '") && raw.endsWith("'") -> {
+                            val seed = raw.removePrefix("Radio dari '").removeSuffix("'")
+                            mupaTr(id = raw, en = "Radio from '$seed'", zh = "'$seed' 电台")
+                        }
+                        else -> raw
                     }
-                    append("${queue.size} lagu")
+                }
+                val trackCountLabel = mupaTr(
+                    id = "${queue.size} lagu",
+                    en = "${queue.size} tracks",
+                    zh = "${queue.size} 首",
+                )
+                val summary = buildString {
+                    if (!localizedSource.isNullOrBlank()) {
+                        append("$localizedSource · ")
+                    }
+                    append(trackCountLabel)
                     if (!totalDurationLabel.isNullOrBlank()) {
                         append(" · $totalDurationLabel")
                     }
@@ -331,7 +347,7 @@ fun MupaQueueOverlay(
             IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = "Tutup antrean",
+                    contentDescription = mupaTr(id = "Tutup antrean", en = "Close queue", zh = "关闭队列"),
                     tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
@@ -353,7 +369,7 @@ fun MupaQueueOverlay(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = "Sedang diputar",
+                    text = mupaTr(id = "Sedang diputar", en = "Now playing", zh = "正在播放"),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -443,9 +459,17 @@ fun MupaQueueOverlay(
                 )
                 Text(
                     text = when {
-                        isSmartPickerLoading -> "Mencari lagu..."
-                        isSmartPickerEnabled -> "Pilihan Pintar · Aktif"
-                        else -> "Pilihan Pintar"
+                        isSmartPickerLoading -> mupaTr(
+                            id = "Mencari lagu...",
+                            en = "Finding tracks...",
+                            zh = "正在推荐...",
+                        )
+                        isSmartPickerEnabled -> mupaTr(
+                            id = "Pilihan Pintar · Aktif",
+                            en = "Smart Picks · On",
+                            zh = "智能推荐 · 开启",
+                        )
+                        else -> mupaTr(id = "Pilihan Pintar", en = "Smart Picks", zh = "智能推荐")
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = if (isSmartPickerEnabled) primaryAccent else MaterialTheme.colorScheme.onSurface,
@@ -464,7 +488,11 @@ fun MupaQueueOverlay(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Text(
-                        text = "Prioritas ($manualQueueCount) · Hapus",
+                        text = mupaTr(
+                            id = "Prioritas ($manualQueueCount) · Hapus",
+                            en = "Priority ($manualQueueCount) · Clear",
+                            zh = "优先 ($manualQueueCount) · 清空",
+                        ),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -481,7 +509,11 @@ fun MupaQueueOverlay(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "Berikutnya (${localUpcoming.size})",
+                text = mupaTr(
+                    id = "Berikutnya (${localUpcoming.size})",
+                    en = "Up Next (${localUpcoming.size})",
+                    zh = "接下来 (${localUpcoming.size})",
+                ),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -491,14 +523,18 @@ fun MupaQueueOverlay(
             ) {
                 if (localUpcoming.size >= 2) {
                     MupaTextButton(
-                        text = if (isOptimizingQueueBpm) "Menyusun..." else "Susun Tempo",
+                        text = if (isOptimizingQueueBpm) {
+                            mupaTr(id = "Menyusun...", en = "Sorting...", zh = "排序中...")
+                        } else {
+                            mupaTr(id = "Susun Tempo", en = "Sort Tempo", zh = "按节奏排序")
+                        },
                         accent = true,
                         onClick = onOptimizeQueueByBpm,
                     )
                 }
                 if (localUpcoming.isNotEmpty()) {
                     MupaTextButton(
-                        text = "Bersihkan",
+                        text = mupaTr(id = "Bersihkan", en = "Clear", zh = "清空"),
                         onClick = onClearUpcoming,
                     )
                 }
@@ -519,7 +555,11 @@ fun MupaQueueOverlay(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "Tidak ada lagu berikutnya di antrean.",
+                    text = mupaTr(
+                        id = "Tidak ada lagu berikutnya di antrean.",
+                        en = "No upcoming tracks in queue.",
+                        zh = "队列中没有待播放歌曲。",
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -620,11 +660,21 @@ fun MupaQueueOverlay(
                     val currentQueueIdx by rememberUpdatedState(entry.originalQueueIndex)
                     val disp = TrackDisplayRules.formatTrack(track, stripArtistName)
                     val trackBpm = trackBpms[track.id]
+                    val prioritySuffix = mupaTr(
+                        id = " · Antrean Berikutnya",
+                        en = " · Playing Next",
+                        zh = " · 优先播放",
+                    )
+                    val smartPickSuffix = mupaTr(
+                        id = " · Pilihan Pintar",
+                        en = " · Smart Pick",
+                        zh = " · 智能推荐",
+                    )
                     val subtitleText = buildString {
                         append(disp.subtitle)
                         if (trackBpm != null) append(" · ${trackBpm.roundToInt()} BPM")
-                        if (isManualPriority) append(" · Antrean Berikutnya")
-                        else if (isSmartPick) append(" · Pilihan Pintar")
+                        if (isManualPriority) append(prioritySuffix)
+                        else if (isSmartPick) append(smartPickSuffix)
                     }
                     val isDraggingThis = draggingKey == entry.stableKey
                     val elevationDp by animateDpAsState(
@@ -673,7 +723,11 @@ fun MupaQueueOverlay(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Hapus dari antrean",
+                                    contentDescription = mupaTr(
+                                        id = "Hapus dari antrean",
+                                        en = "Remove from queue",
+                                        zh = "从队列移除",
+                                    ),
                                     tint = MupaPalette.OnErrorContainer,
                                 )
                             }
@@ -744,7 +798,11 @@ fun MupaQueueOverlay(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.DragHandle,
-                                    contentDescription = "Seret untuk ubah urutan ${disp.title}",
+                                    contentDescription = mupaTr(
+                                        id = "Seret untuk ubah urutan ${disp.title}",
+                                        en = "Drag to reorder ${disp.title}",
+                                        zh = "拖动调整 ${disp.title} 顺序",
+                                    ),
                                     tint = if (isDraggingThis) primaryAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(22.dp),
                                 )

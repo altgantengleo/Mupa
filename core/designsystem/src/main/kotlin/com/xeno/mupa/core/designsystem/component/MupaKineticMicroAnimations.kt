@@ -187,7 +187,11 @@ fun MupaKineticFavoriteButton(
 
         Icon(
             imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-            contentDescription = if (isFavorite) "Hapus dari favorit" else "Tambah ke favorit",
+            contentDescription = if (isFavorite) {
+                com.xeno.mupa.core.designsystem.theme.mupaTr("Hapus dari favorit", "Remove from favorites", "取消收藏")
+            } else {
+                com.xeno.mupa.core.designsystem.theme.mupaTr("Tambah ke favorit", "Add to favorites", "加入收藏")
+            },
             tint = tint,
             modifier = Modifier
                 .size(iconSize)
@@ -208,8 +212,8 @@ fun MupaKineticSavePillButton(
     isSaved: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
-    savedLabel: String = "Tersimpan",
-    unsavedLabel: String = "Simpan",
+    savedLabel: String = com.xeno.mupa.core.designsystem.theme.mupaText("Tersimpan", "Saved", "已保存"),
+    unsavedLabel: String = com.xeno.mupa.core.designsystem.theme.mupaText("Simpan", "Save", "保存"),
     accentColor: Color = MaterialTheme.colorScheme.primary,
 ) {
     val haptics = LocalMupaHaptics.current

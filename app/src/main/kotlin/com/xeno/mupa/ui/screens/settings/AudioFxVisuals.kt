@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.MupaLiveAudioTelemetry
 import com.xeno.mupa.playback.fx.MupaEightDConfig
 import com.xeno.mupa.playback.fx.MupaLoudnessConfig
@@ -283,7 +284,7 @@ internal fun ReverbStageVisual(
                 },
             )
         },
-        hint = if (config.enabled) "Geser dinding untuk ukuran ruang" else null,
+        hint = if (config.enabled) mupaTr(id = "Geser dinding untuk ukuran ruang", en = "Drag wall to resize room", zh = "拖动墙面调整房间大小") else null,
     ) {
         FxStageCanvas(animate = config.enabled) { clock ->
             val w = size.width
@@ -467,7 +468,10 @@ internal fun SpatialStageVisual(
                 latestOnAngle(deg)
             }
         },
-        hint = if (canDragSpeakers) "Geser speaker · ±${config.speakerAngleDeg.roundToInt()}°" else null,
+        hint = if (canDragSpeakers) {
+            val deg = config.speakerAngleDeg.roundToInt()
+            mupaTr(id = "Geser speaker · ±$deg°", en = "Drag speakers · ±$deg°", zh = "拖动扬声器 · ±$deg°")
+        } else null,
     ) {
         FxStageCanvas(animate = config.enabled) { clock ->
             val w = size.width
@@ -792,7 +796,11 @@ internal fun SeatPanStageVisual(
                 }
             },
         height = 148.dp,
-        hint = if (config.enabled) "Geser titik duduk · 2× ketuk untuk tengah" else "Geser untuk aktifkan posisi duduk",
+        hint = if (config.enabled) {
+            mupaTr(id = "Geser titik duduk · 2× ketuk untuk tengah", en = "Drag seat dot · Double-tap to center", zh = "拖动听位 · 双击回中")
+        } else {
+            mupaTr(id = "Geser untuk aktifkan posisi duduk", en = "Drag to enable seat position", zh = "拖动以启用听位调整")
+        },
     ) {
         // Label mikro L / C / R di dinding panggung atas agar mudah dibaca sekilas
         Text(
@@ -802,7 +810,7 @@ internal fun SeatPanStageVisual(
             modifier = Modifier.align(Alignment.TopStart).padding(start = 14.dp, top = 5.dp),
         )
         Text(
-            text = "PANGGUNG",
+            text = mupaTr(id = "PANGGUNG", en = "STAGE", zh = "声场舞台"),
             fontSize = 8.sp,
             letterSpacing = 1.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.48f),

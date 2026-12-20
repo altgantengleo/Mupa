@@ -74,9 +74,12 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
+import com.xeno.mupa.core.designsystem.theme.LocalMupaLanguage
 import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
+import com.xeno.mupa.core.designsystem.theme.mupaText
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.playback.fx.MupaAudioFxConfig
 import com.xeno.mupa.playback.fx.MupaFxScenePreset
 import com.xeno.mupa.ui.player.SavedAudioProfileOption
@@ -116,13 +119,34 @@ internal fun AudioLabHubContent(
     val accent = MaterialTheme.colorScheme.primary
     val eqActive = eqGainsDb.any { abs(it) > 0.25f } || !eqPresetLabel.equals("Flat", ignoreCase = true)
     val fxActive = audioFxConfig.hasAnyEffectEnabled
-    val fxStatus = remember(audioFxConfig) { formatFxStatusShort(audioFxConfig) }
+    val currentLang = LocalMupaLanguage.current
+    val fxStatus = remember(audioFxConfig, currentLang) { formatFxStatusShort(audioFxConfig) }
     val transitionActive = crossfadeLabel != "Mati" || superCrossfadeEnabled
     val speedChanged = abs(playbackSpeed - 1.0f) > 0.01f
+    val localizedCrossfade = when {
+        crossfadeLabel == "Mati" -> mupaTr(id = "Mati", en = "Off", zh = "关闭")
+        crossfadeLabel.endsWith(" dtk") -> {
+            val sec = crossfadeLabel.removeSuffix(" dtk")
+            mupaTr(id = "$sec dtk", en = "${sec}s", zh = "${sec}秒")
+        }
+        else -> crossfadeLabel
+    }
     val transitionStatus = when {
-        superCrossfadeEnabled -> "SUPER CROSSFADE · $crossfadeLabel · KUALITAS".uppercase(Locale.US)
-        transitionActive -> "CROSSFADE $crossfadeLabel · KUALITAS".uppercase(Locale.US)
-        else -> "CROSSFADE MATI · KUALITAS"
+        superCrossfadeEnabled -> mupaTr(
+            id = "SUPER CROSSFADE · $crossfadeLabel · KUALITAS",
+            en = "SUPER CROSSFADE · $localizedCrossfade · QUALITY",
+            zh = "超级交叉淡入 · $localizedCrossfade · 音质",
+        ).uppercase(Locale.US)
+        transitionActive -> mupaTr(
+            id = "CROSSFADE $crossfadeLabel · KUALITAS",
+            en = "CROSSFADE $localizedCrossfade · QUALITY",
+            zh = "交叉淡入 $localizedCrossfade · 音质",
+        ).uppercase(Locale.US)
+        else -> mupaTr(
+            id = "CROSSFADE MATI · KUALITAS",
+            en = "CROSSFADE OFF · QUALITY",
+            zh = "交叉淡入关闭 · 音质",
+        )
     }
 
     Column(
@@ -154,7 +178,7 @@ internal fun AudioLabHubContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "QUICK SCENE",
+                    text = mupaTr(id = "QUICK SCENE", en = "QUICK SCENE", zh = "快捷场景"),
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.SemiBold,
@@ -210,7 +234,7 @@ internal fun AudioLabHubContent(
                             .padding(horizontal = 13.dp, vertical = 7.dp),
                     ) {
                         Text(
-                            text = scene.label,
+                            text = localizedLabSceneLabel(scene),
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             ),
@@ -224,7 +248,7 @@ internal fun AudioLabHubContent(
 
         // Row 1 — Big Card: Equalizer
         BigLabRowCard(
-            title = "Equalizer",
+            title = mupaTr(id = "Equalizer", en = "Equalizer", zh = "均衡器"),
             subtitle = s.audioLabEqSubtitle,
             status = "$eqPresetLabel · AUTOEQ".uppercase(Locale.US),
             active = eqActive,
@@ -266,12 +290,39 @@ internal fun AudioLabHubContent(
     }
 }
 
+@Composable
+private fun localizedLabSceneLabel(scene: MupaFxScenePreset): String = when (scene) {
+    MupaFxScenePreset.OFF -> mupaTr(id = scene.label, en = "Off", zh = "关闭")
+    MupaFxScenePreset.SLOWED_REVERB -> mupaTr(id = scene.label, en = scene.label, zh = "慢放 + 混响")
+    MupaFxScenePreset.STUDIO_WARM -> mupaTr(id = scene.label, en = scene.label, zh = "暖色录音室")
+    MupaFxScenePreset.HEADPHONE_AIR -> mupaTr(id = scene.label, en = scene.label, zh = "耳机空气感")
+    MupaFxScenePreset.LATE_NIGHT -> mupaTr(id = scene.label, en = scene.label, zh = "深夜模式")
+    MupaFxScenePreset.EIGHT_D_ORBIT -> mupaTr(id = scene.label, en = scene.label, zh = "8D 环绕")
+}
+
+private fun formatLabSceneLabelNonComposable(scene: MupaFxScenePreset): String = when (scene) {
+    MupaFxScenePreset.OFF -> mupaText(id = scene.label, en = "Off", zh = "关闭")
+    MupaFxScenePreset.SLOWED_REVERB -> mupaText(id = scene.label, en = scene.label, zh = "慢放 + 混响")
+    MupaFxScenePreset.STUDIO_WARM -> mupaText(id = scene.label, en = scene.label, zh = "暖色录音室")
+    MupaFxScenePreset.HEADPHONE_AIR -> mupaText(id = scene.label, en = scene.label, zh = "耳机空气感")
+    MupaFxScenePreset.LATE_NIGHT -> mupaText(id = scene.label, en = scene.label, zh = "深夜模式")
+    MupaFxScenePreset.EIGHT_D_ORBIT -> mupaText(id = scene.label, en = scene.label, zh = "8D 环绕")
+}
+
 private fun formatFxStatusShort(config: MupaAudioFxConfig): String {
-    if (!config.hasAnyEffectEnabled) return "ALL OFF · PURE BYPASS"
+    if (!config.hasAnyEffectEnabled) {
+        return mupaText(
+            id = "ALL OFF · PURE BYPASS",
+            en = "ALL OFF · PURE BYPASS",
+            zh = "全部关闭 · 纯净直通",
+        )
+    }
     val scene = MupaFxScenePreset.entries.firstOrNull {
         it.id == config.activeSceneId && it != MupaFxScenePreset.OFF
     }
-    if (scene != null) return "${scene.label} · ${config.activeEffectCount} FX".uppercase(Locale.US)
+    if (scene != null) {
+        return "${formatLabSceneLabelNonComposable(scene)} · ${config.activeEffectCount} FX".uppercase(Locale.US)
+    }
     val labels = config.activeStageLabels()
     return when {
         labels.size <= 2 -> labels.joinToString(", ").uppercase(Locale.US)
@@ -702,7 +753,7 @@ private fun ActiveDeviceProfileBanner(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = "Salin profil dari perangkat lain",
+                        contentDescription = mupaTr(id = "Salin profil dari perangkat lain", en = "Copy profile from another device", zh = "从其他设备复制配置"),
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(13.dp),
                     )
@@ -718,7 +769,7 @@ private fun ActiveDeviceProfileBanner(
                 ) {
                     otherProfiles.forEach { src ->
                         DropdownMenuItem(
-                            text = { Text("Salin dari ${src.label}") },
+                            text = { Text(mupaTr(id = "Salin dari ${src.label}", en = "Copy from ${src.label}", zh = "从 ${src.label} 复制")) },
                             onClick = {
                                 showCopyMenu = false
                                 onCopyProfileFrom(src.key)
@@ -739,7 +790,7 @@ private fun ActiveDeviceProfileBanner(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.RestartAlt,
-                    contentDescription = "Reset dan hapus profil perangkat ini",
+                    contentDescription = mupaTr(id = "Reset dan hapus profil perangkat ini", en = "Reset and remove this device profile", zh = "重置并删除此设备配置"),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(16.dp),
                 )

@@ -128,6 +128,8 @@ import com.xeno.mupa.core.designsystem.component.mupaPress3D
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
+import com.xeno.mupa.core.designsystem.theme.mupaText
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaSpacing
@@ -209,7 +211,7 @@ internal fun MupaGitHubUpdateBlock(
                     } else {
                         Icon(
                             imageVector = Icons.Rounded.CloudSync,
-                            contentDescription = "Pembaruan GitHub",
+                            contentDescription = mupaTr("Pembaruan GitHub", "GitHub Updates", "GitHub 更新"),
                             tint = themePrimary,
                             modifier = Modifier.size(18.dp),
                         )
@@ -217,20 +219,36 @@ internal fun MupaGitHubUpdateBlock(
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Pembaruan GitHub",
+                        text = mupaTr("Pembaruan GitHub", "GitHub Updates", "GitHub 更新"),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     val subtitle = when (val res = checkResult) {
-                        null -> "${com.xeno.mupa.data.update.MupaGitHubUpdater.REPO_OWNER}/${com.xeno.mupa.data.update.MupaGitHubUpdater.REPO_NAME} · Cek rilis APK langsung"
+                        null -> mupaTr(
+                            "${com.xeno.mupa.data.update.MupaGitHubUpdater.REPO_OWNER}/${com.xeno.mupa.data.update.MupaGitHubUpdater.REPO_NAME} · Cek rilis APK langsung",
+                            "${com.xeno.mupa.data.update.MupaGitHubUpdater.REPO_OWNER}/${com.xeno.mupa.data.update.MupaGitHubUpdater.REPO_NAME} · Check APK releases directly",
+                            "${com.xeno.mupa.data.update.MupaGitHubUpdater.REPO_OWNER}/${com.xeno.mupa.data.update.MupaGitHubUpdater.REPO_NAME} · 直接检查 APK 更新",
+                        )
                         is com.xeno.mupa.data.update.MupaUpdateCheckResult.UpToDate -> {
                             val tagSuffix = res.latestTag?.let { " (GitHub: $it)" }.orEmpty()
-                            "Mupa v${res.currentVersion} sudah paling baru$tagSuffix"
+                            mupaTr(
+                                "Mupa v${res.currentVersion} sudah paling baru$tagSuffix",
+                                "Mupa v${res.currentVersion} is up to date$tagSuffix",
+                                "Mupa v${res.currentVersion} 已是最新版本$tagSuffix",
+                            )
                         }
                         is com.xeno.mupa.data.update.MupaUpdateCheckResult.UpdateAvailable ->
-                            "${res.release.tagName} tersedia · Siap diunduh"
+                            mupaTr(
+                                "${res.release.tagName} tersedia · Siap diunduh",
+                                "${res.release.tagName} available · Ready to download",
+                                "${res.release.tagName} 可用 · 可立即下载",
+                            )
                         is com.xeno.mupa.data.update.MupaUpdateCheckResult.Error ->
-                            "Gagal memeriksa: ${res.message}"
+                            mupaTr(
+                                "Gagal memeriksa: ${res.message}",
+                                "Check failed: ${res.message}",
+                                "检查失败：${res.message}",
+                            )
                     }
                     Text(
                         text = subtitle,
@@ -254,7 +272,7 @@ internal fun MupaGitHubUpdateBlock(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = if (isChecking) "Mengecek..." else "Cek",
+                    text = if (isChecking) mupaTr("Mengecek...", "Checking...", "检查中...") else mupaTr("Cek", "Check", "检查"),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = themePrimary,
                 )
@@ -406,9 +424,9 @@ internal fun MupaGitHubUpdateBlock(
                         ) {
                             Text(
                                 text = when {
-                                    isDownloading -> "Mengunduh..."
-                                    downloadedApk?.exists() == true -> "Pasang APK"
-                                    else -> "Unduh & Pasang"
+                                    isDownloading -> mupaTr("Mengunduh...", "Downloading...", "下载中...")
+                                    downloadedApk?.exists() == true -> mupaTr("Pasang APK", "Install APK", "安装 APK")
+                                    else -> mupaTr("Unduh & Pasang", "Download & Install", "下载并安装")
                                 },
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = Color.Black,
@@ -486,12 +504,12 @@ fun AttributionScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Kembali ke Pengaturan",
+                        contentDescription = mupaTr("Kembali ke Pengaturan", "Back to Settings", "返回设置"),
                         tint = MaterialTheme.colorScheme.onBackground,
                     )
                 }
                 Text(
-                    text = "Atribusi & Lisensi",
+                    text = mupaTr("Atribusi & Lisensi", "Attribution & Licenses", "归属与开源许可"),
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
@@ -544,7 +562,7 @@ internal fun MupaDataUsageChartCard(
     }
     val inspectedBar = selectedBarIndex?.let { snapshot.bars.getOrNull(it) }
 
-    SettingsGroupCard(title = "Pemakaian Data") {
+    SettingsGroupCard(title = mupaTr("Pemakaian Data", "Data Usage", "流量使用")) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -569,13 +587,17 @@ internal fun MupaDataUsageChartCard(
                             append(" · ")
                             append(com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(inspectedBar.totalBytes))
                             if (inspectedBar.saverBytes > 0L) {
-                                append(" (hemat ~")
+                                append(mupaText(" (hemat ~", " (saved ~", " (节省约 "))
                                 append(com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(inspectedBar.estimatedSavedBytes))
                                 append(")")
                             }
                         }
                     } else {
-                        "Auto-refresh 3 dtk · ${selectedRange.label}"
+                        mupaTr(
+                            "Auto-refresh 3 dtk · ${selectedRange.label}",
+                            "Auto-refresh 3s · ${selectedRange.label}",
+                            "每 3 秒自动刷新 · ${selectedRange.label}",
+                        )
                     }
                     Text(
                         text = subtitleText,
@@ -597,7 +619,11 @@ internal fun MupaDataUsageChartCard(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = "Hemat ~${com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.estimatedSavedBytes)}",
+                            text = mupaTr(
+                                "Hemat ~${com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.estimatedSavedBytes)}",
+                                "Saved ~${com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.estimatedSavedBytes)}",
+                                "节省约 ${com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.estimatedSavedBytes)}",
+                            ),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 fontFeatureSettings = TABULAR_NUMS_FEATURE,
@@ -612,7 +638,11 @@ internal fun MupaDataUsageChartCard(
                     }
                 } else if (snapshot.peakBytes > 0L) {
                     Text(
-                        text = "Puncak ${com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.peakBytes)}",
+                        text = mupaTr(
+                            "Puncak ${com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.peakBytes)}",
+                            "Peak ${com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.peakBytes)}",
+                            "峰值 ${com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.peakBytes)}",
+                        ),
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_NUMS_FEATURE),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -777,7 +807,11 @@ internal fun MupaDataUsageChartCard(
                                 .background(themePrimary),
                         )
                         Text(
-                            text = "Normal · ${com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.totalNormalBytes)}",
+                            text = mupaTr(
+                                "Normal · ${com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.totalNormalBytes)}",
+                                "Standard · ${com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.totalNormalBytes)}",
+                                "标准 · ${com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.totalNormalBytes)}",
+                            ),
                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_NUMS_FEATURE),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -793,7 +827,11 @@ internal fun MupaDataUsageChartCard(
                                 .background(dataSaverBlue),
                         )
                         Text(
-                            text = "Hemat Kuota · ${com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.totalSaverBytes)}",
+                            text = mupaTr(
+                                "Hemat Kuota · ${com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.totalSaverBytes)}",
+                                "Data Saver · ${com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.totalSaverBytes)}",
+                                "省流 · ${com.xeno.mupa.data.stats.MupaDataUsageTracker.formatBytes(snapshot.totalSaverBytes)}",
+                            ),
                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_NUMS_FEATURE),
                             color = if (snapshot.totalSaverBytes > 0L) dataSaverBlue else MaterialTheme.colorScheme.onSurfaceVariant,
                         )

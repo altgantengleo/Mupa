@@ -129,6 +129,8 @@ import com.xeno.mupa.core.designsystem.component.mupaPress3D
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
+import com.xeno.mupa.core.designsystem.theme.mupaText
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaSpacing
@@ -272,7 +274,7 @@ fun SettingsScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = {
                 Text(
-                    text = "Integrasi ListenBrainz",
+                    text = mupaTr("Integrasi ListenBrainz", "ListenBrainz Integration", "ListenBrainz 集成"),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 )
             },
@@ -299,7 +301,7 @@ fun SettingsScreen(
             },
             confirmButton = {
                 MupaTextButton(
-                    text = "Verifikasi & Simpan",
+                    text = mupaTr("Verifikasi & Simpan", "Verify & Save", "验证并保存"),
                     accent = true,
                     onClick = {
                         onConnectListenBrainzToken(listenBrainzTokenInput)
@@ -311,7 +313,7 @@ fun SettingsScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (isLbConnected) {
                         MupaTextButton(
-                            text = "Putuskan",
+                            text = mupaTr("Putuskan", "Disconnect", "断开连接"),
                             onClick = {
                                 onDisconnectListenBrainz()
                                 listenBrainzTokenInput = ""
@@ -320,7 +322,7 @@ fun SettingsScreen(
                         )
                     }
                     MupaTextButton(
-                        text = "Batal",
+                        text = mupaTr("Batal", "Cancel", "取消"),
                         onClick = { showListenBrainzDialog = false },
                     )
                 }
@@ -330,8 +332,8 @@ fun SettingsScreen(
 
     MupaFilterSheet(
         visible = showSearchRegionSheet,
-        title = "Wilayah Pencarian",
-        options = SearchRegion.entries.map { "${it.displayName} (${it.shortBadge})" },
+        title = mupaTr("Wilayah Pencarian", "Search Region", "搜索地区"),
+        options = SearchRegion.entries.map { "${localizedRegionLabel(it)} (${it.shortBadge})" },
         selectedIndex = SearchRegion.entries.indexOf(preferences.searchRegion).coerceAtLeast(0),
         onSelect = { idx ->
             SearchRegion.entries.getOrNull(idx)?.let(onSearchRegionChange)
@@ -390,7 +392,7 @@ fun SettingsScreen(
             },
             title = {
                 Text(
-                    text = "Kode Akses MupaEngine",
+                    text = mupaTr("Kode Akses MupaEngine", "MupaEngine Access Code", "MupaEngine 访问码"),
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold,
                 )
@@ -398,7 +400,11 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Masukkan kode rahasia (FLAGSHIPMUPA atau UNLI) untuk membuka pengaturan MupaEngine ekstra.",
+                        text = mupaTr(
+                            "Masukkan kode rahasia (FLAGSHIPMUPA atau UNLI) untuk membuka pengaturan MupaEngine ekstra.",
+                            "Enter the secret code (FLAGSHIPMUPA or UNLI) to unlock extra MupaEngine settings.",
+                            "输入秘钥（FLAGSHIPMUPA 或 UNLI）以解锁额外的 MupaEngine 设置。",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -408,8 +414,8 @@ fun SettingsScreen(
                             secretCodeInput = it.uppercase().take(24)
                             secretCodeError = null
                         },
-                        label = { Text("Kode akses") },
-                        placeholder = { Text("Contoh: ...") },
+                        label = { Text(mupaTr("Kode akses", "Access code", "访问码")) },
+                        placeholder = { Text(mupaTr("Contoh: ...", "Example: ...", "示例：...")) },
                         singleLine = true,
                         isError = secretCodeError != null,
                         modifier = Modifier.fillMaxWidth(),
@@ -425,19 +431,23 @@ fun SettingsScreen(
             },
             confirmButton = {
                 MupaPrimaryButton(
-                    text = "Buka",
+                    text = mupaTr("Buka", "Unlock", "解锁"),
                     onClick = {
                         if (onUnlockSecretFlagship(secretCodeInput)) {
                             showSecretCodeDialog = false
                             onMupaEngineHiddenChange(false)
                         } else {
-                            secretCodeError = "Kode salah. Periksa kembali kode aksesmu."
+                            secretCodeError = mupaText(
+                                "Kode salah. Periksa kembali kode aksesmu.",
+                                "Invalid code. Please check your access code.",
+                                "访问码无效，请核对后重试。",
+                            )
                         }
                     },
                 )
             },
             dismissButton = {
-                MupaTextButton(text = "Batal", onClick = { showSecretCodeDialog = false })
+                MupaTextButton(text = mupaTr("Batal", "Cancel", "取消"), onClick = { showSecretCodeDialog = false })
             },
         )
     }
@@ -496,7 +506,11 @@ fun SettingsScreen(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = if (activeCategory != null) "Kembali ke Pengaturan" else "Kembali ke Akun",
+                    contentDescription = if (activeCategory != null) {
+                        mupaTr("Kembali ke Pengaturan", "Back to Settings", "返回设置")
+                    } else {
+                        mupaTr("Kembali ke Akun", "Back to Account", "返回我的")
+                    },
                     tint = MaterialTheme.colorScheme.onBackground,
                 )
             }
@@ -576,9 +590,9 @@ fun SettingsScreen(
                                         "EQ · Reverb · Crossfade $crossfadeLabel"
                                     }
                                     SettingsCategory.HAPTIC -> if (preferences.hapticEnabled) {
-                                        "Aktif · ${preferences.hapticIntensity.label}"
+                                        "${mupaTr("Aktif", "On", "开启")} · ${preferences.hapticIntensity.label}"
                                     } else {
-                                        "Nonaktif"
+                                        mupaTr("Nonaktif", "Off", "关闭")
                                     }
                                     SettingsCategory.LIBRARY -> if (preferences.listenBrainzUsername.isNotBlank()) {
                                         "Spotify · @${preferences.listenBrainzUsername} · ${preferences.searchRegion.displayName}"
@@ -586,16 +600,20 @@ fun SettingsScreen(
                                         "Spotify · ListenBrainz · ${preferences.searchRegion.displayName}"
                                     }
                                     SettingsCategory.DATA -> if (preferences.dataSaverEnabled) {
-                                        "Hemat Kuota · Backup"
+                                        mupaTr("Hemat Kuota · Backup", "Data Saver · Backup", "省流模式 · 备份")
                                     } else {
-                                        "Kuota, backup & cache"
+                                        mupaTr("Kuota, backup & cache", "Data, backup & cache", "流量、备份与缓存")
                                     }
                                     SettingsCategory.ENGINE -> if (preferences.flagshipHyperEngineEnabled) {
-                                        "${hardwareProfile.peakRefreshRateHz} Hz · Aktif"
+                                        "${hardwareProfile.peakRefreshRateHz} Hz · ${mupaTr("Aktif", "On", "开启")}"
                                     } else {
-                                        "Performa perangkat"
+                                        mupaTr("Performa perangkat", "Device performance", "设备性能")
                                     }
-                                    SettingsCategory.ABOUT -> "Mupa by KOVA · v${BuildConfig.VERSION_NAME} & Pembaruan"
+                                    SettingsCategory.ABOUT -> mupaTr(
+                                        "Mupa by KOVA · v${BuildConfig.VERSION_NAME} & Pembaruan",
+                                        "Mupa by KOVA · v${BuildConfig.VERSION_NAME} & Updates",
+                                        "Mupa by KOVA · v${BuildConfig.VERSION_NAME} 与更新",
+                                    )
                                     SettingsCategory.AUDIO_FX -> "Reverb · Spatial · 8D · Limiter"
                                     SettingsCategory.PLAYBACK_TRANSITION -> "Crossfade $crossfadeLabel"
                                 }
@@ -695,12 +713,12 @@ fun SettingsScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.VisibilityOff,
-                                        contentDescription = "Sembunyikan MupaEngine",
+                                        contentDescription = mupaTr("Sembunyikan MupaEngine", "Hide MupaEngine", "隐藏 MupaEngine"),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(14.dp),
                                     )
                                     Text(
-                                        text = "Sembunyikan",
+                                        text = mupaTr("Sembunyikan", "Hide", "隐藏"),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -761,14 +779,18 @@ fun SettingsScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Bolt,
-                                            contentDescription = "Logo MupaEngine",
+                                            contentDescription = mupaTr("Logo MupaEngine", "MupaEngine Logo", "MupaEngine 图标"),
                                             tint = MupaPalette.LogoCharcoal,
                                             modifier = Modifier.size(22.dp),
                                         )
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = if (hardwareProfile.isFlagshipDevice) "MupaEngine · Flagship Terdeteksi" else "MupaEngine · Perangkat Standar",
+                                            text = if (hardwareProfile.isFlagshipDevice) {
+                                                mupaTr("MupaEngine · Flagship Terdeteksi", "MupaEngine · Flagship Detected", "MupaEngine · 已识别旗舰设备")
+                                            } else {
+                                                mupaTr("MupaEngine · Perangkat Standar", "MupaEngine · Standard Device", "MupaEngine · 标准设备")
+                                            },
                                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                             color = if (hardwareProfile.isFlagshipDevice) themePrimary else MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
@@ -790,7 +812,11 @@ fun SettingsScreen(
 
                                 MupaSettingRow(
                                     title = "MupaEngine",
-                                    subtitle = "Kunci ${hardwareProfile.peakRefreshRateHz} Hz, DNS 0ms, RAM Art 38%, Cache Audio 1.5 GB, 5× Prefetch & 256 KB Pre-Buffer",
+                                    subtitle = mupaTr(
+                                        "Kunci ${hardwareProfile.peakRefreshRateHz} Hz, DNS 0ms, RAM Art 38%, Cache Audio 1.5 GB, 5× Prefetch & 256 KB Pre-Buffer",
+                                        "Lock ${hardwareProfile.peakRefreshRateHz} Hz, 0ms DNS, 38% Art RAM, 1.5 GB Audio Cache, 5× Prefetch & 256 KB Pre-Buffer",
+                                        "锁定 ${hardwareProfile.peakRefreshRateHz} Hz、0ms DNS、38% 封面内存、1.5 GB 音频缓存、5× 预取与 256 KB 预缓冲",
+                                    ),
                                     checked = isEngineOn,
                                     onCheckedChange = onFlagshipHyperEngineChange,
                                 )
@@ -803,10 +829,16 @@ fun SettingsScreen(
                                         val chips = buildList {
                                             add("${hardwareProfile.peakRefreshRateHz} Hz Lock")
                                             if (preferences.dataSaverEnabled) {
-                                                add("Hemat Kuota · 64-80kbps")
-                                                add("0 Prefetch · Buffer 22s")
+                                                add(mupaText("Hemat Kuota · 64-80kbps", "Data Saver · 64-80kbps", "省流 · 64-80kbps"))
+                                                add(mupaText("0 Prefetch · Buffer 22s", "0 Prefetch · 22s Buffer", "0 预取 · 22秒缓冲"))
                                             } else {
-                                                add(if (isOverdriveOn && preferences.overdriveAudioPrefetch) "Cache 2 GB · 6× Stream" else "Cache 1.5 GB · 5× Stream")
+                                                add(
+                                                    if (isOverdriveOn && preferences.overdriveAudioPrefetch) {
+                                                        mupaText("Cache 2 GB · 6× Stream", "2 GB Cache · 6× Stream", "2 GB 缓存 · 6× 流")
+                                                    } else {
+                                                        mupaText("Cache 1.5 GB · 5× Stream", "1.5 GB Cache · 5× Stream", "1.5 GB 缓存 · 5× 流")
+                                                    },
+                                                )
                                             }
                                             add(if (isOverdriveOn && preferences.overdriveZeroCrossfade) "RAM 45% · 0ms Snap" else "RAM 38% · 60ms")
                                             add(
@@ -824,9 +856,9 @@ fun SettingsScreen(
                                             }
                                             add(
                                                 if (hardwareProfile.stallRescueCount > 0L) {
-                                                    "Anti-Hang ${hardwareProfile.stallRescueCount}× Pulih"
+                                                    mupaText("Anti-Hang ${hardwareProfile.stallRescueCount}× Pulih", "Anti-Hang ${hardwareProfile.stallRescueCount}× Rescued", "防卡顿已恢复 ${hardwareProfile.stallRescueCount}×")
                                                 } else {
-                                                    "Anti-Hang Watchdog"
+                                                    mupaText("Anti-Hang Watchdog", "Anti-Hang Watchdog", "防卡顿守护")
                                                 },
                                             )
                                             add("HTTP/2 Ping 15s")
@@ -869,7 +901,7 @@ fun SettingsScreen(
                                     }
 
                                     MupaSecondaryButton(
-                                        text = "Optimalkan & Hangatkan Koneksi",
+                                        text = mupaTr("Optimalkan & Hangatkan Koneksi", "Optimize & Warm Connection", "优化并预热连接"),
                                         icon = Icons.Rounded.Speed,
                                         onClick = onOptimizeHyperEngineNow,
                                         modifier = Modifier.fillMaxWidth(),
@@ -905,21 +937,25 @@ fun SettingsScreen(
                                                     modifier = Modifier.size(16.dp),
                                                 )
                                                 Text(
-                                                    text = "Flagship Overdrive · Ekstra",
+                                                    text = mupaTr("Flagship Overdrive · Ekstra", "Flagship Overdrive · Extra", "旗舰超频 · 增强"),
                                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                                     color = MaterialTheme.colorScheme.tertiary,
                                                 )
                                             }
                                             MupaTextButton(
-                                                text = "Hapus",
+                                                text = mupaTr("Hapus", "Remove", "移除"),
                                                 accent = true,
                                                 onClick = onRemoveSecretFlagship,
                                             )
                                         }
 
                                         MupaSettingRow(
-                                            title = "Aktifkan Mode Overdrive",
-                                            subtitle = "Sakelar utama seluruh percepatan ekstrem FLAGSHIPMUPA",
+                                            title = mupaTr("Aktifkan Mode Overdrive", "Enable Overdrive Mode", "开启超频模式"),
+                                            subtitle = mupaTr(
+                                                "Sakelar utama seluruh percepatan ekstrem FLAGSHIPMUPA",
+                                                "Master switch for all FLAGSHIPMUPA extreme boosts",
+                                                "FLAGSHIPMUPA 极限加速总开关",
+                                            ),
                                             checked = preferences.secretFlagshipActive,
                                             onCheckedChange = onSecretFlagshipActiveChange,
                                             enabled = isEngineOn,
@@ -928,8 +964,12 @@ fun SettingsScreen(
                                         if (preferences.secretFlagshipActive && isEngineOn) {
                                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                             MupaSettingRow(
-                                                title = "Pre-Buffer 256 KB & 6× Stream",
-                                                subtitle = "Start 180ms, buffer 180 dtk (64 MB), 2× pre-warm audio & Cache 2 GB",
+                                                title = mupaTr("Pre-Buffer 256 KB & 6× Stream", "256 KB Pre-Buffer & 6× Stream", "256 KB 预缓冲与 6× 并发流"),
+                                                subtitle = mupaTr(
+                                                    "Start 180ms, buffer 180 dtk (64 MB), 2× pre-warm audio & Cache 2 GB",
+                                                    "180ms start, 180s buffer (64 MB), 2× audio pre-warm & 2 GB cache",
+                                                    "180ms 起播、180秒缓冲（64 MB）、2× 音频预热与 2 GB 缓存",
+                                                ),
                                                 checked = preferences.overdriveAudioPrefetch,
                                                 onCheckedChange = { checked ->
                                                     onOverdriveFlagsChange(
@@ -942,8 +982,12 @@ fun SettingsScreen(
                                             )
                                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                             MupaSettingRow(
-                                                title = "Zero-Crossfade 0ms & RAM 45%",
-                                                subtitle = "Gambar langsung tajam 0ms, 512 MB disk art & 8× pra-dekode sampul HD",
+                                                title = mupaTr("Zero-Crossfade 0ms & RAM 45%", "Zero-Crossfade 0ms & 45% RAM", "零淡入 0ms 与 45% 内存"),
+                                                subtitle = mupaTr(
+                                                    "Gambar langsung tajam 0ms, 512 MB disk art & 8× pra-dekode sampul HD",
+                                                    "Instant 0ms crisp covers, 512 MB art disk cache & 8× HD pre-decode",
+                                                    "0ms 瞬间清晰封面、512 MB 磁盘封面缓存与 8× 高清预解码",
+                                                ),
                                                 checked = preferences.overdriveZeroCrossfade,
                                                 onCheckedChange = { checked ->
                                                     onOverdriveFlagsChange(
@@ -956,8 +1000,12 @@ fun SettingsScreen(
                                             )
                                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                             MupaSettingRow(
-                                                title = "Ultra Search 20× & Hedge 450ms",
-                                                subtitle = "200 koneksi OkHttp, 20 jalur pencarian paralel & failover super cepat",
+                                                title = mupaTr("Ultra Search 20× & Hedge 450ms", "Ultra Search 20× & 450ms Hedge", "极速搜索 20× 与 450ms 竞速"),
+                                                subtitle = mupaTr(
+                                                    "200 koneksi OkHttp, 20 jalur pencarian paralel & failover super cepat",
+                                                    "200 OkHttp connections, 20 parallel search lanes & ultra-fast failover",
+                                                    "200 条 OkHttp 连接、20 路并行搜索与极速故障切换",
+                                                ),
                                                 checked = preferences.overdriveSearchBoost,
                                                 onCheckedChange = { checked ->
                                                     onOverdriveFlagsChange(
@@ -970,8 +1018,12 @@ fun SettingsScreen(
                                             )
                                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                             MupaSettingRow(
-                                                title = "Kunci Wi-Fi/5G High-Performance",
-                                                subtitle = "Network WakeLock agar kecepatan streaming tidak dicekik saat layar mati",
+                                                title = mupaTr("Kunci Wi-Fi/5G High-Performance", "Lock Wi-Fi/5G High-Performance", "锁定 Wi-Fi/5G 高性能"),
+                                                subtitle = mupaTr(
+                                                    "Network WakeLock agar kecepatan streaming tidak dicekik saat layar mati",
+                                                    "Network WakeLock prevents throttling while streaming with screen off",
+                                                    "使用网络唤醒锁，防止息屏时限速断流",
+                                                ),
                                                 checked = preferences.overdriveNetworkLock,
                                                 onCheckedChange = { checked ->
                                                     onOverdriveFlagsChange(
@@ -996,14 +1048,26 @@ fun SettingsScreen(
                                 }
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 MupaSettingRow(
-                                    title = "Dual-Network Boost (Wi-Fi + 4G/5G)",
+                                    title = mupaTr("Dual-Network Boost (Wi-Fi + 4G/5G)", "Dual-Network Boost (Wi-Fi + 4G/5G)", "双网加速 (Wi-Fi + 4G/5G)"),
                                     subtitle = if (dualNetEnabled) {
                                         val warm = com.xeno.mupa.performance.MupaDualNetworkEngine.isCellularWarm
                                         val rescues = com.xeno.mupa.performance.MupaDualNetworkEngine.failoverCount
-                                        val statusTxt = if (warm) "Wi-Fi + 4G/5G Siaga" else "Menyiapkan 4G/5G"
-                                        "$statusTxt · Failover instan 0ms saat Wi-Fi kedip (tercatat ${rescues}× rescue)"
+                                        val statusTxt = if (warm) {
+                                            mupaTr("Wi-Fi + 4G/5G Siaga", "Wi-Fi + 4G/5G Standby", "Wi-Fi + 4G/5G 就绪")
+                                        } else {
+                                            mupaTr("Menyiapkan 4G/5G", "Preparing 4G/5G", "正在准备 4G/5G")
+                                        }
+                                        mupaTr(
+                                            "$statusTxt · Failover instan 0ms saat Wi-Fi kedip (tercatat ${rescues}× rescue)",
+                                            "$statusTxt · Instant 0ms failover on Wi-Fi drop (${rescues}× rescued)",
+                                            "$statusTxt · Wi-Fi 波动时 0ms 无缝切换（已救援 ${rescues}×）",
+                                        )
                                     } else {
-                                        "Aktifkan jalur data seluler bersamaan dengan Wi-Fi agar lagu tidak putus saat Wi-Fi goyah (hemat baterai saat OFF)"
+                                        mupaTr(
+                                            "Aktifkan jalur data seluler bersamaan dengan Wi-Fi agar lagu tidak putus saat Wi-Fi goyah (hemat baterai saat OFF)",
+                                            "Keep mobile data warm alongside Wi-Fi to avoid drops on flaky Wi-Fi (saves battery when OFF)",
+                                            "同时保持移动数据待命，Wi-Fi 不稳不断流（关闭更省电）",
+                                        )
                                     },
                                     checked = dualNetEnabled,
                                     onCheckedChange = { checked ->
@@ -1037,7 +1101,7 @@ fun SettingsScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            text = "Cache Audio Disk Terpakai",
+                                            text = mupaTr("Cache Audio Disk Terpakai", "Disk Audio Cache Used", "已用磁盘音频缓存"),
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                             color = MaterialTheme.colorScheme.onSurface,
                                         )
@@ -1107,7 +1171,7 @@ fun SettingsScreen(
                                                 )
                                             }
                                             MupaTextButton(
-                                                text = "Hapus",
+                                                text = mupaTr("Hapus", "Remove", "移除"),
                                                 accent = true,
                                                 onClick = {
                                                     com.xeno.mupa.performance.FlagshipHyperEngine.removeUnliMode(unliCtx)
@@ -1118,8 +1182,12 @@ fun SettingsScreen(
                                         }
 
                                         MupaSettingRow(
-                                            title = "Aktifkan Mode UNLI",
-                                            subtitle = "Jaringan ultra-agresif: 5× prefetch, 512 KB×2 disk pre-warm, buffer 4 mnt (96 MB), start 250ms & hedge 850ms",
+                                            title = mupaTr("Aktifkan Mode UNLI", "Enable UNLI Mode", "开启 UNLI 模式"),
+                                            subtitle = mupaTr(
+                                                "Jaringan ultra-agresif: 5× prefetch, 512 KB×2 disk pre-warm, buffer 4 mnt (96 MB), start 250ms & hedge 850ms",
+                                                "Ultra-aggressive networking: 5× prefetch, 512 KB×2 disk pre-warm, 4m buffer (96 MB), 250ms start & 850ms hedge",
+                                                "超激进网络策略：5× 预取、512 KB×2 磁盘预热、4分钟缓冲（96 MB）、250ms 起播与 850ms 竞速",
+                                            ),
                                             checked = unliActive,
                                             onCheckedChange = { checked ->
                                                 com.xeno.mupa.performance.FlagshipHyperEngine.setUnliModeActive(unliCtx, checked)
@@ -1132,12 +1200,20 @@ fun SettingsScreen(
                                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                                 Text(
-                                                    text = "Kapasitas Cache Audio Disk: $unliCacheGb GB",
+                                                    text = mupaTr(
+                                                        "Kapasitas Cache Audio Disk: $unliCacheGb GB",
+                                                        "Audio Disk Cache Capacity: $unliCacheGb GB",
+                                                        "音频磁盘缓存上限：$unliCacheGb GB",
+                                                    ),
                                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                                     color = MaterialTheme.colorScheme.onSurface,
                                                 )
                                                 Text(
-                                                    text = "Simpan ratusan lagu di cache disk super besar (+ 1 GB cache sampul). Berlaku penuh saat app dibuka ulang.",
+                                                    text = mupaTr(
+                                                        "Simpan ratusan lagu di cache disk super besar (+ 1 GB cache sampul). Berlaku penuh saat app dibuka ulang.",
+                                                        "Store hundreds of songs in massive disk cache (+ 1 GB art cache). Takes full effect on next launch.",
+                                                        "在超大容量磁盘缓存中保存数百首歌曲（+ 1 GB 封面缓存），重启应用后完全生效。",
+                                                    ),
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
@@ -1237,16 +1313,29 @@ fun SettingsScreen(
                         }
                     }
                     item(key = "group_themes") {
-                        SettingsGroupCard(title = "Themes") {
+                        SettingsGroupCard(title = mupaTr("Themes", "Themes", "主题")) {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        text = "Tema Warna",
+                                        text = mupaTr("Tema Warna", "Color Theme", "色彩主题"),
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
+                                    val presetDesc = when (preferences.themePreset) {
+                                        MupaThemePreset.AMBER -> mupaTr("Warna utama Mupa — koral hangat & arang obsidian", "Mupa signature — warm coral & obsidian charcoal", "Mupa 经典配色 — 暖珊瑚与黑曜炭")
+                                        MupaThemePreset.LIQUID -> mupaTr("Estetika iOS obsidian & kilau kristal jernih", "iOS obsidian aesthetic & crystal-clear sheen", "iOS 黑曜美学与清透晶亮光泽")
+                                        MupaThemePreset.FROSTED -> mupaTr("Nuansa salju sejuk, slate & kaca buram", "Cool snow tones, slate & frosted glass", "冷调霜雪、石板灰与磨砂玻璃")
+                                        MupaThemePreset.TERMINAL_CRT -> mupaTr("Terminal fosfor hijau, sudut tajam, font monospace & lirik TTY0", "Green phosphor terminal, sharp corners, monospace & TTY0 lyrics", "绿色荧光终端、直角边框、等宽字体与 TTY0 歌词")
+                                        MupaThemePreset.MANGA_INK -> mupaTr("Panel komik hitam-putih tegas, border 1.5dp & halftone", "Bold B&W comic panels, 1.5dp border & halftone", "黑白漫画分镜、1.5dp 描边与网点纹理")
+                                        MupaThemePreset.ANALOG_WALKMAN -> mupaTr("Titanium brushed, aksen LCD amber & film grain Hi-Fi", "Brushed titanium, amber LCD accents & Hi-Fi grain", "拉丝钛金属、琥珀 LCD 点缀与 Hi-Fi 胶片颗粒")
+                                        MupaThemePreset.MIYU_EDITION -> mupaTr("Edisi resmi maskot Miyu — obsidian, silver & koral", "Official Miyu mascot edition — obsidian, silver & coral", "Miyu 吉祥物限定版 — 黑曜、银灰与珊瑚")
+                                    }
                                     Text(
-                                        text = "Saat ini: ${preferences.themePreset.displayName} · ${preferences.themePreset.description}",
+                                        text = mupaTr(
+                                            "Saat ini: ${preferences.themePreset.displayName} · $presetDesc",
+                                            "Current: ${preferences.themePreset.displayName} · $presetDesc",
+                                            "当前：${preferences.themePreset.displayName} · $presetDesc",
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 2,
@@ -1409,11 +1498,11 @@ fun SettingsScreen(
                                                         )
                                                         val tagLabel = when (preset) {
                                                             MupaThemePreset.TERMINAL_CRT -> "Mono · TTY0"
-                                                            MupaThemePreset.MANGA_INK -> "Komik · 1.5dp"
+                                                            MupaThemePreset.MANGA_INK -> mupaTr("Komik · 1.5dp", "Comic · 1.5dp", "漫画 · 1.5dp")
                                                             MupaThemePreset.ANALOG_WALKMAN -> "Hi-Fi · Grain"
-                                                            MupaThemePreset.MIYU_EDITION -> "Maskot :3"
+                                                            MupaThemePreset.MIYU_EDITION -> mupaTr("Maskot :3", "Mascot :3", "吉祥物 :3")
                                                             MupaThemePreset.LIQUID -> "Glass iOS"
-                                                            MupaThemePreset.FROSTED -> "Slate Sejuk"
+                                                            MupaThemePreset.FROSTED -> mupaTr("Slate Sejuk", "Cool Slate", "冷灰磨砂")
                                                             MupaThemePreset.AMBER -> "Flagship"
                                                         }
                                                         Text(
@@ -1442,7 +1531,7 @@ fun SettingsScreen(
 
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
-                                        text = "Ikon Aplikasi",
+                                        text = mupaTr("Ikon Aplikasi", "App Icon", "应用图标"),
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
@@ -1486,6 +1575,11 @@ fun SettingsScreen(
                                                     com.xeno.mupa.core.model.MupaAppIconStyle.CLASSIC -> com.xeno.mupa.R.drawable.ic_launcher_foreground
                                                     else -> com.xeno.mupa.R.drawable.ic_launcher_miyu_foreground
                                                 }
+                                                val localizedIconName = when (iconStyle) {
+                                                    com.xeno.mupa.core.model.MupaAppIconStyle.CLASSIC -> mupaTr("Mupa Klasik", "Mupa Classic", "Mupa 经典")
+                                                    com.xeno.mupa.core.model.MupaAppIconStyle.MIYU_DARK -> "Miyu Dark"
+                                                    com.xeno.mupa.core.model.MupaAppIconStyle.MIYU_CORAL -> "Miyu Coral"
+                                                }
                                                 Box(
                                                     modifier = Modifier
                                                         .size(40.dp)
@@ -1496,12 +1590,12 @@ fun SettingsScreen(
                                                 ) {
                                                     androidx.compose.foundation.Image(
                                                         painter = androidx.compose.ui.res.painterResource(id = previewDrawable),
-                                                        contentDescription = iconStyle.displayName,
+                                                        contentDescription = localizedIconName,
                                                         modifier = Modifier.size(36.dp),
                                                     )
                                                 }
                                                 Text(
-                                                    text = iconStyle.displayName,
+                                                    text = localizedIconName,
                                                     style = MaterialTheme.typography.labelSmall.copy(
                                                         fontWeight = if (isIconSelected) FontWeight.Bold else FontWeight.Medium,
                                                     ),
@@ -1518,19 +1612,19 @@ fun SettingsScreen(
                     }
 
                     item(key = "group_appearance") {
-                        SettingsGroupCard(title = "Tampilan") {
+                        SettingsGroupCard(title = mupaTr("Tampilan", "Appearance", "外观")) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        text = "Permukaan Melayang",
+                                        text = mupaTr("Permukaan Melayang", "Floating Surfaces", "悬浮材质"),
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
                                     Text(
                                         text = when (preferences.glassStyle) {
-                                            GlassStyle.SOLID -> "Mini Player & Bar Bawah: Solid — satin tenang mengikuti palet tema."
-                                            GlassStyle.CRYSTAL -> "Mini Player & Bar Bawah: Frosted — kaca buram matte dengan blur lembut."
-                                            GlassStyle.LIQUID_PLUS -> "Mini Player & Bar Bawah: Liquid — iOS Liquid Glass bening, kilau cembung & tepian spekular."
+                                            GlassStyle.SOLID -> mupaTr("Mini Player & Bar Bawah: Solid — satin tenang mengikuti palet tema.", "Mini Player & Nav Bar: Solid — calm satin matching your theme.", "迷你播放器与底栏：纯色缎面，随主题色调变化。")
+                                            GlassStyle.CRYSTAL -> mupaTr("Mini Player & Bar Bawah: Frosted — kaca buram matte dengan blur lembut.", "Mini Player & Nav Bar: Frosted — matte glass with soft blur.", "迷你播放器与底栏：磨砂雾面玻璃，柔和模糊。")
+                                            GlassStyle.LIQUID_PLUS -> mupaTr("Mini Player & Bar Bawah: Liquid — iOS Liquid Glass bening, kilau cembung & tepian spekular.", "Mini Player & Nav Bar: Liquid — clear iOS Liquid Glass with convex sheen & specular rim.", "迷你播放器与底栏：通透液态玻璃，凸面光泽与高光边缘。")
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1559,12 +1653,17 @@ fun SettingsScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        text = "Mode Pemutar Penuh",
+                                        text = mupaTr("Mode Pemutar Penuh", "Full Player Style", "全屏播放器样式"),
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
+                                    val fullPlayerDesc = when (preferences.fullPlayerStyle) {
+                                        FullPlayerStyle.MUPA_AURA -> mupaTr("Gaya khas Mupa — sampul berbingkai presisi dengan aura Ultra Dynamic", "Mupa signature — framed cover with Ultra Dynamic aura", "Mupa 标志样式 — 精致方框封面配动态光晕")
+                                        FullPlayerStyle.FULL_BLEED -> mupaTr("Sampul penuh tepi-ke-tepi meleleh mulus ke panel kontrol", "Edge-to-edge artwork melting seamlessly into controls", "全屏铺满封面，柔和融入底部控制区")
+                                        FullPlayerStyle.VINYL_TURNTABLE -> mupaTr("Piringan hitam raksasa di sisi kiri dengan kilau statis & tonearm progresif 120 Hz", "Oversized left-side vinyl disc with sheen & progressive 120 Hz tonearm", "左侧大黑胶唱片配光泽与 120 Hz 渐进唱臂")
+                                    }
                                     Text(
-                                        text = "${preferences.fullPlayerStyle.displayName} · ${preferences.fullPlayerStyle.description}",
+                                        text = "${preferences.fullPlayerStyle.displayName} · $fullPlayerDesc",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 2,
@@ -1591,8 +1690,12 @@ fun SettingsScreen(
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
+                                    val topSheetDesc = when (preferences.topSheetStyle) {
+                                        TopSheetStyle.FADE_BLACK -> mupaTr("Gradasi gelap ringkas di bilah status — super hemat baterai", "Compact dark gradient under status bar — ultra battery-friendly", "状态栏下方简约暗色渐变 — 极低功耗")
+                                        TopSheetStyle.BLUR -> mupaTr("Efek blur progresif lembut di bilah status", "Soft progressive blur under status bar", "状态栏下方柔和渐进模糊")
+                                    }
                                     Text(
-                                        text = preferences.topSheetStyle.description,
+                                        text = topSheetDesc,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 2,
@@ -1601,7 +1704,12 @@ fun SettingsScreen(
                                 }
 
                                 MupaSegmentedTabs(
-                                    items = TopSheetStyle.entries.map { it.displayName },
+                                    items = TopSheetStyle.entries.map {
+                                        when (it) {
+                                            TopSheetStyle.FADE_BLACK -> mupaTr("Fade Hitam", "Black Fade", "纯黑渐变")
+                                            TopSheetStyle.BLUR -> mupaTr("Blur", "Blur", "模糊")
+                                        }
+                                    },
                                     selectedIndex = TopSheetStyle.entries.indexOf(preferences.topSheetStyle)
                                         .coerceIn(0, TopSheetStyle.entries.lastIndex),
                                     onSelect = { idx ->
@@ -1613,7 +1721,11 @@ fun SettingsScreen(
 
                             MupaSettingRow(
                                 title = "Ultra Dynamic",
-                                subtitle = "Latar & kilau warna mengikuti palet sampul lagu secara halus",
+                                subtitle = mupaTr(
+                                    "Latar & kilau warna mengikuti palet sampul lagu secara halus",
+                                    "Background & glow softly adapt to the album cover palette",
+                                    "背景与光晕随专辑封面色彩柔和变化",
+                                ),
                                 checked = preferences.isAuroraEnabled,
                                 onCheckedChange = onUltraDynamicChange,
                                 enabled = true,
@@ -1621,16 +1733,24 @@ fun SettingsScreen(
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                             MupaSettingRow(
-                                title = "Mode OLED",
-                                subtitle = "Latar dasar hitam pekat #000000 — Liquid Glass, blur & warna dinamis tetap aktif",
+                                title = mupaTr("Mode OLED", "OLED Mode", "OLED 纯黑模式"),
+                                subtitle = mupaTr(
+                                    "Latar dasar hitam pekat #000000 — Liquid Glass, blur & warna dinamis tetap aktif",
+                                    "Pure #000000 black base — Liquid Glass, blur & dynamic colors stay active",
+                                    "纯黑 #000000 底色 — 液态玻璃、模糊与动态色彩保持开启",
+                                ),
                                 checked = preferences.isOledMode,
                                 onCheckedChange = onOledModeChange,
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                             MupaSettingRow(
-                                title = "Mode Performa",
-                                subtitle = "Hemat baterai & GPU: latar statis tanpa blur atau drift",
+                                title = mupaTr("Mode Performa", "Performance Mode", "性能模式"),
+                                subtitle = mupaTr(
+                                    "Hemat baterai & GPU: latar statis tanpa blur atau drift",
+                                    "Save battery & GPU: static background without blur or drift",
+                                    "省电与降载 GPU：静态背景，关闭模糊与光晕漂移",
+                                ),
                                 checked = preferences.isPerformanceMode,
                                 onCheckedChange = onPerformanceModeChange,
                             )
@@ -1638,7 +1758,11 @@ fun SettingsScreen(
 
                             MupaSettingRow(
                                 title = "Splash Screen",
-                                subtitle = "Tampilkan animasi pembuka saat masuk; jika mati langsung ke aplikasi",
+                                subtitle = mupaTr(
+                                    "Tampilkan animasi pembuka saat masuk; jika mati langsung ke aplikasi",
+                                    "Show opening animation on launch; turn off to enter immediately",
+                                    "启动时显示开屏动画；关闭后直接进入应用",
+                                ),
                                 checked = preferences.splashScreenEnabled,
                                 onCheckedChange = onSplashScreenEnabledChange,
                             )
@@ -1653,13 +1777,17 @@ fun SettingsScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(
-                                    text = "Widget Layar Utama",
+                                    text = mupaTr("Widget Layar Utama", "Home Screen Widgets", "桌面小组件"),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
                                     text = widgetPinFeedback
-                                        ?: "Pasang widget ambient Mupa yang ikut warna sampul album langsung ke beranda HP.",
+                                        ?: mupaTr(
+                                            "Pasang widget ambient Mupa yang ikut warna sampul album langsung ke beranda HP.",
+                                            "Pin an ambient Mupa widget matching your album cover right to your home screen.",
+                                            "将随专辑封面变色的 Mupa 氛围小组件添加到手机桌面。",
+                                        ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1668,6 +1796,11 @@ fun SettingsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     com.xeno.mupa.widget.MupaWidgetUpdater.WidgetSize.entries.forEach { size ->
+                                        val sizeLabel = when (size) {
+                                            com.xeno.mupa.widget.MupaWidgetUpdater.WidgetSize.CARD_4X2 -> mupaTr("4×2 Kartu", "4×2 Card", "4×2 卡片")
+                                            com.xeno.mupa.widget.MupaWidgetUpdater.WidgetSize.BAR_4X1 -> mupaTr("4×1 Bar", "4×1 Bar", "4×1 长条")
+                                            com.xeno.mupa.widget.MupaWidgetUpdater.WidgetSize.COMPACT_2X2 -> mupaTr("2×2 Kompak", "2×2 Compact", "2×2 紧凑")
+                                        }
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
@@ -1677,16 +1810,24 @@ fun SettingsScreen(
                                                 .clickable {
                                                     val ok = com.xeno.mupa.widget.MupaWidgetUpdater.requestPinWidget(widgetCtx, size)
                                                     widgetPinFeedback = if (ok) {
-                                                        "Konfirmasi pemasangan widget ${size.label} di launcher."
+                                                        mupaText(
+                                                            "Konfirmasi pemasangan widget ${size.label} di launcher.",
+                                                            "Confirm placing the $sizeLabel widget on your launcher.",
+                                                            "请在桌面确认添加 $sizeLabel 小组件。",
+                                                        )
                                                     } else {
-                                                        "Launcher belum mendukung pin otomatis — tambahkan lewat menu Widget HP."
+                                                        mupaText(
+                                                            "Launcher belum mendukung pin otomatis — tambahkan lewat menu Widget HP.",
+                                                            "Auto-pin isn't supported by this launcher — add it from your phone's Widgets menu.",
+                                                            "当前桌面不支持自动添加，请在系统小组件菜单中手动添加。",
+                                                        )
                                                     }
                                                 }
                                                 .padding(vertical = 8.dp),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Text(
-                                                text = size.label,
+                                                text = sizeLabel,
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                                 color = themePrimary,
                                                 maxLines = 1,
@@ -1704,8 +1845,12 @@ fun SettingsScreen(
                                     mutableStateOf(com.xeno.mupa.data.artwork.AnimatedArtworkConfig.isEnabled)
                                 }
                                 MupaSettingRow(
-                                    title = "Animasi Sampul Apple Music",
-                                    subtitle = "Putar sampul album bergerak (HLS tanpa login) di layar Now Playing Full Bleed & Aura. Otomatis jeda saat Hemat Data/Thermal.",
+                                    title = mupaTr("Animasi Sampul Apple Music", "Apple Music Animated Artwork", "Apple Music 动态封面"),
+                                    subtitle = mupaTr(
+                                        "Putar sampul album bergerak (HLS tanpa login) di layar Now Playing Full Bleed & Aura. Otomatis jeda saat Hemat Data/Thermal.",
+                                        "Play looping album covers (HLS, no login) in Full Bleed & Aura Now Playing. Auto-pauses in Data Saver / Thermal mode.",
+                                        "在沉浸与光晕播放页播放动态专辑封面（免登录 HLS），省流或发热时自动暂停。",
+                                    ),
                                     checked = animArtEnabled,
                                     onCheckedChange = { enabled ->
                                         animArtEnabled = enabled
@@ -1721,7 +1866,7 @@ fun SettingsScreen(
                 if (currentCategory == SettingsCategory.PLAYBACK_TRANSITION) {
                     item(key = "group_playback") {
                         val settingsHaptics = LocalMupaHaptics.current
-                        SettingsGroupCard(title = "Pemutaran") {
+                        SettingsGroupCard(title = mupaTr("Pemutaran", "Playback", "播放")) {
                             // Crossfade Equal-Power ala Spotify (0 = Mati, 1..12 detik)
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(
@@ -1736,9 +1881,9 @@ fun SettingsScreen(
                                     )
                                     Text(
                                         text = if (preferences.crossfadeSeconds <= 0) {
-                                            "Mati"
+                                            mupaTr("Mati", "Off", "关闭")
                                         } else {
-                                            "${preferences.crossfadeSeconds} detik"
+                                            mupaTr("${preferences.crossfadeSeconds} detik", "${preferences.crossfadeSeconds} s", "${preferences.crossfadeSeconds} 秒")
                                         },
                                         style = MaterialTheme.typography.labelLarge,
                                         color = if (preferences.crossfadeSeconds > 0) {
@@ -1750,9 +1895,17 @@ fun SettingsScreen(
                                 }
                                 Text(
                                     text = if (preferences.superCrossfadeEnabled) {
-                                        "Super Crossfade aktif — durasi otomatis menyesuaikan BPM (5–12 dtk) dengan slider ini sebagai acuan dasar."
+                                        mupaTr(
+                                            "Super Crossfade aktif — durasi otomatis menyesuaikan BPM (5–12 dtk) dengan slider ini sebagai acuan dasar.",
+                                            "Super Crossfade active — duration auto-adapts to BPM (5–12s) using this slider as the base.",
+                                            "超级淡入已开启 — 时长随 BPM 自动调整（5–12秒），以此滑块为基准。",
+                                        )
                                     } else {
-                                        "Perpaduan halus equal-power antar lagu tanpa jeda (0–12 dtk)."
+                                        mupaTr(
+                                            "Perpaduan halus equal-power antar lagu tanpa jeda (0–12 dtk).",
+                                            "Smooth equal-power blend between tracks without gaps (0–12s).",
+                                            "歌曲间无缝等功率交叉淡入淡出（0–12秒）。",
+                                        )
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (preferences.superCrossfadeEnabled) {
@@ -1787,7 +1940,11 @@ fun SettingsScreen(
 
                             MupaSettingRow(
                                 title = "Super Crossfade",
-                                subtitle = "Transisi DJ otomatis: Bass-Swap 185 Hz, Soft Limiter, Auto-Trim Outro hening, & Tempo-Glide halus",
+                                subtitle = mupaTr(
+                                    "Transisi DJ otomatis: Bass-Swap 185 Hz, Soft Limiter, Auto-Trim Outro hening, & Tempo-Glide halus",
+                                    "Auto DJ transition: 185 Hz Bass-Swap, Soft Limiter, Auto-Trim silent outro & smooth Tempo-Glide",
+                                    "自动 DJ 过渡：185 Hz 低音切换、柔限幅器、自动裁剪尾音静音与平滑变速",
+                                ),
                                 checked = preferences.superCrossfadeEnabled,
                                 onCheckedChange = onSuperCrossfadeEnabledChange,
                             )
@@ -1805,15 +1962,23 @@ fun SettingsScreen(
                                 }
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
-                                        text = "Karakter Mix",
+                                        text = mupaTr("Karakter Mix", "Mix Character", "混音风格"),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
                                     Text(
                                         text = if (clubDjMode) {
-                                            "Club DJ: sapuan filter ekspresif (HPF 780 Hz / LPF 360 Hz) + bass-swap tegas."
+                                            mupaTr(
+                                                "Club DJ: sapuan filter ekspresif (HPF 780 Hz / LPF 360 Hz) + bass-swap tegas.",
+                                                "Club DJ: expressive filter sweep (HPF 780 Hz / LPF 360 Hz) + crisp bass-swap.",
+                                                "夜店 DJ：张力滤波扫频（高通 780 Hz / 低通 360 Hz）与利落低音切换。",
+                                            )
                                         } else {
-                                            "Smooth: vokal & mid tetap jernih + tukar bass halus, ideal untuk pop & akustik."
+                                            mupaTr(
+                                                "Smooth: vokal & mid tetap jernih + tukar bass halus, ideal untuk pop & akustik.",
+                                                "Smooth: clear vocals & mids + gentle bass swap, ideal for pop & acoustic.",
+                                                "柔顺：保持人声与中频清晰，柔和切换低音，适合流行与原声。",
+                                            )
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1860,7 +2025,11 @@ fun SettingsScreen(
                                         com.xeno.mupa.performance.MupaLiveIslandLyricsManager.hasNotificationPermission(islandCtx)
                                     canPromote = com.xeno.mupa.performance.MupaLiveIslandLyricsManager.canPostPromoted(islandCtx)
                                     if (!notifPermGranted) {
-                                        islandTestFeedback = "Izin notifikasi ditolak — buka Pengaturan Notifikasi untuk mengaktifkan"
+                                        islandTestFeedback = mupaText(
+                                            "Izin notifikasi ditolak — buka Pengaturan Notifikasi untuk mengaktifkan",
+                                            "Notification permission denied — open Notification Settings to enable",
+                                            "通知权限被拒绝，请在系统通知设置中开启",
+                                        )
                                     } else {
                                         islandTestFeedback = null
                                     }
@@ -1878,8 +2047,12 @@ fun SettingsScreen(
                                 }
 
                                 MupaSettingRow(
-                                    title = "Lirik Live Island",
-                                    subtitle = "Tampilkan baris lirik aktif di kapsul status bar Android 16 / HyperOS Super Island saat di latar belakang",
+                                    title = mupaTr("Lirik Live Island", "Live Island Lyrics", "灵动岛歌词"),
+                                    subtitle = mupaTr(
+                                        "Tampilkan baris lirik aktif di kapsul status bar Android 16 / HyperOS Super Island saat di latar belakang",
+                                        "Show active lyric line in Android 16 / HyperOS Super Island capsule while in background",
+                                        "后台播放时在 Android 16 / 澎湃 OS 超级岛胶囊中显示当前歌词",
+                                    ),
                                     checked = liveIslandEnabled,
                                     onCheckedChange = { enabled ->
                                         liveIslandEnabled = enabled
@@ -1898,10 +2071,22 @@ fun SettingsScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
                                         val statusText = when {
-                                            !notifPermGranted -> islandTestFeedback ?: "Izin notifikasi HP belum aktif (wajib untuk Live Island)"
+                                            !notifPermGranted -> islandTestFeedback ?: mupaTr(
+                                                "Izin notifikasi HP belum aktif (wajib untuk Live Island)",
+                                                "Phone notification permission is off (required for Live Island)",
+                                                "系统通知权限未开启（灵动岛歌词必需）",
+                                            )
                                             android.os.Build.VERSION.SDK_INT >= 36 && !canPromote ->
-                                                "Izin Live Update sistem belum aktif"
-                                            else -> islandTestFeedback ?: "Siap — tampil otomatis saat pindah aplikasi"
+                                                mupaTr(
+                                                    "Izin Live Update sistem belum aktif",
+                                                    "System Live Update permission is off",
+                                                    "系统实时更新权限未开启",
+                                                )
+                                            else -> islandTestFeedback ?: mupaTr(
+                                                "Siap — tampil otomatis saat pindah aplikasi",
+                                                "Ready — appears automatically when switching apps",
+                                                "已就绪 — 切换应用时自动显示",
+                                            )
                                         }
                                         Text(
                                             text = statusText,
@@ -1916,7 +2101,7 @@ fun SettingsScreen(
                                         )
                                         when {
                                             !notifPermGranted -> MupaTextButton(
-                                                text = "Izinkan",
+                                                text = mupaTr("Izinkan", "Allow", "允许"),
                                                 accent = true,
                                                 onClick = {
                                                     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
@@ -1945,7 +2130,7 @@ fun SettingsScreen(
                                                 },
                                             )
                                             android.os.Build.VERSION.SDK_INT >= 36 && !canPromote -> MupaTextButton(
-                                                text = "Izinkan",
+                                                text = mupaTr("Izinkan", "Allow", "允许"),
                                                 accent = true,
                                                 onClick = {
                                                     runCatching {
@@ -1956,7 +2141,7 @@ fun SettingsScreen(
                                                 },
                                             )
                                             else -> MupaTextButton(
-                                                text = "Tes",
+                                                text = mupaTr("Tes", "Test", "测试"),
                                                 accent = true,
                                                 onClick = {
                                                     islandTestFeedback = com.xeno.mupa.performance.MupaLiveIslandLyricsManager.postTestPreview(islandCtx)
@@ -1975,8 +2160,12 @@ fun SettingsScreen(
                                     mutableStateOf(com.xeno.mupa.data.playback.SponsorBlockConfig.isEnabled)
                                 }
                                 MupaSettingRow(
-                                    title = "SponsorBlock (Lewati Non-Musik MV)",
-                                    subtitle = "Opsional: lewati segmen sponsor/non-musik di video musik YouTube (lagu mulai dari 0:00 secara default)",
+                                    title = mupaTr("SponsorBlock (Lewati Non-Musik MV)", "SponsorBlock (Skip Non-Music MV)", "SponsorBlock（跳过 MV 非音乐片段）"),
+                                    subtitle = mupaTr(
+                                        "Opsional: lewati segmen sponsor/non-musik di video musik YouTube (lagu mulai dari 0:00 secara default)",
+                                        "Optional: skip sponsor/non-music segments in YouTube music videos (starts at 0:00 by default)",
+                                        "可选：跳过 YouTube MV 中的赞助或非音乐片段（默认从 0:00 开始播放）",
+                                    ),
                                     checked = sbEnabled,
                                     onCheckedChange = { enabled ->
                                         sbEnabled = enabled
@@ -2012,8 +2201,12 @@ fun SettingsScreen(
                                 var isProbing by remember { mutableStateOf(false) }
 
                                 MupaSettingRow(
-                                    title = "Audio Lossless FLAC (Opt-In)",
-                                    subtitle = "Prioritaskan stream FLAC lewat relay HiFi/Monochrome + output 24-bit Float untuk LDAC/DAC USB. Otomatis fallback ke standar bila server sibuk.",
+                                    title = mupaTr("Audio Lossless FLAC (Opt-In)", "Lossless FLAC Audio (Opt-In)", "无损 FLAC 音频（可选）"),
+                                    subtitle = mupaTr(
+                                        "Prioritaskan stream FLAC lewat relay HiFi/Monochrome + output 24-bit Float untuk LDAC/DAC USB. Otomatis fallback ke standar bila server sibuk.",
+                                        "Prioritize FLAC streams via HiFi/Monochrome relay + 24-bit Float output for LDAC/USB DAC. Auto-falls back when busy.",
+                                        "优先通过 HiFi/Monochrome 线路获取 FLAC 及 24-bit Float 输出（LDAC/USB 解码器），繁忙时自动回退标准音质。",
+                                    ),
                                     checked = losslessEnabled,
                                     onCheckedChange = { enabled ->
                                         losslessEnabled = enabled
@@ -2027,8 +2220,12 @@ fun SettingsScreen(
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         MupaSettingRow(
-                                            title = "Hanya di Wi-Fi",
-                                            subtitle = "Matikan jalur FLAC saat di data seluler 4G/5G agar kuota tetap aman",
+                                            title = mupaTr("Hanya di Wi-Fi", "Wi-Fi Only", "仅限 Wi-Fi"),
+                                            subtitle = mupaTr(
+                                                "Matikan jalur FLAC saat di data seluler 4G/5G agar kuota tetap aman",
+                                                "Disable FLAC over 4G/5G mobile data to save quota",
+                                                "使用 4G/5G 移动数据时关闭 FLAC 以节省流量",
+                                            ),
                                             checked = wifiOnly,
                                             onCheckedChange = { onlyWifi ->
                                                 wifiOnly = onlyWifi
@@ -2044,7 +2241,7 @@ fun SettingsScreen(
                                                 audioPrefs.edit().putString("lossless_server_url", next.trim()).apply()
                                             },
                                             singleLine = true,
-                                            label = { Text("URL Server HiFi / Monochrome (Opsional)") },
+                                            label = { Text(mupaTr("URL Server HiFi / Monochrome (Opsional)", "HiFi / Monochrome Server URL (Optional)", "HiFi / Monochrome 服务器地址（可选）")) },
                                             placeholder = { Text("https://tracks.monochrome.st") },
                                             textStyle = MaterialTheme.typography.bodySmall,
                                             modifier = Modifier.fillMaxWidth(),
@@ -2055,24 +2252,28 @@ fun SettingsScreen(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                         ) {
                                             Text(
-                                                text = probeStatus ?: "Kosongkan untuk server bawaan; fallback otomatis aktif.",
+                                                text = probeStatus ?: mupaTr(
+                                                    "Kosongkan untuk server bawaan; fallback otomatis aktif.",
+                                                    "Leave blank for default server; auto-fallback stays active.",
+                                                    "留空则使用默认服务器，自动回退保持开启。",
+                                                ),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 2,
                                                 modifier = Modifier.weight(1f).padding(end = 8.dp),
                                             )
                                             MupaTextButton(
-                                                text = if (isProbing) "Menguji…" else "Tes Server",
+                                                text = if (isProbing) mupaTr("Menguji…", "Testing…", "测试中…") else mupaTr("Tes Server", "Test Server", "测试服务器"),
                                                 accent = true,
                                                 onClick = {
                                                     if (isProbing) return@MupaTextButton
                                                     val provider = com.xeno.mupa.streaming.aggregator.providers.MonochromeLosslessProvider.activeInstance
                                                     if (provider == null) {
-                                                        probeStatus = "Provider belum siap"
+                                                        probeStatus = mupaText("Provider belum siap", "Provider not ready", "服务尚未就绪")
                                                         return@MupaTextButton
                                                     }
                                                     isProbing = true
-                                                    probeStatus = "Menghubungi server…"
+                                                    probeStatus = mupaText("Menghubungi server…", "Contacting server…", "正在连接服务器…")
                                                     losslessScope.launch {
                                                         val (_, msg) = provider.probeServer(
                                                             serverUrl,
@@ -2092,22 +2293,22 @@ fun SettingsScreen(
                             // Sensitivitas seret turun pemutar penuh ke Mini Player (0 = Rendah/Aman, 1 = Sedang, 2 = Cepat)
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    text = "Sensitivitas Geser ke Mini",
+                                    text = mupaTr("Sensitivitas Geser ke Mini", "Swipe-to-Mini Sensitivity", "下滑收起灵敏度"),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
                                     text = when (preferences.playerSwipeSensitivity) {
-                                        0 -> "Rendah (Aman): butuh tarikan turun mantap agar tidak sengaja tertutup."
-                                        2 -> "Cepat: responsif dengan sapuan ringan ke bawah."
-                                        else -> "Sedang: seimbang antara nyaman dan tetap aman."
+                                        0 -> mupaTr("Rendah (Aman): butuh tarikan turun mantap agar tidak sengaja tertutup.", "Low (Safe): requires a firm pull down to avoid accidental dismiss.", "低（防误触）：需较大幅度下滑才会收起。")
+                                        2 -> mupaTr("Cepat: responsif dengan sapuan ringan ke bawah.", "Fast: responsive to a light flick downward.", "高：轻滑即可快速收起。")
+                                        else -> mupaTr("Sedang: seimbang antara nyaman dan tetap aman.", "Medium: balanced between comfort and safety.", "中：手感与防误触均衡。")
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 2,
                                 )
                                 MupaSegmentedTabs(
-                                    items = listOf("Rendah", "Sedang", "Cepat"),
+                                    items = listOf(mupaTr("Rendah", "Low", "低"), mupaTr("Sedang", "Medium", "中"), mupaTr("Cepat", "Fast", "高")),
                                     selectedIndex = preferences.playerSwipeSensitivity.coerceIn(0, 2),
                                     onSelect = onPlayerSwipeSensitivityChange,
                                 )
@@ -2116,8 +2317,8 @@ fun SettingsScreen(
 
                             SettingsActionRow(
                                 icon = Icons.Rounded.Equalizer,
-                                title = "Equalizer",
-                                subtitle = "Atur 5-band equalizer dan preset suara",
+                                title = mupaTr("Equalizer", "Equalizer", "均衡器"),
+                                subtitle = mupaTr("Atur 5-band equalizer dan preset suara", "Tune 5-band equalizer and sound presets", "调整 5 段均衡器与音效预设"),
                                 onClick = onOpenEqualizer,
                                 trailing = {
                                     Icon(
@@ -2135,12 +2336,16 @@ fun SettingsScreen(
                                 var isDiagRunning by remember { mutableStateOf(false) }
                                 SettingsActionRow(
                                     icon = Icons.Rounded.Speed,
-                                    title = "Uji & Segarkan Jaringan",
-                                    subtitle = diagResult ?: "Bersihkan soket macet/DNS & ukur kecepatan stream CDN nyata",
+                                    title = mupaTr("Uji & Segarkan Jaringan", "Test & Refresh Network", "测试并刷新网络"),
+                                    subtitle = diagResult ?: mupaTr(
+                                        "Bersihkan soket macet/DNS & ukur kecepatan stream CDN nyata",
+                                        "Flush stuck sockets/DNS & measure real CDN streaming speed",
+                                        "清理异常连接/DNS 并测速真实 CDN 流媒体",
+                                    ),
                                     onClick = {
                                         if (isDiagRunning) return@SettingsActionRow
                                         isDiagRunning = true
-                                        diagResult = "Menyegarkan soket & menguji CDN…"
+                                        diagResult = mupaText("Menyegarkan soket & menguji CDN…", "Refreshing sockets & testing CDN…", "正在刷新连接并测速 CDN…")
                                         diagScope.launch {
                                             diagResult = com.xeno.mupa.performance.MupaNetworkDiagnosticsRunner.resetAndDiagnose()
                                             isDiagRunning = false
@@ -2148,12 +2353,12 @@ fun SettingsScreen(
                                     },
                                     trailing = {
                                         MupaTextButton(
-                                            text = if (isDiagRunning) "Uji…" else "Uji",
+                                            text = if (isDiagRunning) mupaTr("Uji…", "Test…", "测速…") else mupaTr("Uji", "Test", "测试"),
                                             accent = true,
                                             onClick = {
                                                 if (isDiagRunning) return@MupaTextButton
                                                 isDiagRunning = true
-                                                diagResult = "Menyegarkan soket & menguji CDN…"
+                                                diagResult = mupaText("Menyegarkan soket & menguji CDN…", "Refreshing sockets & testing CDN…", "正在刷新连接并测速 CDN…")
                                                 diagScope.launch {
                                                     diagResult = com.xeno.mupa.performance.MupaNetworkDiagnosticsRunner.resetAndDiagnose()
                                                     isDiagRunning = false
@@ -2167,12 +2372,12 @@ fun SettingsScreen(
 
                             SettingsActionRow(
                                 icon = Icons.Rounded.DeleteSweep,
-                                title = "Cache audio",
+                                title = mupaTr("Cache audio", "Audio cache", "音频缓存"),
                                 subtitle = audioCacheMbText,
                                 onClick = onClearAudioCache,
                                 trailing = {
                                     MupaTextButton(
-                                        text = "Hapus",
+                                        text = mupaTr("Hapus", "Clear", "清除"),
                                         accent = true,
                                         onClick = onClearAudioCache,
                                     )
@@ -2186,10 +2391,14 @@ fun SettingsScreen(
                 if (currentCategory == SettingsCategory.HAPTIC) {
                     item(key = "group_haptic") {
                         val settingsHaptics = LocalMupaHaptics.current
-                        SettingsGroupCard(title = "Getaran & Haptik") {
+                        SettingsGroupCard(title = mupaTr("Getaran & Haptik", "Haptics", "触感反馈")) {
                             MupaSettingRow(
-                                title = "Umpan Balik Haptik",
-                                subtitle = "Getaran halus presisi pada lensa navigasi, slider Crossfade/EQ, kontrol pemutar, lirik, dan tombol aksi",
+                                title = mupaTr("Umpan Balik Haptik", "Haptic Feedback", "触感反馈"),
+                                subtitle = mupaTr(
+                                    "Getaran halus presisi pada lensa navigasi, slider Crossfade/EQ, kontrol pemutar, lirik, dan tombol aksi",
+                                    "Crisp micro-vibrations on nav lens, Crossfade/EQ sliders, player controls, lyrics & buttons",
+                                    "在导航胶囊、交叉淡入/EQ 滑块、播放控制、歌词与按钮上提供细腻振感",
+                                ),
                                 checked = preferences.hapticEnabled,
                                 onCheckedChange = { enabled ->
                                     onHapticEnabledChange(enabled)
@@ -2210,7 +2419,7 @@ fun SettingsScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Text(
-                                        text = "Kekuatan Haptik",
+                                        text = mupaTr("Kekuatan Haptik", "Haptic Strength", "振感强度"),
                                         style = MaterialTheme.typography.titleMedium,
                                         color = if (preferences.hapticEnabled) {
                                             MaterialTheme.colorScheme.onSurface
@@ -2222,7 +2431,7 @@ fun SettingsScreen(
                                         text = if (preferences.hapticEnabled) {
                                             preferences.hapticIntensity.label
                                         } else {
-                                            "Nonaktif"
+                                            mupaTr("Nonaktif", "Off", "关闭")
                                         },
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                         color = if (preferences.hapticEnabled) {
@@ -2234,9 +2443,9 @@ fun SettingsScreen(
                                 }
                                 Text(
                                     text = when (preferences.hapticIntensity) {
-                                        HapticIntensity.LOW -> "Low: getaran tipis dan lembut untuk sentuhan ringan."
-                                        HapticIntensity.MID -> "Mid: seimbang dan tajam untuk pemakaian harian."
-                                        HapticIntensity.HIGH -> "High: aksen getaran tegas dan penuh di tiap kontrol."
+                                        HapticIntensity.LOW -> mupaTr("Low: getaran tipis dan lembut untuk sentuhan ringan.", "Low: subtle, gentle tick for light taps.", "低：轻柔细腻的触控微振。")
+                                        HapticIntensity.MID -> mupaTr("Mid: seimbang dan tajam untuk pemakaian harian.", "Mid: balanced and crisp for daily use.", "中：均衡清脆，适合日常使用。")
+                                        HapticIntensity.HIGH -> mupaTr("High: aksen getaran tegas dan penuh di tiap kontrol.", "High: strong, firm feedback on every control.", "高：每个控件均有清晰有力的振感。")
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2298,7 +2507,7 @@ fun SettingsScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Text(
-                                        text = "Uji Rasa Getaran",
+                                        text = mupaTr("Uji Rasa Getaran", "Test Haptics", "测试振感"),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
@@ -2307,9 +2516,9 @@ fun SettingsScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         listOf(
-                                            "Detak" to { settingsHaptics.tick() },
-                                            "Klik" to { settingsHaptics.click() },
-                                            "Tegas" to { settingsHaptics.confirm() },
+                                            mupaTr("Detak", "Tick", "轻点") to { settingsHaptics.tick() },
+                                            mupaTr("Klik", "Click", "点击") to { settingsHaptics.click() },
+                                            mupaTr("Tegas", "Firm", "确认") to { settingsHaptics.confirm() },
                                         ).forEach { (label, trigger) ->
                                             Box(
                                                 modifier = Modifier
@@ -2339,7 +2548,7 @@ fun SettingsScreen(
                 // Sub-halaman: Pustaka & Lokal (isi lengkap tetap sama + Hubungkan Spotify + Wilayah Pencarian)
                 if (currentCategory == SettingsCategory.LIBRARY) {
                     item(key = "group_library") {
-                        SettingsGroupCard(title = "Pustaka & Pencarian") {
+                        SettingsGroupCard(title = mupaTr("Pustaka & Pencarian", "Library & Search", "音乐库与搜索")) {
                             // v5.1.0: Login YouTube Music (Premium 256 kbps itag 141/774) + Anti-AutoDub xtags
                             run {
                                 val ytCtx = LocalContext.current
@@ -2358,11 +2567,19 @@ fun SettingsScreen(
 
                                 SettingsActionRow(
                                     icon = Icons.Rounded.CloudSync,
-                                    title = "Akun YouTube Music (Premium 256k)",
+                                    title = mupaTr("Akun YouTube Music (Premium 256k)", "YouTube Music Account (Premium 256k)", "YouTube Music 账户（Premium 256k）"),
                                     subtitle = if (ytState.isSignedIn) {
-                                        "${ytState.accountLabel} · Enkripsi Keystore AES-GCM aktif"
+                                        mupaTr(
+                                            "${ytState.accountLabel} · Enkripsi Keystore AES-GCM aktif",
+                                            "${ytState.accountLabel} · Keystore AES-GCM encryption active",
+                                            "${ytState.accountLabel} · Keystore AES-GCM 加密已启用",
+                                        )
                                     } else {
-                                        "Masuk untuk membuka audio 256 kbps (itag 141/774) bagi akun YouTube Premium"
+                                        mupaTr(
+                                            "Masuk untuk membuka audio 256 kbps (itag 141/774) bagi akun YouTube Premium",
+                                            "Sign in to unlock 256 kbps audio (itag 141/774) for YouTube Premium accounts",
+                                            "登录即可为 YouTube Premium 解锁 256 kbps 音质（itag 141/774）",
+                                        )
                                     },
                                     onClick = {
                                         if (ytState.isSignedIn) {
@@ -2373,7 +2590,7 @@ fun SettingsScreen(
                                     },
                                     trailing = {
                                         MupaTextButton(
-                                            text = if (ytState.isSignedIn) "Keluar" else "Masuk",
+                                            text = if (ytState.isSignedIn) mupaTr("Keluar", "Sign out", "退出") else mupaTr("Masuk", "Sign in", "登录"),
                                             accent = !ytState.isSignedIn,
                                             onClick = {
                                                 if (ytState.isSignedIn) {
@@ -2386,8 +2603,12 @@ fun SettingsScreen(
                                     },
                                 )
                                 MupaSettingRow(
-                                    title = "Anti-AutoDub Audio Asli (xtags)",
-                                    subtitle = "Paksa memilih trek audio asli (acont=original) & blokir dubbing AI otomatis YouTube",
+                                    title = mupaTr("Anti-AutoDub Audio Asli (xtags)", "Anti-AutoDub Original Audio (xtags)", "原声防自动配音（xtags）"),
+                                    subtitle = mupaTr(
+                                        "Paksa memilih trek audio asli (acont=original) & blokir dubbing AI otomatis YouTube",
+                                        "Force original audio track (acont=original) & block YouTube AI auto-dubbing",
+                                        "强制选择原声音轨（acont=original），屏蔽 YouTube AI 自动配音",
+                                    ),
                                     checked = ytState.antiAutoDubEnabled,
                                     onCheckedChange = { enabled ->
                                         com.xeno.mupa.data.auth.MupaYouTubeAuthStore.setAntiAutoDubEnabled(ytCtx, enabled)
@@ -2396,36 +2617,40 @@ fun SettingsScreen(
                                 if (ytState.isSignedIn) {
                                     SettingsActionRow(
                                         icon = Icons.Rounded.CloudSync,
-                                        title = "Sinkronkan Playlist & Favorit YTM",
-                                        subtitle = ytmSyncNote ?: "Gabungkan Lagu Disukai & Playlist YouTube Music ke Pustaka Mupa",
+                                        title = mupaTr("Sinkronkan Playlist & Favorit YTM", "Sync YTM Playlists & Favorites", "同步 YTM 歌单与收藏"),
+                                        subtitle = ytmSyncNote ?: mupaTr(
+                                            "Gabungkan Lagu Disukai & Playlist YouTube Music ke Pustaka Mupa",
+                                            "Merge YouTube Music Liked Songs & Playlists into Mupa Library",
+                                            "将 YouTube Music 喜欢与歌单合并到 Mupa 音乐库",
+                                        ),
                                         onClick = {
                                             if (isSyncingYtm) return@SettingsActionRow
                                             val repo = com.xeno.mupa.data.auth.MupaYouTubeSyncRepository.activeInstance ?: return@SettingsActionRow
                                             isSyncingYtm = true
-                                            ytmSyncNote = "Menyinkronkan dari YouTube Music…"
+                                            ytmSyncNote = mupaText("Menyinkronkan dari YouTube Music…", "Syncing from YouTube Music…", "正在从 YouTube Music 同步…")
                                             ytScope.launch {
                                                 val res = repo.syncLibraryFromYouTubeMusic()
                                                 ytmSyncNote = res.fold(
-                                                    onSuccess = { "Selesai · ${it.formatLabel()}" },
-                                                    onFailure = { "Gagal: ${it.message ?: "Cek koneksi"}" },
+                                                    onSuccess = { mupaText("Selesai · ${it.formatLabel()}", "Done · ${it.formatLabel()}", "完成 · ${it.formatLabel()}") },
+                                                    onFailure = { mupaText("Gagal: ${it.message ?: "Cek koneksi"}", "Failed: ${it.message ?: "Check connection"}", "失败：${it.message ?: "请检查网络"}") },
                                                 )
                                                 isSyncingYtm = false
                                             }
                                         },
                                         trailing = {
                                             MupaTextButton(
-                                                text = if (isSyncingYtm) "Sync…" else "Sync",
+                                                text = if (isSyncingYtm) mupaTr("Sync…", "Sync…", "同步中…") else mupaTr("Sync", "Sync", "同步"),
                                                 accent = true,
                                                 onClick = {
                                                     if (isSyncingYtm) return@MupaTextButton
                                                     val repo = com.xeno.mupa.data.auth.MupaYouTubeSyncRepository.activeInstance ?: return@MupaTextButton
                                                     isSyncingYtm = true
-                                                    ytmSyncNote = "Menyinkronkan dari YouTube Music…"
+                                                    ytmSyncNote = mupaText("Menyinkronkan dari YouTube Music…", "Syncing from YouTube Music…", "正在从 YouTube Music 同步…")
                                                     ytScope.launch {
                                                         val res = repo.syncLibraryFromYouTubeMusic()
                                                         ytmSyncNote = res.fold(
-                                                            onSuccess = { "Selesai · ${it.formatLabel()}" },
-                                                            onFailure = { "Gagal: ${it.message ?: "Cek koneksi"}" },
+                                                            onSuccess = { mupaText("Selesai · ${it.formatLabel()}", "Done · ${it.formatLabel()}", "完成 · ${it.formatLabel()}") },
+                                                            onFailure = { mupaText("Gagal: ${it.message ?: "Cek koneksi"}", "Failed: ${it.message ?: "Check connection"}", "失败：${it.message ?: "请检查网络"}") },
                                                         )
                                                         isSyncingYtm = false
                                                     }
@@ -2438,12 +2663,16 @@ fun SettingsScreen(
                             }
                             SettingsActionRow(
                                 icon = Icons.Rounded.CloudSync,
-                                title = "Hubungkan Spotify",
-                                subtitle = "Impor playlist publik/privat, Lagu Disukai, atau lewat tautan publik",
+                                title = mupaTr("Hubungkan Spotify", "Connect Spotify", "连接 Spotify"),
+                                subtitle = mupaTr(
+                                    "Impor playlist publik/privat, Lagu Disukai, atau lewat tautan publik",
+                                    "Import public/private playlists, Liked Songs, or paste a public link",
+                                    "导入公开/私密歌单、已点赞歌曲或通过链接导入",
+                                ),
                                 onClick = { showSpotifyConnect = true },
                                 trailing = {
                                     Text(
-                                        text = "Impor",
+                                        text = mupaTr("Impor", "Import", "导入"),
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                         color = Color(0xFF34D399),
                                         modifier = Modifier
@@ -2459,11 +2688,19 @@ fun SettingsScreen(
                             val isLbConnected = preferences.listenBrainzToken.isNotBlank() && preferences.listenBrainzUsername.isNotBlank()
                             SettingsActionRow(
                                 icon = Icons.Rounded.GraphicEq,
-                                title = "ListenBrainz (Scrobble & Beranda)",
+                                title = mupaTr("ListenBrainz (Scrobble & Beranda)", "ListenBrainz (Scrobble & Home)", "ListenBrainz（听歌记录与推荐）"),
                                 subtitle = if (isLbConnected) {
-                                    "Terhubung sebagai @${preferences.listenBrainzUsername} · Weekly Exploration & Scrobble aktif"
+                                    mupaTr(
+                                        "Terhubung sebagai @${preferences.listenBrainzUsername} · Weekly Exploration & Scrobble aktif",
+                                        "Connected as @${preferences.listenBrainzUsername} · Weekly Exploration & Scrobble active",
+                                        "已连接 @${preferences.listenBrainzUsername} · 每周探索与记录已开启",
+                                    )
                                 } else {
-                                    "Mode Publik aktif · Opsional: tempel User Token untuk scrobble & Weekly Exploration"
+                                    mupaTr(
+                                        "Mode Publik aktif · Opsional: tempel User Token untuk scrobble & Weekly Exploration",
+                                        "Public mode active · Optional: paste User Token for scrobbling & Weekly Exploration",
+                                        "公开模式已开启 · 可选：粘贴 User Token 以开启记录与每周探索",
+                                    )
                                 },
                                 onClick = {
                                     listenBrainzTokenInput = preferences.listenBrainzToken
@@ -2471,7 +2708,7 @@ fun SettingsScreen(
                                 },
                                 trailing = {
                                     Text(
-                                        text = if (isLbConnected) "Aktif" else "Token",
+                                        text = if (isLbConnected) mupaTr("Aktif", "Active", "已启用") else "Token",
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                         color = if (isLbConnected) Color(0xFF34D399) else themePrimary,
                                         modifier = Modifier
@@ -2484,8 +2721,12 @@ fun SettingsScreen(
                             if (isLbConnected) {
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 MupaSettingRow(
-                                    title = "Scrobble Otomatis ke ListenBrainz",
-                                    subtitle = "Kirim lagu yang diputar (>= 50% durasi) ke riwayat ListenBrainz kamu",
+                                    title = mupaTr("Scrobble Otomatis ke ListenBrainz", "Auto-Scrobble to ListenBrainz", "自动同步到 ListenBrainz"),
+                                    subtitle = mupaTr(
+                                        "Kirim lagu yang diputar (>= 50% durasi) ke riwayat ListenBrainz kamu",
+                                        "Submit played tracks (>= 50% duration) to your ListenBrainz history",
+                                        "播放达 50% 时自动记录到你的 ListenBrainz 历史",
+                                    ),
                                     checked = preferences.listenBrainzScrobbleEnabled,
                                     onCheckedChange = onListenBrainzScrobbleChange,
                                 )
@@ -2498,8 +2739,12 @@ fun SettingsScreen(
                             }
                             val showSpotifyHeaderBtn by com.xeno.mupa.ui.spotify.MupaSpotifyUiPrefs.showHeaderButton.collectAsStateWithLifecycle()
                             MupaSettingRow(
-                                title = "Tombol Spotify di Header Pustaka",
-                                subtitle = "Matikan untuk menyembunyikan pintasan Spotify di atas Pustaka (tetap bisa diakses di sini)",
+                                title = mupaTr("Tombol Spotify di Header Pustaka", "Spotify Button in Library Header", "音乐库顶栏 Spotify 按钮"),
+                                subtitle = mupaTr(
+                                    "Matikan untuk menyembunyikan pintasan Spotify di atas Pustaka (tetap bisa diakses di sini)",
+                                    "Turn off to hide the Spotify shortcut in Library header (still accessible here)",
+                                    "关闭后隐藏音乐库顶栏的 Spotify 快捷入口（仍可在此访问）",
+                                ),
                                 checked = showSpotifyHeaderBtn,
                                 onCheckedChange = { visible ->
                                     com.xeno.mupa.ui.spotify.MupaSpotifyUiPrefs.setShowHeaderButton(spCtx, visible)
@@ -2507,10 +2752,15 @@ fun SettingsScreen(
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                            val regionDisplayName = localizedRegionLabel(preferences.searchRegion)
                             SettingsActionRow(
                                 icon = Icons.Rounded.Public,
-                                title = "Wilayah Pencarian",
-                                subtitle = "Saat ini: ${preferences.searchRegion.displayName} · Menyesuaikan hasil, saran ketik & chart negara",
+                                title = mupaTr("Wilayah Pencarian", "Search Region", "搜索地区"),
+                                subtitle = mupaTr(
+                                    "Saat ini: ${preferences.searchRegion.displayName} · Menyesuaikan hasil, saran ketik & chart negara",
+                                    "Current: $regionDisplayName · Adapts results, suggestions & country charts",
+                                    "当前：$regionDisplayName · 影响搜索结果、联想词与地区榜单",
+                                ),
                                 onClick = { showSearchRegionSheet = true },
                                 trailing = {
                                     Text(
@@ -2527,8 +2777,12 @@ fun SettingsScreen(
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                             MupaSettingRow(
-                                title = "Hapus Nama Artis dari Judul",
-                                subtitle = "Rapikan format \"Artis - Judul\" tanpa menghilangkan nama artis",
+                                title = mupaTr("Hapus Nama Artis dari Judul", "Strip Artist Name from Title", "从标题移除歌手名"),
+                                subtitle = mupaTr(
+                                    "Rapikan format \"Artis - Judul\" tanpa menghilangkan nama artis",
+                                    "Clean up \"Artist - Title\" formatting without losing the artist field",
+                                    "精简“歌手 - 歌名”格式，同时保留歌手信息",
+                                ),
                                 checked = preferences.stripArtistName,
                                 onCheckedChange = onStripArtistNameChange,
                             )
@@ -2536,17 +2790,25 @@ fun SettingsScreen(
 
                             SettingsActionRow(
                                 icon = Icons.Rounded.Folder,
-                                title = "Folder musik lokal",
+                                title = mupaTr("Folder musik lokal", "Local music folders", "本地音乐文件夹"),
                                 subtitle = if (connectedFoldersCount > 0) {
-                                    "$connectedFoldersCount folder tersambung · Ketuk untuk tambah folder"
+                                    mupaTr(
+                                        "$connectedFoldersCount folder tersambung · Ketuk untuk tambah folder",
+                                        "$connectedFoldersCount folders linked · Tap to add more",
+                                        "已关联 $connectedFoldersCount 个文件夹 · 点击添加",
+                                    )
                                 } else {
-                                    "Belum ada folder SAF · Ketuk untuk memilih folder musik"
+                                    mupaTr(
+                                        "Belum ada folder SAF · Ketuk untuk memilih folder musik",
+                                        "No SAF folders yet · Tap to select a music folder",
+                                        "尚未关联 SAF 文件夹 · 点击选择音乐文件夹",
+                                    )
                                 },
                                 onClick = onImportLocalFolder,
                                 trailing = {
                                     if (connectedFoldersCount > 0) {
                                         MupaTextButton(
-                                            text = "Pindai",
+                                            text = mupaTr("Pindai", "Scan", "扫描"),
                                             accent = true,
                                             onClick = onRescanLocalFolders,
                                         )
@@ -2580,7 +2842,7 @@ fun SettingsScreen(
                         val isSaverEffective = preferences.dataSaverEnabled ||
                             (autoCellularSaver && com.xeno.mupa.core.model.MupaHyperEngineConfig.isCurrentlyOnMeteredCellular)
                         val saverBlue = Color(0xFF38BDF8)
-                        SettingsGroupCard(title = "Data & Cadangan") {
+                        SettingsGroupCard(title = mupaTr("Data & Cadangan", "Data & Backup", "数据与备份")) {
                             // Kartu Ringkasan Data Saver v2.8 (lebih informatif, minimalis & transparan)
                             Column(
                                 modifier = Modifier
@@ -2605,12 +2867,20 @@ fun SettingsScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = if (isSaverEffective) "Hemat Kuota · AKTIF (~65% hemat)" else "Hemat Kuota · Siaga",
+                                        text = if (isSaverEffective) {
+                                            mupaTr("Hemat Kuota · AKTIF (~65% hemat)", "Data Saver · ON (~65% saved)", "省流模式 · 已开启（约省 65%）")
+                                        } else {
+                                            mupaTr("Hemat Kuota · Siaga", "Data Saver · Standby", "省流模式 · 待机")
+                                        },
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                         color = if (isSaverEffective) saverBlue else MaterialTheme.colorScheme.onSurface,
                                     )
                                     Text(
-                                        text = if (isSaverEffective) "~0.37 MB/mnt" else "Kualitas Penuh",
+                                        text = if (isSaverEffective) {
+                                            mupaTr("~0.37 MB/mnt", "~0.37 MB/min", "~0.37 MB/分钟")
+                                        } else {
+                                            mupaTr("Kualitas Penuh", "Full Quality", "完整音质")
+                                        },
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = if (isSaverEffective) saverBlue else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -2621,9 +2891,9 @@ fun SettingsScreen(
                                 ) {
                                     listOf(
                                         "AAC ~50kbps",
-                                        "Cover 256px",
-                                        "Buffer 18dtk",
-                                        "Prefetch Off",
+                                        mupaTr("Cover 256px", "Cover 256px", "封面 256px"),
+                                        mupaTr("Buffer 18dtk", "Buffer 18s", "缓冲 18秒"),
+                                        mupaTr("Prefetch Off", "Prefetch Off", "关闭预取"),
                                     ).forEach { badge ->
                                         Box(
                                             modifier = Modifier
@@ -2646,15 +2916,23 @@ fun SettingsScreen(
                             }
 
                             MupaSettingRow(
-                                title = "Mode Hemat Kuota (Data Saver)",
-                                subtitle = "Kunci audio AAC hemat (~50 kbps / 0.37 MB/mnt), hentikan prefetch latar, buffer ketat 18 dtk (3 MB) & sampul 256px (120 Hz tetap mulus)",
+                                title = mupaTr("Mode Hemat Kuota (Data Saver)", "Data Saver Mode", "省流模式"),
+                                subtitle = mupaTr(
+                                    "Kunci audio AAC hemat (~50 kbps / 0.37 MB/mnt), hentikan prefetch latar, buffer ketat 18 dtk (3 MB) & sampul 256px (120 Hz tetap mulus)",
+                                    "Lock low-data AAC (~50 kbps / 0.37 MB/min), pause background prefetch, 18s buffer (3 MB) & 256px art (120 Hz stays smooth)",
+                                    "锁定省流 AAC（~50 kbps / 0.37 MB/分钟）、停止后台预取、18秒缓冲（3 MB）与 256px 封面（保持 120 Hz 流畅）",
+                                ),
                                 checked = preferences.dataSaverEnabled,
                                 onCheckedChange = onDataSaverEnabledChange,
                             )
 
                             MupaSettingRow(
-                                title = "Otomatis di Data Seluler (4G/5G)",
-                                subtitle = "Aktif otomatis saat pakai paket data seluler, dan kembali kualitas penuh otomatis saat tersambung Wi-Fi",
+                                title = mupaTr("Otomatis di Data Seluler (4G/5G)", "Auto on Mobile Data (4G/5G)", "移动数据（4G/5G）自动开启"),
+                                subtitle = mupaTr(
+                                    "Aktif otomatis saat pakai paket data seluler, dan kembali kualitas penuh otomatis saat tersambung Wi-Fi",
+                                    "Turns on automatically on cellular data and restores full quality on Wi-Fi",
+                                    "使用移动数据时自动开启，连接 Wi-Fi 后自动恢复完整音质",
+                                ),
                                 checked = autoCellularSaver,
                                 onCheckedChange = { enabled ->
                                     com.xeno.mupa.performance.FlagshipHyperEngine.setAutoDataSaverOnCellular(dsCtx, enabled)
@@ -2666,8 +2944,12 @@ fun SettingsScreen(
                                 mutableStateOf(com.xeno.mupa.core.model.MupaHyperEngineConfig.preferOfflineWhenStreaming)
                             }
                             MupaSettingRow(
-                                title = "Utamakan File Offline saat Streaming",
-                                subtitle = "Bila lagu yang diputar atau di antrean sudah tersimpan di Unduhan / Folder Lokal, langsung putar versi offline (0 kuota & 0 ms)",
+                                title = mupaTr("Utamakan File Offline saat Streaming", "Prefer Offline Files While Streaming", "在线时优先播放离线文件"),
+                                subtitle = mupaTr(
+                                    "Bila lagu yang diputar atau di antrean sudah tersimpan di Unduhan / Folder Lokal, langsung putar versi offline (0 kuota & 0 ms)",
+                                    "When a queued or played track exists in Downloads / Local Folders, play it offline directly (0 data & 0 ms)",
+                                    "若当前或队列歌曲已存在于下载/本地文件夹，直接播放离线版本（零流量零延迟）",
+                                ),
                                 checked = preferOfflineWhenStreaming,
                                 onCheckedChange = { enabled ->
                                     com.xeno.mupa.performance.FlagshipHyperEngine.setPreferOfflineWhenStreaming(dsCtx, enabled)
@@ -2679,12 +2961,16 @@ fun SettingsScreen(
 
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    text = "Cadangkan & Pulihkan",
+                                    text = mupaTr("Cadangkan & Pulihkan", "Backup & Restore", "备份与恢复"),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = "Ekspor atau pulihkan playlist, lagu favorit, artis disukai & diikuti, tema, audio, dan preset EQ dalam format JSON.",
+                                    text = mupaTr(
+                                        "Ekspor atau pulihkan playlist, lagu favorit, artis disukai & diikuti, tema, audio, dan preset EQ dalam format JSON.",
+                                        "Export or restore playlists, favorites, liked & followed artists, theme, audio & EQ presets as JSON.",
+                                        "以 JSON 格式导出或恢复歌单、收藏歌曲、关注歌手、主题、音效与 EQ 预设。",
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 2,
@@ -2695,13 +2981,13 @@ fun SettingsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     MupaSecondaryButton(
-                                        text = "Cadangkan",
+                                        text = mupaTr("Cadangkan", "Backup", "备份"),
                                         icon = Icons.Rounded.SaveAlt,
                                         onClick = onExportBackup,
                                         modifier = Modifier.weight(1f),
                                     )
                                     MupaSecondaryButton(
-                                        text = "Pulihkan",
+                                        text = mupaTr("Pulihkan", "Restore", "恢复"),
                                         icon = Icons.Rounded.Restore,
                                         onClick = onImportBackup,
                                         modifier = Modifier.weight(1f),
@@ -2714,22 +3000,30 @@ fun SettingsScreen(
                             // v7.0.0 Self-Healing Artwork & Metadata Repair (1-tap)
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    text = "Pemulihan Sampul & Metadata",
+                                    text = mupaTr("Pemulihan Sampul & Metadata", "Artwork & Metadata Repair", "封面与元数据修复"),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
                                     text = artworkRepairProgress?.statusText
-                                        ?: "Pindai & pulihkan otomatis sampul kosong pada playlist offline hasil cadangan, favorit, & riwayat lalu simpan ke cache disk offline.",
+                                        ?: mupaTr(
+                                            "Pindai & pulihkan otomatis sampul kosong pada playlist offline hasil cadangan, favorit, & riwayat lalu simpan ke cache disk offline.",
+                                            "Automatically scan & restore missing covers in restored offline playlists, favorites & history, saving them to offline cache.",
+                                            "自动扫描并补全恢复歌单、收藏与历史中缺失的封面，并保存至离线缓存。",
+                                        ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (artworkRepairProgress?.isRunning == true) themePrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 val repairLabel = if (artworkRepairProgress?.isRunning == true) {
-                                    "Memulihkan (${artworkRepairProgress.checkedCount}/${artworkRepairProgress.totalBrokenCount})..."
+                                    mupaTr(
+                                        "Memulihkan (${artworkRepairProgress.checkedCount}/${artworkRepairProgress.totalBrokenCount})...",
+                                        "Repairing (${artworkRepairProgress.checkedCount}/${artworkRepairProgress.totalBrokenCount})...",
+                                        "正在修复 (${artworkRepairProgress.checkedCount}/${artworkRepairProgress.totalBrokenCount})...",
+                                    )
                                 } else {
-                                    "Perbaiki Sampul Hilang"
+                                    mupaTr("Perbaiki Sampul Hilang", "Repair Missing Covers", "修复缺失封面")
                                 }
                                 MupaSecondaryButton(
                                     text = repairLabel,
@@ -2764,15 +3058,23 @@ fun SettingsScreen(
 
                             SettingsActionRow(
                                 icon = Icons.Rounded.LibraryMusic,
-                                title = "Cache audio disk ($audioUsedTxt / $audioLimitTxt)",
-                                subtitle = "Lagu yang di-cache otomatis agar putar ulang instan & hemat kuota",
+                                title = mupaTr(
+                                    "Cache audio disk ($audioUsedTxt / $audioLimitTxt)",
+                                    "Audio disk cache ($audioUsedTxt / $audioLimitTxt)",
+                                    "音频磁盘缓存 ($audioUsedTxt / $audioLimitTxt)",
+                                ),
+                                subtitle = mupaTr(
+                                    "Lagu yang di-cache otomatis agar putar ulang instan & hemat kuota",
+                                    "Automatically cached tracks for instant replay & lower data usage",
+                                    "自动缓存已播歌曲，再次播放秒开且更省流量",
+                                ),
                                 onClick = {
                                     onClearAudioCache()
                                     cacheRefreshNonce += 1
                                 },
                                 trailing = {
                                     MupaTextButton(
-                                        text = "Bersihkan",
+                                        text = mupaTr("Bersihkan", "Clear", "清理"),
                                         accent = true,
                                         onClick = {
                                             onClearAudioCache()
@@ -2784,15 +3086,23 @@ fun SettingsScreen(
 
                             SettingsActionRow(
                                 icon = Icons.Rounded.CleaningServices,
-                                title = "Cache gambar & lirik ($artUsedTxt)",
-                                subtitle = "Bersihkan thumbnail sampul, palet UD, dan cache lirik tersimpan",
+                                title = mupaTr(
+                                    "Cache gambar & lirik ($artUsedTxt)",
+                                    "Artwork & lyrics cache ($artUsedTxt)",
+                                    "封面与歌词缓存 ($artUsedTxt)",
+                                ),
+                                subtitle = mupaTr(
+                                    "Bersihkan thumbnail sampul, palet UD, dan cache lirik tersimpan",
+                                    "Clear cover thumbnails, UD palettes & saved lyrics cache",
+                                    "清理封面缩略图、动态调色板与已缓存歌词",
+                                ),
                                 onClick = {
                                     onClearImageAndLyricsCache()
                                     cacheRefreshNonce += 1
                                 },
                                 trailing = {
                                     MupaTextButton(
-                                        text = "Bersihkan",
+                                        text = mupaTr("Bersihkan", "Clear", "清理"),
                                         accent = true,
                                         onClick = {
                                             onClearImageAndLyricsCache()
@@ -2808,7 +3118,7 @@ fun SettingsScreen(
                 // Sub-halaman: Tentang & Pembaruan (terpisah seperti dulu)
                 if (currentCategory == SettingsCategory.ABOUT) {
                     item(key = "group_about") {
-                        SettingsGroupCard(title = "Tentang") {
+                        SettingsGroupCard(title = mupaTr("Tentang", "About", "关于")) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -2823,7 +3133,11 @@ fun SettingsScreen(
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
                                     Text(
-                                        text = "Dikembangkan oleh KOVA · Lisensi GNU GPL-3.0 · 100% Pure Kotlin",
+                                        text = mupaTr(
+                                            "Dikembangkan oleh KOVA · Lisensi GNU GPL-3.0 · 100% Pure Kotlin",
+                                            "Developed by KOVA · GNU GPL-3.0 License · 100% Pure Kotlin",
+                                            "由 KOVA 开发 · GNU GPL-3.0 协议 · 100% 纯 Kotlin",
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 2,
@@ -2840,8 +3154,12 @@ fun SettingsScreen(
 
                             SettingsActionRow(
                                 icon = Icons.Rounded.Gavel,
-                                title = "Atribusi & Lisensi",
-                                subtitle = "Lihat daftar pustaka sumber terbuka & teks NOTICE",
+                                title = mupaTr("Atribusi & Lisensi", "Attribution & Licenses", "致谢与开源许可"),
+                                subtitle = mupaTr(
+                                    "Lihat daftar pustaka sumber terbuka & teks NOTICE",
+                                    "View open-source libraries & NOTICE text",
+                                    "查看开源组件列表与 NOTICE 声明",
+                                ),
                                 onClick = onOpenAttribution,
                                 modifier = Modifier.testTag("settings_attribution_row"),
                                 trailing = {
@@ -2857,17 +3175,25 @@ fun SettingsScreen(
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 SettingsActionRow(
                                     icon = Icons.Rounded.Bolt,
-                                    title = "Tampilkan MupaEngine",
+                                    title = mupaTr("Tampilkan MupaEngine", "Show MupaEngine", "显示 MupaEngine"),
                                     subtitle = if (preferences.flagshipHyperEngineEnabled) {
-                                        "Aktif di latar belakang (${hardwareProfile.peakRefreshRateHz} Hz) · Ketuk untuk menampilkan kartu"
+                                        mupaTr(
+                                            "Aktif di latar belakang (${hardwareProfile.peakRefreshRateHz} Hz) · Ketuk untuk menampilkan kartu",
+                                            "Active in background (${hardwareProfile.peakRefreshRateHz} Hz) · Tap to show card",
+                                            "后台运行中 (${hardwareProfile.peakRefreshRateHz} Hz) · 点击显示卡片",
+                                        )
                                     } else {
-                                        "Sedang disembunyikan · Ketuk untuk menampilkan kembali"
+                                        mupaTr(
+                                            "Sedang disembunyikan · Ketuk untuk menampilkan kembali",
+                                            "Currently hidden · Tap to show again",
+                                            "当前已隐藏 · 点击重新显示",
+                                        )
                                     },
                                     onClick = { onMupaEngineHiddenChange(false) },
                                     trailing = {
                                         Icon(
                                             imageVector = Icons.Rounded.Visibility,
-                                            contentDescription = "Tampilkan MupaEngine",
+                                            contentDescription = mupaTr("Tampilkan MupaEngine", "Show MupaEngine", "显示 MupaEngine"),
                                             tint = themePrimary,
                                             modifier = Modifier.size(18.dp),
                                         )
@@ -2880,5 +3206,18 @@ fun SettingsScreen(
             }
         }
     }
+}
+
+@Composable
+private fun localizedRegionLabel(region: SearchRegion): String = when (region) {
+    SearchRegion.INDONESIA -> mupaTr("Indonesia", "Indonesia", "印度尼西亚")
+    SearchRegion.GLOBAL -> mupaTr("Global", "Global", "全球")
+    SearchRegion.CHINA -> mupaTr("China", "China", "中国")
+    SearchRegion.JAPAN -> mupaTr("Jepang", "Japan", "日本")
+    SearchRegion.KOREA -> mupaTr("Korea", "Korea", "韩国")
+    SearchRegion.UNITED_STATES -> mupaTr("Amerika Serikat", "United States", "美国")
+    SearchRegion.UNITED_KINGDOM -> mupaTr("Inggris", "United Kingdom", "英国")
+    SearchRegion.MALAYSIA -> mupaTr("Malaysia", "Malaysia", "马来西亚")
+    SearchRegion.INDIA -> mupaTr("India", "India", "印度")
 }
 

@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.playback.MupaMediaSessionBridge
 import com.xeno.mupa.playback.fx.MupaAudioFxConfig
 import com.xeno.mupa.playback.fx.MupaSignalPathSnapshot
@@ -71,7 +72,9 @@ internal fun SignalPathSheet(
         }
     }
     val stats = MupaMediaSessionBridge.latestAudioStats
-    val codecLabel = stats.codecs.ifBlank { stats.mimeType.ifBlank { "Menunggu pemutaran" } }
+    val codecLabel = stats.codecs.ifBlank {
+        stats.mimeType.ifBlank { mupaTr(id = "Menunggu pemutaran", en = "Waiting for playback", zh = "等待播放") }
+    }
     val bitrateLabel = if (stats.bitrateBps > 0) "${stats.bitrateBps / 1000} kbps" else "—"
     val rateLabel = when {
         telemetry.sampleRateHz > 0 -> String.format(Locale.US, "%.1f kHz", telemetry.sampleRateHz / 1000f)
@@ -101,12 +104,20 @@ internal fun SignalPathSheet(
             ) {
                 Column {
                     Text(
-                        text = "Signal Path",
+                        text = mupaTr(id = "Signal Path", en = "Signal Path", zh = "信号路径"),
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = if (telemetry.bypassActive) "Pure Bypass · 0% CPU DSP" else "Aktif · ${telemetry.activeStages.size} tahap FX",
+                        text = if (telemetry.bypassActive) {
+                            mupaTr(id = "Pure Bypass · 0% CPU DSP", en = "Pure Bypass · 0% CPU DSP", zh = "纯净直通 · 0% CPU DSP")
+                        } else {
+                            mupaTr(
+                                id = "Aktif · ${telemetry.activeStages.size} tahap FX",
+                                en = "Active · ${telemetry.activeStages.size} FX stages",
+                                zh = "已启用 · ${telemetry.activeStages.size} 个 FX 节点",
+                            )
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (telemetry.bypassActive) MaterialTheme.colorScheme.onSurfaceVariant else accent,
                     )
@@ -118,30 +129,39 @@ internal fun SignalPathSheet(
                         .clickable { MupaSignalPathTelemetry.resetClipCounter() }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 ) {
-                    Text("Reset Clip", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+                    Text(mupaTr(id = "Reset Clip", en = "Reset Clip", zh = "重置削波"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
 
             // Node rantai sinyal
-            SignalNodeRow(step = "1", title = "Sumber Audio", detail = "$codecLabel · $bitrateLabel · $rateLabel", active = true)
-            SignalNodeRow(step = "2", title = "Equalizer 5-Band", detail = eqPresetLabel, active = eqPresetLabel != "Flat")
+            SignalNodeRow(step = "1", title = mupaTr(id = "Sumber Audio", en = "Audio Source", zh = "音频源"), detail = "$codecLabel · $bitrateLabel · $rateLabel", active = true)
+            SignalNodeRow(step = "2", title = mupaTr(id = "Equalizer 5-Band", en = "5-Band Equalizer", zh = "5段均衡器"), detail = eqPresetLabel, active = eqPresetLabel != "Flat")
             SignalNodeRow(
                 step = "3",
                 title = "MupaAudioFxChain",
                 detail = if (audioFxConfig.hasAnyEffectEnabled) {
                     "${audioFxConfig.activeStageLabels().joinToString(" → ")} ($bitDepthLabel)"
                 } else {
-                    "Bypass ($bitDepthLabel)"
+                    mupaTr(id = "Bypass ($bitDepthLabel)", en = "Bypass ($bitDepthLabel)", zh = "直通 ($bitDepthLabel)")
                 },
                 active = audioFxConfig.hasAnyEffectEnabled,
             )
             SignalNodeRow(
                 step = "4",
-                title = "Lookahead Peak Limiter",
-                detail = if (audioFxConfig.loudness.limiterEnabled) "-0.5 dBFS Ceiling · GR ${String.format(Locale.US, "%.1f", telemetry.gainReductionDb)} dB" else "Nonaktif",
+                title = mupaTr(id = "Lookahead Peak Limiter", en = "Lookahead Peak Limiter", zh = "前瞻峰值限制器"),
+                detail = if (audioFxConfig.loudness.limiterEnabled) {
+                    val grStr = String.format(Locale.US, "%.1f", telemetry.gainReductionDb)
+                    mupaTr(
+                        id = "-0.5 dBFS Ceiling · GR $grStr dB",
+                        en = "-0.5 dBFS Ceiling · GR $grStr dB",
+                        zh = "-0.5 dBFS 上限 · 增益衰减 $grStr dB",
+                    )
+                } else {
+                    mupaTr(id = "Nonaktif", en = "Off", zh = "已关闭")
+                },
                 active = audioFxConfig.loudness.limiterEnabled,
             )
-            SignalNodeRow(step = "5", title = "Output Perangkat", detail = outputRouteLabel, active = true)
+            SignalNodeRow(step = "5", title = mupaTr(id = "Output Perangkat", en = "Device Output", zh = "设备输出"), detail = outputRouteLabel, active = true)
 
             // Peak dBFS Meter
             Column(
@@ -156,13 +176,14 @@ internal fun SignalPathSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
+                    val peakText = if (telemetry.bypassActive) "—" else String.format(Locale.US, "%.1f dBFS", telemetry.peakDbfs)
                     Text(
-                        text = "Peak Output: ${if (telemetry.bypassActive) "—" else String.format(Locale.US, "%.1f dBFS", telemetry.peakDbfs)}",
+                        text = mupaTr(id = "Peak Output: $peakText", en = "Peak Output: $peakText", zh = "峰值输出: $peakText"),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Clips: ${telemetry.clipCount}",
+                        text = mupaTr(id = "Clips: ${telemetry.clipCount}", en = "Clips: ${telemetry.clipCount}", zh = "削波次数: ${telemetry.clipCount}"),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = if (telemetry.clipCount > 0) Color(0xFFFF6B6B) else accent,
                     )

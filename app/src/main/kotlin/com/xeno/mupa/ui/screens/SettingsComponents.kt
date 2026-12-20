@@ -387,7 +387,11 @@ internal fun SurfaceStylePreviewStrip(
                         .background(spec.primary),
                 )
                 Text(
-                    text = "Mini Player · $styleLabel",
+                    text = com.xeno.mupa.core.designsystem.theme.mupaTr(
+                        "Mini Player · $styleLabel",
+                        "Mini Player · $styleLabel",
+                        "迷你播放器 · $styleLabel",
+                    ),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = Color.White,
                 )

@@ -37,7 +37,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
+import com.xeno.mupa.core.designsystem.theme.LocalMupaLanguage
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.data.stats.ListeningStatsSnapshot
 
@@ -58,7 +60,8 @@ fun MupaSongDnaSheet(
     val appearance = LocalMupaAppearance.current
     val udPalette = appearance.effectiveUltraDynamicPalette
     val accent = MaterialTheme.colorScheme.primary
-    val dna = remember(track.id, listeningStats, isDownloadedOffline) {
+    val language = LocalMupaLanguage.current
+    val dna = remember(track.id, listeningStats, isDownloadedOffline, language) {
         MupaSongDnaCalculator.compute(
             track = track,
             stats = listeningStats,
@@ -100,7 +103,7 @@ fun MupaSongDnaSheet(
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = "DNA Lagu",
+                        text = mupaTr(id = "DNA Lagu", en = "Song DNA", zh = "歌曲 DNA"),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -115,7 +118,7 @@ fun MupaSongDnaSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Tutup",
+                        contentDescription = mupaTr(id = "Tutup", en = "Close", zh = "关闭"),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
                     )
@@ -169,7 +172,11 @@ fun MupaSongDnaSheet(
                             )
                         }
                         Text(
-                            text = "${dna.tasteMatchPercent}% cocok seleramu",
+                            text = mupaTr(
+                                id = "${dna.tasteMatchPercent}% cocok seleramu",
+                                en = "${dna.tasteMatchPercent}% taste match",
+                                zh = "契合你的品味 ${dna.tasteMatchPercent}%",
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -188,25 +195,29 @@ fun MupaSongDnaSheet(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 DnaMetricBarRow(
-                    label = if (dna.isBpmEstimated) "Tempo (Estimasi)" else "Tempo Live",
+                    label = if (dna.isBpmEstimated) {
+                        mupaTr(id = "Tempo (Estimasi)", en = "Tempo (Est.)", zh = "节奏（估算）")
+                    } else {
+                        mupaTr(id = "Tempo Live", en = "Live Tempo", zh = "实时节奏")
+                    },
                     valueText = "${dna.bpm} BPM",
                     fraction = ((dna.bpm - 60f) / 110f).coerceIn(0.15f, 1f),
                     barColor = accent,
                 )
                 DnaMetricBarRow(
-                    label = "Energi",
+                    label = mupaTr(id = "Energi", en = "Energy", zh = "能量"),
                     valueText = "${dna.energyPercent}%",
                     fraction = dna.energyPercent / 100f,
                     barColor = udPalette.glow1,
                 )
                 DnaMetricBarRow(
-                    label = "Dinamika",
+                    label = mupaTr(id = "Dinamika", en = "Dynamics", zh = "动态范围"),
                     valueText = "${dna.dynamicsPercent}%",
                     fraction = dna.dynamicsPercent / 100f,
                     barColor = udPalette.glow2,
                 )
                 DnaMetricBarRow(
-                    label = "Kecocokan DNA Selera",
+                    label = mupaTr(id = "Kecocokan DNA Selera", en = "Taste DNA Match", zh = "品味 DNA 契合度"),
                     valueText = "${dna.tasteMatchPercent}%",
                     fraction = dna.tasteMatchPercent / 100f,
                     barColor = Color(0xFF4ADE80),
@@ -251,7 +262,7 @@ fun MupaSongDnaSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Sinyal Audio",
+                        text = mupaTr(id = "Sinyal Audio", en = "Audio Signal", zh = "音频信号"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -281,7 +292,7 @@ fun MupaSongDnaSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Jalur Jaringan",
+                        text = mupaTr(id = "Jalur Jaringan", en = "Network Path", zh = "网络通路"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -315,7 +326,11 @@ fun MupaSongDnaSheet(
                 )
                 Spacer(modifier = Modifier.size(8.dp))
                 Text(
-                    text = "Putar Radio Se-DNA",
+                    text = mupaTr(
+                        id = "Putar Radio Se-DNA",
+                        en = "Play Similar DNA Radio",
+                        zh = "播放同频电台",
+                    ),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
                     color = MaterialTheme.colorScheme.onPrimary,
                 )

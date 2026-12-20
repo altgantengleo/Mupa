@@ -1,7 +1,11 @@
 package com.xeno.mupa.core.designsystem.theme
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.xeno.mupa.core.model.MupaAppLanguage
 
 /**
@@ -170,3 +174,27 @@ data class MupaStrings(
 }
 
 val LocalMupaStrings = compositionLocalOf { MupaStrings.ID }
+
+val LocalMupaLanguage = compositionLocalOf { MupaAppLanguage.ID }
+
+/** State reaktif global untuk helper non-Composable (enum label / dialog / formatter). */
+object MupaAppLanguageState {
+    var current: MupaAppLanguage by mutableStateOf(MupaAppLanguage.ID)
+}
+
+/** Helper lokalisasi instan 0-restart di dalam `@Composable` (ID tetap persis default). */
+@Composable
+fun mupaTr(id: String, en: String, zh: String): String =
+    when (LocalMupaLanguage.current) {
+        MupaAppLanguage.ID -> id
+        MupaAppLanguage.EN -> en
+        MupaAppLanguage.ZH_CN -> zh
+    }
+
+/** Helper lokalisasi reaktif untuk lambda/helper di luar `@Composable`. */
+fun mupaText(id: String, en: String, zh: String): String =
+    when (MupaAppLanguageState.current) {
+        MupaAppLanguage.ID -> id
+        MupaAppLanguage.EN -> en
+        MupaAppLanguage.ZH_CN -> zh
+    }

@@ -148,6 +148,8 @@ import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaSpacing
+import com.xeno.mupa.core.designsystem.theme.mupaText
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.domain.MusicSource
 import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.Artist
@@ -197,9 +199,19 @@ internal fun MupaSongRecognitionSheet(
     var voiceResolvedMatch by remember { mutableStateOf<RecognizedSongMatch?>(null) }
     var voiceResolvingLyrics by remember { mutableStateOf(false) }
     var voiceLangIndex by remember { mutableStateOf(0) } // 0=Auto, 1=ID, 2=EN, 3=JP/KR
-    var voiceStatus by remember { mutableStateOf("Nyanyikan atau ucapkan sepenggal lirik / judul...") }
+    var voiceStatus by remember {
+        mutableStateOf<() -> String>(
+            {
+                mupaText(
+                    id = "Nyanyikan atau ucapkan sepenggal lirik / judul...",
+                    en = "Sing or say a lyric or title...",
+                    zh = "唱出或说出一段歌词 / 歌名...",
+                )
+            },
+        )
+    }
     var voiceRms by remember { mutableStateOf(0.15f) }
-    var voiceError by remember { mutableStateOf<String?>(null) }
+    var voiceError by remember { mutableStateOf<(() -> String)?>(null) }
 
     val voiceLangOptions = remember {
         listOf(
@@ -264,35 +276,87 @@ internal fun MupaSongRecognitionSheet(
         voiceResolvedMatch = null
         voiceResolvingLyrics = false
         voiceError = null
-        voiceStatus = "Nyanyikan atau ucapkan sepenggal lirik / judul..."
+        voiceStatus = {
+            mupaText(
+                id = "Nyanyikan atau ucapkan sepenggal lirik / judul...",
+                en = "Sing or say a lyric or title...",
+                zh = "唱出或说出一段歌词 / 歌名...",
+            )
+        }
         voiceRms = 0.15f
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            voiceError = "Layanan pengenal suara belum tersedia di perangkat ini."
+            voiceError = {
+                mupaText(
+                    id = "Layanan pengenal suara belum tersedia di perangkat ini.",
+                    en = "Speech recognition is not available on this device.",
+                    zh = "此设备暂不支持语音识别服务。",
+                )
+            }
             return@DisposableEffect onDispose {}
         }
         val sr = SpeechRecognizer.createSpeechRecognizer(context)
         sr.setRecognitionListener(
             object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
-                    voiceStatus = "Silakan nyanyikan atau ucapkan liriknya..."
+                    voiceStatus = {
+                        mupaText(
+                            id = "Silakan nyanyikan atau ucapkan liriknya...",
+                            en = "Go ahead, sing or say the lyrics...",
+                            zh = "请唱出或说出歌词...",
+                        )
+                    }
                 }
                 override fun onBeginningOfSpeech() {
-                    voiceStatus = "Mendengarkan suaramu..."
+                    voiceStatus = {
+                        mupaText(
+                            id = "Mendengarkan suaramu...",
+                            en = "Listening to your voice...",
+                            zh = "正在聆听你的声音...",
+                        )
+                    }
                 }
                 override fun onRmsChanged(rmsdB: Float) {
                     voiceRms = ((rmsdB + 2f) / 12f).coerceIn(0.08f, 1.0f)
                 }
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {
-                    voiceStatus = "Mencocokkan suara & potongan lirik..."
+                    voiceStatus = {
+                        mupaText(
+                            id = "Mencocokkan suara & potongan lirik...",
+                            en = "Matching voice & lyrics...",
+                            zh = "正在匹配声音与歌词片段...",
+                        )
+                    }
                 }
                 override fun onError(error: Int) {
                     voiceError = when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                            "Suara belum terdengar jelas. Coba nyanyikan lebih dekat atau pilih bahasa di atas."
-                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                            "Koneksi internet diperlukan untuk mengenali lirik suara."
-                        else -> "Gagal mengenali suara (kode $error). Coba lagi."
+                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                            {
+                                mupaText(
+                                    id = "Suara belum terdengar jelas. Coba nyanyikan lebih dekat atau pilih bahasa di atas.",
+                                    en = "Voice wasn't clear. Try singing closer or choose a language above.",
+                                    zh = "声音不够清晰，请靠近重试或选择上方语言。",
+                                )
+                            }
+                        }
+                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
+                            {
+                                mupaText(
+                                    id = "Koneksi internet diperlukan untuk mengenali lirik suara.",
+                                    en = "Internet connection is required to recognize sung lyrics.",
+                                    zh = "识别歌词语音需要网络连接。",
+                                )
+                            }
+                        }
+                        else -> {
+                            {
+                                mupaText(
+                                    id = "Gagal mengenali suara (kode $error). Coba lagi.",
+                                    en = "Voice recognition failed (code $error). Try again.",
+                                    zh = "语音识别失败（错误码 $error），请重试。",
+                                )
+                            }
+                        }
                     }
                 }
                 override fun onResults(results: Bundle?) {
@@ -306,7 +370,13 @@ internal fun MupaSongRecognitionSheet(
                         voicePartialText = best
                         voiceAlternatives = matches.drop(1).take(3)
                         voiceResolvingLyrics = true
-                        voiceStatus = "Mencocokkan potongan lirik dengan katalog lagu..."
+                        voiceStatus = {
+                            mupaText(
+                                id = "Mencocokkan potongan lirik dengan katalog lagu...",
+                                en = "Matching lyrics against the song catalog...",
+                                zh = "正在曲库中匹配歌词片段...",
+                            )
+                        }
                         scope.launch {
                             val resolved = runCatching {
                                 MupaSongRecognizer.resolveSpokenLyricsToSong(best)
@@ -314,13 +384,25 @@ internal fun MupaSongRecognitionSheet(
                             voiceResolvingLyrics = false
                             if (resolved != null) {
                                 voiceResolvedMatch = resolved
-                                voiceStatus = "Lagu cocok ditemukan dari potongan lirik!"
+                                voiceStatus = {
+                                    mupaText(
+                                        id = "Lagu cocok ditemukan dari potongan lirik!",
+                                        en = "Song match found from lyrics!",
+                                        zh = "已根据歌词找到匹配歌曲！",
+                                    )
+                                }
                             } else {
                                 onUseMatchedQuery(best)
                             }
                         }
                     } else {
-                        voiceError = "Tidak ada kata/lirik yang tertangkap. Coba ulangi."
+                        voiceError = {
+                            mupaText(
+                                id = "Tidak ada kata/lirik yang tertangkap. Coba ulangi.",
+                                en = "No words or lyrics detected. Please try again.",
+                                zh = "未识别到词语或歌词，请重试。",
+                            )
+                        }
                     }
                 }
                 override fun onPartialResults(partialResults: Bundle?) {
@@ -345,7 +427,14 @@ internal fun MupaSongRecognitionSheet(
             }
         }
         runCatching { sr.startListening(intent) }.onFailure {
-            voiceError = "Gagal membuka mikrofon suara: ${it.message}"
+            val errMsg = it.message
+            voiceError = {
+                mupaText(
+                    id = "Gagal membuka mikrofon suara: $errMsg",
+                    en = "Failed to open voice microphone: $errMsg",
+                    zh = "无法打开麦克风：$errMsg",
+                )
+            }
         }
         onDispose {
             runCatching { sr.stopListening() }
@@ -384,13 +473,16 @@ internal fun MupaSongRecognitionSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                text = "Kenali Lagu",
+                text = mupaTr(id = "Kenali Lagu", en = "Identify Song", zh = "听歌识曲"),
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
             MupaSegmentedTabs(
-                items = listOf("Dengarkan Musik", "Nyanyi / Lirik"),
+                items = listOf(
+                    mupaTr(id = "Dengarkan Musik", en = "Listen to Music", zh = "聆听音乐"),
+                    mupaTr(id = "Nyanyi / Lirik", en = "Sing / Lyrics", zh = "哼唱 / 歌词"),
+                ),
                 selectedIndex = activeMode,
                 onSelect = { idx ->
                     if (activeMode != idx) {
@@ -441,7 +533,11 @@ internal fun MupaSongRecognitionSheet(
                         val statusText = when (current) {
                             is SongRecognitionPhase.Listening -> current.status
                             is SongRecognitionPhase.Matching -> current.status
-                            else -> "Menyiapkan mikrofon audio mentah..."
+                            else -> mupaTr(
+                                id = "Menyiapkan mikrofon audio mentah...",
+                                en = "Preparing raw audio microphone...",
+                                zh = "正在准备麦克风...",
+                            )
                         }
                         Text(
                             text = statusText,
@@ -485,12 +581,12 @@ internal fun MupaSongRecognitionSheet(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             MupaSecondaryButton(
-                                text = "Coba Lagi",
+                                text = mupaTr(id = "Coba Lagi", en = "Try Again", zh = "重试"),
                                 onClick = { attemptNonce++ },
                                 modifier = Modifier.weight(1f),
                             )
                             MupaPrimaryButton(
-                                text = "Cari di Mupa",
+                                text = mupaTr(id = "Cari di Mupa", en = "Search in Mupa", zh = "在 Mupa 搜索"),
                                 onClick = { onUseMatchedQuery(m.searchQuery) },
                                 modifier = Modifier.weight(1f),
                             )
@@ -509,7 +605,7 @@ internal fun MupaSongRecognitionSheet(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             MupaSecondaryButton(
-                                text = "Nyanyi / Lirik",
+                                text = mupaTr(id = "Nyanyi / Lirik", en = "Sing / Lyrics", zh = "哼唱 / 歌词"),
                                 onClick = {
                                     activeMode = 1
                                     attemptNonce++
@@ -517,7 +613,7 @@ internal fun MupaSongRecognitionSheet(
                                 modifier = Modifier.weight(1f),
                             )
                             MupaPrimaryButton(
-                                text = "Dengarkan Lagi",
+                                text = mupaTr(id = "Dengarkan Lagi", en = "Listen Again", zh = "重新聆听"),
                                 onClick = { attemptNonce++ },
                                 modifier = Modifier.weight(1f),
                             )
@@ -576,7 +672,7 @@ internal fun MupaSongRecognitionSheet(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = "Cocok dari Lirik",
+                            text = mupaTr(id = "Cocok dari Lirik", en = "Matched from Lyrics", zh = "歌词匹配"),
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = accent,
                         )
@@ -606,12 +702,12 @@ internal fun MupaSongRecognitionSheet(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             MupaSecondaryButton(
-                                text = "Teks Asli",
+                                text = mupaTr(id = "Teks Asli", en = "Original Text", zh = "原始文本"),
                                 onClick = { onUseMatchedQuery(voicePartialText) },
                                 modifier = Modifier.weight(1f),
                             )
                             MupaPrimaryButton(
-                                text = "Cari di Mupa",
+                                text = mupaTr(id = "Cari di Mupa", en = "Search in Mupa", zh = "在 Mupa 搜索"),
                                 onClick = { onUseMatchedQuery(matchedVoice.searchQuery) },
                                 modifier = Modifier.weight(1f),
                             )
@@ -652,7 +748,7 @@ internal fun MupaSongRecognitionSheet(
                             } else {
                                 Icon(
                                     imageVector = Icons.Rounded.Mic,
-                                    contentDescription = "Ulangi dengarkan lirik",
+                                    contentDescription = mupaTr(id = "Ulangi dengarkan lirik", en = "Listen for lyrics again", zh = "重新听歌词"),
                                     tint = accent,
                                     modifier = Modifier.size(32.dp),
                                 )
@@ -694,14 +790,14 @@ internal fun MupaSongRecognitionSheet(
                     }
                 }
                 Text(
-                    text = voiceError ?: voiceStatus,
+                    text = voiceError?.invoke() ?: voiceStatus(),
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (voiceError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
                 if (voiceError != null) {
                     MupaPrimaryButton(
-                        text = "Coba Lagi",
+                        text = mupaTr(id = "Coba Lagi", en = "Try Again", zh = "重试"),
                         onClick = { attemptNonce++ },
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -732,7 +828,11 @@ internal fun MupaSongRecognitionSheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Buka Google Hum-to-Search (Senandung / Bersiul)",
+                        text = mupaTr(
+                            id = "Buka Google Hum-to-Search (Senandung / Bersiul)",
+                            en = "Open Google Hum-to-Search (Hum / Whistle)",
+                            zh = "打开 Google 哼唱识曲（哼唱 / 口哨）",
+                        ),
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,

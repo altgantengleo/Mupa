@@ -432,7 +432,7 @@ fun MupaTrackRow(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "Opsi lainnya untuk $title",
+                        contentDescription = com.xeno.mupa.core.designsystem.theme.mupaTr("Opsi lainnya untuk $title", "More options for $title", "$title 的更多选项"),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp),
                     )
@@ -479,7 +479,7 @@ fun MupaTrackRow(
                     modifier = Modifier.size(20.dp),
                 )
                 Text(
-                    text = "Berikutnya",
+                    text = com.xeno.mupa.core.designsystem.theme.mupaTr("Berikutnya", "Play Next", "下一首"),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f + 0.45f * progress),
                 )
@@ -495,7 +495,7 @@ fun MupaTrackRow(
                 horizontalArrangement = Arrangement.End,
             ) {
                 Text(
-                    text = "Antrean",
+                    text = com.xeno.mupa.core.designsystem.theme.mupaTr("Antrean", "Queue", "队列"),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f + 0.45f * progress),
                 )
@@ -922,10 +922,12 @@ fun MupaSourceSwitch(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val options = remember {
+            val streamingDesc = com.xeno.mupa.core.designsystem.theme.mupaTr("Mode Streaming (Awan)", "Streaming Mode (Cloud)", "在线模式（云端）")
+            val localDesc = com.xeno.mupa.core.designsystem.theme.mupaTr("Mode Lokal (Ponsel)", "Local Mode (Device)", "本地模式（设备）")
+            val options = remember(streamingDesc, localDesc) {
                 listOf(
-                    AudioSourceType.STREAMING to Pair(Icons.Rounded.Cloud, "Mode Streaming (Awan)"),
-                    AudioSourceType.LOCAL to Pair(Icons.Rounded.Smartphone, "Mode Lokal (Ponsel)"),
+                    AudioSourceType.STREAMING to Pair(Icons.Rounded.Cloud, streamingDesc),
+                    AudioSourceType.LOCAL to Pair(Icons.Rounded.Smartphone, localDesc),
                 )
             }
             options.forEach { (source, pair) ->
@@ -1096,7 +1098,7 @@ fun MupaFilterSheet(
                     if (isSelected) {
                         Icon(
                             imageVector = Icons.Rounded.Check,
-                            contentDescription = "Dipilih",
+                            contentDescription = com.xeno.mupa.core.designsystem.theme.mupaTr("Dipilih", "Selected", "已选中"),
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp),
                         )
@@ -1430,9 +1432,9 @@ fun MupaErrorState(
 ) {
     MupaEmptyState(
         icon = Icons.Rounded.ErrorOutline,
-        title = "Terjadi kendala",
+        title = com.xeno.mupa.core.designsystem.theme.mupaTr("Terjadi kendala", "Something went wrong", "出错了"),
         subtitle = message,
-        actionLabel = "Coba lagi",
+        actionLabel = com.xeno.mupa.core.designsystem.theme.mupaTr("Coba lagi", "Try again", "重试"),
         onAction = onRetry,
         modifier = modifier,
     )

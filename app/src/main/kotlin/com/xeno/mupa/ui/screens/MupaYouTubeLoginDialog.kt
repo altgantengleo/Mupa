@@ -55,7 +55,15 @@ fun MupaYouTubeLoginDialog(
 ) {
     val context = LocalContext.current
     var captured by remember { mutableStateOf(false) }
-    var statusText by remember { mutableStateOf("Masuk ke akun Google / YouTube Music") }
+    var statusText by remember {
+        mutableStateOf(
+            com.xeno.mupa.core.designsystem.theme.mupaText(
+                "Masuk ke akun Google / YouTube Music",
+                "Sign in to Google / YouTube Music",
+                "登录 Google / YouTube Music 账户",
+            ),
+        )
+    }
     var activeWebView by remember { mutableStateOf<WebView?>(null) }
 
     DisposableEffect(Unit) {
@@ -88,7 +96,7 @@ fun MupaYouTubeLoginDialog(
             ) {
                 Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
                     Text(
-                        text = "Masuk YouTube Music",
+                        text = com.xeno.mupa.core.designsystem.theme.mupaTr("Masuk YouTube Music", "YouTube Music Sign In", "登录 YouTube Music"),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = Color.White,
                     )
@@ -101,7 +109,7 @@ fun MupaYouTubeLoginDialog(
                 IconButton(onClick = onDismiss) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Tutup",
+                        contentDescription = com.xeno.mupa.core.designsystem.theme.mupaTr("Tutup", "Close", "关闭"),
                         tint = Color.White,
                     )
                 }
@@ -130,7 +138,11 @@ fun MupaYouTubeLoginDialog(
                                     if (InnerTubeAuthConfig.extractSapisidFromCookie(cookie) == null) return
 
                                     captured = true
-                                    statusText = "Mengenkripsi sesi ke Android Keystore…"
+                                    statusText = com.xeno.mupa.core.designsystem.theme.mupaText(
+                                        "Mengenkripsi sesi ke Android Keystore…",
+                                        "Encrypting session to Android Keystore…",
+                                        "正在将登录会话加密至 Android Keystore…",
+                                    )
                                     view.evaluateJavascript(
                                         """
                                         (function() {
@@ -156,7 +168,11 @@ fun MupaYouTubeLoginDialog(
                                         val syncId = Regex(""""dataSyncId"\s*:\s*"([^"]*)"""").find(unquoted)?.groupValues?.getOrNull(1)
                                         val accName = Regex(""""accountName"\s*:\s*"([^"]*)"""").find(unquoted)?.groupValues?.getOrNull(1)
                                             ?.takeIf { it.isNotBlank() }
-                                            ?: "Akun YouTube Music Tersambung"
+                                            ?: com.xeno.mupa.core.designsystem.theme.mupaText(
+                                                "Akun YouTube Music Tersambung",
+                                                "YouTube Music Account Connected",
+                                                "YouTube Music 账户已连接",
+                                            )
 
                                         val saved = MupaYouTubeAuthStore.saveSession(
                                             context = context,

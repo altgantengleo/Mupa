@@ -155,6 +155,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaSpacing
 import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.domain.ArtistRepository
 import com.xeno.mupa.core.domain.MusicSource
 import com.xeno.mupa.core.domain.PreferencesRepository
@@ -188,6 +189,48 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+
+@Composable
+private fun LibrarySort.localizedLabel(): String = when (this) {
+    LibrarySort.RECENT -> mupaTr(id = "Terbaru", en = "Recent", zh = "最近")
+    LibrarySort.TITLE_ASC -> mupaTr(id = "A–Z", en = "A–Z", zh = "A–Z")
+    LibrarySort.ARTIST -> mupaTr(id = "Artis", en = "Artist", zh = "艺人")
+    LibrarySort.MOST_PLAYED -> mupaTr(id = "Sering diputar", en = "Most Played", zh = "最多播放")
+}
+
+@Composable
+private fun LibraryFilterChip.localizedLabel(): String = when (this) {
+    LibraryFilterChip.ALL -> mupaTr(id = "Semua", en = "All", zh = "全部")
+    LibraryFilterChip.DOWNLOADS -> mupaTr(id = "Unduhan", en = "Downloads", zh = "下载")
+    LibraryFilterChip.FOLDERS -> mupaTr(id = "Folder", en = "Folders", zh = "文件夹")
+    LibraryFilterChip.PLAYLISTS -> mupaTr(id = "Playlist", en = "Playlists", zh = "歌单")
+    LibraryFilterChip.ARTISTS -> mupaTr(id = "Artis", en = "Artists", zh = "艺人")
+    LibraryFilterChip.ALBUMS -> mupaTr(id = "Album", en = "Albums", zh = "专辑")
+    LibraryFilterChip.SONGS -> mupaTr(id = "Lagu", en = "Songs", zh = "歌曲")
+}
+
+@Composable
+private fun OfflineArtistOriginFilter.localizedLabel(): String = when (this) {
+    OfflineArtistOriginFilter.ALL -> mupaTr(id = "Semua", en = "All", zh = "全部")
+    OfflineArtistOriginFilter.DOWNLOADS -> mupaTr(id = "Unduhan", en = "Downloads", zh = "已下载")
+    OfflineArtistOriginFilter.FOLDERS -> mupaTr(id = "Folder", en = "Folders", zh = "文件夹")
+}
+
+@Composable
+private fun localizeOfflineSourceBadge(badge: String): String = when (badge) {
+    "Unduhan · Folder" -> mupaTr(id = "Unduhan · Folder", en = "Downloads · Folders", zh = "下载 · 文件夹")
+    "Unduhan" -> mupaTr(id = "Unduhan", en = "Downloads", zh = "已下载")
+    "Folder" -> mupaTr(id = "Folder", en = "Folders", zh = "文件夹")
+    else -> badge
+}
+
+@Composable
+private fun localizeCollectionType(type: String): String = when (type.lowercase()) {
+    "album" -> mupaTr(id = type, en = "Album", zh = "专辑")
+    "playlist" -> mupaTr(id = type, en = "Playlist", zh = "歌单")
+    "single" -> mupaTr(id = type, en = "Single", zh = "单曲")
+    else -> type
+}
 
 /**
  * Layar Pustaka bergaya Mupa Calm dengan struktur tile kategori + switch Awan/Ponsel (perbaikan B7 & B12).
@@ -377,7 +420,19 @@ fun LibraryScreen(
                 tr.sourceType == AudioSourceType.LOCAL -> ({ onRemoveLocalTrack(tr.id) })
                 else -> null
             },
-            removeLabel = if (activePl != null) "Hapus dari ${activePl.name}" else "Hapus dari pustaka lokal",
+            removeLabel = if (activePl != null) {
+                mupaTr(
+                    id = "Hapus dari ${activePl.name}",
+                    en = "Remove from ${activePl.name}",
+                    zh = "从 ${activePl.name} 移除",
+                )
+            } else {
+                mupaTr(
+                    id = "Hapus dari pustaka lokal",
+                    en = "Remove from local library",
+                    zh = "从本地曲库移除",
+                )
+            },
         )
     }
 
@@ -412,12 +467,19 @@ fun LibraryScreen(
             },
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
             title = {
-                Text("Impor Playlist dari Link", color = MaterialTheme.colorScheme.onSurface)
+                Text(
+                    mupaTr(id = "Impor Playlist dari Link", en = "Import Playlist from Link", zh = "通过链接导入歌单"),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Tempel link playlist/album publik dari Spotify, Deezer, Apple Music, YouTube Music, atau SoundCloud (tanpa login).",
+                        text = mupaTr(
+                            id = "Tempel link playlist/album publik dari Spotify, Deezer, Apple Music, YouTube Music, atau SoundCloud (tanpa login).",
+                            en = "Paste a public playlist or album link from Spotify, Deezer, Apple Music, YouTube Music, or SoundCloud (no login required).",
+                            zh = "粘贴 Spotify、Deezer、Apple Music、YouTube Music 或 SoundCloud 的公开歌单/专辑链接（无需登录）。",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -455,7 +517,11 @@ fun LibraryScreen(
             },
             confirmButton = {
                 MupaPrimaryButton(
-                    text = if (uiState.isImportingPlaylistLink) "Mengimpor..." else "Impor",
+                    text = if (uiState.isImportingPlaylistLink) {
+                        mupaTr(id = "Mengimpor...", en = "Importing...", zh = "导入中...")
+                    } else {
+                        mupaTr(id = "Impor", en = "Import", zh = "导入")
+                    },
                     enabled = !uiState.isImportingPlaylistLink && linkImportInput.isNotBlank(),
                     onClick = {
                         onImportPlaylistFromLink(linkImportInput) { createdId ->
@@ -468,7 +534,7 @@ fun LibraryScreen(
             },
             dismissButton = {
                 MupaTextButton(
-                    text = "Tutup",
+                    text = mupaTr(id = "Tutup", en = "Close", zh = "关闭"),
                     onClick = {
                         if (!uiState.isImportingPlaylistLink) {
                             showLinkImportDialog = false
@@ -484,13 +550,20 @@ fun LibraryScreen(
         AlertDialog(
             onDismissRequest = { showNewPlaylistDialog = false },
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            title = { Text("Playlist Baru", color = MaterialTheme.colorScheme.onSurface) },
+            title = {
+                Text(
+                    mupaTr(id = "Playlist Baru", en = "New Playlist", zh = "新建歌单"),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
                         value = newPlaylistName,
                         onValueChange = { newPlaylistName = it },
-                        placeholder = { Text("Nama playlist...") },
+                        placeholder = {
+                            Text(mupaTr(id = "Nama playlist...", en = "Playlist name...", zh = "歌单名称..."))
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -518,7 +591,11 @@ fun LibraryScreen(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Impor dari Link Publik",
+                                    text = mupaTr(
+                                        id = "Impor dari Link Publik",
+                                        en = "Import from Public Link",
+                                        zh = "从公开链接导入",
+                                    ),
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
@@ -536,7 +613,7 @@ fun LibraryScreen(
             },
             confirmButton = {
                 MupaPrimaryButton(
-                    text = "Buat",
+                    text = mupaTr(id = "Buat", en = "Create", zh = "创建"),
                     onClick = {
                         onCreatePlaylist(newPlaylistName)
                         newPlaylistName = ""
@@ -545,7 +622,10 @@ fun LibraryScreen(
                 )
             },
             dismissButton = {
-                MupaTextButton(text = "Batal", onClick = { showNewPlaylistDialog = false })
+                MupaTextButton(
+                    text = mupaTr(id = "Batal", en = "Cancel", zh = "取消"),
+                    onClick = { showNewPlaylistDialog = false },
+                )
             },
         )
     }
@@ -554,18 +634,27 @@ fun LibraryScreen(
         AlertDialog(
             onDismissRequest = { showClearDownloadsDialog = false },
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            title = { Text("Hapus Semua Unduhan?", color = MaterialTheme.colorScheme.onSurface) },
+            title = {
+                Text(
+                    mupaTr(id = "Hapus Semua Unduhan?", en = "Delete All Downloads?", zh = "删除全部下载？"),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            },
             text = {
                 val mb = String.format(java.util.Locale.US, "%.1f MB", uiState.offlineTotalBytes / (1024.0 * 1024.0))
                 Text(
-                    text = "${uiState.offlineTracks.size} lagu offline ($mb) akan dihapus dari penyimpanan perangkat.",
+                    text = mupaTr(
+                        id = "${uiState.offlineTracks.size} lagu offline ($mb) akan dihapus dari penyimpanan perangkat.",
+                        en = "${uiState.offlineTracks.size} offline songs ($mb) will be removed from device storage.",
+                        zh = "${uiState.offlineTracks.size} 首离线歌曲（$mb）将从设备存储中删除。",
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             },
             confirmButton = {
                 MupaPrimaryButton(
-                    text = "Hapus Semua",
+                    text = mupaTr(id = "Hapus Semua", en = "Delete All", zh = "全部删除"),
                     onClick = {
                         onClearAllDownloads()
                         offlineSearchQuery = ""
@@ -574,7 +663,10 @@ fun LibraryScreen(
                 )
             },
             dismissButton = {
-                MupaTextButton(text = "Batal", onClick = { showClearDownloadsDialog = false })
+                MupaTextButton(
+                    text = mupaTr(id = "Batal", en = "Cancel", zh = "取消"),
+                    onClick = { showClearDownloadsDialog = false },
+                )
             },
         )
     }
@@ -678,12 +770,12 @@ fun LibraryScreen(
 
     MupaFilterSheet(
         visible = showFilterSheet,
-        title = "Urutkan & Filter",
-        options = LibrarySort.entries.map { it.label },
+        title = mupaTr(id = "Urutkan & Filter", en = "Sort & Filter", zh = "排序与筛选"),
+        options = LibrarySort.entries.map { it.localizedLabel() },
         selectedIndex = uiState.sort.ordinal,
         onSelect = { idx -> onSelectSort(LibrarySort.entries[idx]) },
         onDismiss = { showFilterSheet = false },
-        extraToggleLabel = "Hanya Favorit",
+        extraToggleLabel = mupaTr(id = "Hanya Favorit", en = "Favorites Only", zh = "仅看收藏"),
         extraToggleChecked = uiState.favoritesOnlyInList,
         onExtraToggleChange = onSetFavoritesOnly,
     )
@@ -726,7 +818,11 @@ fun LibraryScreen(
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            text = "${liveSaved.collectionType.uppercase()} · ${liveSaved.tracks.size} LAGU",
+                            text = mupaTr(
+                                id = "${liveSaved.collectionType.uppercase()} · ${liveSaved.tracks.size} LAGU",
+                                en = "${localizeCollectionType(liveSaved.collectionType).uppercase()} · ${liveSaved.tracks.size} SONGS",
+                                zh = "${localizeCollectionType(liveSaved.collectionType)} · ${liveSaved.tracks.size} 首歌曲",
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -750,7 +846,11 @@ fun LibraryScreen(
                     IconButton(onClick = { onTogglePinCollection(liveSaved.id) }) {
                         Icon(
                             imageVector = Icons.Rounded.PushPin,
-                            contentDescription = if (liveSaved.isPinned) "Lepas pin" else "Sematkan ke puncak",
+                            contentDescription = if (liveSaved.isPinned) {
+                                mupaTr(id = "Lepas pin", en = "Unpin", zh = "取消置顶")
+                            } else {
+                                mupaTr(id = "Sematkan ke puncak", en = "Pin to top", zh = "置顶")
+                            },
                             tint = if (liveSaved.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -762,7 +862,7 @@ fun LibraryScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Hapus dari simpanan",
+                            contentDescription = mupaTr(id = "Hapus dari simpanan", en = "Remove from saved", zh = "取消保存"),
                             tint = MaterialTheme.colorScheme.error,
                         )
                     }
@@ -772,7 +872,7 @@ fun LibraryScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     MupaPrimaryButton(
-                        text = "Putar",
+                        text = mupaTr(id = "Putar", en = "Play", zh = "播放"),
                         icon = Icons.Rounded.PlayArrow,
                         onClick = {
                             if (liveSaved.tracks.isNotEmpty()) onPlayTrack(liveSaved.tracks, 0)
@@ -781,7 +881,7 @@ fun LibraryScreen(
                         modifier = Modifier.weight(1f),
                     )
                     MupaSecondaryButton(
-                        text = "Acak",
+                        text = mupaTr(id = "Acak", en = "Shuffle", zh = "随机"),
                         icon = Icons.Rounded.Shuffle,
                         onClick = {
                             if (liveSaved.tracks.isNotEmpty()) onPlayTrack(liveSaved.tracks.shuffled(), 0)
@@ -798,7 +898,7 @@ fun LibraryScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.DownloadForOffline,
-                            contentDescription = "Unduh semua",
+                            contentDescription = mupaTr(id = "Unduh semua", en = "Download all", zh = "全部下载"),
                             tint = MaterialTheme.colorScheme.primary,
                         )
                     }
@@ -815,7 +915,11 @@ fun LibraryScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = "Salin ke Playlist Saya",
+                                contentDescription = mupaTr(
+                                    id = "Salin ke Playlist Saya",
+                                    en = "Copy to My Playlists",
+                                    zh = "复制到我的歌单",
+                                ),
                                 tint = MaterialTheme.colorScheme.onSurface,
                             )
                         }
@@ -1025,7 +1129,19 @@ fun LibraryScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Search,
-                                    contentDescription = if (isInlineSearchOpen) "Tutup pencarian pustaka" else "Cari di pustaka",
+                                    contentDescription = if (isInlineSearchOpen) {
+                                        mupaTr(
+                                            id = "Tutup pencarian pustaka",
+                                            en = "Close library search",
+                                            zh = "关闭曲库搜索",
+                                        )
+                                    } else {
+                                        mupaTr(
+                                            id = "Cari di pustaka",
+                                            en = "Search library",
+                                            zh = "搜索曲库",
+                                        )
+                                    },
                                     tint = if (isInlineSearchOpen) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
@@ -1046,7 +1162,11 @@ fun LibraryScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.CloudSync,
-                                        contentDescription = "Impor dari Spotify",
+                                        contentDescription = mupaTr(
+                                            id = "Impor dari Spotify",
+                                            en = "Import from Spotify",
+                                            zh = "从 Spotify 导入",
+                                        ),
                                         tint = Color(0xFF34D399),
                                         modifier = Modifier.size(18.dp).offset(x = (-0.75).dp),
                                     )
@@ -1070,7 +1190,11 @@ fun LibraryScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
-                                    contentDescription = "Buat playlist baru",
+                                    contentDescription = mupaTr(
+                                        id = "Buat playlist baru",
+                                        en = "Create new playlist",
+                                        zh = "创建新歌单",
+                                    ),
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -1129,7 +1253,11 @@ fun LibraryScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                            contentDescription = "Tutup pencarian",
+                                            contentDescription = mupaTr(
+                                                id = "Tutup pencarian",
+                                                en = "Close search",
+                                                zh = "关闭搜索",
+                                            ),
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(19.dp),
                                         )
@@ -1153,7 +1281,11 @@ fun LibraryScreen(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Close,
-                                                contentDescription = "Hapus kata kunci",
+                                                contentDescription = mupaTr(
+                                                    id = "Hapus kata kunci",
+                                                    en = "Clear query",
+                                                    zh = "清除关键词",
+                                                ),
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(18.dp),
                                             )
@@ -1171,12 +1303,28 @@ fun LibraryScreen(
                         val chipLabels = visibleChips.map { chip ->
                             when (chip) {
                                 LibraryFilterChip.DOWNLOADS -> when {
-                                    uiState.activeDownloads.isNotEmpty() -> "Unduhan · ↓${uiState.activeDownloads.size}"
-                                    uiState.offlineTracks.isNotEmpty() -> "Unduhan (${uiState.offlineTracks.size})"
-                                    else -> chip.label
+                                    uiState.activeDownloads.isNotEmpty() -> mupaTr(
+                                        id = "Unduhan · ↓${uiState.activeDownloads.size}",
+                                        en = "Downloads · ↓${uiState.activeDownloads.size}",
+                                        zh = "下载 · ↓${uiState.activeDownloads.size}",
+                                    )
+                                    uiState.offlineTracks.isNotEmpty() -> mupaTr(
+                                        id = "Unduhan (${uiState.offlineTracks.size})",
+                                        en = "Downloads (${uiState.offlineTracks.size})",
+                                        zh = "下载 (${uiState.offlineTracks.size})",
+                                    )
+                                    else -> chip.localizedLabel()
                                 }
-                                LibraryFilterChip.FOLDERS -> if (folderCount > 0) "Folder ($folderCount)" else chip.label
-                                else -> chip.label
+                                LibraryFilterChip.FOLDERS -> if (folderCount > 0) {
+                                    mupaTr(
+                                        id = "Folder ($folderCount)",
+                                        en = "Folders ($folderCount)",
+                                        zh = "文件夹 ($folderCount)",
+                                    )
+                                } else {
+                                    chip.localizedLabel()
+                                }
+                                else -> chip.localizedLabel()
                             }
                         }
                         Row(
@@ -1237,7 +1385,11 @@ fun LibraryScreen(
                             ) {
                                 Icon(
                                     imageVector = if (isGridView) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
-                                    contentDescription = if (isGridView) "Tampilan daftar" else "Tampilan grid",
+                                    contentDescription = if (isGridView) {
+                                        mupaTr(id = "Tampilan daftar", en = "List view", zh = "列表视图")
+                                    } else {
+                                        mupaTr(id = "Tampilan grid", en = "Grid view", zh = "网格视图")
+                                    },
                                     tint = if (isGridView) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
@@ -1273,7 +1425,11 @@ fun LibraryScreen(
                                     if (uiState.importProgress.isRunning) {
                                         val total = uiState.importProgress.total.coerceAtLeast(1)
                                         Text(
-                                            text = "Mengimpor lagu lokal (${uiState.importProgress.processed}/$total)...",
+                                            text = mupaTr(
+    id = "Mengimpor lagu lokal (${uiState.importProgress.processed}/$total)...",
+    en = "Importing local songs (${uiState.importProgress.processed}/$total)...",
+    zh = "正在导入本地歌曲 (${uiState.importProgress.processed}/$total)...",
+),
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurface,
                                         )
@@ -1306,11 +1462,19 @@ fun LibraryScreen(
                                 item(key = "lib_local_empty") {
                                     MupaEmptyState(
                                         icon = Icons.Rounded.LibraryMusic,
-                                        title = "Belum ada lagu lokal di-import",
-                                        subtitle = "Mupa tidak memindai audio sistem secara liar. Pilih file lagu atau folder musikmu sendiri agar pustaka tetap bersih.",
-                                        actionLabel = "Import Lagu",
+                                        title = mupaTr(
+                                            id = "Belum ada lagu lokal di-import",
+                                            en = "No local songs imported yet",
+                                            zh = "尚未导入本地歌曲",
+                                        ),
+                                        subtitle = mupaTr(
+                                            id = "Mupa tidak memindai audio sistem secara liar. Pilih file lagu atau folder musikmu sendiri agar pustaka tetap bersih.",
+                                            en = "Mupa doesn't scan system audio automatically. Pick your own audio files or music folder to keep your library tidy.",
+                                            zh = "Mupa 不会自动扫描系统音频，请手动选择歌曲或音乐文件夹以保持曲库整洁。",
+                                        ),
+                                        actionLabel = mupaTr(id = "Import Lagu", en = "Import Songs", zh = "导入歌曲"),
                                         onAction = onImportLocalFiles,
-                                        secondaryActionLabel = "Import Folder",
+                                        secondaryActionLabel = mupaTr(id = "Import Folder", en = "Import Folder", zh = "导入文件夹"),
                                         onSecondaryAction = onImportLocalFolder,
                                     )
                                 }
@@ -1560,7 +1724,11 @@ fun LibraryScreen(
                                         if (uiState.importProgress.isRunning) {
                                             val total = uiState.importProgress.total.coerceAtLeast(1)
                                             Text(
-                                                text = "Mengimpor lagu lokal (${uiState.importProgress.processed}/$total)...",
+                                                text = mupaTr(
+    id = "Mengimpor lagu lokal (${uiState.importProgress.processed}/$total)...",
+    en = "Importing local songs (${uiState.importProgress.processed}/$total)...",
+    zh = "正在导入本地歌曲 (${uiState.importProgress.processed}/$total)...",
+),
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = MaterialTheme.colorScheme.onSurface,
                                             )
@@ -1623,13 +1791,17 @@ fun LibraryScreen(
                                             modifier = Modifier.size(16.dp),
                                         )
                                         Text(
-                                            text = "Favorit",
+                                            text = mupaTr(id = "Favorit", en = "Favorites", zh = "收藏"),
                                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                             color = MupaPalette.LogoCream,
                                         )
                                     }
                                     Text(
-                                        text = "${cachedFavoriteTracks.size} lagu tersimpan",
+                                        text = mupaTr(
+                                            id = "${cachedFavoriteTracks.size} lagu tersimpan",
+                                            en = "${cachedFavoriteTracks.size} saved songs",
+                                            zh = "${cachedFavoriteTracks.size} 首收藏歌曲",
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MupaPalette.LogoCream.copy(alpha = 0.82f),
                                     )
@@ -1646,7 +1818,7 @@ fun LibraryScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.PlayArrow,
-                                            contentDescription = "Putar Favorit",
+                                            contentDescription = mupaTr(id = "Putar Favorit", en = "Play Favorites", zh = "播放收藏"),
                                             tint = MupaPalette.LogoCharcoal,
                                             modifier = Modifier.size(22.dp),
                                         )
@@ -1674,14 +1846,22 @@ fun LibraryScreen(
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
                                     Text(
-                                        text = if (hasRecentPlayed) "Baru Diputar" else "Terbaru",
+                                        text = if (hasRecentPlayed) {
+                                            mupaTr(id = "Baru Diputar", en = "Recently Played", zh = "最近播放")
+                                        } else {
+                                            mupaTr(id = "Terbaru", en = "Recent", zh = "最新")
+                                        },
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = "${recentPool.size} lagu",
+                                        text = mupaTr(
+                                            id = "${recentPool.size} lagu",
+                                            en = "${recentPool.size} songs",
+                                            zh = "${recentPool.size} 首歌曲",
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -1735,17 +1915,24 @@ fun LibraryScreen(
                                 }
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        text = "Unduhan Offline",
+                                        text = mupaTr(id = "Unduhan Offline", en = "Offline Downloads", zh = "离线下载"),
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
+                                    val offlineBannerBase = mupaTr(
+                                        id = "${uiState.offlineTracks.size} lagu · $mbStr · Siap tanpa internet",
+                                        en = "${uiState.offlineTracks.size} songs · $mbStr · Ready offline",
+                                        zh = "${uiState.offlineTracks.size} 首 · $mbStr · 可离线播放",
+                                    )
+                                    val offlineBannerActive = if (uiState.activeDownloads.isNotEmpty()) {
+                                        mupaTr(
+                                            id = " · Mengunduh ${uiState.activeDownloads.size}",
+                                            en = " · Downloading ${uiState.activeDownloads.size}",
+                                            zh = " · 正在下载 ${uiState.activeDownloads.size}",
+                                        )
+                                    } else ""
                                     Text(
-                                        text = buildString {
-                                            append("${uiState.offlineTracks.size} lagu · $mbStr · Siap tanpa internet")
-                                            if (uiState.activeDownloads.isNotEmpty()) {
-                                                append(" · Mengunduh ${uiState.activeDownloads.size}")
-                                            }
-                                        },
+                                        text = "$offlineBannerBase$offlineBannerActive",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -1763,7 +1950,11 @@ fun LibraryScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.PlayArrow,
-                                            contentDescription = "Putar unduhan offline",
+                                            contentDescription = mupaTr(
+                                                id = "Putar unduhan offline",
+                                                en = "Play offline downloads",
+                                                zh = "播放离线下载",
+                                            ),
                                             tint = MupaPalette.LogoCharcoal,
                                             modifier = Modifier.size(20.dp),
                                         )
@@ -1784,13 +1975,48 @@ fun LibraryScreen(
                         Column {
                             Text(
                                 text = when (tabFilter) {
-                                    LibraryFilterChip.ALL -> if (inlineQ.isNotEmpty()) "Hasil untuk \"$activeInlineQuery\"" else "Koleksimu"
-                                    LibraryFilterChip.DOWNLOADS -> "Unduhan Offline (${uiState.offlineTracks.size})"
-                                    LibraryFilterChip.FOLDERS -> "Folder Perangkat (${uiState.connectedFolders.size})"
-                                    LibraryFilterChip.PLAYLISTS -> "Playlist (${filteredPlaylists.size + filteredSavedPublicPlaylists.size})"
-                                    LibraryFilterChip.ARTISTS -> "Artis (${if (uiState.activeSource == AudioSourceType.LOCAL) offlineOriginArtistBuckets.size else artistGroups.size})"
-                                    LibraryFilterChip.ALBUMS -> "Album (${albumGroups.size + filteredSavedAlbums.size})"
-                                    LibraryFilterChip.SONGS -> "Semua Lagu (${filteredTracks.size})"
+                                    LibraryFilterChip.ALL -> if (inlineQ.isNotEmpty()) {
+                                        mupaTr(
+                                            id = "Hasil untuk \"$activeInlineQuery\"",
+                                            en = "Results for \"$activeInlineQuery\"",
+                                            zh = "\"$activeInlineQuery\" 的结果",
+                                        )
+                                    } else {
+                                        mupaTr(id = "Koleksimu", en = "Your Collection", zh = "你的收藏")
+                                    }
+                                    LibraryFilterChip.DOWNLOADS -> mupaTr(
+                                        id = "Unduhan Offline (${uiState.offlineTracks.size})",
+                                        en = "Offline Downloads (${uiState.offlineTracks.size})",
+                                        zh = "离线下载 (${uiState.offlineTracks.size})",
+                                    )
+                                    LibraryFilterChip.FOLDERS -> mupaTr(
+                                        id = "Folder Perangkat (${uiState.connectedFolders.size})",
+                                        en = "Device Folders (${uiState.connectedFolders.size})",
+                                        zh = "设备文件夹 (${uiState.connectedFolders.size})",
+                                    )
+                                    LibraryFilterChip.PLAYLISTS -> mupaTr(
+                                        id = "Playlist (${filteredPlaylists.size + filteredSavedPublicPlaylists.size})",
+                                        en = "Playlists (${filteredPlaylists.size + filteredSavedPublicPlaylists.size})",
+                                        zh = "歌单 (${filteredPlaylists.size + filteredSavedPublicPlaylists.size})",
+                                    )
+                                    LibraryFilterChip.ARTISTS -> {
+                                        val artCount = if (uiState.activeSource == AudioSourceType.LOCAL) offlineOriginArtistBuckets.size else artistGroups.size
+                                        mupaTr(
+                                            id = "Artis ($artCount)",
+                                            en = "Artists ($artCount)",
+                                            zh = "艺人 ($artCount)",
+                                        )
+                                    }
+                                    LibraryFilterChip.ALBUMS -> mupaTr(
+                                        id = "Album (${albumGroups.size + filteredSavedAlbums.size})",
+                                        en = "Albums (${albumGroups.size + filteredSavedAlbums.size})",
+                                        zh = "专辑 (${albumGroups.size + filteredSavedAlbums.size})",
+                                    )
+                                    LibraryFilterChip.SONGS -> mupaTr(
+                                        id = "Semua Lagu (${filteredTracks.size})",
+                                        en = "All Songs (${filteredTracks.size})",
+                                        zh = "全部歌曲 (${filteredTracks.size})",
+                                    )
                                 },
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.onBackground,
@@ -1798,7 +2024,7 @@ fun LibraryScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "${uiState.sort.label}${if (uiState.favoritesOnlyInList) " · Favorit saja" else ""}",
+                                text = "${uiState.sort.localizedLabel()}${if (uiState.favoritesOnlyInList) mupaTr(id = " · Favorit saja", en = " · Favorites only", zh = " · 仅收藏") else ""}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1808,7 +2034,7 @@ fun LibraryScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             MupaFilterChip(
-                                label = "Urutkan",
+                                label = mupaTr(id = "Urutkan", en = "Sort", zh = "排序"),
                                 selected = uiState.favoritesOnlyInList,
                                 leadingIcon = Icons.Rounded.Tune,
                                 onClick = { showFilterSheet = true },
@@ -1853,9 +2079,17 @@ fun LibraryScreen(
                         item(key = "lib_downloads_empty") {
                             MupaEmptyState(
                                 icon = Icons.Rounded.DownloadForOffline,
-                                title = "Belum ada lagu diunduh",
-                                subtitle = "Unduh banyak lagu sekaligus dari Artis, Favorit, atau Playlist — atau ketuk menu ⋮ pada lagu streaming mana saja.",
-                                actionLabel = "Unduh Massal (Artis / Playlist)",
+                                title = mupaTr(id = "Belum ada lagu diunduh", en = "No downloaded songs yet", zh = "暂无已下载歌曲"),
+                                subtitle = mupaTr(
+                                    id = "Unduh banyak lagu sekaligus dari Artis, Favorit, atau Playlist — atau ketuk menu ⋮ pada lagu streaming mana saja.",
+                                    en = "Download multiple songs from Artists, Favorites, or Playlists — or tap ⋮ on any streaming song.",
+                                    zh = "可从艺人、收藏或歌单批量下载歌曲，或在任意在线歌曲上点击 ⋮ 下载。",
+                                ),
+                                actionLabel = mupaTr(
+                                    id = "Unduh Massal (Artis / Playlist)",
+                                    en = "Batch Download (Artist / Playlist)",
+                                    zh = "批量下载（艺人 / 歌单）",
+                                ),
                                 onAction = { showMultiDownloadSheet = true },
                             )
                         }
@@ -1896,22 +2130,45 @@ fun LibraryScreen(
                                                 modifier = Modifier.size(16.dp),
                                             )
                                             Text(
-                                                text = "Siap Mode Pesawat · 0 Kuota",
+                                                text = mupaTr(
+                                                    id = "Siap Mode Pesawat · 0 Kuota",
+                                                    en = "Airplane Mode Ready · 0 Data",
+                                                    zh = "飞行模式可用 · 零流量",
+                                                ),
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                 color = MaterialTheme.colorScheme.primary,
                                             )
                                         }
                                         Text(
-                                            text = "${uiState.offlineTracks.size} lagu tersimpan offline",
+                                            text = mupaTr(
+                                                id = "${uiState.offlineTracks.size} lagu tersimpan offline",
+                                                en = "${uiState.offlineTracks.size} songs saved offline",
+                                                zh = "已离线保存 ${uiState.offlineTracks.size} 首歌曲",
+                                            ),
                                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                             color = MaterialTheme.colorScheme.onSurface,
                                         )
+                                        val dlSummaryUsed = mupaTr(
+                                            id = "$mbText terpakai",
+                                            en = "$mbText used",
+                                            zh = "已用 $mbText",
+                                        )
+                                        val dlSummaryLyrics = if (downloadedLyricsCount > 0) {
+                                            mupaTr(
+                                                id = " · $downloadedLyricsCount berlirik",
+                                                en = " · $downloadedLyricsCount with lyrics",
+                                                zh = " · $downloadedLyricsCount 首含歌词",
+                                            )
+                                        } else ""
+                                        val dlSummaryDur = if (totalDurMins > 0) {
+                                            mupaTr(
+                                                id = " · $totalDurMins mnt",
+                                                en = " · $totalDurMins min",
+                                                zh = " · $totalDurMins 分钟",
+                                            )
+                                        } else ""
                                         Text(
-                                            text = buildString {
-                                                append("$mbText terpakai")
-                                                if (downloadedLyricsCount > 0) append(" · $downloadedLyricsCount berlirik")
-                                                if (totalDurMins > 0) append(" · $totalDurMins mnt")
-                                            },
+                                            text = "$dlSummaryUsed$dlSummaryLyrics$dlSummaryDur",
                                             style = MaterialTheme.typography.bodySmall.copy(
                                                 fontFeatureSettings = TABULAR_NUMS_FEATURE,
                                             ),
@@ -1925,7 +2182,11 @@ fun LibraryScreen(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.DeleteOutline,
-                                                contentDescription = "Hapus semua unduhan",
+                                                contentDescription = mupaTr(
+                                                    id = "Hapus semua unduhan",
+                                                    en = "Delete all downloads",
+                                                    zh = "删除全部下载",
+                                                ),
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
@@ -1938,13 +2199,13 @@ fun LibraryScreen(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
                                         MupaPrimaryButton(
-                                            text = "Putar Semua",
+                                            text = mupaTr(id = "Putar Semua", en = "Play All", zh = "播放全部"),
                                             icon = Icons.Rounded.PlayArrow,
                                             onClick = { onPlayTrack(filteredOffline, 0) },
                                             modifier = Modifier.weight(1f),
                                         )
                                         MupaSecondaryButton(
-                                            text = "Acak",
+                                            text = mupaTr(id = "Acak", en = "Shuffle", zh = "随机"),
                                             icon = Icons.Rounded.Shuffle,
                                             onClick = {
                                                 if (onPlayShuffled != null) {
@@ -1963,13 +2224,13 @@ fun LibraryScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     MupaSecondaryButton(
-                                        text = "Unduh Massal",
+                                        text = mupaTr(id = "Unduh Massal", en = "Batch Download", zh = "批量下载"),
                                         icon = Icons.Rounded.DownloadForOffline,
                                         onClick = { showMultiDownloadSheet = true },
                                         modifier = Modifier.weight(1f),
                                     )
                                     MupaSecondaryButton(
-                                        text = "Playlist Offline",
+                                        text = mupaTr(id = "Playlist Offline", en = "Offline Playlist", zh = "离线歌单"),
                                         icon = Icons.Rounded.Add,
                                         onClick = {
                                             offlineBuilderInitialName = ""
@@ -1993,7 +2254,11 @@ fun LibraryScreen(
                                             color = MaterialTheme.colorScheme.primary,
                                         )
                                         Text(
-                                            text = "Mengunduh lirik offline ${backfill.first}/${backfill.second}...",
+                                            text = mupaTr(
+                                                id = "Mengunduh lirik offline ${backfill.first}/${backfill.second}...",
+                                                en = "Downloading offline lyrics ${backfill.first}/${backfill.second}...",
+                                                zh = "正在下载离线歌词 ${backfill.first}/${backfill.second}...",
+                                            ),
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.primary,
                                         )
@@ -2020,7 +2285,11 @@ fun LibraryScreen(
                                             modifier = Modifier.size(14.dp),
                                         )
                                         Text(
-                                            text = "Lengkapi $missingLyricsCount lirik",
+                                            text = mupaTr(
+                                                id = "Lengkapi $missingLyricsCount lirik",
+                                                en = "Fetch $missingLyricsCount lyrics",
+                                                zh = "补全 $missingLyricsCount 首LRC歌词",
+                                            ),
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                             color = MaterialTheme.colorScheme.primary,
                                         )
@@ -2033,7 +2302,11 @@ fun LibraryScreen(
                         if (uiState.activeDownloads.isNotEmpty()) {
                             item(key = "lib_downloads_active_hdr") {
                                 Text(
-                                    text = "Sedang Mengunduh (${uiState.activeDownloads.size})",
+                                    text = mupaTr(
+                                        id = "Sedang Mengunduh (${uiState.activeDownloads.size})",
+                                        en = "Downloading (${uiState.activeDownloads.size})",
+                                        zh = "正在下载 (${uiState.activeDownloads.size})",
+                                    ),
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                     color = MaterialTheme.colorScheme.primary,
                                 )
@@ -2094,7 +2367,11 @@ fun LibraryScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Batalkan unduhan",
+                                            contentDescription = mupaTr(
+                                                id = "Batalkan unduhan",
+                                                en = "Cancel download",
+                                                zh = "取消下载",
+                                            ),
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(18.dp),
                                         )
@@ -2116,19 +2393,23 @@ fun LibraryScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Text(
-                                        text = "${uiState.failedDownloads.size} unduhan gagal karena jaringan",
+                                        text = mupaTr(
+                                            id = "${uiState.failedDownloads.size} unduhan gagal karena jaringan",
+                                            en = "${uiState.failedDownloads.size} downloads failed due to network",
+                                            zh = "${uiState.failedDownloads.size} 项下载因网络问题失败",
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MupaPalette.OnErrorContainer,
                                         modifier = Modifier.weight(1f),
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         MupaTextButton(
-                                            text = "Ulangi",
+                                            text = mupaTr(id = "Ulangi", en = "Retry", zh = "重试"),
                                             accent = true,
                                             onClick = onRetryFailedDownloads,
                                         )
                                         MupaTextButton(
-                                            text = "Tutup",
+                                            text = mupaTr(id = "Tutup", en = "Close", zh = "关闭"),
                                             onClick = onDismissFailedDownloads,
                                         )
                                     }
@@ -2142,7 +2423,15 @@ fun LibraryScreen(
                                 OutlinedTextField(
                                     value = offlineSearchQuery,
                                     onValueChange = { offlineSearchQuery = it },
-                                    placeholder = { Text("Cari di unduhan offline...") },
+                                    placeholder = {
+                                        Text(
+                                            mupaTr(
+                                                id = "Cari di unduhan offline...",
+                                                en = "Search offline downloads...",
+                                                zh = "搜索离线下载...",
+                                            ),
+                                        )
+                                    },
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Rounded.Search,
@@ -2155,7 +2444,11 @@ fun LibraryScreen(
                                             IconButton(onClick = { offlineSearchQuery = "" }) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Close,
-                                                    contentDescription = "Bersihkan pencarian",
+                                                    contentDescription = mupaTr(
+                                                        id = "Bersihkan pencarian",
+                                                        en = "Clear search",
+                                                        zh = "清除搜索",
+                                                    ),
                                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
                                             }
@@ -2181,9 +2474,21 @@ fun LibraryScreen(
                             item(key = "lib_downloads_subtabs") {
                                 MupaSegmentedTabs(
                                     items = listOf(
-                                        "Lagu (${filteredOffline.size})",
-                                        "Artis (${downloadArtistBuckets.size})",
-                                        "Playlist (${downloadPlaylists.size})",
+                                        mupaTr(
+                                            id = "Lagu (${filteredOffline.size})",
+                                            en = "Songs (${filteredOffline.size})",
+                                            zh = "歌曲 (${filteredOffline.size})",
+                                        ),
+                                        mupaTr(
+                                            id = "Artis (${downloadArtistBuckets.size})",
+                                            en = "Artists (${downloadArtistBuckets.size})",
+                                            zh = "艺人 (${downloadArtistBuckets.size})",
+                                        ),
+                                        mupaTr(
+                                            id = "Playlist (${downloadPlaylists.size})",
+                                            en = "Playlists (${downloadPlaylists.size})",
+                                            zh = "歌单 (${downloadPlaylists.size})",
+                                        ),
                                     ),
                                     selectedIndex = downloadsSubTab.coerceIn(0, 2),
                                     onSelect = { downloadsSubTab = it },
@@ -2195,7 +2500,11 @@ fun LibraryScreen(
                         if (downloadsSubTab == 2) {
                             item(key = "lib_downloads_create_playlist_btn") {
                                 MupaSecondaryButton(
-                                    text = "Buat Playlist Offline Manual",
+                                    text = mupaTr(
+                                        id = "Buat Playlist Offline Manual",
+                                        en = "Create Manual Offline Playlist",
+                                        zh = "手动创建离线歌单",
+                                    ),
                                     icon = Icons.Rounded.Add,
                                     onClick = {
                                         offlineBuilderInitialName = ""
@@ -2217,8 +2526,16 @@ fun LibraryScreen(
                                         )
                                         MupaEmptyState(
                                             icon = Icons.Rounded.LibraryMusic,
-                                            title = "Belum ada playlist unduhan",
-                                            subtitle = "Susun sendiri playlist offline manual dari lagu unduhan & folder lokalmu di sini.",
+                                            title = mupaTr(
+                                                id = "Belum ada playlist unduhan",
+                                                en = "No offline playlists yet",
+                                                zh = "暂无离线歌单",
+                                            ),
+                                            subtitle = mupaTr(
+                                                id = "Susun sendiri playlist offline manual dari lagu unduhan & folder lokalmu di sini.",
+                                                en = "Build custom offline playlists from your downloads & local folders here.",
+                                                zh = "在这里用已下载歌曲和本地文件夹创建你的离线歌单。",
+                                            ),
                                         )
                                     }
                                 }
@@ -2260,9 +2577,21 @@ fun LibraryScreen(
                                             )
                                             Text(
                                                 text = when {
-                                                    totalCount == 0 -> "Playlist kosong"
-                                                    readyCount == totalCount -> "$totalCount lagu · 100% Siap Offline"
-                                                    else -> "$totalCount lagu · $readyCount/$totalCount siap offline"
+                                                    totalCount == 0 -> mupaTr(
+                                                        id = "Playlist kosong",
+                                                        en = "Empty playlist",
+                                                        zh = "空歌单",
+                                                    )
+                                                    readyCount == totalCount -> mupaTr(
+                                                        id = "$totalCount lagu · 100% Siap Offline",
+                                                        en = "$totalCount songs · 100% Ready Offline",
+                                                        zh = "$totalCount 首 · 100% 已离线",
+                                                    )
+                                                    else -> mupaTr(
+                                                        id = "$totalCount lagu · $readyCount/$totalCount siap offline",
+                                                        en = "$totalCount songs · $readyCount/$totalCount ready offline",
+                                                        zh = "$totalCount 首 · $readyCount/$totalCount 已离线",
+                                                    )
                                                 },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = if (totalCount > 0 && readyCount == totalCount) {
@@ -2281,7 +2610,11 @@ fun LibraryScreen(
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.PlayArrow,
-                                                    contentDescription = "Putar playlist",
+                                                    contentDescription = mupaTr(
+                                                        id = "Putar playlist",
+                                                        en = "Play playlist",
+                                                        zh = "播放歌单",
+                                                    ),
                                                     tint = MaterialTheme.colorScheme.primary,
                                                     modifier = Modifier.size(22.dp),
                                                 )
@@ -2295,8 +2628,16 @@ fun LibraryScreen(
                                 item(key = "lib_downloads_artists_empty") {
                                     MupaEmptyState(
                                         icon = Icons.Rounded.Person,
-                                        title = "Belum ada artis unduhan",
-                                        subtitle = "Unduh lagu agar daftar artis unduhan tampil di sini.",
+                                        title = mupaTr(
+                                            id = "Belum ada artis unduhan",
+                                            en = "No downloaded artists yet",
+                                            zh = "暂无已下载艺人",
+                                        ),
+                                        subtitle = mupaTr(
+                                            id = "Unduh lagu agar daftar artis unduhan tampil di sini.",
+                                            en = "Download songs to see downloaded artists here.",
+                                            zh = "下载歌曲后即可在此查看对应艺人。",
+                                        ),
                                     )
                                 }
                             } else {
@@ -2305,13 +2646,22 @@ fun LibraryScreen(
                                     key = { "dl_art_${it.artist.id}" },
                                 ) { bucket ->
                                     val artMb = String.format(java.util.Locale.US, "%.1f MB", bucket.totalBytes / (1024.0 * 1024.0))
+                                    val artBase = mupaTr(
+                                        id = "${bucket.tracks.size} lagu unduhan",
+                                        en = "${bucket.tracks.size} downloaded songs",
+                                        zh = "${bucket.tracks.size} 首已下载",
+                                    )
+                                    val artLyrics = if (bucket.lyricsCount > 0) {
+                                        mupaTr(
+                                            id = " · ${bucket.lyricsCount} berlirik",
+                                            en = " · ${bucket.lyricsCount} with lyrics",
+                                            zh = " · ${bucket.lyricsCount} 首含歌词",
+                                        )
+                                    } else ""
+                                    val artSize = if (bucket.totalBytes > 0L) " · $artMb" else ""
                                     OfflineArtistRowItem(
                                         bucket = bucket,
-                                        subtitle = buildString {
-                                            append("${bucket.tracks.size} lagu unduhan")
-                                            if (bucket.lyricsCount > 0) append(" · ${bucket.lyricsCount} berlirik")
-                                            if (bucket.totalBytes > 0L) append(" · $artMb")
-                                        },
+                                        subtitle = "$artBase$artLyrics$artSize",
                                         onClick = { openOfflineArtist = bucket.artist to bucket.tracks },
                                     )
                                 }
@@ -2328,10 +2678,13 @@ fun LibraryScreen(
                                 } else {
                                     ""
                                 }
-                                val lyrLabel = if (tr.id in uiState.offlineLyricsTrackIds) "Lirik · " else ""
+                                val lyrLabel = if (tr.id in uiState.offlineLyricsTrackIds) {
+                                    mupaTr(id = "Lirik · ", en = "Lyrics · ", zh = "歌词 · ")
+                                } else ""
+                                val offLabel = mupaTr(id = "Offline · ", en = "Offline · ", zh = "离线 · ")
                                 MupaTrackRow(
                                     title = disp.title,
-                                    subtitle = "${sizeLabel}${lyrLabel}Offline · ${disp.subtitle}",
+                                    subtitle = "${sizeLabel}${lyrLabel}${offLabel}${disp.subtitle}",
                                     durationText = disp.durationText,
                                     artworkUrl = tr.artworkUrl,
                                     isPlaying = tr.id == currentPlayingTrackId,
@@ -2347,6 +2700,7 @@ fun LibraryScreen(
 
                 // 3B2. Jelajah Folder Lokal dengan Daftar Artis di Dalam Tiap Folder (Mupa v5.0.0)
                 if (tabFilter == LibraryFilterChip.FOLDERS) {
+                    val singleImportsLabel = com.xeno.mupa.core.designsystem.theme.mupaText(id = "Impor Satuan", en = "Single Imports", zh = "单个导入")
                     val folderEntries = buildList {
                         uiState.connectedFolders.forEach { folder ->
                             val trks = uiState.localTracksByFolder[folder.treeUriString].orEmpty()
@@ -2354,7 +2708,7 @@ fun LibraryScreen(
                         }
                         val singleTracks = uiState.localTracksByFolder[OfflineArtistGrouping.SINGLE_IMPORTS_FOLDER_KEY].orEmpty()
                         if (singleTracks.isNotEmpty()) {
-                            add(Triple(OfflineArtistGrouping.SINGLE_IMPORTS_FOLDER_KEY, "Impor Satuan", singleTracks))
+                            add(Triple(OfflineArtistGrouping.SINGLE_IMPORTS_FOLDER_KEY, singleImportsLabel, singleTracks))
                         }
                     }.filter { (_, folderName, folderTracks) ->
                         inlineQ.isEmpty() ||
@@ -2371,13 +2725,13 @@ fun LibraryScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             MupaPrimaryButton(
-                                text = "Impor Folder",
+                                text = mupaTr(id = "Impor Folder", en = "Import Folder", zh = "导入文件夹"),
                                 icon = Icons.Rounded.CreateNewFolder,
                                 onClick = onImportLocalFolder,
                                 modifier = Modifier.weight(1f),
                             )
                             MupaSecondaryButton(
-                                text = "Pindai Ulang",
+                                text = mupaTr(id = "Pindai Ulang", en = "Rescan", zh = "重新扫描"),
                                 icon = Icons.Rounded.Refresh,
                                 onClick = onRescanFolders,
                                 modifier = Modifier.weight(1f),
@@ -2390,17 +2744,25 @@ fun LibraryScreen(
                             if (inlineQ.isNotEmpty()) {
                                 MupaEmptyState(
                                     icon = Icons.Rounded.Search,
-                                    title = "Folder tidak ditemukan",
-                                    subtitle = "Tidak ada folder yang cocok dengan \"$activeInlineQuery\".",
-                                    actionLabel = "Hapus pencarian",
+                                    title = mupaTr(id = "Folder tidak ditemukan", en = "Folder not found", zh = "未找到文件夹"),
+                                    subtitle = mupaTr(
+                                        id = "Tidak ada folder yang cocok dengan \"$activeInlineQuery\".",
+                                        en = "No folders match \"$activeInlineQuery\".",
+                                        zh = "没有匹配 \"$activeInlineQuery\" 的文件夹。",
+                                    ),
+                                    actionLabel = mupaTr(id = "Hapus pencarian", en = "Clear search", zh = "清除搜索"),
                                     onAction = { inlineSearchQuery = "" },
                                 )
                             } else {
                                 MupaEmptyState(
                                     icon = Icons.Rounded.Folder,
-                                    title = "Belum ada folder lokal",
-                                    subtitle = "Pilih folder musik di perangkatmu untuk langsung melihat daftar lagu & artis di dalamnya.",
-                                    actionLabel = "Impor Folder",
+                                    title = mupaTr(id = "Belum ada folder lokal", en = "No local folders yet", zh = "暂无本地文件夹"),
+                                    subtitle = mupaTr(
+                                        id = "Pilih folder musik di perangkatmu untuk langsung melihat daftar lagu & artis di dalamnya.",
+                                        en = "Pick a music folder on your device to see its songs & artists right away.",
+                                        zh = "选择设备上的音乐文件夹，立即浏览其中的歌曲与艺人。",
+                                    ),
+                                    actionLabel = mupaTr(id = "Impor Folder", en = "Import Folder", zh = "导入文件夹"),
                                     onAction = onImportLocalFolder,
                                 )
                             }
@@ -2447,11 +2809,20 @@ fun LibraryScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    val fldBase = mupaTr(
+                                        id = "${folderTracks.size} lagu · ${folderArtists.size} artis",
+                                        en = "${folderTracks.size} songs · ${folderArtists.size} artists",
+                                        zh = "${folderTracks.size} 首 · ${folderArtists.size} 位艺人",
+                                    )
+                                    val fldLyrics = if (folderLyricsCount > 0) {
+                                        mupaTr(
+                                            id = " · $folderLyricsCount berlirik",
+                                            en = " · $folderLyricsCount with lyrics",
+                                            zh = " · $folderLyricsCount 首含歌词",
+                                        )
+                                    } else ""
                                     Text(
-                                        text = buildString {
-                                            append("${folderTracks.size} lagu · ${folderArtists.size} artis")
-                                            if (folderLyricsCount > 0) append(" · $folderLyricsCount berlirik")
-                                        },
+                                        text = "$fldBase$fldLyrics",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -2465,7 +2836,7 @@ fun LibraryScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.PlayArrow,
-                                            contentDescription = "Putar folder",
+                                            contentDescription = mupaTr(id = "Putar folder", en = "Play folder", zh = "播放文件夹"),
                                             tint = MaterialTheme.colorScheme.primary,
                                         )
                                     }
@@ -2482,7 +2853,7 @@ fun LibraryScreen(
                     item(key = "lib_pinned_section") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "DISEMATKAN",
+                                text = mupaTr(id = "DISEMATKAN", en = "PINNED", zh = "已置顶"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -2522,7 +2893,11 @@ fun LibraryScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
-                                                text = "Playlist · ${pl.tracks.size} lagu",
+                                                text = mupaTr(
+                                                    id = "Playlist · ${pl.tracks.size} lagu",
+                                                    en = "Playlist · ${pl.tracks.size} songs",
+                                                    zh = "歌单 · ${pl.tracks.size} 首歌曲",
+                                                ),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
@@ -2556,7 +2931,11 @@ fun LibraryScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
-                                                text = "${col.collectionType} · ${col.tracks.size} lagu",
+                                                text = mupaTr(
+                                                    id = "${col.collectionType} · ${col.tracks.size} lagu",
+                                                    en = "${localizeCollectionType(col.collectionType)} · ${col.tracks.size} songs",
+                                                    zh = "${localizeCollectionType(col.collectionType)} · ${col.tracks.size} 首歌曲",
+                                                ),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
@@ -2580,9 +2959,13 @@ fun LibraryScreen(
                     item(key = "lib_all_search_empty") {
                         MupaEmptyState(
                             icon = Icons.Rounded.Search,
-                            title = "Tidak ada hasil di Pustaka",
-                            subtitle = "Tidak ditemukan playlist, album, atau lagu yang cocok dengan \"$activeInlineQuery\".",
-                            actionLabel = "Hapus pencarian",
+                            title = mupaTr(id = "Tidak ada hasil di Pustaka", en = "No Library results", zh = "曲库中无结果"),
+                            subtitle = mupaTr(
+                                id = "Tidak ditemukan playlist, album, atau lagu yang cocok dengan \"$activeInlineQuery\".",
+                                en = "No playlists, albums, or songs match \"$activeInlineQuery\".",
+                                zh = "没有匹配 \"$activeInlineQuery\" 的歌单、专辑或歌曲。",
+                            ),
+                            actionLabel = mupaTr(id = "Hapus pencarian", en = "Clear search", zh = "清除搜索"),
                             onAction = { inlineSearchQuery = "" },
                         )
                     }
@@ -2593,17 +2976,25 @@ fun LibraryScreen(
                             if (inlineQ.isNotEmpty()) {
                                 MupaEmptyState(
                                     icon = Icons.Rounded.Search,
-                                    title = "Playlist tidak ditemukan",
-                                    subtitle = "Tidak ada playlist yang cocok dengan \"$activeInlineQuery\".",
-                                    actionLabel = "Hapus pencarian",
+                                    title = mupaTr(id = "Playlist tidak ditemukan", en = "Playlist not found", zh = "未找到歌单"),
+                                    subtitle = mupaTr(
+                                        id = "Tidak ada playlist yang cocok dengan \"$activeInlineQuery\".",
+                                        en = "No playlists match \"$activeInlineQuery\".",
+                                        zh = "没有匹配 \"$activeInlineQuery\" 的歌单。",
+                                    ),
+                                    actionLabel = mupaTr(id = "Hapus pencarian", en = "Clear search", zh = "清除搜索"),
                                     onAction = { inlineSearchQuery = "" },
                                 )
                             } else {
                                 MupaEmptyState(
                                     icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                                    title = "Belum ada playlist",
-                                    subtitle = "Ketuk tombol + di kanan atas untuk membuat playlist pertamamu, atau simpan Playlist Publik dari Cari.",
-                                    actionLabel = "Buat Playlist",
+                                    title = mupaTr(id = "Belum ada playlist", en = "No playlists yet", zh = "暂无歌单"),
+                                    subtitle = mupaTr(
+                                        id = "Ketuk tombol + di kanan atas untuk membuat playlist pertamamu, atau simpan Playlist Publik dari Cari.",
+                                        en = "Tap + at top right to create your first playlist, or save a Public Playlist from Search.",
+                                        zh = "点击右上角 + 创建你的第一个歌单，或在搜索中保存公开歌单。",
+                                    ),
+                                    actionLabel = mupaTr(id = "Buat Playlist", en = "Create Playlist", zh = "创建歌单"),
                                     onAction = {
                                         if (uiState.activeSource == AudioSourceType.LOCAL) {
                                             offlineBuilderInitialName = ""
@@ -2656,7 +3047,19 @@ fun LibraryScreen(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = "${if (pl.isPinned) "Disematkan · " else ""}Playlist · ${pl.tracks.size} lagu",
+                                            text = if (pl.isPinned) {
+                                                mupaTr(
+                                                    id = "Disematkan · Playlist · ${pl.tracks.size} lagu",
+                                                    en = "Pinned · Playlist · ${pl.tracks.size} songs",
+                                                    zh = "已置顶 · 歌单 · ${pl.tracks.size} 首歌曲",
+                                                )
+                                            } else {
+                                                mupaTr(
+                                                    id = "Playlist · ${pl.tracks.size} lagu",
+                                                    en = "Playlist · ${pl.tracks.size} songs",
+                                                    zh = "歌单 · ${pl.tracks.size} 首歌曲",
+                                                )
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -2667,7 +3070,11 @@ fun LibraryScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Add,
-                                            contentDescription = "Tambah lagu ke ${pl.name}",
+                                            contentDescription = mupaTr(
+                                                id = "Tambah lagu ke ${pl.name}",
+                                                en = "Add songs to ${pl.name}",
+                                                zh = "向 ${pl.name} 添加歌曲",
+                                            ),
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(20.dp),
                                         )
@@ -2707,7 +3114,19 @@ fun LibraryScreen(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = "${if (col.isPinned) "Disematkan · " else ""}Playlist Tersimpan · ${col.subtitle}",
+                                            text = if (col.isPinned) {
+                                                mupaTr(
+                                                    id = "Disematkan · Playlist Tersimpan · ${col.subtitle}",
+                                                    en = "Pinned · Saved Playlist · ${col.subtitle}",
+                                                    zh = "已置顶 · 已保存歌单 · ${col.subtitle}",
+                                                )
+                                            } else {
+                                                mupaTr(
+                                                    id = "Playlist Tersimpan · ${col.subtitle}",
+                                                    en = "Saved Playlist · ${col.subtitle}",
+                                                    zh = "已保存歌单 · ${col.subtitle}",
+                                                )
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -2727,7 +3146,7 @@ fun LibraryScreen(
 
                         item(key = "lib_offline_artist_origin_filter") {
                             MupaSegmentedTabs(
-                                items = OfflineArtistOriginFilter.entries.map { it.label },
+                                items = OfflineArtistOriginFilter.entries.map { it.localizedLabel() },
                                 selectedIndex = offlineArtistOrigin.ordinal,
                                 onSelect = { idx ->
                                     OfflineArtistOriginFilter.entries.getOrNull(idx)?.let { offlineArtistOrigin = it }
@@ -2741,19 +3160,39 @@ fun LibraryScreen(
                                 if (inlineQ.isNotEmpty()) {
                                     MupaEmptyState(
                                         icon = Icons.Rounded.Search,
-                                        title = "Artis tidak ditemukan",
-                                        subtitle = "Tidak ada artis yang cocok dengan \"$activeInlineQuery\".",
-                                        actionLabel = "Hapus pencarian",
+                                        title = mupaTr(id = "Artis tidak ditemukan", en = "Artist not found", zh = "未找到艺人"),
+                                        subtitle = mupaTr(
+                                            id = "Tidak ada artis yang cocok dengan \"$activeInlineQuery\".",
+                                            en = "No artists match \"$activeInlineQuery\".",
+                                            zh = "没有匹配 \"$activeInlineQuery\" 的艺人。",
+                                        ),
+                                        actionLabel = mupaTr(id = "Hapus pencarian", en = "Clear search", zh = "清除搜索"),
                                         onAction = { inlineSearchQuery = "" },
                                     )
                                 } else {
                                     MupaEmptyState(
                                         icon = Icons.Rounded.Person,
-                                        title = "Belum ada artis di kategori ini",
+                                        title = mupaTr(
+                                            id = "Belum ada artis di kategori ini",
+                                            en = "No artists in this category",
+                                            zh = "此分类暂无艺人",
+                                        ),
                                         subtitle = when (offlineArtistOrigin) {
-                                            OfflineArtistOriginFilter.DOWNLOADS -> "Unduh lagu terlebih dahulu untuk melihat daftar artis unduhan."
-                                            OfflineArtistOriginFilter.FOLDERS -> "Impor folder atau file audio lokal untuk melihat daftar artis folder."
-                                            OfflineArtistOriginFilter.ALL -> "Artis dari unduhan & folder lokalmu akan tampil di sini."
+                                            OfflineArtistOriginFilter.DOWNLOADS -> mupaTr(
+                                                id = "Unduh lagu terlebih dahulu untuk melihat daftar artis unduhan.",
+                                                en = "Download songs first to see downloaded artists.",
+                                                zh = "请先下载歌曲以查看已下载艺人。",
+                                            )
+                                            OfflineArtistOriginFilter.FOLDERS -> mupaTr(
+                                                id = "Impor folder atau file audio lokal untuk melihat daftar artis folder.",
+                                                en = "Import a folder or local audio files to see folder artists.",
+                                                zh = "导入文件夹或本地音频文件以查看文件夹艺人。",
+                                            )
+                                            OfflineArtistOriginFilter.ALL -> mupaTr(
+                                                id = "Artis dari unduhan & folder lokalmu akan tampil di sini.",
+                                                en = "Artists from your downloads & local folders appear here.",
+                                                zh = "来自已下载与本地文件夹的艺人会显示在此处。",
+                                            )
                                         },
                                     )
                                 }
@@ -2793,7 +3232,11 @@ fun LibraryScreen(
                                                 textAlign = TextAlign.Center,
                                             )
                                             Text(
-                                                text = "${bucket.tracks.size} lagu · ${bucket.sourceBadge}",
+                                                text = mupaTr(
+                                                    id = "${bucket.tracks.size} lagu · ${localizeOfflineSourceBadge(bucket.sourceBadge)}",
+                                                    en = "${bucket.tracks.size} songs · ${localizeOfflineSourceBadge(bucket.sourceBadge)}",
+                                                    zh = "${bucket.tracks.size} 首 · ${localizeOfflineSourceBadge(bucket.sourceBadge)}",
+                                                ),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
@@ -2809,12 +3252,21 @@ fun LibraryScreen(
                                 items = originBuckets,
                                 key = { "off_art_row_${it.artist.id}" },
                             ) { bucket ->
+                                val rowBase = mupaTr(
+                                    id = "${bucket.tracks.size} lagu · ${localizeOfflineSourceBadge(bucket.sourceBadge)}",
+                                    en = "${bucket.tracks.size} songs · ${localizeOfflineSourceBadge(bucket.sourceBadge)}",
+                                    zh = "${bucket.tracks.size} 首 · ${localizeOfflineSourceBadge(bucket.sourceBadge)}",
+                                )
+                                val rowLyrics = if (bucket.lyricsCount > 0) {
+                                    mupaTr(
+                                        id = " · ${bucket.lyricsCount} berlirik",
+                                        en = " · ${bucket.lyricsCount} with lyrics",
+                                        zh = " · ${bucket.lyricsCount} 首含歌词",
+                                    )
+                                } else ""
                                 OfflineArtistRowItem(
                                     bucket = bucket,
-                                    subtitle = buildString {
-                                        append("${bucket.tracks.size} lagu · ${bucket.sourceBadge}")
-                                        if (bucket.lyricsCount > 0) append(" · ${bucket.lyricsCount} berlirik")
-                                    },
+                                    subtitle = "$rowBase$rowLyrics",
                                     onClick = { openOfflineArtist = bucket.artist to bucket.tracks },
                                 )
                             }
@@ -2824,16 +3276,24 @@ fun LibraryScreen(
                             if (inlineQ.isNotEmpty()) {
                                 MupaEmptyState(
                                     icon = Icons.Rounded.Search,
-                                    title = "Artis tidak ditemukan",
-                                    subtitle = "Tidak ada artis yang cocok dengan \"$activeInlineQuery\".",
-                                    actionLabel = "Hapus pencarian",
+                                    title = mupaTr(id = "Artis tidak ditemukan", en = "Artist not found", zh = "未找到艺人"),
+                                    subtitle = mupaTr(
+                                        id = "Tidak ada artis yang cocok dengan \"$activeInlineQuery\".",
+                                        en = "No artists match \"$activeInlineQuery\".",
+                                        zh = "没有匹配 \"$activeInlineQuery\" 的艺人。",
+                                    ),
+                                    actionLabel = mupaTr(id = "Hapus pencarian", en = "Clear search", zh = "清除搜索"),
                                     onAction = { inlineSearchQuery = "" },
                                 )
                             } else {
                                 MupaEmptyState(
                                     icon = Icons.Rounded.Person,
-                                    title = "Belum ada artis",
-                                    subtitle = "Artis dari lagumu akan tampil di sini.",
+                                    title = mupaTr(id = "Belum ada artis", en = "No artists yet", zh = "暂无艺人"),
+                                    subtitle = mupaTr(
+                                        id = "Artis dari lagumu akan tampil di sini.",
+                                        en = "Artists from your songs will appear here.",
+                                        zh = "你歌曲中的艺人会显示在此处。",
+                                    ),
                                 )
                             }
                         }
@@ -2878,7 +3338,11 @@ fun LibraryScreen(
                                             textAlign = TextAlign.Center,
                                         )
                                         Text(
-                                            text = "$count lagu",
+                                            text = mupaTr(
+                                                id = "$count lagu",
+                                                en = "$count songs",
+                                                zh = "$count 首歌曲",
+                                            ),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -2922,7 +3386,11 @@ fun LibraryScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = "Artis · $count lagu",
+                                        text = mupaTr(
+                                            id = "Artis · $count lagu",
+                                            en = "Artist · $count songs",
+                                            zh = "艺人 · $count 首歌曲",
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -2964,7 +3432,19 @@ fun LibraryScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "${if (col.isPinned) "Disematkan · " else ""}${col.collectionType} Tersimpan · ${col.subtitle}",
+                                    text = if (col.isPinned) {
+                                        mupaTr(
+                                            id = "Disematkan · ${col.collectionType} Tersimpan · ${col.subtitle}",
+                                            en = "Pinned · Saved ${localizeCollectionType(col.collectionType)} · ${col.subtitle}",
+                                            zh = "已置顶 · 已保存${localizeCollectionType(col.collectionType)} · ${col.subtitle}",
+                                        )
+                                    } else {
+                                        mupaTr(
+                                            id = "${col.collectionType} Tersimpan · ${col.subtitle}",
+                                            en = "Saved ${localizeCollectionType(col.collectionType)} · ${col.subtitle}",
+                                            zh = "已保存${localizeCollectionType(col.collectionType)} · ${col.subtitle}",
+                                        )
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -3006,7 +3486,11 @@ fun LibraryScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = "${col.collectionType} Tersimpan · ${col.subtitle} · ${col.tracks.size} lagu",
+                                        text = mupaTr(
+                                            id = "${col.collectionType} Tersimpan · ${col.subtitle} · ${col.tracks.size} lagu",
+                                            en = "Saved ${localizeCollectionType(col.collectionType)} · ${col.subtitle} · ${col.tracks.size} songs",
+                                            zh = "已保存${localizeCollectionType(col.collectionType)} · ${col.subtitle} · ${col.tracks.size} 首歌曲",
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -3021,16 +3505,24 @@ fun LibraryScreen(
                             if (inlineQ.isNotEmpty()) {
                                 MupaEmptyState(
                                     icon = Icons.Rounded.Search,
-                                    title = "Album tidak ditemukan",
-                                    subtitle = "Tidak ada album yang cocok dengan \"$activeInlineQuery\".",
-                                    actionLabel = "Hapus pencarian",
+                                    title = mupaTr(id = "Album tidak ditemukan", en = "Album not found", zh = "未找到专辑"),
+                                    subtitle = mupaTr(
+                                        id = "Tidak ada album yang cocok dengan \"$activeInlineQuery\".",
+                                        en = "No albums match \"$activeInlineQuery\".",
+                                        zh = "没有匹配 \"$activeInlineQuery\" 的专辑。",
+                                    ),
+                                    actionLabel = mupaTr(id = "Hapus pencarian", en = "Clear search", zh = "清除搜索"),
                                     onAction = { inlineSearchQuery = "" },
                                 )
                             } else {
                                 MupaEmptyState(
                                     icon = Icons.Rounded.Album,
-                                    title = "Belum ada album",
-                                    subtitle = "Album dari koleksi lagumu akan tampil di sini.",
+                                    title = mupaTr(id = "Belum ada album", en = "No albums yet", zh = "暂无专辑"),
+                                    subtitle = mupaTr(
+                                        id = "Album dari koleksi lagumu akan tampil di sini.",
+                                        en = "Albums from your collection will appear here.",
+                                        zh = "你曲库中的专辑会显示在此处。",
+                                    ),
                                 )
                             }
                         }
@@ -3070,7 +3562,11 @@ fun LibraryScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
-                                                text = "$artistName · ${grpTracks.size} lagu",
+                                                text = mupaTr(
+    id = "$artistName · ${grpTracks.size} lagu",
+    en = "$artistName · ${grpTracks.size} songs",
+    zh = "$artistName · ${grpTracks.size} 首歌曲",
+),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
@@ -3111,7 +3607,11 @@ fun LibraryScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = "$artistName · ${grpTracks.size} lagu",
+                                        text = mupaTr(
+    id = "$artistName · ${grpTracks.size} lagu",
+    en = "$artistName · ${grpTracks.size} songs",
+    zh = "$artistName · ${grpTracks.size} 首歌曲",
+),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -3128,9 +3628,15 @@ fun LibraryScreen(
                     if (tabFilter == LibraryFilterChip.ALL && filteredTracks.isNotEmpty()) {
                         item(key = "lib_songs_subhead") {
                             MupaSectionHeader(
-                                title = "Lagu di Pustaka",
-                                subtitle = "${filteredTracks.size} lagu siap diputar",
-                                actionText = if (filteredTracks.size > 10 && inlineQ.isEmpty()) "Lihat semua" else null,
+                                title = mupaTr(id = "Lagu di Pustaka", en = "Songs in Library", zh = "曲库歌曲"),
+                                subtitle = mupaTr(
+                                    id = "${filteredTracks.size} lagu siap diputar",
+                                    en = "${filteredTracks.size} songs ready to play",
+                                    zh = "${filteredTracks.size} 首歌曲可播放",
+                                ),
+                                actionText = if (filteredTracks.size > 10 && inlineQ.isEmpty()) {
+                                    mupaTr(id = "Lihat semua", en = "See all", zh = "查看全部")
+                                } else null,
                                 onActionClick = if (filteredTracks.size > 10 && inlineQ.isEmpty()) {
                                     { onOpenCategory(LibraryTileCategory.SONGS) }
                                 } else {
@@ -3147,16 +3653,24 @@ fun LibraryScreen(
                                 if (inlineQ.isNotEmpty()) {
                                     MupaEmptyState(
                                         icon = Icons.Rounded.Search,
-                                        title = "Lagu tidak ditemukan",
-                                        subtitle = "Tidak ada lagu yang cocok dengan \"$activeInlineQuery\".",
-                                        actionLabel = "Hapus pencarian",
+                                        title = mupaTr(id = "Lagu tidak ditemukan", en = "Song not found", zh = "未找到歌曲"),
+                                        subtitle = mupaTr(
+                                            id = "Tidak ada lagu yang cocok dengan \"$activeInlineQuery\".",
+                                            en = "No songs match \"$activeInlineQuery\".",
+                                            zh = "没有匹配 \"$activeInlineQuery\" 的歌曲。",
+                                        ),
+                                        actionLabel = mupaTr(id = "Hapus pencarian", en = "Clear search", zh = "清除搜索"),
                                         onAction = { inlineSearchQuery = "" },
                                     )
                                 } else {
                                     MupaEmptyState(
                                         icon = Icons.Rounded.MusicNote,
-                                        title = "Belum ada lagu",
-                                        subtitle = "Lagu yang kamu favoritkan atau impor akan muncul di sini.",
+                                        title = mupaTr(id = "Belum ada lagu", en = "No songs yet", zh = "暂无歌曲"),
+                                        subtitle = mupaTr(
+                                            id = "Lagu yang kamu favoritkan atau impor akan muncul di sini.",
+                                            en = "Songs you favorite or import will appear here.",
+                                            zh = "你收藏或导入的歌曲会显示在此处。",
+                                        ),
                                     )
                                 }
                             }
@@ -3195,13 +3709,13 @@ fun LibraryScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 MupaSecondaryButton(
-                                    text = "Import Lagu",
+                                    text = mupaTr(id = "Import Lagu", en = "Import Songs", zh = "导入歌曲"),
                                     icon = Icons.Rounded.FileUpload,
                                     onClick = onImportLocalFiles,
                                     modifier = Modifier.weight(1f),
                                 )
                                 MupaSecondaryButton(
-                                    text = "Import Folder",
+                                    text = mupaTr(id = "Import Folder", en = "Import Folder", zh = "导入文件夹"),
                                     icon = Icons.Rounded.CreateNewFolder,
                                     onClick = onImportLocalFolder,
                                     modifier = Modifier.weight(1f),
@@ -3213,7 +3727,11 @@ fun LibraryScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Text(
-                                        text = "FOLDER TERHUBUNG (${uiState.connectedFolders.size})",
+                                        text = mupaTr(
+                                            id = "FOLDER TERHUBUNG (${uiState.connectedFolders.size})",
+                                            en = "CONNECTED FOLDERS (${uiState.connectedFolders.size})",
+                                            zh = "已关联文件夹 (${uiState.connectedFolders.size})",
+                                        ),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -3244,7 +3762,11 @@ fun LibraryScreen(
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
                                                 Text(
-                                                    text = "${folder.trackCount} lagu · hapus untuk auto-reset",
+                                                    text = mupaTr(
+                                                        id = "${folder.trackCount} lagu · hapus untuk auto-reset",
+                                                        en = "${folder.trackCount} songs · remove to auto-reset",
+                                                        zh = "${folder.trackCount} 首 · 移除将自动重置",
+                                                    ),
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
@@ -3257,7 +3779,11 @@ fun LibraryScreen(
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.DeleteOutline,
-                                                    contentDescription = "Hapus folder ${folder.displayName}",
+                                                    contentDescription = mupaTr(
+                                                        id = "Hapus folder ${folder.displayName}",
+                                                        en = "Remove folder ${folder.displayName}",
+                                                        zh = "移除文件夹 ${folder.displayName}",
+                                                    ),
                                                     tint = MaterialTheme.colorScheme.error,
                                                     modifier = Modifier.size(19.dp),
                                                 )
@@ -3270,13 +3796,13 @@ fun LibraryScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     MupaSecondaryButton(
-                                        text = "Pindai Ulang",
+                                        text = mupaTr(id = "Pindai Ulang", en = "Rescan", zh = "重新扫描"),
                                         icon = Icons.Rounded.Refresh,
                                         onClick = onRescanFolders,
                                         modifier = Modifier.weight(1f),
                                     )
                                     MupaSecondaryButton(
-                                        text = "Reset Lokal",
+                                        text = mupaTr(id = "Reset Lokal", en = "Reset Local", zh = "重置本地"),
                                         icon = Icons.Rounded.DeleteOutline,
                                         onClick = onResetLocalLibrary,
                                         modifier = Modifier.weight(1f),
@@ -3284,7 +3810,7 @@ fun LibraryScreen(
                                 }
                             } else if (uiState.tracks.isNotEmpty()) {
                                 MupaSecondaryButton(
-                                    text = "Reset Pustaka Lokal",
+                                    text = mupaTr(id = "Reset Pustaka Lokal", en = "Reset Local Library", zh = "重置本地曲库"),
                                     icon = Icons.Rounded.DeleteOutline,
                                     onClick = onResetLocalLibrary,
                                     modifier = Modifier.fillMaxWidth(),

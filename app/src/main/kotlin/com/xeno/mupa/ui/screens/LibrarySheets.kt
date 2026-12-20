@@ -129,6 +129,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaSpacing
 import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.domain.ArtistRepository
 import com.xeno.mupa.core.domain.MusicSource
 import com.xeno.mupa.core.domain.PreferencesRepository
@@ -198,7 +199,11 @@ internal fun LibraryAddSongsToPlaylistSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Tambah ke ${playlist.name}",
+                        text = mupaTr(
+                            id = "Tambah ke ${playlist.name}",
+                            en = "Add to ${playlist.name}",
+                            zh = "添加到 ${playlist.name}",
+                        ),
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -206,15 +211,27 @@ internal fun LibraryAddSongsToPlaylistSheet(
                     )
                     Text(
                         text = if (isStreamingMode) {
-                            "Cari lagu apa pun secara langsung atau pilih dari pustakamu"
+                            mupaTr(
+                                id = "Cari lagu apa pun secara langsung atau pilih dari pustakamu",
+                                en = "Search any song directly or pick from your library",
+                                zh = "直接搜索任意歌曲或从曲库中选择",
+                            )
                         } else {
-                            "Cari lagu lokal berdasarkan judul, artis, atau album"
+                            mupaTr(
+                                id = "Cari lagu lokal berdasarkan judul, artis, atau album",
+                                en = "Search local songs by title, artist, or album",
+                                zh = "按标题、艺人或专辑搜索本地歌曲",
+                            )
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                MupaTextButton(text = "Selesai", accent = true, onClick = onDismiss)
+                MupaTextButton(
+                    text = mupaTr(id = "Selesai", en = "Done", zh = "完成"),
+                    accent = true,
+                    onClick = onDismiss,
+                )
             }
 
             OutlinedTextField(
@@ -222,7 +239,19 @@ internal fun LibraryAddSongsToPlaylistSheet(
                 onValueChange = onSearchQueryChange,
                 placeholder = {
                     Text(
-                        if (isStreamingMode) "Cari lagu, artis, phonk, anime..." else "Cari lagu lokal...",
+                        if (isStreamingMode) {
+                            mupaTr(
+                                id = "Cari lagu, artis, phonk, anime...",
+                                en = "Search songs, artists, phonk, anime...",
+                                zh = "搜索歌曲、艺人、phonk、动漫...",
+                            )
+                        } else {
+                            mupaTr(
+                                id = "Cari lagu lokal...",
+                                en = "Search local songs...",
+                                zh = "搜索本地歌曲...",
+                            )
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -239,7 +268,11 @@ internal fun LibraryAddSongsToPlaylistSheet(
                         IconButton(onClick = { onSearchQueryChange("") }) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Hapus pencarian",
+                                contentDescription = mupaTr(
+                                    id = "Hapus pencarian",
+                                    en = "Clear search",
+                                    zh = "清除搜索",
+                                ),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -265,12 +298,28 @@ internal fun LibraryAddSongsToPlaylistSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = if (hasQuery) "HASIL PENCARIAN (${displayedTracks.size})" else "SARAN DARI PUSTAKA (${displayedTracks.size})",
+                    text = if (hasQuery) {
+                        mupaTr(
+                            id = "HASIL PENCARIAN (${displayedTracks.size})",
+                            en = "SEARCH RESULTS (${displayedTracks.size})",
+                            zh = "搜索结果 (${displayedTracks.size})",
+                        )
+                    } else {
+                        mupaTr(
+                            id = "SARAN DARI PUSTAKA (${displayedTracks.size})",
+                            en = "FROM YOUR LIBRARY (${displayedTracks.size})",
+                            zh = "曲库推荐 (${displayedTracks.size})",
+                        )
+                    },
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = "${playlist.tracks.size} lagu di playlist",
+                    text = mupaTr(
+                        id = "${playlist.tracks.size} lagu di playlist",
+                        en = "${playlist.tracks.size} songs in playlist",
+                        zh = "歌单内 ${playlist.tracks.size} 首歌曲",
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -280,9 +329,17 @@ internal fun LibraryAddSongsToPlaylistSheet(
             if (displayedTracks.isEmpty() && !isSearching) {
                 Text(
                     text = if (hasQuery) {
-                        "Lagu \"$searchQuery\" tidak ditemukan. Coba kata kunci judul atau artis lain."
+                        mupaTr(
+                            id = "Lagu \"$searchQuery\" tidak ditemukan. Coba kata kunci judul atau artis lain.",
+                            en = "Song \"$searchQuery\" not found. Try another title or artist.",
+                            zh = "未找到歌曲 \"$searchQuery\"，请尝试其他歌名或艺人。",
+                        )
                     } else {
-                        "Ketik judul lagu atau artis di kolom cari di atas untuk langsung menambahkannya ke playlist."
+                        mupaTr(
+                            id = "Ketik judul lagu atau artis di kolom cari di atas untuk langsung menambahkannya ke playlist.",
+                            en = "Type a song title or artist above to add it directly to this playlist.",
+                            zh = "在上方搜索框输入歌名或艺人，即可直接添加到此歌单。",
+                        )
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -332,7 +389,11 @@ internal fun LibraryAddSongsToPlaylistSheet(
                             }
                             Icon(
                                 imageVector = if (inside) Icons.Rounded.Check else Icons.Rounded.Add,
-                                contentDescription = if (inside) "Sudah ditambahkan" else "Tambahkan",
+                                contentDescription = if (inside) {
+                                    mupaTr(id = "Sudah ditambahkan", en = "Added", zh = "已添加")
+                                } else {
+                                    mupaTr(id = "Tambahkan", en = "Add", zh = "添加")
+                                },
                                 tint = if (inside) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(22.dp),
                             )
@@ -387,7 +448,11 @@ internal fun LibraryOfflineArtistSheet(
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
-                        text = "DI PERANGKATMU · ${tracks.size} LAGU",
+                        text = mupaTr(
+                            id = "DI PERANGKATMU · ${tracks.size} LAGU",
+                            en = "ON DEVICE · ${tracks.size} SONGS",
+                            zh = "设备本地 · ${tracks.size} 首歌曲",
+                        ),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -399,7 +464,11 @@ internal fun LibraryOfflineArtistSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "Hanya lagu impor & unduhan offline yang tersimpan di HP ini",
+                        text = mupaTr(
+                            id = "Hanya lagu impor & unduhan offline yang tersimpan di HP ini",
+                            en = "Only imported & offline songs stored on this device",
+                            zh = "仅显示保存在此设备上的导入与离线歌曲",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -411,13 +480,13 @@ internal fun LibraryOfflineArtistSheet(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     MupaPrimaryButton(
-                        text = "Putar Semua",
+                        text = mupaTr(id = "Putar Semua", en = "Play All", zh = "播放全部"),
                         icon = Icons.Rounded.PlayArrow,
                         onClick = { onPlayTrack(tracks, 0) },
                         modifier = Modifier.weight(1f),
                     )
                     MupaSecondaryButton(
-                        text = "Acak",
+                        text = mupaTr(id = "Acak", en = "Shuffle", zh = "随机"),
                         icon = Icons.Rounded.Shuffle,
                         onClick = { onPlayShuffled(tracks) },
                         modifier = Modifier.weight(1f),
@@ -435,7 +504,11 @@ internal fun LibraryOfflineArtistSheet(
                     key = { _, tr -> "lib_off_art_trk_${tr.id}" },
                 ) { idx, tr ->
                     val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
-                    val tag = if (tr.sourceType == AudioSourceType.LOCAL) "Lokal" else "Offline"
+                    val tag = if (tr.sourceType == AudioSourceType.LOCAL) {
+                        mupaTr(id = "Lokal", en = "Local", zh = "本地")
+                    } else {
+                        mupaTr(id = "Offline", en = "Offline", zh = "离线")
+                    }
                     MupaTrackRow(
                         title = disp.title,
                         subtitle = "$tag · ${disp.subtitle}",
@@ -502,12 +575,16 @@ internal fun LibraryMultiDownloadSheet(
             ) {
                 Column {
                     Text(
-                        text = "Unduh Massal Offline",
+                        text = mupaTr(id = "Unduh Massal Offline", en = "Batch Offline Download", zh = "批量离线下载"),
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Pilih dari Artis, Favorit, atau Playlist (paralel 4-segmen)",
+                        text = mupaTr(
+                            id = "Pilih dari Artis, Favorit, atau Playlist (paralel 4-segmen)",
+                            en = "Pick from Artists, Favorites, or Playlists (4-segment parallel)",
+                            zh = "从艺人、收藏或歌单选择（4 分段并发下载）",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -515,7 +592,7 @@ internal fun LibraryMultiDownloadSheet(
                 IconButton(onClick = onDismiss) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Tutup",
+                        contentDescription = mupaTr(id = "Tutup", en = "Close", zh = "关闭"),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -525,7 +602,19 @@ internal fun LibraryMultiDownloadSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                listOf("Artis", "Favorit (${uiState.streamingFavorites.size})", "Playlist (${uiState.streamingPlaylists.size})")
+                listOf(
+                    mupaTr(id = "Artis", en = "Artists", zh = "艺人"),
+                    mupaTr(
+                        id = "Favorit (${uiState.streamingFavorites.size})",
+                        en = "Favorites (${uiState.streamingFavorites.size})",
+                        zh = "收藏 (${uiState.streamingFavorites.size})",
+                    ),
+                    mupaTr(
+                        id = "Playlist (${uiState.streamingPlaylists.size})",
+                        en = "Playlists (${uiState.streamingPlaylists.size})",
+                        zh = "歌单 (${uiState.streamingPlaylists.size})",
+                    ),
+                )
                     .forEachIndexed { idx, label ->
                         MupaFilterChip(
                             label = label,
@@ -545,7 +634,15 @@ internal fun LibraryMultiDownloadSheet(
                         OutlinedTextField(
                             value = uiState.batchArtistQuery,
                             onValueChange = onQueryChange,
-                            placeholder = { Text("Cari artis (mis. yung kai, Hindia, Billie Eilish)...") },
+                            placeholder = {
+                                Text(
+                                    mupaTr(
+                                        id = "Cari artis (mis. yung kai, Hindia, Billie Eilish)...",
+                                        en = "Search artists (e.g. yung kai, Hindia, Billie Eilish)...",
+                                        zh = "搜索艺人（例如 yung kai、Hindia、Billie Eilish）...",
+                                    ),
+                                )
+                            },
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Rounded.Search,
@@ -556,7 +653,10 @@ internal fun LibraryMultiDownloadSheet(
                             trailingIcon = if (uiState.batchArtistQuery.isNotEmpty()) {
                                 {
                                     IconButton(onClick = { onQueryChange("") }) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Bersihkan")
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = mupaTr(id = "Bersihkan", en = "Clear", zh = "清除"),
+                                        )
                                     }
                                 }
                             } else null,
@@ -566,7 +666,11 @@ internal fun LibraryMultiDownloadSheet(
                         )
 
                         Text(
-                            text = if (uiState.batchArtistQuery.isBlank()) "Artis Favoritmu" else "Hasil Pencarian Artis",
+                            text = if (uiState.batchArtistQuery.isBlank()) {
+                                mupaTr(id = "Artis Favoritmu", en = "Your Favorite Artists", zh = "你关注的艺人")
+                            } else {
+                                mupaTr(id = "Hasil Pencarian Artis", en = "Artist Search Results", zh = "艺人搜索结果")
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -582,7 +686,11 @@ internal fun LibraryMultiDownloadSheet(
                             }
                         } else if (uiState.batchArtists.isEmpty()) {
                             Text(
-                                text = "Ketik nama artis di atas untuk mencari dan mengunduh banyak lagunya sekaligus.",
+                                text = mupaTr(
+                                    id = "Ketik nama artis di atas untuk mencari dan mengunduh banyak lagunya sekaligus.",
+                                    en = "Type an artist name above to search and download multiple songs at once.",
+                                    zh = "在上方输入艺人名称，即可搜索并批量下载其歌曲。",
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(vertical = 24.dp),
@@ -623,7 +731,11 @@ internal fun LibraryMultiDownloadSheet(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
-                                                text = "Ketuk untuk pilih lagu yang ingin diunduh",
+                                                text = mupaTr(
+                                                    id = "Ketuk untuk pilih lagu yang ingin diunduh",
+                                                    en = "Tap to select songs to download",
+                                                    zh = "点击选择要下载的歌曲",
+                                                ),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
@@ -659,7 +771,7 @@ internal fun LibraryMultiDownloadSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                        contentDescription = "Ganti artis",
+                                        contentDescription = mupaTr(id = "Ganti artis", en = "Change artist", zh = "切换艺人"),
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(20.dp),
                                     )
@@ -682,7 +794,11 @@ internal fun LibraryMultiDownloadSheet(
                             if (downloadable.isNotEmpty()) {
                                 val allSelected = downloadable.all { it.id in selectedTrackIds }
                                 MupaTextButton(
-                                    text = if (allSelected) "Batal Semua" else "Pilih Semua",
+                                    text = if (allSelected) {
+                                        mupaTr(id = "Batal Semua", en = "Deselect All", zh = "取消全选")
+                                    } else {
+                                        mupaTr(id = "Pilih Semua", en = "Select All", zh = "全选")
+                                    },
                                     accent = true,
                                     onClick = {
                                         selectedTrackIds = if (allSelected) {
@@ -763,7 +879,13 @@ internal fun LibraryMultiDownloadSheet(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
-                                                text = if (already) "Sudah ada di perangkat ✓" else disp.subtitle,
+                                                text = if (already) {
+                                                    mupaTr(
+                                                        id = "Sudah ada di perangkat ✓",
+                                                        en = "Already on device ✓",
+                                                        zh = "已保存在设备 ✓",
+                                                    )
+                                                } else disp.subtitle,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = if (already) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
@@ -778,7 +900,15 @@ internal fun LibraryMultiDownloadSheet(
                                 it.id in selectedTrackIds && !uiState.isTrackAlreadyOnDevice(it)
                             }
                             MupaPrimaryButton(
-                                text = if (pickedTracks.isEmpty()) "Pilih Lagu Dulu" else "Unduh ${pickedTracks.size} Lagu Sekarang",
+                                text = if (pickedTracks.isEmpty()) {
+                                    mupaTr(id = "Pilih Lagu Dulu", en = "Select Songs First", zh = "请先选择歌曲")
+                                } else {
+                                    mupaTr(
+                                        id = "Unduh ${pickedTracks.size} Lagu Sekarang",
+                                        en = "Download ${pickedTracks.size} Songs Now",
+                                        zh = "立即下载 ${pickedTracks.size} 首歌曲",
+                                    )
+                                },
                                 icon = Icons.Rounded.DownloadForOffline,
                                 enabled = pickedTracks.isNotEmpty(),
                                 onClick = { onDownloadSelected(pickedTracks) },
@@ -792,14 +922,22 @@ internal fun LibraryMultiDownloadSheet(
                     val notDownloadedFavs = uiState.streamingFavorites.filter { !uiState.isTrackAlreadyOnDevice(it) }
                     if (uiState.streamingFavorites.isEmpty()) {
                         Text(
-                            text = "Belum ada lagu streaming di Favoritmu.",
+                            text = mupaTr(
+                                id = "Belum ada lagu streaming di Favoritmu.",
+                                en = "No streaming songs in your Favorites yet.",
+                                zh = "你的收藏中暂无在线歌曲。",
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 24.dp),
                         )
                     } else if (notDownloadedFavs.isEmpty()) {
                         Text(
-                            text = "Semua ${uiState.streamingFavorites.size} lagu favoritmu sudah tersimpan offline!",
+                            text = mupaTr(
+                                id = "Semua ${uiState.streamingFavorites.size} lagu favoritmu sudah tersimpan offline!",
+                                en = "All ${uiState.streamingFavorites.size} favorite songs are already saved offline!",
+                                zh = "全部 ${uiState.streamingFavorites.size} 首收藏歌曲已离线保存！",
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(vertical = 20.dp),
@@ -863,7 +1001,11 @@ internal fun LibraryMultiDownloadSheet(
                         }
                         val pickedFavs = notDownloadedFavs.filter { it.id in effectiveSelected }
                         MupaPrimaryButton(
-                            text = "Unduh ${pickedFavs.size} Lagu Favorit",
+                            text = mupaTr(
+                                id = "Unduh ${pickedFavs.size} Lagu Favorit",
+                                en = "Download ${pickedFavs.size} Favorites",
+                                zh = "下载 ${pickedFavs.size} 首收藏歌曲",
+                            ),
                             icon = Icons.Rounded.DownloadForOffline,
                             enabled = pickedFavs.isNotEmpty(),
                             onClick = { onDownloadSelected(pickedFavs) },
@@ -875,7 +1017,11 @@ internal fun LibraryMultiDownloadSheet(
                 else -> {
                     if (uiState.streamingPlaylists.isEmpty()) {
                         Text(
-                            text = "Belum ada playlist streaming. Buat playlist di Pustaka terlebih dahulu.",
+                            text = mupaTr(
+                                id = "Belum ada playlist streaming. Buat playlist di Pustaka terlebih dahulu.",
+                                en = "No streaming playlists yet. Create one in Library first.",
+                                zh = "暂无在线歌单，请先在曲库中创建歌单。",
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 24.dp),
@@ -917,9 +1063,17 @@ internal fun LibraryMultiDownloadSheet(
                                         )
                                         Text(
                                             text = if (pendingCount > 0) {
-                                                "$pendingCount dari ${pl.tracks.size} lagu belum ada di perangkat"
+                                                mupaTr(
+                                                    id = "$pendingCount dari ${pl.tracks.size} lagu belum ada di perangkat",
+                                                    en = "$pendingCount of ${pl.tracks.size} songs not yet on device",
+                                                    zh = "${pl.tracks.size} 首中有 $pendingCount 首尚未下载",
+                                                )
                                             } else {
-                                                "Semua ${pl.tracks.size} lagu sudah ada di perangkat ✓"
+                                                mupaTr(
+                                                    id = "Semua ${pl.tracks.size} lagu sudah ada di perangkat ✓",
+                                                    en = "All ${pl.tracks.size} songs already on device ✓",
+                                                    zh = "全部 ${pl.tracks.size} 首已保存在设备 ✓",
+                                                )
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = if (pendingCount > 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
@@ -927,7 +1081,11 @@ internal fun LibraryMultiDownloadSheet(
                                     }
                                     if (pendingCount > 0) {
                                         MupaTextButton(
-                                            text = "Unduh ($pendingCount)",
+                                            text = mupaTr(
+                                                id = "Unduh ($pendingCount)",
+                                                en = "Download ($pendingCount)",
+                                                zh = "下载 ($pendingCount)",
+                                            ),
                                             accent = true,
                                             onClick = { onDownloadSelected(pendingTracks) },
                                         )
@@ -999,12 +1157,16 @@ internal fun OfflinePlaylistBuilderSheet(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Buat Playlist Offline",
+                    text = mupaTr(id = "Buat Playlist Offline", en = "Create Offline Playlist", zh = "创建离线歌单"),
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "Gabungkan lagu Unduhan & Folder Lokal ke playlist khusus offline",
+                    text = mupaTr(
+                        id = "Gabungkan lagu Unduhan & Folder Lokal ke playlist khusus offline",
+                        en = "Combine Downloads & Local Folders into an offline playlist",
+                        zh = "将已下载和本地文件夹歌曲合并为离线歌单",
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1014,16 +1176,36 @@ internal fun OfflinePlaylistBuilderSheet(
                 value = playlistName,
                 onValueChange = { playlistName = it },
                 singleLine = true,
-                placeholder = { Text("Nama playlist (mis. Perjalanan, Santai Offline)") },
+                placeholder = {
+                    Text(
+                        mupaTr(
+                            id = "Nama playlist (mis. Perjalanan, Santai Offline)",
+                            en = "Playlist name (e.g. Road Trip, Offline Chill)",
+                            zh = "歌单名称（例如 通勤、离线放松）",
+                        ),
+                    )
+                },
                 modifier = Modifier.fillMaxWidth(),
                 shape = MupaRadii.ArtworkMedium,
             )
 
             MupaSegmentedTabs(
                 items = listOf(
-                    "Semua (${allOfflinePool.size})",
-                    "Unduhan (${downloadedTracks.size})",
-                    "Folder (${localFolderTracks.size})",
+                    mupaTr(
+                        id = "Semua (${allOfflinePool.size})",
+                        en = "All (${allOfflinePool.size})",
+                        zh = "全部 (${allOfflinePool.size})",
+                    ),
+                    mupaTr(
+                        id = "Unduhan (${downloadedTracks.size})",
+                        en = "Downloads (${downloadedTracks.size})",
+                        zh = "已下载 (${downloadedTracks.size})",
+                    ),
+                    mupaTr(
+                        id = "Folder (${localFolderTracks.size})",
+                        en = "Folders (${localFolderTracks.size})",
+                        zh = "文件夹 (${localFolderTracks.size})",
+                    ),
                 ),
                 selectedIndex = sourceFilter,
                 onSelect = { sourceFilter = it },
@@ -1038,7 +1220,15 @@ internal fun OfflinePlaylistBuilderSheet(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
                     singleLine = true,
-                    placeholder = { Text("Cari judul, artis, atau album...") },
+                    placeholder = {
+                        Text(
+                            mupaTr(
+                                id = "Cari judul, artis, atau album...",
+                                en = "Search title, artist, or album...",
+                                zh = "搜索歌名、艺人或专辑...",
+                            ),
+                        )
+                    },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Search,
@@ -1053,7 +1243,11 @@ internal fun OfflinePlaylistBuilderSheet(
                 if (filteredPool.isNotEmpty()) {
                     val allVisibleSelected = filteredPool.all { it.id in selectedIds }
                     MupaTextButton(
-                        text = if (allVisibleSelected) "Batal" else "Semua",
+                        text = if (allVisibleSelected) {
+                            mupaTr(id = "Batal", en = "Clear", zh = "取消")
+                        } else {
+                            mupaTr(id = "Semua", en = "All", zh = "全选")
+                        },
                         accent = true,
                         onClick = {
                             selectedIds = if (allVisibleSelected) {
@@ -1069,9 +1263,17 @@ internal fun OfflinePlaylistBuilderSheet(
             if (filteredPool.isEmpty()) {
                 Text(
                     text = if (allOfflinePool.isEmpty()) {
-                        "Belum ada lagu offline. Unduh lagu atau hubungkan folder lokal terlebih dahulu."
+                        mupaTr(
+                            id = "Belum ada lagu offline. Unduh lagu atau hubungkan folder lokal terlebih dahulu.",
+                            en = "No offline songs yet. Download songs or connect a local folder first.",
+                            zh = "暂无离线歌曲，请先下载歌曲或关联本地文件夹。",
+                        )
                     } else {
-                        "Tidak ada lagu offline yang cocok dengan pencarianmu."
+                        mupaTr(
+                            id = "Tidak ada lagu offline yang cocok dengan pencarianmu.",
+                            en = "No offline songs match your search.",
+                            zh = "没有匹配搜索条件的离线歌曲。",
+                        )
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1124,7 +1326,7 @@ internal fun OfflinePlaylistBuilderSheet(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "${disp.subtitle} · ${if (isDownloaded) "Unduhan" else "Folder"}",
+                                    text = "${disp.subtitle} · ${if (isDownloaded) mupaTr(id = "Unduhan", en = "Downloaded", zh = "已下载") else mupaTr(id = "Folder", en = "Folder", zh = "文件夹")}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -1145,13 +1347,21 @@ internal fun OfflinePlaylistBuilderSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 MupaSecondaryButton(
-                    text = if (pickedTracks.isEmpty()) "Simpan Kosong" else "Simpan (${pickedTracks.size})",
+                    text = if (pickedTracks.isEmpty()) {
+                        mupaTr(id = "Simpan Kosong", en = "Save Empty", zh = "保存空歌单")
+                    } else {
+                        mupaTr(
+                            id = "Simpan (${pickedTracks.size})",
+                            en = "Save (${pickedTracks.size})",
+                            zh = "保存 (${pickedTracks.size})",
+                        )
+                    },
                     enabled = canSave,
                     onClick = { onCreateAndSave(playlistName.trim(), pickedTracks, false) },
                     modifier = Modifier.weight(1f),
                 )
                 MupaPrimaryButton(
-                    text = "Simpan & Putar",
+                    text = mupaTr(id = "Simpan & Putar", en = "Save & Play", zh = "保存并播放"),
                     icon = Icons.Rounded.PlayArrow,
                     enabled = canSave && pickedTracks.isNotEmpty(),
                     onClick = { onCreateAndSave(playlistName.trim(), pickedTracks, true) },

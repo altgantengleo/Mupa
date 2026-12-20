@@ -166,6 +166,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaTheme
 import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.Track
@@ -325,7 +326,11 @@ internal fun FullNowPlayingContent(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "Ciutkan pemutar",
+                                contentDescription = mupaTr(
+                                    id = "Ciutkan pemutar",
+                                    en = "Collapse player",
+                                    zh = "收起播放器",
+                                ),
                                 tint = MupaPalette.LogoCream,
                                 modifier = Modifier.size(28.dp),
                             )
@@ -338,7 +343,19 @@ internal fun FullNowPlayingContent(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Translate,
-                                        contentDescription = if (showLyricsTranslation) "Matikan terjemahan lirik" else "Terjemahkan lirik ke Indonesia",
+                                        contentDescription = if (showLyricsTranslation) {
+                                            mupaTr(
+                                                id = "Matikan terjemahan lirik",
+                                                en = "Hide lyrics translation",
+                                                zh = "关闭歌词翻译",
+                                            )
+                                        } else {
+                                            mupaTr(
+                                                id = "Terjemahkan lirik ke Indonesia",
+                                                en = "Translate lyrics to Indonesian",
+                                                zh = "翻译为印尼语",
+                                            )
+                                        },
                                         tint = if (showLyricsTranslation) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
@@ -395,7 +412,7 @@ internal fun FullNowPlayingContent(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            text = playerState.queueSource.displayLabel,
+                            text = localizedQueueSourceLabel(playerState.queueSource),
                             style = MaterialTheme.typography.labelMedium,
                             color = MupaPalette.LogoCream.copy(alpha = 0.85f),
                             maxLines = 1,
@@ -408,14 +425,22 @@ internal fun FullNowPlayingContent(
                             if (audioOutput.isExternalConnected) {
                                 Icon(
                                     imageVector = audioOutput.icon,
-                                    contentDescription = "Output Audio",
+                                    contentDescription = mupaTr(
+                                        id = "Output Audio",
+                                        en = "Audio Output",
+                                        zh = "音频输出",
+                                    ),
                                     tint = Color(0xFF34D399),
                                     modifier = Modifier.size(13.dp),
                                 )
                             }
                             Text(
                                 text = if (audioOutput.isExternalConnected) {
-                                    audioOutput.activeDevice.name
+                                    when (audioOutput.activeDevice.name) {
+                                        "Headset Kabel" -> mupaTr(id = "Headset Kabel", en = "Wired Headset", zh = "有线耳机")
+                                        "Audio Bluetooth" -> mupaTr(id = "Audio Bluetooth", en = "Bluetooth Audio", zh = "蓝牙音频")
+                                        else -> audioOutput.activeDevice.name
+                                    }
                                 } else {
                                     disp.sourceLabel
                                 },
@@ -477,7 +502,11 @@ internal fun FullNowPlayingContent(
                                 } else {
                                     Icon(
                                         imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = "Muat ulang lirik",
+                                        contentDescription = mupaTr(
+                                            id = "Muat ulang lirik",
+                                            en = "Reload lyrics",
+                                            zh = "重新加载歌词",
+                                        ),
                                         tint = MupaPalette.LogoCream.copy(alpha = 0.88f),
                                         modifier = Modifier.size(20.dp),
                                     )
@@ -490,7 +519,11 @@ internal fun FullNowPlayingContent(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.MoreVert,
-                                contentDescription = "Menu pemutar",
+                                contentDescription = mupaTr(
+                                    id = "Menu pemutar",
+                                    en = "Player menu",
+                                    zh = "播放器菜单",
+                                ),
                                 tint = MupaPalette.LogoCream,
                             )
                         }
@@ -668,7 +701,11 @@ internal fun FullNowPlayingContent(
                     if (canOpenArtistCatalog) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = "Buka katalog $primaryArtistName",
+                            contentDescription = mupaTr(
+                                id = "Buka katalog $primaryArtistName",
+                                en = "Open $primaryArtistName catalog",
+                                zh = "查看 $primaryArtistName 作品",
+                            ),
                             tint = MupaPalette.LogoCream.copy(alpha = 0.58f),
                             modifier = Modifier.size(18.dp),
                         )
@@ -752,7 +789,7 @@ internal fun FullNowPlayingContent(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Shuffle,
-                        contentDescription = "Mode acak",
+                        contentDescription = mupaTr(id = "Mode acak", en = "Shuffle", zh = "随机播放"),
                         tint = if (playerState.isShuffleEnabled) MaterialTheme.colorScheme.primary else MupaPalette.LogoCream.copy(alpha = 0.72f),
                     )
                 }
@@ -765,7 +802,7 @@ internal fun FullNowPlayingContent(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipPrevious,
-                        contentDescription = "Lagu sebelumnya",
+                        contentDescription = mupaTr(id = "Lagu sebelumnya", en = "Previous track", zh = "上一首"),
                         tint = MupaPalette.LogoCream,
                         modifier = Modifier.size(34.dp),
                     )
@@ -805,7 +842,11 @@ internal fun FullNowPlayingContent(
                     } else {
                         Icon(
                             imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (playerState.isPlaying) "Jeda" else "Putar",
+                            contentDescription = if (playerState.isPlaying) {
+                                mupaTr(id = "Jeda", en = "Pause", zh = "暂停")
+                            } else {
+                                mupaTr(id = "Putar", en = "Play", zh = "播放")
+                            },
                             tint = MupaPalette.LogoCharcoal,
                             modifier = Modifier.size(36.dp),
                         )
@@ -820,7 +861,7 @@ internal fun FullNowPlayingContent(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "Lagu berikutnya",
+                        contentDescription = mupaTr(id = "Lagu berikutnya", en = "Next track", zh = "下一首"),
                         tint = MupaPalette.LogoCream,
                         modifier = Modifier.size(34.dp),
                     )
@@ -839,7 +880,7 @@ internal fun FullNowPlayingContent(
                     }
                     Icon(
                         imageVector = repeatIcon,
-                        contentDescription = "Mode ulangi",
+                        contentDescription = mupaTr(id = "Mode ulangi", en = "Repeat", zh = "循环模式"),
                         tint = if (playerState.repeatMode != RepeatMode.OFF) {
                             MaterialTheme.colorScheme.primary
                         } else {
@@ -859,15 +900,15 @@ internal fun FullNowPlayingContent(
             ) {
                 NowPlayingActionButton(
                     icon = Icons.Rounded.Lyrics,
-                    label = "Lirik",
-                    contentDesc = "Lirik",
+                    label = mupaTr(id = "Lirik", en = "Lyrics", zh = "歌词"),
+                    contentDesc = mupaTr(id = "Lirik", en = "Lyrics", zh = "歌词"),
                     active = showInlineLyrics,
                     onClick = onToggleLyrics,
                 )
                 NowPlayingActionButton(
                     icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                    label = "Antrean",
-                    contentDesc = "Antrean putar",
+                    label = mupaTr(id = "Antrean", en = "Queue", zh = "队列"),
+                    contentDesc = mupaTr(id = "Antrean putar", en = "Play queue", zh = "播放队列"),
                     active = playerState.activeOverlay == PlayerOverlayPane.QUEUE,
                     badgeCount = playerState.queue.size.takeIf { it > 0 },
                     onClick = onOpenQueue,
@@ -875,19 +916,39 @@ internal fun FullNowPlayingContent(
                 NowPlayingActionButton(
                     icon = Icons.Rounded.GraphicEq,
                     label = "EQ",
-                    contentDesc = "Equalizer 5-band",
+                    contentDesc = mupaTr(id = "Equalizer 5-band", en = "5-band equalizer", zh = "5段均衡器"),
                     active = playerState.activeOverlay == PlayerOverlayPane.EQUALIZER ||
                         playerState.eqPreset != com.xeno.mupa.playback.eq.EqPreset.FLAT,
                     onClick = onOpenEqualizer,
                 )
                 NowPlayingActionButton(
                     icon = Icons.Rounded.Movie,
-                    label = "Cinema",
-                    contentDesc = "Mode Cinema",
+                    label = mupaTr(id = "Cinema", en = "Cinema", zh = "影院"),
+                    contentDesc = mupaTr(id = "Mode Cinema", en = "Cinema mode", zh = "影院模式"),
                     active = playerState.isCinemaMode,
                     onClick = onOpenCinema,
                 )
             }
         }
     }
+}
+
+@Composable
+internal fun localizedQueueSourceLabel(source: com.xeno.mupa.core.model.QueueSource): String = when (source) {
+    is com.xeno.mupa.core.model.QueueSource.Radio -> mupaTr(
+        id = source.displayLabel,
+        en = "Radio from '${source.seedTitle}'",
+        zh = "'${source.seedTitle}' 电台",
+    )
+    is com.xeno.mupa.core.model.QueueSource.Artist -> mupaTr(
+        id = source.displayLabel,
+        en = "${source.artistName} Radio",
+        zh = "${source.artistName} 电台",
+    )
+    is com.xeno.mupa.core.model.QueueSource.Local -> if (source.label == "Pustaka Lokal") {
+        mupaTr(id = source.displayLabel, en = "Local Library", zh = "本地音乐库")
+    } else {
+        source.displayLabel
+    }
+    else -> source.displayLabel
 }

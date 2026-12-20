@@ -79,6 +79,7 @@ import com.xeno.mupa.core.designsystem.component.MupaSegmentedTabs
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.data.spotify.MupaSpotifyImporter
 import com.xeno.mupa.data.spotify.SpotifyCapturedSession
 import kotlinx.coroutines.delay
@@ -149,18 +150,22 @@ fun MupaSpotifyConnectDialog(
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Tutup",
+                                    contentDescription = mupaTr(id = "Tutup", en = "Close", zh = "关闭"),
                                     tint = MaterialTheme.colorScheme.onBackground,
                                 )
                             }
                             Column {
                                 Text(
-                                    text = "Hubungkan Spotify",
+                                    text = mupaTr(id = "Hubungkan Spotify", en = "Connect Spotify", zh = "连接 Spotify"),
                                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.onBackground,
                                 )
                                 Text(
-                                    text = "Impor playlist & Lagu Disukai ke Pustaka Mupa",
+                                    text = mupaTr(
+                                        id = "Impor playlist & Lagu Disukai ke Pustaka Mupa",
+                                        en = "Import playlists & Liked Songs to Mupa Library",
+                                        zh = "将歌单和喜欢的歌曲导入 Mupa 音乐库",
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -171,7 +176,10 @@ fun MupaSpotifyConnectDialog(
                     when (val current = state) {
                         SpotifyConnectUiState.Idle -> {
                             MupaSegmentedTabs(
-                                items = listOf("Akun Spotify", "Link Publik"),
+                                items = listOf(
+                                    mupaTr(id = "Akun Spotify", en = "Spotify Account", zh = "Spotify 账号"),
+                                    mupaTr(id = "Link Publik", en = "Public Link", zh = "公开链接"),
+                                ),
                                 selectedIndex = activeTab,
                                 onSelect = { activeTab = it },
                             )
@@ -205,9 +213,11 @@ fun MupaSpotifyConnectDialog(
                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
                                                 text = if (authState.isSignedIn) {
-                                                    authState.accountName.ifBlank { "Akun Spotify Tersambung" }
+                                                    authState.accountName.ifBlank {
+                                                        mupaTr(id = "Akun Spotify Tersambung", en = "Spotify Account Connected", zh = "已连接 Spotify 账号")
+                                                    }
                                                 } else {
-                                                    "Login Web Spotify (Publik & Privat)"
+                                                    mupaTr(id = "Login Web Spotify (Publik & Privat)", en = "Spotify Web Login (Public & Private)", zh = "Spotify 网页登录（公开与私密）")
                                                 },
                                                 style = MaterialTheme.typography.titleMedium,
                                                 color = MaterialTheme.colorScheme.onSurface,
@@ -215,15 +225,35 @@ fun MupaSpotifyConnectDialog(
                                             Text(
                                                 text = when {
                                                     authState.isSignedIn && authState.isTokenExpired && authState.canAutoRefresh ->
-                                                        "Token akan disegarkan otomatis saat sinkron · ketuk Sync 1-Ketuk"
+                                                        mupaTr(
+                                                            id = "Token akan disegarkan otomatis saat sinkron · ketuk Sync 1-Ketuk",
+                                                            en = "Token will auto-refresh on sync · tap 1-Tap Sync",
+                                                            zh = "同步时将自动刷新令牌 · 点击一键同步",
+                                                        )
                                                     authState.isSignedIn && authState.isTokenExpired ->
-                                                        "Sesi token perlu disegarkan · ketuk Perbarui Sesi"
+                                                        mupaTr(
+                                                            id = "Sesi token perlu disegarkan · ketuk Perbarui Sesi",
+                                                            en = "Session token needs refresh · tap Refresh",
+                                                            zh = "会话令牌需要刷新 · 点击刷新会话",
+                                                        )
                                                     authState.isSignedIn && authState.canAutoRefresh ->
-                                                        "Auto-refresh aktif · Search, Beranda & Sync 1-Ketuk"
+                                                        mupaTr(
+                                                            id = "Auto-refresh aktif · Search, Beranda & Sync 1-Ketuk",
+                                                            en = "Auto-refresh active · Search, Home & 1-Tap Sync",
+                                                            zh = "自动刷新已启用 · 搜索、首页与一键同步",
+                                                        )
                                                     authState.isSignedIn ->
-                                                        "Aktif untuk Search Spotify, Beranda Personal & Sync 1-Ketuk"
+                                                        mupaTr(
+                                                            id = "Aktif untuk Search Spotify, Beranda Personal & Sync 1-Ketuk",
+                                                            en = "Active for Spotify Search, Personal Home & 1-Tap Sync",
+                                                            zh = "已用于 Spotify 搜索、个性首页与一键同步",
+                                                        )
                                                     else ->
-                                                        "Aktifkan Search katalog Spotify, Beranda personal, & Sync Playlist/Liked Songs."
+                                                        mupaTr(
+                                                            id = "Aktifkan Search katalog Spotify, Beranda personal, & Sync Playlist/Liked Songs.",
+                                                            en = "Enable Spotify catalog search, personal Home, & playlist/Liked Songs sync.",
+                                                            zh = "开启 Spotify 曲库搜索、个性首页及歌单/喜欢歌曲同步。",
+                                                        )
                                                 },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = if (authState.isTokenExpired && !authState.canAutoRefresh) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -232,9 +262,17 @@ fun MupaSpotifyConnectDialog(
                                     }
 
                                     Text(
-                                        text = "• Sesi disimpan terenkripsi lokal (AES-256-GCM) tanpa API key.\n" +
-                                            "• Search Spotify berjalan paralel (timeout 2,5 dtk) dengan metadata bersih & cover HD.\n" +
-                                            "• Audio tetap diputar 100% lewat mesin audio Mupa (Offline-First / InnerTube / FLAC).",
+                                        text = mupaTr(
+                                            id = "• Sesi disimpan terenkripsi lokal (AES-256-GCM) tanpa API key.\n" +
+                                                "• Search Spotify berjalan paralel (timeout 2,5 dtk) dengan metadata bersih & cover HD.\n" +
+                                                "• Audio tetap diputar 100% lewat mesin audio Mupa (Offline-First / InnerTube / FLAC).",
+                                            en = "• Session is encrypted locally (AES-256-GCM) with no API key needed.\n" +
+                                                "• Spotify search runs in parallel (2.5s timeout) with clean metadata & HD covers.\n" +
+                                                "• Audio still plays 100% through Mupa's audio engine (Offline-First / InnerTube / FLAC).",
+                                            zh = "• 会话采用本地加密存储（AES-256-GCM），无需 API key。\n" +
+                                                "• Spotify 搜索并行执行（2.5 秒超时），提供清晰元数据与高清封面。\n" +
+                                                "• 音频仍 100% 通过 Mupa 音频引擎播放（Offline-First / InnerTube / FLAC）。",
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -258,7 +296,11 @@ fun MupaSpotifyConnectDialog(
                                             modifier = Modifier.fillMaxWidth().height(48.dp),
                                         ) {
                                             Text(
-                                                text = "Sync 1-Ketuk Playlist & Liked Songs",
+                                                text = mupaTr(
+                                                    id = "Sync 1-Ketuk Playlist & Liked Songs",
+                                                    en = "1-Tap Sync Playlists & Liked Songs",
+                                                    zh = "一键同步歌单与喜欢的歌曲",
+                                                ),
                                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                             )
                                         }
@@ -269,7 +311,11 @@ fun MupaSpotifyConnectDialog(
                                             modifier = Modifier.fillMaxWidth().height(44.dp),
                                         ) {
                                             Text(
-                                                text = if (isQuickSyncing) "Menyinkronkan Album & Artis…" else "Sync Album Tersimpan & Artis Diikuti",
+                                                text = if (isQuickSyncing) {
+                                                    mupaTr(id = "Menyinkronkan Album & Artis…", en = "Syncing Albums & Artists…", zh = "正在同步专辑与歌手…")
+                                                } else {
+                                                    mupaTr(id = "Sync Album Tersimpan & Artis Diikuti", en = "Sync Saved Albums & Followed Artists", zh = "同步已保存专辑与关注歌手")
+                                                },
                                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                             )
                                         }
@@ -282,14 +328,14 @@ fun MupaSpotifyConnectDialog(
                                                 shape = MupaRadii.Pill,
                                                 modifier = Modifier.weight(1f),
                                             ) {
-                                                Text("Perbarui Sesi", maxLines = 1)
+                                                Text(mupaTr(id = "Perbarui Sesi", en = "Refresh", zh = "刷新会话"), maxLines = 1)
                                             }
                                             OutlinedButton(
                                                 onClick = { viewModel.disconnectSpotifyAccount() },
                                                 shape = MupaRadii.Pill,
                                                 modifier = Modifier.weight(1f),
                                             ) {
-                                                Text("Putuskan", color = MaterialTheme.colorScheme.error, maxLines = 1)
+                                                Text(mupaTr(id = "Putuskan", en = "Disconnect", zh = "断开连接"), color = MaterialTheme.colorScheme.error, maxLines = 1)
                                             }
                                         }
                                     } else {
@@ -303,7 +349,7 @@ fun MupaSpotifyConnectDialog(
                                             modifier = Modifier.fillMaxWidth().height(48.dp),
                                         ) {
                                             Text(
-                                                text = "Masuk & Hubungkan Akun Spotify",
+                                                text = mupaTr(id = "Masuk & Hubungkan Akun Spotify", en = "Sign In & Connect Spotify Account", zh = "登录并连接 Spotify 账号"),
                                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                             )
                                         }
@@ -337,12 +383,16 @@ fun MupaSpotifyConnectDialog(
                                         }
                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
-                                                text = "Impor Cepat via Link Publik",
+                                                text = mupaTr(id = "Impor Cepat via Link Publik", en = "Quick Import via Public Link", zh = "通过公开链接快速导入"),
                                                 style = MaterialTheme.typography.titleMedium,
                                                 color = MaterialTheme.colorScheme.onSurface,
                                             )
                                             Text(
-                                                text = "Tanpa login! Tempel tautan playlist atau album publik Spotify.",
+                                                text = mupaTr(
+                                                    id = "Tanpa login! Tempel tautan playlist atau album publik Spotify.",
+                                                    en = "No login required! Paste a public Spotify playlist or album link.",
+                                                    zh = "无需登录！粘贴公开的 Spotify 歌单或专辑链接。",
+                                                ),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
@@ -352,7 +402,7 @@ fun MupaSpotifyConnectDialog(
                                     OutlinedTextField(
                                         value = linkDraft,
                                         onValueChange = { linkDraft = it },
-                                        label = { Text("Tautan Spotify") },
+                                        label = { Text(mupaTr(id = "Tautan Spotify", en = "Spotify Link", zh = "Spotify 链接")) },
                                         placeholder = { Text("https://open.spotify.com/playlist/...") },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth(),
@@ -369,7 +419,7 @@ fun MupaSpotifyConnectDialog(
                                         modifier = Modifier.fillMaxWidth().height(48.dp),
                                     ) {
                                         Text(
-                                            text = "Ambil & Impor ke Pustaka",
+                                            text = mupaTr(id = "Ambil & Impor ke Pustaka", en = "Fetch & Import to Library", zh = "获取并导入音乐库"),
                                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                         )
                                     }
@@ -403,19 +453,32 @@ fun MupaSpotifyConnectDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
+                                    val accountSuffix = current.accountName?.let { " · $it" }.orEmpty()
                                     Text(
-                                        text = "Terhubung${current.accountName?.let { " · $it" }.orEmpty()}",
+                                        text = mupaTr(
+                                            id = "Terhubung$accountSuffix",
+                                            en = "Connected$accountSuffix",
+                                            zh = "已连接$accountSuffix",
+                                        ),
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = SpotifyAccent,
                                     )
                                     Text(
-                                        text = "Pilih playlist yang ingin diimpor (${current.selectedIds.size} dipilih)",
+                                        text = mupaTr(
+                                            id = "Pilih playlist yang ingin diimpor (${current.selectedIds.size} dipilih)",
+                                            en = "Select playlists to import (${current.selectedIds.size} selected)",
+                                            zh = "选择要导入的歌单（已选 ${current.selectedIds.size} 项）",
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                                 Text(
-                                    text = if (current.selectedIds.size == current.playlists.size) "Batal semua" else "Pilih semua",
+                                    text = if (current.selectedIds.size == current.playlists.size) {
+                                        mupaTr(id = "Batal semua", en = "Deselect all", zh = "取消全选")
+                                    } else {
+                                        mupaTr(id = "Pilih semua", en = "Select all", zh = "全选")
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier
@@ -501,13 +564,16 @@ fun MupaSpotifyConnectDialog(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
+                                            val trackCountText = pl.trackCount?.let { count ->
+                                                mupaTr(id = "$count lagu", en = "$count songs", zh = "$count 首歌曲")
+                                            }
                                             val meta = buildString {
-                                                pl.trackCount?.let { append("$it lagu") }
+                                                trackCountText?.let { append(it) }
                                                 if (!pl.subtitle.isNullOrBlank()) {
                                                     if (isNotEmpty()) append(" · ")
                                                     append(pl.subtitle)
                                                 }
-                                            }.ifEmpty { "Playlist Spotify" }
+                                            }.ifEmpty { mupaTr(id = "Playlist Spotify", en = "Spotify Playlist", zh = "Spotify 歌单") }
                                             Text(
                                                 text = meta,
                                                 style = MaterialTheme.typography.bodySmall,
@@ -554,12 +620,19 @@ fun MupaSpotifyConnectDialog(
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Text(
-                                        text = "Tujuan Lagu Disukai Spotify",
+                                        text = mupaTr(
+                                            id = "Tujuan Lagu Disukai Spotify",
+                                            en = "Spotify Liked Songs Destination",
+                                            zh = "Spotify 喜欢歌曲的导入位置",
+                                        ),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
                                     MupaSegmentedTabs(
-                                        items = listOf("Favorit Mupa", "Playlist Terpisah"),
+                                        items = listOf(
+                                            mupaTr(id = "Favorit Mupa", en = "Mupa Favorites", zh = "Mupa 收藏"),
+                                            mupaTr(id = "Playlist Terpisah", en = "Separate Playlist", zh = "独立歌单"),
+                                        ),
                                         selectedIndex = if (current.likedTarget == com.xeno.mupa.data.spotify.SpotifyLikedImportTarget.MUPA_FAVORITES) 0 else 1,
                                         onSelect = { idx ->
                                             viewModel.setLikedImportTarget(
@@ -585,7 +658,11 @@ fun MupaSpotifyConnectDialog(
                                 modifier = Modifier.fillMaxWidth().height(48.dp),
                             ) {
                                 Text(
-                                    text = "Impor ${current.selectedIds.size} Playlist ke Pustaka Mupa",
+                                    text = mupaTr(
+                                        id = "Impor ${current.selectedIds.size} Playlist ke Pustaka Mupa",
+                                        en = "Import ${current.selectedIds.size} Playlists to Mupa Library",
+                                        zh = "导入 ${current.selectedIds.size} 个歌单到 Mupa 音乐库",
+                                    ),
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 )
                             }
@@ -651,22 +728,38 @@ fun MupaSpotifyConnectDialog(
                                         modifier = Modifier.size(28.dp),
                                     )
                                     Text(
-                                        text = "Impor Selesai!",
+                                        text = mupaTr(id = "Impor Selesai!", en = "Import Complete!", zh = "导入完成！"),
                                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
                                 }
-                                val summaryDetail = buildString {
-                                    val parts = mutableListOf<String>()
-                                    if (current.summary.addedToFavoritesCount > 0) {
-                                        parts += "${current.summary.addedToFavoritesCount} lagu ke Favorit"
-                                    }
-                                    if (current.summary.importedPlaylists.isNotEmpty()) {
-                                        parts += "${current.summary.importedPlaylists.size} playlist"
-                                    }
-                                    append(parts.joinToString(" & ").ifEmpty { "${current.summary.totalMatchedTracks} lagu" })
-                                    append(" (${current.summary.totalMatchedTracks}/${current.summary.totalSourceTracks} cocok) berhasil disimpan ke Pustaka Mupa.")
-                                }
+                                val favPart = if (current.summary.addedToFavoritesCount > 0) {
+                                    mupaTr(
+                                        id = "${current.summary.addedToFavoritesCount} lagu ke Favorit",
+                                        en = "${current.summary.addedToFavoritesCount} songs to Favorites",
+                                        zh = "${current.summary.addedToFavoritesCount} 首歌曲已加入收藏",
+                                    )
+                                } else null
+                                val playlistPart = if (current.summary.importedPlaylists.isNotEmpty()) {
+                                    mupaTr(
+                                        id = "${current.summary.importedPlaylists.size} playlist",
+                                        en = "${current.summary.importedPlaylists.size} playlists",
+                                        zh = "${current.summary.importedPlaylists.size} 个歌单",
+                                    )
+                                } else null
+                                val fallbackPart = mupaTr(
+                                    id = "${current.summary.totalMatchedTracks} lagu",
+                                    en = "${current.summary.totalMatchedTracks} songs",
+                                    zh = "${current.summary.totalMatchedTracks} 首歌曲",
+                                )
+                                val joinedParts = listOfNotNull(favPart, playlistPart)
+                                    .joinToString(mupaTr(id = " & ", en = " & ", zh = " 和 "))
+                                    .ifEmpty { fallbackPart }
+                                val summaryDetail = mupaTr(
+                                    id = "$joinedParts (${current.summary.totalMatchedTracks}/${current.summary.totalSourceTracks} cocok) berhasil disimpan ke Pustaka Mupa.",
+                                    en = "$joinedParts (${current.summary.totalMatchedTracks}/${current.summary.totalSourceTracks} matched) saved to Mupa Library.",
+                                    zh = "$joinedParts（匹配 ${current.summary.totalMatchedTracks}/${current.summary.totalSourceTracks}）已保存到 Mupa 音乐库。",
+                                )
                                 Text(
                                     text = summaryDetail,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -693,7 +786,7 @@ fun MupaSpotifyConnectDialog(
                                     modifier = Modifier.fillMaxWidth().height(46.dp),
                                 ) {
                                     Text(
-                                        text = "Selesai & Lihat di Pustaka",
+                                        text = mupaTr(id = "Selesai & Lihat di Pustaka", en = "Done & View Library", zh = "完成并查看音乐库"),
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                     )
                                 }
@@ -719,7 +812,7 @@ fun MupaSpotifyConnectDialog(
                                         modifier = Modifier.size(26.dp),
                                     )
                                     Text(
-                                        text = "Gagal Menghubungkan",
+                                        text = mupaTr(id = "Gagal Menghubungkan", en = "Connection Failed", zh = "连接失败"),
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
@@ -734,7 +827,7 @@ fun MupaSpotifyConnectDialog(
                                     shape = MupaRadii.Pill,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Text("Coba Lagi")
+                                    Text(mupaTr(id = "Coba Lagi", en = "Try Again", zh = "重试"))
                                 }
                             }
                         }
@@ -944,15 +1037,27 @@ private fun MupaSpotifyWebView(
         ) {
             Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = if (popupWebView != null) "Verifikasi Masuk" else "Masuk ke Spotify",
+                    text = if (popupWebView != null) {
+                        mupaTr(id = "Verifikasi Masuk", en = "Verify Sign-In", zh = "登录验证")
+                    } else {
+                        mupaTr(id = "Masuk ke Spotify", en = "Sign In to Spotify", zh = "登录 Spotify")
+                    },
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     text = if (desktopSwitched) {
-                        "Login berhasil! Sedang membaca pustaka Spotify…"
+                        mupaTr(
+                            id = "Login berhasil! Sedang membaca pustaka Spotify…",
+                            en = "Signed in! Reading your Spotify library…",
+                            zh = "登录成功！正在读取 Spotify 音乐库…",
+                        )
                     } else {
-                        "Masuk seperti biasa; setelah berhasil Mupa akan otomatis membaca playlist-mu."
+                        mupaTr(
+                            id = "Masuk seperti biasa; setelah berhasil Mupa akan otomatis membaca playlist-mu.",
+                            en = "Sign in as usual; once done, Mupa will automatically read your playlists.",
+                            zh = "正常登录即可，完成后 Mupa 将自动读取你的歌单。",
+                        )
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -972,7 +1077,7 @@ private fun MupaSpotifyWebView(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = "Batal",
+                    contentDescription = mupaTr(id = "Batal", en = "Cancel", zh = "取消"),
                     tint = MaterialTheme.colorScheme.onSurface,
                 )
             }

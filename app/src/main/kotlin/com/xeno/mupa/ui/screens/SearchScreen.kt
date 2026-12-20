@@ -150,6 +150,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaSpacing
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.domain.MusicSource
 import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.Artist
@@ -180,6 +181,35 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
+@Composable
+private fun SearchRegion.localizedDisplayName(): String = when (this) {
+    SearchRegion.INDONESIA -> mupaTr(id = "Indonesia", en = "Indonesia", zh = "印度尼西亚")
+    SearchRegion.GLOBAL -> mupaTr(id = "Global", en = "Global", zh = "全球")
+    SearchRegion.CHINA -> mupaTr(id = "China", en = "China", zh = "中国")
+    SearchRegion.JAPAN -> mupaTr(id = "Jepang", en = "Japan", zh = "日本")
+    SearchRegion.KOREA -> mupaTr(id = "Korea", en = "Korea", zh = "韩国")
+    SearchRegion.UNITED_STATES -> mupaTr(id = "Amerika Serikat", en = "United States", zh = "美国")
+    SearchRegion.UNITED_KINGDOM -> mupaTr(id = "Inggris", en = "United Kingdom", zh = "英国")
+    SearchRegion.MALAYSIA -> mupaTr(id = "Malaysia", en = "Malaysia", zh = "马来西亚")
+    SearchRegion.INDIA -> mupaTr(id = "India", en = "India", zh = "印度")
+}
+
+@Composable
+private fun SearchScope.localizedLabel(): String = when (this) {
+    SearchScope.ALL -> mupaTr(id = "Semua", en = "All", zh = "全部")
+    SearchScope.SONGS -> mupaTr(id = "Lagu", en = "Songs", zh = "歌曲")
+    SearchScope.ALBUMS -> mupaTr(id = "Album", en = "Albums", zh = "专辑")
+    SearchScope.PLAYLISTS -> mupaTr(id = "Playlist", en = "Playlists", zh = "歌单")
+    SearchScope.ARTISTS -> mupaTr(id = "Artis", en = "Artists", zh = "艺人")
+}
+
+@Composable
+private fun SearchSmartFilter.localizedLabel(): String = when (this) {
+    SearchSmartFilter.OFFICIAL_CLEAN -> mupaTr(id = "Cerdas · Resmi", en = "Smart · Official", zh = "智能 · 官方")
+    SearchSmartFilter.ALL_VERSIONS -> mupaTr(id = "Semua Versi", en = "All Versions", zh = "全部版本")
+    SearchSmartFilter.REMIX_LIVE -> mupaTr(id = "Remix & Live", en = "Remix & Live", zh = "Remix 与现场")
+}
 
 private enum class SearchViewLayer {
     RESULTS,
@@ -257,8 +287,8 @@ fun SearchScreen(
 
     MupaFilterSheet(
         visible = showRegionSheet,
-        title = "Wilayah Pencarian",
-        options = SearchRegion.entries.map { "${it.displayName} (${it.shortBadge})" },
+        title = mupaTr(id = "Wilayah Pencarian", en = "Search Region", zh = "搜索地区"),
+        options = SearchRegion.entries.map { "${it.localizedDisplayName()} (${it.shortBadge})" },
         selectedIndex = SearchRegion.entries.indexOf(uiState.searchRegion).coerceAtLeast(0),
         onSelect = { idx ->
             SearchRegion.entries.getOrNull(idx)?.let(onSelectSearchRegion)
@@ -581,7 +611,7 @@ private fun SearchMainResultsView(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Public,
-                                contentDescription = "Wilayah pencarian",
+                                contentDescription = mupaTr(id = "Wilayah pencarian", en = "Search region", zh = "搜索地区"),
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(15.dp),
                             )
@@ -632,7 +662,7 @@ private fun SearchMainResultsView(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.GraphicEq,
-                        contentDescription = "Kenali lagu di sekitar",
+                        contentDescription = mupaTr(id = "Kenali lagu di sekitar", en = "Identify nearby song", zh = "听歌识曲"),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(22.dp),
                     )
@@ -704,7 +734,7 @@ private fun SearchMainResultsView(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Tutup saran pencarian",
+                            contentDescription = mupaTr(id = "Tutup saran pencarian", en = "Dismiss search suggestions", zh = "关闭搜索建议"),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp),
                         )
@@ -714,7 +744,7 @@ private fun SearchMainResultsView(
 
             MupaChipRow {
                 MupaSegmentedTabs(
-                    items = SearchScope.entries.map { it.label },
+                    items = SearchScope.entries.map { it.localizedLabel() },
                     selectedIndex = uiState.activeScope.ordinal,
                     onSelect = { idx -> onSelectScope(SearchScope.entries[idx]) },
                     minimal = true,
@@ -735,7 +765,7 @@ private fun SearchMainResultsView(
             ) {
                 MupaChipRow {
                     MupaSegmentedTabs(
-                        items = SearchSmartFilter.entries.map { it.label },
+                        items = SearchSmartFilter.entries.map { it.localizedLabel() },
                         selectedIndex = rawUiState.smartFilter.ordinal,
                         onSelect = { idx -> onSelectSmartFilter(SearchSmartFilter.entries[idx]) },
                         minimal = true,
@@ -827,7 +857,11 @@ private fun SearchMainResultsView(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = "Lagu · ${disp.subtitle}",
+                                        text = mupaTr(
+                                            id = "Lagu · ${disp.subtitle}",
+                                            en = "Song · ${disp.subtitle}",
+                                            zh = "歌曲 · ${disp.subtitle}",
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -844,7 +878,11 @@ private fun SearchMainResultsView(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.MoreVert,
-                                            contentDescription = "Opsi ${disp.title}",
+                                            contentDescription = mupaTr(
+                                                id = "Opsi ${disp.title}",
+                                                en = "Options for ${disp.title}",
+                                                zh = "${disp.title} 的选项",
+                                            ),
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(18.dp),
                                         )
@@ -855,7 +893,11 @@ private fun SearchMainResultsView(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Hapus ${disp.title}",
+                                            contentDescription = mupaTr(
+                                                id = "Hapus ${disp.title}",
+                                                en = "Remove ${disp.title}",
+                                                zh = "移除 ${disp.title}",
+                                            ),
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(18.dp),
                                         )
@@ -905,7 +947,11 @@ private fun SearchMainResultsView(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Close,
-                                                contentDescription = "Hapus $recent",
+                                                contentDescription = mupaTr(
+                                                    id = "Hapus $recent",
+                                                    en = "Remove $recent",
+                                                    zh = "移除 $recent",
+                                                ),
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(14.dp),
                                             )
@@ -951,8 +997,12 @@ private fun SearchMainResultsView(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 MupaSectionHeader(
-                                    title = "Scene Untukmu",
-                                    subtitle = "Dibentuk otomatis dari seleramu di perangkat",
+                                    title = mupaTr(id = "Scene Untukmu", en = "Scenes for You", zh = "为你推荐场景"),
+                                    subtitle = mupaTr(
+                                        id = "Dibentuk otomatis dari seleramu di perangkat",
+                                        en = "Built on-device from your listening taste",
+                                        zh = "根据你的本地听歌偏好自动生成",
+                                    ),
                                 )
                                 LazyRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -976,8 +1026,12 @@ private fun SearchMainResultsView(
                     if (uiState.trendingArtists.isNotEmpty()) {
                         item(key = "top10_famous_artists_header") {
                             MupaSectionHeader(
-                                title = "Top 10 Artis Terkenal",
-                                subtitle = "Artis paling populer sekarang · ketuk untuk diskografi resmi",
+                                title = mupaTr(id = "Top 10 Artis Terkenal", en = "Top 10 Popular Artists", zh = "热门艺人 Top 10"),
+                                subtitle = mupaTr(
+                                    id = "Artis paling populer sekarang · ketuk untuk diskografi resmi",
+                                    en = "Trending artists now · tap for official discography",
+                                    zh = "当前热门艺人 · 点击查看官方作品",
+                                ),
                                 modifier = Modifier.padding(top = 14.dp, bottom = 4.dp),
                             )
                         }
@@ -1040,9 +1094,13 @@ private fun SearchMainResultsView(
                     if (uiState.trendingTracks.isNotEmpty()) {
                         item(key = "trending_header") {
                             MupaSectionHeader(
-                                title = "Top 10 Lagu Teratas",
-                                subtitle = "Hits terkenal global saat ini · ketuk untuk putar",
-                                actionText = "Putar semua",
+                                title = mupaTr(id = "Top 10 Lagu Teratas", en = "Top 10 Songs", zh = "热门歌曲 Top 10"),
+                                subtitle = mupaTr(
+                                    id = "Hits terkenal global saat ini · ketuk untuk putar",
+                                    en = "Top global hits right now · tap to play",
+                                    zh = "当前全球热门金曲 · 点击播放",
+                                ),
+                                actionText = mupaTr(id = "Putar semua", en = "Play all", zh = "播放全部"),
                                 onActionClick = { onPlayTrack(uiState.trendingTracks, 0) },
                                 modifier = Modifier.padding(top = 14.dp, bottom = 4.dp),
                             )
@@ -1072,13 +1130,27 @@ private fun SearchMainResultsView(
                         if (uiState.source == AudioSourceType.LOCAL) {
                             MupaEmptyState(
                                 icon = Icons.Rounded.LibraryMusic,
-                                title = if (uiState.query.isBlank()) "Pustaka lokal kosong" else "Tidak ditemukan di Lokal",
-                                subtitle = if (uiState.query.isBlank()) {
-                                    "Belum ada lagu lokal yang di-import ke Mupa."
+                                title = if (uiState.query.isBlank()) {
+                                    mupaTr(id = "Pustaka lokal kosong", en = "Local library is empty", zh = "本地曲库为空")
                                 } else {
-                                    "Tidak ada lagu lokal yang cocok dengan \"${uiState.query}\"."
+                                    mupaTr(id = "Tidak ditemukan di Lokal", en = "Not found in Local", zh = "本地未找到")
                                 },
-                                actionLabel = if (uiState.query.isBlank()) "Import Lagu" else null,
+                                subtitle = if (uiState.query.isBlank()) {
+                                    mupaTr(
+                                        id = "Belum ada lagu lokal yang di-import ke Mupa.",
+                                        en = "No local songs imported into Mupa yet.",
+                                        zh = "尚未向 Mupa 导入本地歌曲。",
+                                    )
+                                } else {
+                                    mupaTr(
+                                        id = "Tidak ada lagu lokal yang cocok dengan \"${uiState.query}\".",
+                                        en = "No local songs match \"${uiState.query}\".",
+                                        zh = "没有匹配 \"${uiState.query}\" 的本地歌曲。",
+                                    )
+                                },
+                                actionLabel = if (uiState.query.isBlank()) {
+                                    mupaTr(id = "Import Lagu", en = "Import Songs", zh = "导入歌曲")
+                                } else null,
                                 onAction = if (uiState.query.isBlank()) onImportLocalFiles else null,
                                 modifier = Modifier.padding(top = 16.dp),
                             )
@@ -1091,12 +1163,20 @@ private fun SearchMainResultsView(
                                 com.xeno.mupa.ui.components.MupaPoppingMascot(
                                     pose = com.xeno.mupa.ui.components.MiyuPose.CHIBI_BOX,
                                     size = 92.dp,
-                                    quips = listOf("Gak ketemu nih~", "Coba Mode Max Search!", ":3"),
+                                    quips = listOf(
+                                        mupaTr(id = "Gak ketemu nih~", en = "Not found~", zh = "没找到呢~"),
+                                        mupaTr(id = "Coba Mode Max Search!", en = "Try Max Search!", zh = "试试最大搜索！"),
+                                        ":3",
+                                    ),
                                 )
                                 MupaEmptyState(
                                     icon = Icons.Rounded.Search,
-                                    title = "Tidak ada hasil standar",
-                                    subtitle = "Coba kata kunci lain atau aktifkan Mode Max Search untuk menyisir hingga 120 hasil lintas semua katalog.",
+                                    title = mupaTr(id = "Tidak ada hasil standar", en = "No standard results", zh = "无标准搜索结果"),
+                                    subtitle = mupaTr(
+                                        id = "Coba kata kunci lain atau aktifkan Mode Max Search untuk menyisir hingga 120 hasil lintas semua katalog.",
+                                        en = "Try another keyword or enable Max Search Mode to scan up to 120 results across all catalogs.",
+                                        zh = "换个关键词，或开启最大搜索模式跨曲库扫描最多 120 条结果。",
+                                    ),
                                 )
                                 if (uiState.query.isNotBlank()) {
                                     ModeMaxSearchFooterCard(
@@ -1134,7 +1214,11 @@ private fun SearchMainResultsView(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
-                                    text = "Menampilkan hasil untuk \"$corrected\"",
+                                    text = mupaTr(
+                                        id = "Menampilkan hasil untuk \"$corrected\"",
+                                        en = "Showing results for \"$corrected\"",
+                                        zh = "显示 \"$corrected\" 的结果",
+                                    ),
                                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 2,
@@ -1243,11 +1327,23 @@ private fun SearchMainResultsView(
                             if (quickTopTracks.isNotEmpty()) {
                                 item(key = "quick_top_tracks_header") {
                                     MupaSectionHeader(
-                                        title = if (topArtist != null) "Lagu Populer ${topArtist.name}" else "Lagu Teratas",
-                                        subtitle = if (uiState.smartFilter == SearchSmartFilter.OFFICIAL_CLEAN) {
-                                            "Disaring resmi · bebas karaoke & re-upload"
+                                        title = if (topArtist != null) {
+                                            mupaTr(
+                                                id = "Lagu Populer ${topArtist.name}",
+                                                en = "Popular by ${topArtist.name}",
+                                                zh = "${topArtist.name} 的热门歌曲",
+                                            )
                                         } else {
-                                            uiState.smartFilter.label
+                                            mupaTr(id = "Lagu Teratas", en = "Top Songs", zh = "热门歌曲")
+                                        },
+                                        subtitle = if (uiState.smartFilter == SearchSmartFilter.OFFICIAL_CLEAN) {
+                                            mupaTr(
+                                                id = "Disaring resmi · bebas karaoke & re-upload",
+                                                en = "Official filter · no karaoke or re-uploads",
+                                                zh = "已过滤非官方版本 · 去除伴奏与搬运",
+                                            )
+                                        } else {
+                                            uiState.smartFilter.localizedLabel()
                                         },
                                         modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
                                     )
@@ -1277,7 +1373,11 @@ private fun SearchMainResultsView(
                             if (otherArtists.isNotEmpty()) {
                                 item(key = "artists_strip_header") {
                                     MupaSectionHeader(
-                                        title = if (topArtist != null) "Artis Terkait" else "Artis",
+                                        title = if (topArtist != null) {
+                                            mupaTr(id = "Artis Terkait", en = "Related Artists", zh = "相关艺人")
+                                        } else {
+                                            mupaTr(id = "Artis", en = "Artists", zh = "艺人")
+                                        },
                                         modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
                                     )
                                 }
@@ -1303,9 +1403,23 @@ private fun SearchMainResultsView(
                             if (uiState.releases.isNotEmpty()) {
                                 item(key = "releases_header") {
                                     MupaSectionHeader(
-                                        title = "Album & EP (${uiState.releases.size})",
-                                        subtitle = if (topArtist != null) "Album, EP & single terkait ${topArtist.name}" else "Deezer · iTunes · YouTube Music · Audius",
-                                        actionText = if (uiState.releases.size > 6) "Semua" else null,
+                                        title = mupaTr(
+                                            id = "Album & EP (${uiState.releases.size})",
+                                            en = "Albums & EPs (${uiState.releases.size})",
+                                            zh = "专辑与 EP (${uiState.releases.size})",
+                                        ),
+                                        subtitle = if (topArtist != null) {
+                                            mupaTr(
+                                                id = "Album, EP & single terkait ${topArtist.name}",
+                                                en = "Albums, EPs & singles by ${topArtist.name}",
+                                                zh = "${topArtist.name} 的相关专辑、EP 与单曲",
+                                            )
+                                        } else {
+                                            "Deezer · iTunes · YouTube Music · Audius"
+                                        },
+                                        actionText = if (uiState.releases.size > 6) {
+                                            mupaTr(id = "Semua", en = "All", zh = "全部")
+                                        } else null,
                                         onActionClick = if (uiState.releases.size > 6) ({ onSelectScope(SearchScope.ALBUMS) }) else null,
                                         modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
                                     )
@@ -1332,9 +1446,19 @@ private fun SearchMainResultsView(
                             if (uiState.publicPlaylists.isNotEmpty()) {
                                 item(key = "public_playlists_header") {
                                     MupaSectionHeader(
-                                        title = "Playlist Publik (${uiState.publicPlaylists.size})",
-                                        subtitle = "Kurasi komunitas siap putar penuh",
-                                        actionText = if (uiState.publicPlaylists.size > 4) "Semua" else null,
+                                        title = mupaTr(
+                                            id = "Playlist Publik (${uiState.publicPlaylists.size})",
+                                            en = "Public Playlists (${uiState.publicPlaylists.size})",
+                                            zh = "公开歌单 (${uiState.publicPlaylists.size})",
+                                        ),
+                                        subtitle = mupaTr(
+                                            id = "Kurasi komunitas siap putar penuh",
+                                            en = "Community playlists ready to play",
+                                            zh = "社区精选，立即可播",
+                                        ),
+                                        actionText = if (uiState.publicPlaylists.size > 4) {
+                                            mupaTr(id = "Semua", en = "All", zh = "全部")
+                                        } else null,
                                         onActionClick = if (uiState.publicPlaylists.size > 4) ({ onSelectScope(SearchScope.PLAYLISTS) }) else null,
                                         modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
                                     )
@@ -1353,7 +1477,7 @@ private fun SearchMainResultsView(
                                                 title = pl.title,
                                                 artistName = pl.creatorName,
                                                 artworkUrl = pl.artworkUrl,
-                                                releaseType = "Playlist",
+                                                releaseType = mupaTr(id = "Playlist", en = "Playlist", zh = "歌单"),
                                                 trackCount = pl.trackCount,
                                             )
                                             ReleaseCardCompact(
@@ -1374,11 +1498,19 @@ private fun SearchMainResultsView(
                             if (remainingTracks.isNotEmpty()) {
                                 item(key = "tracks_header") {
                                     MupaSectionHeader(
-                                        title = "Lagu Lainnya",
+                                        title = mupaTr(id = "Lagu Lainnya", en = "More Songs", zh = "更多歌曲"),
                                         subtitle = if (uiState.isMaxSearchMode) {
-                                            "${uiState.results.size} total lagu · Mode Max Search"
+                                            mupaTr(
+                                                id = "${uiState.results.size} total lagu · Mode Max Search",
+                                                en = "${uiState.results.size} total songs · Max Search Mode",
+                                                zh = "共 ${uiState.results.size} 首歌曲 · 最大搜索模式",
+                                            )
                                         } else {
-                                            "${uiState.results.size} lagu tersaring cerdas"
+                                            mupaTr(
+                                                id = "${uiState.results.size} lagu tersaring cerdas",
+                                                en = "${uiState.results.size} smart-filtered songs",
+                                                zh = "${uiState.results.size} 首智能筛选歌曲",
+                                            )
                                         },
                                         modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
                                     )
@@ -1421,11 +1553,19 @@ private fun SearchMainResultsView(
                         SearchScope.SONGS -> {
                             item(key = "songs_only_header") {
                                 MupaSectionHeader(
-                                    title = "Lagu",
+                                    title = mupaTr(id = "Lagu", en = "Songs", zh = "歌曲"),
                                     subtitle = if (uiState.isMaxSearchMode) {
-                                        "${uiState.results.size} hasil · Mode Max Search"
+                                        mupaTr(
+                                            id = "${uiState.results.size} hasil · Mode Max Search",
+                                            en = "${uiState.results.size} results · Max Search Mode",
+                                            zh = "${uiState.results.size} 条结果 · 最大搜索模式",
+                                        )
                                     } else {
-                                        "${uiState.results.size} hasil"
+                                        mupaTr(
+                                            id = "${uiState.results.size} hasil",
+                                            en = "${uiState.results.size} results",
+                                            zh = "${uiState.results.size} 条结果",
+                                        )
                                     },
                                     modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
                                 )
@@ -1466,8 +1606,12 @@ private fun SearchMainResultsView(
                                 item(key = "artists_empty") {
                                     MupaEmptyState(
                                         icon = Icons.Rounded.Person,
-                                        title = "Artis tidak ditemukan",
-                                        subtitle = "Coba ketik nama artis lengkap untuk \"${uiState.query}\".",
+                                        title = mupaTr(id = "Artis tidak ditemukan", en = "Artist not found", zh = "未找到艺人"),
+                                        subtitle = mupaTr(
+                                            id = "Coba ketik nama artis lengkap untuk \"${uiState.query}\".",
+                                            en = "Try typing the full artist name for \"${uiState.query}\".",
+                                            zh = "请尝试输入 \"${uiState.query}\" 的完整艺人名称。",
+                                        ),
                                         modifier = Modifier.padding(top = 16.dp),
                                     )
                                 }
@@ -1489,16 +1633,24 @@ private fun SearchMainResultsView(
                                 item(key = "albums_empty") {
                                     MupaEmptyState(
                                         icon = Icons.Rounded.Album,
-                                        title = "Rilisan / album tidak ditemukan",
-                                        subtitle = "Belum ada album atau EP yang cocok untuk \"${uiState.query}\".",
+                                        title = mupaTr(id = "Rilisan / album tidak ditemukan", en = "No releases or albums found", zh = "未找到发行 / 专辑"),
+                                        subtitle = mupaTr(
+                                            id = "Belum ada album atau EP yang cocok untuk \"${uiState.query}\".",
+                                            en = "No albums or EPs match \"${uiState.query}\".",
+                                            zh = "没有匹配 \"${uiState.query}\" 的专辑或 EP。",
+                                        ),
                                         modifier = Modifier.padding(top = 16.dp),
                                     )
                                 }
                             } else {
                                 item(key = "albums_count_header") {
                                     MupaSectionHeader(
-                                        title = "Album & EP",
-                                        subtitle = "${uiState.releases.size} rilisan dari 4 sumber katalog",
+                                        title = mupaTr(id = "Album & EP", en = "Albums & EPs", zh = "专辑与 EP"),
+                                        subtitle = mupaTr(
+                                            id = "${uiState.releases.size} rilisan dari 4 sumber katalog",
+                                            en = "${uiState.releases.size} releases from 4 catalog sources",
+                                            zh = "来自 4 个曲库的 ${uiState.releases.size} 张发行",
+                                        ),
                                         modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
                                     )
                                 }
@@ -1519,16 +1671,24 @@ private fun SearchMainResultsView(
                                 item(key = "playlists_empty") {
                                     MupaEmptyState(
                                         icon = Icons.Rounded.LibraryMusic,
-                                        title = "Playlist publik tidak ditemukan",
-                                        subtitle = "Coba cari genre seperti phonk, montagem, anime, atau galau.",
+                                        title = mupaTr(id = "Playlist publik tidak ditemukan", en = "No public playlists found", zh = "未找到公开歌单"),
+                                        subtitle = mupaTr(
+                                            id = "Coba cari genre seperti phonk, montagem, anime, atau galau.",
+                                            en = "Try genres like phonk, montagem, anime, or chill.",
+                                            zh = "试试搜索 phonk、montagem、动漫或抒情等曲风。",
+                                        ),
                                         modifier = Modifier.padding(top = 16.dp),
                                     )
                                 }
                             } else {
                                 item(key = "playlists_count_header") {
                                     MupaSectionHeader(
-                                        title = "Playlist Publik",
-                                        subtitle = "${uiState.publicPlaylists.size} playlist komunitas siap dibuka",
+                                        title = mupaTr(id = "Playlist Publik", en = "Public Playlists", zh = "公开歌单"),
+                                        subtitle = mupaTr(
+                                            id = "${uiState.publicPlaylists.size} playlist komunitas siap dibuka",
+                                            en = "${uiState.publicPlaylists.size} community playlists ready to open",
+                                            zh = "${uiState.publicPlaylists.size} 个社区歌单可打开",
+                                        ),
                                         modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
                                     )
                                 }
@@ -1541,7 +1701,7 @@ private fun SearchMainResultsView(
                                         title = pl.title,
                                         artistName = pl.creatorName,
                                         artworkUrl = pl.artworkUrl,
-                                        releaseType = "Playlist",
+                                        releaseType = mupaTr(id = "Playlist", en = "Playlist", zh = "歌单"),
                                         trackCount = pl.trackCount,
                                     )
                                     ReleaseListRow(
@@ -1613,7 +1773,7 @@ private fun SearchInputPill(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Hapus kata kunci",
+                            contentDescription = mupaTr(id = "Hapus kata kunci", en = "Clear query", zh = "清除关键词"),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
                         )
