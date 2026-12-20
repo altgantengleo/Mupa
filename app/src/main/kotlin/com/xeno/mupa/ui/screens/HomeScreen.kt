@@ -1536,7 +1536,9 @@ fun HomeScreen(
             if (size < 12) {
                 addAll(uiState.allOfflinePlayableTracks)
             }
-        }.distinctBy { it.id }.take(6)
+        }.distinctBy {
+            com.xeno.mupa.core.model.SmartQueueFilter.canonicalTrackKey(it, preserveOfficialVariants = true)
+        }.take(6)
     }
     val visibleShelves = remember(uiState.shelves, uiState.onRepeatTracks) {
         uiState.shelves

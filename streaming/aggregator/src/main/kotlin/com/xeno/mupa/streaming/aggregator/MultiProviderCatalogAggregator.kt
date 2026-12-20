@@ -1791,8 +1791,28 @@ class MultiProviderCatalogAggregator(
                 score += 60
         }
 
-        // 2. Pencocokan token cerdas lintas-spasi + toleransi typo (Levenshtein <= 1/2) terpisah antara Judul & Artis
-        val queryTokens = cleanQuery.split(' ').filter { it.length >= 2 || it.any { c -> c.code > 0x2E7F } }.distinct()
+        // 2. Pencocokan token cerdas lintas-spasi + gabungkan inisial bertitik ("e t" -> "et") + toleransi typo
+        val rawTokens = cleanQuery.split(' ').filter { it.isNotEmpty() }
+        val mergedTokens = buildList {
+            var i = 0
+            while (i < rawTokens.size) {
+                val tok = rawTokens[i]
+                if (tok.length == 1 && tok[0].isLetter() && tok[0].code <= 0x2E7F) {
+                    val sb = StringBuilder(tok)
+                    var j = i + 1
+                    while (j < rawTokens.size && rawTokens[j].length == 1 && rawTokens[j][0].isLetter() && rawTokens[j][0].code <= 0x2E7F) {
+                        sb.append(rawTokens[j])
+                        j++
+                    }
+                    if (sb.length >= 2) add(sb.toString())
+                    i = j
+                } else {
+                    if (tok.length >= 2 || tok.any { c -> c.code > 0x2E7F }) add(tok)
+                    i++
+                }
+            }
+        }
+        val queryTokens = mergedTokens.distinct()
         var tokenCoverage = if (isExactMatch) 1.0f else 0f
         if (queryTokens.isNotEmpty()) {
             val titleTokens = cleanTitle.split(' ').filter { it.isNotEmpty() }.toSet()

@@ -78,6 +78,8 @@ class DeezerCatalogProvider(
 
     private fun cleanSearchQuery(raw: String): String =
         raw.replace(Regex("""\s*[-–—|/]+\s*"""), " ")
+            // Normalisasi titik singkatan (mis. "e.t toy box" -> "e t toy box") agar API Deezer tidak mengembalikan hasil acak
+            .replace(Regex("""(?<=\p{L})\.(?=\p{L}|\s|$)"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
 

@@ -707,7 +707,11 @@ fun MupaPlayerOverlayHost(
         val bleedArtUrl = track.artworkUrl
         var ambientBleedBitmap by remember { mutableStateOf<Bitmap?>(null) }
         val shouldPrepareBleedBitmap = isFullBleedMode || styleSelectorState.isVisible
-        LaunchedEffect(bleedArtUrl, shouldPrepareBleedBitmap) {
+        LaunchedEffect(bleedArtUrl, shouldPrepareBleedBitmap, isAppForeground) {
+            if (!isAppForeground) {
+                ambientBleedBitmap = null
+                return@LaunchedEffect
+            }
             if (!shouldPrepareBleedBitmap || bleedArtUrl.isNullOrBlank()) return@LaunchedEffect
             val computed = withContext(Dispatchers.IO) {
                 runCatching {

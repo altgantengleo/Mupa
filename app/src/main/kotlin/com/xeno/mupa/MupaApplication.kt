@@ -255,8 +255,6 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        // v2.7 NetFix: JANGAN buang connectionPool saat hanya pindah app singkat (TRIM_MEMORY_UI_HIDDEN),
-        // karena itu memaksa handshake TLS ulang dan bikin jaringan terasa lag! Hanya bersihkan saat RAM benar-benar kritis.
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
             if (::okHttpClient.isInitialized) {
                 appScope.launch {
@@ -264,12 +262,49 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                 }
             }
         }
-        // v4.5.0 + v5.2.1 VRAM Diet: di mode Flagship/Overdrive, jangan hapus RAM cache sampul saat hanya pindah app singkat
-        // (bersihkan saat RAM rendah / bukan Flagship) agar sampul album & antrian tetap instan 0ms saat kembali!
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-            if (!MupaHyperEngineConfig.isOverdriveRenderOn || level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-                runCatching {
-                    SingletonImageLoader.get(this).memoryCache?.clear()
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            trimHiddenUiMemory(this, aggressive = true)
+        } else if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN || level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            trimHiddenUiMemory(this, aggressive = !MupaHyperEngineConfig.isOverdriveRenderOn)
+        }
+    }
+
+    companion object {
+        private val trimScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        @Volatile
+        private var pendingHideTrimJob: kotlinx.coroutines.Job? = null
+
+        /** Dipanggil dari MainActivity.onStart() agar timer trim dibatalkan saat user cepat kembali. */
+        fun onWindowShown() {
+            pendingHideTrimJob?.cancel()
+            pendingHideTrimJob = null
+        }
+
+        /**
+         * Dipanggil dari MainActivity.onStop() — meniru pola Mochy `AppMemory.onWindowHidden()`
+         * karena Android 14-16 / HyperOS 3 sering menunda `TRIM_MEMORY_UI_HIDDEN` saat ForegroundService audio aktif.
+         */
+        fun onWindowHidden(context: Context) {
+            val appCtx = context.applicationContext ?: context
+            pendingHideTrimJob?.cancel()
+            pendingHideTrimJob = trimScope.launch {
+                kotlinx.coroutines.delay(1_200L)
+                trimHiddenUiMemory(appCtx, aggressive = true)
+            }
+        }
+
+        /** Lepas RAM & VRAM UI tersembunyi (Coil Bitmaps, BlurEffectCache, SQLite pagecache, PoToken). */
+        fun trimHiddenUiMemory(context: Context, aggressive: Boolean) {
+            val appCtx = context.applicationContext ?: context
+            runCatching {
+                val cache = SingletonImageLoader.get(appCtx).memoryCache
+                if (cache != null) {
+                    if (aggressive) {
+                        cache.clear()
+                    } else {
+                        cache.trimToSize(cache.size / 4)
+                    }
                 }
             }
             runCatching {
@@ -277,6 +312,9 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
             }
             runCatching {
                 com.xeno.mupa.data.auth.MupaPoTokenManager.onAppBackgrounded()
+            }
+            trimScope.launch {
+                runCatching { android.database.sqlite.SQLiteDatabase.releaseMemory() }
             }
         }
     }

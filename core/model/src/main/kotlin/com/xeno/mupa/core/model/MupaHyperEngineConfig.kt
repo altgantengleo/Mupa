@@ -216,11 +216,11 @@ object MupaHyperEngineConfig {
 
     /** Batas absolut aman (bytes) Coil RAM cache berjenjang per profil agar HP 12-16 GB RAM tidak menimbun ratusan MB AHardwareBuffer. */
     fun artworkMemoryMaxBytes(isLowRamDevice: Boolean): Long = when {
-        isLowRamDevice || effectiveDataSaverEnabled -> 32L * 1024L * 1024L
-        isUnliActive -> 128L * 1024L * 1024L
-        isOverdriveRenderOn -> 96L * 1024L * 1024L
-        isEnabled -> 64L * 1024L * 1024L
-        else -> 48L * 1024L * 1024L
+        isLowRamDevice || effectiveDataSaverEnabled -> 24L * 1024L * 1024L
+        isUnliActive -> 80L * 1024L * 1024L
+        isOverdriveRenderOn -> 64L * 1024L * 1024L
+        isEnabled -> 48L * 1024L * 1024L
+        else -> 32L * 1024L * 1024L
     }
 
     /** Durasi crossfade Coil: 0 ms instan (Overdrive/UNLI) / 60 ms (MupaEngine) / 180 ms (Standar). */
@@ -317,9 +317,9 @@ object MupaHyperEngineConfig {
     val exoTargetBufferBytes: Int
         get() = when {
             effectiveDataSaverEnabled -> 3 * 1024 * 1024
-            isUnliActive -> 96 * 1024 * 1024
-            isOverdriveAudioOn -> 64 * 1024 * 1024
-            isEnabled -> 48 * 1024 * 1024
-            else -> 16 * 1024 * 1024
+            isUnliActive -> 48 * 1024 * 1024
+            isOverdriveAudioOn -> 32 * 1024 * 1024
+            isEnabled -> 24 * 1024 * 1024
+            else -> 12 * 1024 * 1024
         }
 }

@@ -499,6 +499,10 @@ class MupaAppViewModel @Inject constructor(
     fun setFlagshipHyperEngineEnabled(enabled: Boolean) {
         FlagshipHyperEngine.setEnabled(appContext, enabled)
         syncOkHttpDispatcherLimits()
+        if (!enabled) {
+            // Segera pangkas cache UI & SQLite agar mematikan MupaEngine langsung menurunkan pemakaian RAM
+            com.xeno.mupa.MupaApplication.trimHiddenUiMemory(appContext, aggressive = true)
+        }
         val profile = FlagshipHyperEngine.currentProfile()
         _uiState.update {
             it.copy(
