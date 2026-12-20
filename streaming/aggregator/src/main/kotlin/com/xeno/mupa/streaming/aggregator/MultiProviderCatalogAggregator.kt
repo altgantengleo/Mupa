@@ -1791,17 +1791,16 @@ class MultiProviderCatalogAggregator(
                 score += 60
         }
 
-        // 2. Pencocokan token cerdas lintas-spasi + gabungkan inisial bertitik ("e t" -> "et") + toleransi typo
-        val rawTokens = cleanQuery.split(' ').filter { it.isNotEmpty() }
-        val mergedTokens = buildList {
+        // 2. Pencocokan token cerdas lintas-spasi + gabungkan inisial bertitik ("e t" -> "et") di KEDUA sisi (query & track)
+        fun mergeAcronyms(tokens: List<String>): List<String> = buildList {
             var i = 0
-            while (i < rawTokens.size) {
-                val tok = rawTokens[i]
+            while (i < tokens.size) {
+                val tok = tokens[i]
                 if (tok.length == 1 && tok[0].isLetter() && tok[0].code <= 0x2E7F) {
                     val sb = StringBuilder(tok)
                     var j = i + 1
-                    while (j < rawTokens.size && rawTokens[j].length == 1 && rawTokens[j][0].isLetter() && rawTokens[j][0].code <= 0x2E7F) {
-                        sb.append(rawTokens[j])
+                    while (j < tokens.size && tokens[j].length == 1 && tokens[j][0].isLetter() && tokens[j][0].code <= 0x2E7F) {
+                        sb.append(tokens[j])
                         j++
                     }
                     if (sb.length >= 2) add(sb.toString())
@@ -1812,11 +1811,13 @@ class MultiProviderCatalogAggregator(
                 }
             }
         }
-        val queryTokens = mergedTokens.distinct()
+        val queryTokens = mergeAcronyms(cleanQuery.split(' ').filter { it.isNotEmpty() }).distinct()
         var tokenCoverage = if (isExactMatch) 1.0f else 0f
         if (queryTokens.isNotEmpty()) {
-            val titleTokens = cleanTitle.split(' ').filter { it.isNotEmpty() }.toSet()
-            val artistTokens = cleanArtist.split(' ').filter { it.isNotEmpty() }.toSet()
+            val rawTitleTokens = cleanTitle.split(' ').filter { it.isNotEmpty() }
+            val rawArtistTokens = cleanArtist.split(' ').filter { it.isNotEmpty() }
+            val titleTokens = (rawTitleTokens + mergeAcronyms(rawTitleTokens)).toSet()
+            val artistTokens = (rawArtistTokens + mergeAcronyms(rawArtistTokens)).toSet()
             val combinedTokens = titleTokens + artistTokens
 
             fun matchesTokenSet(qTok: String, tokens: Set<String>, full: String, compactFull: String): Boolean {

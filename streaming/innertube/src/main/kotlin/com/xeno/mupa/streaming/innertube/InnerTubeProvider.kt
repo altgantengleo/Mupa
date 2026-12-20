@@ -997,19 +997,15 @@ class InnerTubeProvider(
             if (songsList.isEmpty()) return false
             val q = query.trim().lowercase()
             if (q.isEmpty() || EXPLICIT_VIDEO_OR_ALT_QUERY_REGEX.containsMatchIn(q)) return false
-            val rawQTokens = NON_ALNUM_QUERY_REGEX.replace(q, " ")
-                .trim()
-                .split(' ')
-                .filter { it.isNotEmpty() }
-            val qTokens = buildList {
+            fun mergeAcronyms(tokens: List<String>): List<String> = buildList {
                 var i = 0
-                while (i < rawQTokens.size) {
-                    val tok = rawQTokens[i]
+                while (i < tokens.size) {
+                    val tok = tokens[i]
                     if (tok.length == 1 && tok[0].isLetter()) {
                         val sb = StringBuilder(tok)
                         var j = i + 1
-                        while (j < rawQTokens.size && rawQTokens[j].length == 1 && rawQTokens[j][0].isLetter()) {
-                            sb.append(rawQTokens[j])
+                        while (j < tokens.size && tokens[j].length == 1 && tokens[j][0].isLetter()) {
+                            sb.append(tokens[j])
                             j++
                         }
                         if (sb.length >= 2) add(sb.toString())
@@ -1019,11 +1015,18 @@ class InnerTubeProvider(
                         i++
                     }
                 }
-            }.distinct()
+            }
+            val qTokens = mergeAcronyms(
+                NON_ALNUM_QUERY_REGEX.replace(q, " ")
+                    .trim()
+                    .split(' ')
+                    .filter { it.isNotEmpty() },
+            ).distinct()
             if (qTokens.isEmpty()) return true
             return songsList.take(3).any { cand ->
                 val hay = NON_ALNUM_QUERY_REGEX.replace("${cand.title} ${cand.artistName}".lowercase(), " ")
-                val hayTokens = hay.trim().split(' ').filter { it.isNotEmpty() }.toSet()
+                val rawHayTokens = hay.trim().split(' ').filter { it.isNotEmpty() }
+                val hayTokens = (rawHayTokens + mergeAcronyms(rawHayTokens)).toSet()
                 val titleNorm = NON_ALNUM_QUERY_REGEX.replace(cand.title.lowercase(), " ").trim()
                 val qNorm = qTokens.joinToString(" ")
                 val hits = qTokens.count { tok -> tok in hayTokens || hay.contains(tok) }
