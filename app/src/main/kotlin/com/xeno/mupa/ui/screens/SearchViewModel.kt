@@ -175,6 +175,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 enum class SearchScope(val label: String) {
@@ -196,6 +197,7 @@ data class SearchUiState(
     val topArtist: Artist? = null,
     val topTrack: Track? = null,
     val smartSuggestions: List<String> = emptyList(),
+    val suggestions: List<String> = emptyList(),
     val correctedQuery: String? = null,
     val artists: List<Artist> = emptyList(),
     val releases: List<CatalogRelease> = emptyList(),
@@ -269,6 +271,7 @@ class SearchViewModel @Inject constructor(
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
     private var searchJob: Job? = null
+    private var suggestJob: Job? = null
     private var detailJob: Job? = null
     private data class LocalSearchBundle(
         val tracks: List<Track>,
@@ -424,9 +427,17 @@ class SearchViewModel @Inject constructor(
     }
 
     fun onQueryChange(query: String) {
+        val trimmed = query.trim()
+        val stateBefore = _uiState.value
+        val localSuggestions = if (trimmed.isNotEmpty()) {
+            buildLocalSuggestions(trimmed, stateBefore.recentQueries, stateBefore.recentTracks)
+        } else {
+            emptyList()
+        }
         _uiState.update {
             it.copy(
                 query = query,
+                suggestions = localSuggestions,
                 openArtist = null,
                 openRelease = null,
                 isMaxSearchMode = false,
@@ -434,25 +445,33 @@ class SearchViewModel @Inject constructor(
             )
         }
         val state = _uiState.value
-        if (query.isBlank() && state.source == AudioSourceType.STREAMING) {
-            searchJob?.cancel()
-            _uiState.update {
-                it.copy(
-                    results = emptyList(),
-                    topArtist = null,
-                    topTrack = null,
-                    smartSuggestions = emptyList(),
-                    artists = emptyList(),
-                    releases = emptyList(),
-                    publicPlaylists = emptyList(),
-                    isLoading = false,
-                    isMaxSearchMode = false,
-                    isLoadingMaxSearch = false,
-                    hasSearched = false,
-                    errorMessage = null,
-                )
+        if (query.isBlank()) {
+            suggestJob?.cancel()
+            if (state.source == AudioSourceType.STREAMING) {
+                searchJob?.cancel()
+                _uiState.update {
+                    it.copy(
+                        results = emptyList(),
+                        topArtist = null,
+                        topTrack = null,
+                        smartSuggestions = emptyList(),
+                        suggestions = emptyList(),
+                        artists = emptyList(),
+                        releases = emptyList(),
+                        publicPlaylists = emptyList(),
+                        isLoading = false,
+                        isMaxSearchMode = false,
+                        isLoadingMaxSearch = false,
+                        hasSearched = false,
+                        errorMessage = null,
+                    )
+                }
+                return
             }
-            return
+        } else if (state.source == AudioSourceType.STREAMING && trimmed.length >= 2) {
+            requestLiveSuggestions(trimmed, localSuggestions)
+        } else {
+            suggestJob?.cancel()
         }
         triggerSearch(
             query = query,
@@ -461,6 +480,81 @@ class SearchViewModel @Inject constructor(
             immediate = state.source == AudioSourceType.LOCAL,
             maxMode = false,
         )
+    }
+
+    fun dismissSuggestions() {
+        suggestJob?.cancel()
+        _uiState.update { it.copy(suggestions = emptyList()) }
+    }
+
+    private fun requestLiveSuggestions(trimmedQuery: String, localFallback: List<String>) {
+        suggestJob?.cancel()
+        suggestJob = viewModelScope.launch {
+            delay(180L)
+            val remote = runCatching {
+                withTimeoutOrNull(1_500L) {
+                    catalogAggregator.fetchLiveAutocomplete(trimmedQuery, limit = 6)
+                }.orEmpty()
+            }.getOrDefault(emptyList())
+            val current = _uiState.value
+            if (current.query.trim() != trimmedQuery || current.source != AudioSourceType.STREAMING) {
+                return@launch
+            }
+            val recentPrefix = current.recentQueries.filter {
+                it.startsWith(trimmedQuery, ignoreCase = true) && !it.equals(trimmedQuery, ignoreCase = true)
+            }
+            val merged = mergeSuggestions(
+                primary = recentPrefix + remote,
+                secondary = localFallback,
+                query = trimmedQuery,
+                limit = 6,
+            )
+            _uiState.update { it.copy(suggestions = merged) }
+        }
+    }
+
+    private fun buildLocalSuggestions(
+        query: String,
+        recentQueries: List<String>,
+        recentTracks: List<Track>,
+    ): List<String> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val matchingRecent = recentQueries.filter { it.contains(trimmed, ignoreCase = true) }
+            .sortedByDescending { it.startsWith(trimmed, ignoreCase = true) }
+        val matchingTracks = buildList {
+            recentTracks.forEach { tr ->
+                if (tr.title.contains(trimmed, ignoreCase = true)) add(tr.title)
+                if (tr.artistName.contains(trimmed, ignoreCase = true)) add(tr.artistName)
+            }
+        }
+        val matchingTags = CURATED_SUGGESTION_TAGS.filter { it.contains(trimmed, ignoreCase = true) }
+        return mergeSuggestions(
+            primary = matchingRecent + matchingTracks,
+            secondary = matchingTags,
+            query = trimmed,
+            limit = 6,
+        )
+    }
+
+    private fun mergeSuggestions(
+        primary: List<String>,
+        secondary: List<String>,
+        query: String,
+        limit: Int = 6,
+    ): List<String> {
+        val trimmed = query.trim()
+        val seen = HashSet<String>()
+        val result = ArrayList<String>(limit)
+        for (candidate in primary + secondary) {
+            val clean = candidate.trim()
+            if (clean.isEmpty() || clean.equals(trimmed, ignoreCase = true)) continue
+            if (seen.add(clean.lowercase())) {
+                result.add(clean)
+                if (result.size >= limit) break
+            }
+        }
+        return result
     }
 
     fun onSelectScope(scope: SearchScope) {
@@ -505,10 +599,12 @@ class SearchViewModel @Inject constructor(
 
     fun onSwitchSource(next: AudioSourceType) {
         if (_uiState.value.source == next) return
+        suggestJob?.cancel()
         val instantLocal = if (next == AudioSourceType.LOCAL && _uiState.value.query.isBlank()) cachedLocalAllBundle else null
         _uiState.update {
             it.copy(
                 source = next,
+                suggestions = emptyList(),
                 errorMessage = null,
                 openArtist = null,
                 openRelease = null,
@@ -604,6 +700,7 @@ class SearchViewModel @Inject constructor(
     }
 
     fun onSubmitQuery(query: String) {
+        suggestJob?.cancel()
         val trimmed = query.trim()
         if (trimmed.isNotEmpty()) {
             val updated = (listOf(trimmed) + _uiState.value.recentQueries.filterNot { it.equals(trimmed, true) }).take(10)
@@ -611,6 +708,7 @@ class SearchViewModel @Inject constructor(
                 state.copy(
                     query = trimmed,
                     recentQueries = updated,
+                    suggestions = emptyList(),
                     openArtist = null,
                     openRelease = null,
                     isMaxSearchMode = false,
@@ -618,6 +716,8 @@ class SearchViewModel @Inject constructor(
                 )
             }
             persistRecentQueries(updated)
+        } else {
+            _uiState.update { it.copy(suggestions = emptyList()) }
         }
         triggerSearch(trimmed, _uiState.value.activeScope, _uiState.value.source, immediate = true, maxMode = false)
     }
@@ -896,6 +996,20 @@ class SearchViewModel @Inject constructor(
     companion object {
         const val MAX_SEARCH_TRACKS = 60
         const val MAX_DEEP_SEARCH_TRACKS = 120
+        private val CURATED_SUGGESTION_TAGS = listOf(
+            "Chill",
+            "Fokus",
+            "J-Pop",
+            "Slowed",
+            "Akustik",
+            "Viral",
+            "Phonk",
+            "Lo-Fi",
+            "Anime OST",
+            "Indo Galau",
+            "Indie",
+            "K-Pop",
+        )
     }
 }
 

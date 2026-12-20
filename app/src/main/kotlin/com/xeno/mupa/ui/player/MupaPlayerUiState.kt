@@ -51,6 +51,13 @@ enum class PlayerOverlayPane {
 }
 
 @Immutable
+data class SavedAudioProfileOption(
+    val key: String,
+    val label: String,
+    val kind: String,
+)
+
+@Immutable
 data class MupaPlayerUiState(
     val currentTrack: Track? = null,
     val queue: List<Track> = emptyList(),
@@ -86,7 +93,11 @@ data class MupaPlayerUiState(
     val eqGainsDb: List<Float> = EqPreset.FLAT.gainsDb,
     val eqSubBassDb: Float = 0f,
     val volumeBoostPercent: Int = 100,
+    val activeAudioProfileKey: String = "speaker",
     val activeAudioProfileLabel: String = "Speaker HP",
+    val activeAudioProfileKind: String = "speaker",
+    val isActiveAudioProfileSaved: Boolean = false,
+    val savedAudioProfiles: List<SavedAudioProfileOption> = emptyList(),
     val activeOutputRouteName: String = "Speaker HP",
     val activeOutputCodecLabel: String = "Internal DAC PCM",
     val activeAutoEqName: String? = null,

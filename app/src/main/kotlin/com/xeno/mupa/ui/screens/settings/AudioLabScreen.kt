@@ -29,6 +29,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.BluetoothAudio
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.Usb
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,7 +44,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,9 +75,11 @@ import androidx.compose.ui.unit.sp
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
+import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.playback.fx.MupaAudioFxConfig
 import com.xeno.mupa.playback.fx.MupaFxScenePreset
+import com.xeno.mupa.ui.player.SavedAudioProfileOption
 import java.util.Locale
 import kotlin.math.abs
 
@@ -86,12 +98,18 @@ internal fun AudioLabHubContent(
     crossfadeLabel: String,
     superCrossfadeEnabled: Boolean,
     outputRouteLabel: String,
+    activeProfileKey: String = "speaker",
+    activeProfileKind: String = "speaker",
+    isProfileSaved: Boolean = false,
+    savedProfiles: List<SavedAudioProfileOption> = emptyList(),
     playbackSpeed: Float,
     onOpenEqualizer: () -> Unit,
     onOpenAudioFx: () -> Unit,
     onOpenCrossfade: () -> Unit,
     onOpenSignalPath: () -> Unit,
     onApplyScene: (MupaFxScenePreset) -> Unit,
+    onCopyProfileFrom: (String) -> Unit = {},
+    onResetActiveProfile: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val accent = MaterialTheme.colorScheme.primary
@@ -110,6 +128,17 @@ internal fun AudioLabHubContent(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // Banner memori profil perangkat aktif (TWS 1 ≠ TWS 2)
+        ActiveDeviceProfileBanner(
+            deviceLabel = outputRouteLabel,
+            deviceKind = activeProfileKind,
+            activeProfileKey = activeProfileKey,
+            isProfileSaved = isProfileSaved,
+            savedProfiles = savedProfiles,
+            onCopyProfileFrom = onCopyProfileFrom,
+            onResetActiveProfile = onResetActiveProfile,
+        )
+
         // Quick Scene 1-tap strip — rapi dalam kontainer tipis dengan badge speed aktif
         Column(
             modifier = Modifier
@@ -417,9 +446,9 @@ private fun BoxScope.EqualizerTiltSketch(
     val lowRaw = if (eqGainsDb.size >= 2) (eqGainsDb[0] + eqGainsDb[1]) * 0.5f else 0f
     val midRaw = if (eqGainsDb.size >= 3) eqGainsDb[2] else 0f
     val highRaw = if (eqGainsDb.size >= 5) (eqGainsDb[3] + eqGainsDb[4]) * 0.5f else 0f
-    val low by animateFloatAsState(lowRaw, spring(dampingRatio = 0.68f, stiffness = 150f), label = "eqLow")
-    val mid by animateFloatAsState(midRaw, spring(dampingRatio = 0.68f, stiffness = 150f), label = "eqMid")
-    val high by animateFloatAsState(highRaw, spring(dampingRatio = 0.68f, stiffness = 150f), label = "eqHigh")
+    val low by animateFloatAsState(lowRaw, MupaMotion.criticallyDampedSpring(stiffness = 260f), label = "eqLow")
+    val mid by animateFloatAsState(midRaw, MupaMotion.criticallyDampedSpring(stiffness = 260f), label = "eqMid")
+    val high by animateFloatAsState(highRaw, MupaMotion.criticallyDampedSpring(stiffness = 260f), label = "eqHigh")
 
     Canvas(modifier = Modifier.fillMaxSize()) {
         val panel = size.height * 0.72f
@@ -588,6 +617,128 @@ private fun BoxScope.SignalNodesSketch(active: Boolean) {
                 size = Size(8.dp.toPx(), 8.dp.toPx()),
                 cornerRadius = CornerRadius(2.8.dp.toPx(), 2.8.dp.toPx()),
             )
+        }
+    }
+}
+
+@Composable
+private fun ActiveDeviceProfileBanner(
+    deviceLabel: String,
+    deviceKind: String,
+    activeProfileKey: String,
+    isProfileSaved: Boolean,
+    savedProfiles: List<SavedAudioProfileOption>,
+    onCopyProfileFrom: (String) -> Unit,
+    onResetActiveProfile: () -> Unit,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    var showCopyMenu by remember { mutableStateOf(false) }
+    val otherProfiles = remember(savedProfiles, activeProfileKey) {
+        savedProfiles.filter { it.key != activeProfileKey }
+    }
+    val deviceIcon = when (deviceKind) {
+        "bluetooth" -> Icons.Rounded.BluetoothAudio
+        "usb" -> Icons.Rounded.Usb
+        "wired" -> Icons.Rounded.Headphones
+        else -> Icons.Rounded.Speaker
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .mupaThemeCardSurface(shape = RoundedCornerShape(20.dp))
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(
+                    if (isProfileSaved) accent.copy(alpha = 0.18f)
+                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = deviceIcon,
+                contentDescription = null,
+                tint = if (isProfileSaved) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = deviceLabel,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = if (isProfileSaved) "Profil tersimpan khusus perangkat ini" else "Default · Belum diatur untuk perangkat ini",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isProfileSaved) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (otherProfiles.isNotEmpty()) {
+            Box {
+                Row(
+                    modifier = Modifier
+                        .clip(MupaRadii.Pill)
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
+                        .clickable { showCopyMenu = true }
+                        .padding(horizontal = 9.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = "Salin profil dari perangkat lain",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = "Salin",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                DropdownMenu(
+                    expanded = showCopyMenu,
+                    onDismissRequest = { showCopyMenu = false },
+                ) {
+                    otherProfiles.forEach { src ->
+                        DropdownMenuItem(
+                            text = { Text("Salin dari ${src.label}") },
+                            onClick = {
+                                showCopyMenu = false
+                                onCopyProfileFrom(src.key)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        if (isProfileSaved) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
+                    .clickable(onClick = onResetActiveProfile),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.RestartAlt,
+                    contentDescription = "Reset dan hapus profil perangkat ini",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
     }
 }

@@ -1978,9 +1978,9 @@ fun MupaPlayerOverlayHost(
                     initialOffsetY = { it / 6 },
                 ) + fadeIn(MupaMotion.standardTween(MupaMotion.DurationShortMs)),
                 exit = slideOutVertically(
-                    animationSpec = MupaMotion.emphasizedTween(MupaMotion.DurationShortMs),
+                    animationSpec = MupaMotion.emphasizedTween(MupaMotion.DurationMediumMs),
                     targetOffsetY = { it / 8 },
-                ) + fadeOut(MupaMotion.standardTween(MupaMotion.DurationShortMs)),
+                ) + fadeOut(MupaMotion.standardTween(180)),
             ) {
                 when (renderedSheetOverlay) {
                     PlayerOverlayPane.QUEUE -> MupaQueueOverlay(

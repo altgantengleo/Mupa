@@ -173,6 +173,12 @@ private enum class SettingsCategory(
     PLAYBACK_TRANSITION("Transisi & Pemutaran", Icons.Rounded.Speed),
 }
 
+private fun SettingsCategory?.navigationDepth(): Int = when (this) {
+    null -> 0
+    SettingsCategory.AUDIO_FX, SettingsCategory.PLAYBACK_TRANSITION -> 2
+    else -> 1
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
@@ -198,10 +204,16 @@ fun SettingsScreen(
     eqGainsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f),
     audioFxConfig: com.xeno.mupa.playback.fx.MupaAudioFxConfig = com.xeno.mupa.playback.fx.MupaAudioFxConfig(),
     activeOutputRouteName: String = "Speaker HP",
+    activeAudioProfileKey: String = "speaker",
+    activeAudioProfileKind: String = "speaker",
+    isActiveAudioProfileSaved: Boolean = false,
+    savedAudioProfiles: List<com.xeno.mupa.ui.player.SavedAudioProfileOption> = emptyList(),
     playbackSpeed: Float = 1.0f,
     onUpdateAudioFxConfig: (com.xeno.mupa.playback.fx.MupaAudioFxConfig) -> Unit = {},
     onApplyFxScenePreset: (com.xeno.mupa.playback.fx.MupaFxScenePreset) -> Unit = {},
     onResetAudioFx: () -> Unit = {},
+    onCopyAudioProfileFrom: (String) -> Unit = {},
+    onResetAndDeleteActiveAudioProfile: () -> Unit = {},
     onCrossfadeSecondsChange: (Int) -> Unit = {},
     onSuperCrossfadeEnabledChange: (Boolean) -> Unit = {},
     onHapticEnabledChange: (Boolean) -> Unit = {},
@@ -499,8 +511,9 @@ fun SettingsScreen(
         AnimatedContent(
             targetState = activeCategory,
             transitionSpec = {
-                fadeIn(animationSpec = MupaMotion.standardTween(170)) togetherWith
-                    fadeOut(animationSpec = MupaMotion.standardTween(130))
+                MupaMotion.hierarchicalContentTransform(
+                    forward = targetState.navigationDepth() >= initialState.navigationDepth(),
+                )
             },
             label = "settingsCategoryTransition",
             modifier = Modifier.weight(1f),
@@ -595,12 +608,18 @@ fun SettingsScreen(
                             crossfadeLabel = crossfadeLabel,
                             superCrossfadeEnabled = preferences.superCrossfadeEnabled,
                             outputRouteLabel = activeOutputRouteName,
+                            activeProfileKey = activeAudioProfileKey,
+                            activeProfileKind = activeAudioProfileKind,
+                            isProfileSaved = isActiveAudioProfileSaved,
+                            savedProfiles = savedAudioProfiles,
                             playbackSpeed = playbackSpeed,
                             onOpenEqualizer = onOpenEqualizer,
                             onOpenAudioFx = { activeCategory = SettingsCategory.AUDIO_FX },
                             onOpenCrossfade = { activeCategory = SettingsCategory.PLAYBACK_TRANSITION },
                             onOpenSignalPath = { showSignalPathSheet = true },
                             onApplyScene = onApplyFxScenePreset,
+                            onCopyProfileFrom = onCopyAudioProfileFrom,
+                            onResetActiveProfile = onResetAndDeleteActiveAudioProfile,
                         )
                     }
                 }

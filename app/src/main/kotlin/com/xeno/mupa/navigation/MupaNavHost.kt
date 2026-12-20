@@ -113,15 +113,39 @@ fun MupaNavHost(
     onSkipPrevious: () -> Unit = {},
     eqPreset: EqPreset = EqPreset.FLAT,
     eqGainsDb: List<Float> = EqPreset.FLAT.gainsDb,
+    eqSubBassDb: Float = 0f,
+    onSubBassPunchChange: (Float) -> Unit = {},
+    volumeBoostPercent: Int = 100,
+    onVolumeBoostChange: (Int) -> Unit = {},
     onSelectEqPreset: (EqPreset) -> Unit = {},
     onEqBandChange: (Int, Float) -> Unit = { _, _ -> },
     onResetEq: () -> Unit = {},
     audioFxConfig: com.xeno.mupa.playback.fx.MupaAudioFxConfig = com.xeno.mupa.playback.fx.MupaAudioFxConfig(),
+    activeAudioProfileKey: String = "speaker",
+    activeAudioProfileLabel: String = "Speaker HP",
+    activeAudioProfileKind: String = "speaker",
+    isActiveAudioProfileSaved: Boolean = false,
+    savedAudioProfiles: List<com.xeno.mupa.ui.player.SavedAudioProfileOption> = emptyList(),
     activeOutputRouteName: String = "Speaker HP",
+    activeOutputCodecLabel: String = "Internal DAC PCM",
     playbackSpeed: Float = 1.0f,
+    playbackPitch: Float = 1.0f,
+    onSetPlaybackSpeed: (Float) -> Unit = {},
+    onSetPlaybackPitch: (Float) -> Unit = {},
+    onApplySpeedAndPitch: (Float, Float) -> Unit = { _, _ -> },
+    isPerSongTuningEnabled: Boolean = false,
+    onTogglePerSongTuning: () -> Unit = {},
+    autoEqQuery: String = "",
+    autoEqResults: List<com.xeno.mupa.data.audio.AutoEqHeadphoneEntry> = emptyList(),
+    isSearchingAutoEq: Boolean = false,
+    activeAutoEqName: String? = null,
+    onAutoEqQueryChange: (String) -> Unit = {},
+    onApplyAutoEqEntry: (com.xeno.mupa.data.audio.AutoEqHeadphoneEntry) -> Unit = {},
     onUpdateAudioFxConfig: (com.xeno.mupa.playback.fx.MupaAudioFxConfig) -> Unit = {},
     onApplyFxScenePreset: (com.xeno.mupa.playback.fx.MupaFxScenePreset) -> Unit = {},
     onResetAudioFx: () -> Unit = {},
+    onCopyAudioProfileFrom: (String) -> Unit = {},
+    onResetAndDeleteActiveAudioProfile: () -> Unit = {},
     onRescanLocalFolders: () -> Unit = {},
     onClearAudioCache: () -> Unit = {},
     onClearImageAndLyricsCache: () -> Unit = {},
@@ -186,16 +210,7 @@ fun MupaNavHost(
         enterTransition = {
             val targetRoute = targetState.destination.route
             if (targetRoute in subRoutes) {
-                // Buka Pengaturan / Atribusi / Equalizer: luncur halus dari kanan + fade + skala tenang
-                slideInHorizontally(
-                    animationSpec = MupaMotion.emphasizedTween(MupaMotion.DurationSheetMs),
-                    initialOffsetX = { fullWidth -> (fullWidth * 0.28f).toInt() },
-                ) + fadeIn(
-                    animationSpec = MupaMotion.standardTween(220),
-                ) + scaleIn(
-                    initialScale = 0.97f,
-                    animationSpec = MupaMotion.emphasizedTween(MupaMotion.DurationSheetMs),
-                )
+                MupaMotion.pushEnterTransition()
             } else {
                 val from = tabOrder[initialState.destination.route] ?: 0
                 val to = tabOrder[targetRoute] ?: 0
@@ -211,16 +226,7 @@ fun MupaNavHost(
         exitTransition = {
             val targetRoute = targetState.destination.route
             if (targetRoute in subRoutes) {
-                // Layar sebelumnya mundur lembut ke kiri dengan paralaks saat sub-layar dibuka
-                slideOutHorizontally(
-                    animationSpec = MupaMotion.emphasizedTween(MupaMotion.DurationSheetMs),
-                    targetOffsetX = { fullWidth -> -(fullWidth * 0.12f).toInt() },
-                ) + fadeOut(
-                    animationSpec = MupaMotion.standardTween(200),
-                ) + scaleOut(
-                    targetScale = 0.96f,
-                    animationSpec = MupaMotion.emphasizedTween(MupaMotion.DurationSheetMs),
-                )
+                MupaMotion.pushExitTransition()
             } else {
                 val from = tabOrder[initialState.destination.route] ?: 0
                 val to = tabOrder[targetRoute] ?: 0
@@ -236,16 +242,7 @@ fun MupaNavHost(
         popEnterTransition = {
             val initialRoute = initialState.destination.route
             if (initialRoute in subRoutes) {
-                // Kembali dari Pengaturan / Atribusi / Equalizer: layar asal masuk lembut dari kiri
-                slideInHorizontally(
-                    animationSpec = MupaMotion.emphasizedTween(320),
-                    initialOffsetX = { fullWidth -> -(fullWidth * 0.12f).toInt() },
-                ) + fadeIn(
-                    animationSpec = MupaMotion.standardTween(220),
-                ) + scaleIn(
-                    initialScale = 0.96f,
-                    animationSpec = MupaMotion.emphasizedTween(320),
-                )
+                MupaMotion.popEnterTransition()
             } else {
                 fadeIn(animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs))
             }
@@ -253,16 +250,7 @@ fun MupaNavHost(
         popExitTransition = {
             val initialRoute = initialState.destination.route
             if (initialRoute in subRoutes) {
-                // v2.4 Predictive-Back-friendly: luncur keluar halus dengan depth scale lembut (tanpa overshoot)
-                slideOutHorizontally(
-                    animationSpec = MupaMotion.emphasizedTween(280),
-                    targetOffsetX = { fullWidth -> (fullWidth * 0.24f).toInt() },
-                ) + fadeOut(
-                    animationSpec = MupaMotion.standardTween(180),
-                ) + scaleOut(
-                    targetScale = 0.94f,
-                    animationSpec = MupaMotion.emphasizedTween(280),
-                )
+                MupaMotion.popExitTransition()
             } else {
                 fadeOut(animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs))
             }
@@ -468,11 +456,17 @@ fun MupaNavHost(
                 eqPresetLabel = eqPreset.label,
                 eqGainsDb = eqGainsDb,
                 audioFxConfig = audioFxConfig,
-                activeOutputRouteName = activeOutputRouteName,
+                activeOutputRouteName = activeAudioProfileLabel,
+                activeAudioProfileKey = activeAudioProfileKey,
+                activeAudioProfileKind = activeAudioProfileKind,
+                isActiveAudioProfileSaved = isActiveAudioProfileSaved,
+                savedAudioProfiles = savedAudioProfiles,
                 playbackSpeed = playbackSpeed,
                 onUpdateAudioFxConfig = onUpdateAudioFxConfig,
                 onApplyFxScenePreset = onApplyFxScenePreset,
                 onResetAudioFx = onResetAudioFx,
+                onCopyAudioProfileFrom = onCopyAudioProfileFrom,
+                onResetAndDeleteActiveAudioProfile = onResetAndDeleteActiveAudioProfile,
                 onCrossfadeSecondsChange = onCrossfadeSecondsChange,
                 onSuperCrossfadeEnabledChange = onSuperCrossfadeEnabledChange,
                 onHapticEnabledChange = onHapticEnabledChange,
@@ -514,6 +508,26 @@ fun MupaNavHost(
                 onBandGainChange = onEqBandChange,
                 onReset = onResetEq,
                 onClose = { navController.popBackStack() },
+                subBassPunchDb = eqSubBassDb,
+                onSubBassPunchChange = onSubBassPunchChange,
+                activeAudioProfileLabel = activeAudioProfileLabel,
+                volumeBoostPercent = volumeBoostPercent,
+                onVolumeBoostChange = onVolumeBoostChange,
+                playbackSpeed = playbackSpeed,
+                onPlaybackSpeedChange = onSetPlaybackSpeed,
+                playbackPitch = playbackPitch,
+                onPlaybackPitchChange = onSetPlaybackPitch,
+                onApplySpeedAndPitch = onApplySpeedAndPitch,
+                isPerSongTuningEnabled = isPerSongTuningEnabled,
+                onTogglePerSongTuning = onTogglePerSongTuning,
+                autoEqQuery = autoEqQuery,
+                autoEqResults = autoEqResults,
+                isSearchingAutoEq = isSearchingAutoEq,
+                activeAutoEqName = activeAutoEqName,
+                onAutoEqQueryChange = onAutoEqQueryChange,
+                onApplyAutoEqEntry = onApplyAutoEqEntry,
+                activeOutputRouteName = activeOutputRouteName,
+                activeOutputCodecLabel = activeOutputCodecLabel,
             )
         }
     }

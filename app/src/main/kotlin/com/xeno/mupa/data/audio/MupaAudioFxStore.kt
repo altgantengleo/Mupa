@@ -19,6 +19,11 @@ import org.json.JSONObject
 internal object MupaAudioFxStore {
     private const val PREFS_NAME = "mupa_audio_prefs"
 
+    fun hasSaved(context: Context, profileKey: String): Boolean = runCatching {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .contains("fx_${profileKey}_json")
+    }.getOrDefault(false)
+
     fun load(context: Context, profileKey: String): MupaAudioFxConfig = runCatching {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getString("fx_${profileKey}_json", null) ?: return@runCatching MupaAudioFxConfig()
@@ -31,6 +36,15 @@ internal object MupaAudioFxStore {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString("fx_${profileKey}_json", encoded)
+                .apply()
+        }
+    }
+
+    fun delete(context: Context, profileKey: String) {
+        runCatching {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove("fx_${profileKey}_json")
                 .apply()
         }
     }

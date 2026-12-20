@@ -34,8 +34,11 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -142,6 +145,7 @@ import com.xeno.mupa.core.designsystem.component.MupaTrackContextSheet
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
 import com.xeno.mupa.core.designsystem.component.MupaTrackRowSkeleton
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
+import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
@@ -191,6 +195,23 @@ private data class ExploreGenreItem(
     val startColor: Color,
     val endColor: Color,
     val icon: ImageVector,
+)
+
+private data class QuickExploreItem(
+    val id: String,
+    val label: String,
+    val query: String,
+    val icon: ImageVector,
+    val tint: Color,
+)
+
+private val QuickExploreItems = listOf(
+    QuickExploreItem("chill", "Chill", "chill", Icons.Rounded.Headphones, Color(0xFF7FA6C9)),
+    QuickExploreItem("fokus", "Fokus", "fokus instrumental", Icons.Rounded.AutoAwesome, Color(0xFF9E8FC7)),
+    QuickExploreItem("jpop", "J-Pop", "j-pop", Icons.Rounded.Public, Color(0xFF7CB29E)),
+    QuickExploreItem("slowed", "Slowed", "slowed reverb", Icons.Rounded.Nightlight, Color(0xFFC4929E)),
+    QuickExploreItem("akustik", "Akustik", "akustik", Icons.Rounded.MusicNote, Color(0xFFC9A67A)),
+    QuickExploreItem("viral", "Viral", "viral hits", Icons.Rounded.Whatshot, Color(0xFFC98A7A)),
 )
 
 private val ExploreGenres = listOf(
@@ -348,25 +369,7 @@ fun SearchScreen(
         targetState = activeLayer,
         transitionSpec = {
             val goingDeeper = targetState.ordinal > initialState.ordinal
-            if (goingDeeper) {
-                (slideInHorizontally(
-                    animationSpec = MupaMotion.emphasizedTween(300),
-                    initialOffsetX = { fullWidth -> (fullWidth * 0.26f).toInt() },
-                ) + fadeIn(animationSpec = MupaMotion.standardTween(200))) togetherWith
-                    (slideOutHorizontally(
-                        animationSpec = MupaMotion.emphasizedTween(300),
-                        targetOffsetX = { fullWidth -> -(fullWidth * 0.10f).toInt() },
-                    ) + fadeOut(animationSpec = MupaMotion.standardTween(160)))
-            } else {
-                (slideInHorizontally(
-                    animationSpec = MupaMotion.emphasizedTween(280),
-                    initialOffsetX = { fullWidth -> -(fullWidth * 0.10f).toInt() },
-                ) + fadeIn(animationSpec = MupaMotion.standardTween(200))) togetherWith
-                    (slideOutHorizontally(
-                        animationSpec = MupaMotion.emphasizedTween(280),
-                        targetOffsetX = { fullWidth -> (fullWidth * 0.26f).toInt() },
-                    ) + fadeOut(animationSpec = MupaMotion.standardTween(160)))
-            }
+            MupaMotion.hierarchicalContentTransform(forward = goingDeeper)
         },
         label = "search_detail_transition",
         modifier = modifier.fillMaxSize(),
@@ -530,6 +533,27 @@ private fun SearchMainResultsView(
     val listState = rememberLazyListState()
     val rawUiState = uiState
     val uiState = remember(rawUiState) { rawUiState.filteredForDisplay() }
+    val isOled = LocalMupaAppearance.current.isOledMode
+    var suggestionsDismissedForQuery by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(rawUiState.query) {
+        if (rawUiState.query.isBlank()) {
+            suggestionsDismissedForQuery = null
+        }
+    }
+    val liveSuggestions = remember(rawUiState.suggestions, rawUiState.query) {
+        val trimmed = rawUiState.query.trim()
+        if (trimmed.isEmpty()) {
+            emptyList()
+        } else {
+            rawUiState.suggestions
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.equals(trimmed, ignoreCase = true) }
+                .distinctBy { it.lowercase() }
+        }
+    }
+    val showLiveSuggestions = rawUiState.query.isNotBlank() &&
+        liveSuggestions.isNotEmpty() &&
+        suggestionsDismissedForQuery != rawUiState.query.trim()
     LaunchedEffect(scrollToTopSignal) {
         if (scrollToTopSignal > 0 && (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)) {
             listState.mupaSmoothScrollToTop()
@@ -651,6 +675,79 @@ private fun SearchMainResultsView(
                 }
             }
 
+            // Strip saran kata kunci live (autocomplete instan, dapat ditutup atau langsung diketuk)
+            AnimatedVisibility(
+                visible = showLiveSuggestions,
+                enter = expandVertically(
+                    animationSpec = MupaMotion.emphasizedTween(220),
+                    expandFrom = Alignment.Top,
+                ) + fadeIn(animationSpec = MupaMotion.standardTween(160)),
+                exit = shrinkVertically(
+                    animationSpec = MupaMotion.emphasizedTween(180),
+                    shrinkTowards = Alignment.Top,
+                ) + fadeOut(animationSpec = MupaMotion.standardTween(120)),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    LazyRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(vertical = 2.dp),
+                    ) {
+                        items(
+                            items = liveSuggestions,
+                            key = { "live_sug_$it" },
+                        ) { suggestion ->
+                            val isRecent = rawUiState.recentQueries.any { it.equals(suggestion, ignoreCase = true) }
+                            Row(
+                                modifier = Modifier
+                                    .clip(MupaRadii.Pill)
+                                    .background(
+                                        if (isOled) Color(0xFF0E0E13) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    )
+                                    .border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                                        MupaRadii.Pill,
+                                    )
+                                    .clickable { onSubmitQuery(suggestion) }
+                                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isRecent) Icons.Rounded.History else Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = if (isRecent) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = suggestion,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    IconButton(
+                        onClick = { suggestionsDismissedForQuery = rawUiState.query.trim() },
+                        modifier = Modifier.size(30.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Tutup saran pencarian",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+
             MupaChipRow {
                 MupaSegmentedTabs(
                     items = SearchScope.entries.map { it.label },
@@ -660,8 +757,18 @@ private fun SearchMainResultsView(
                 )
             }
 
-            // Filter Cerdas (Resmi & Asli / Semua Versi / Remix & Live) memakai slider fluid seragam
-            if (rawUiState.query.isNotBlank() && rawUiState.source == AudioSourceType.STREAMING) {
+            // Filter Cerdas (Resmi & Asli / Semua Versi / Remix & Live) memakai animasi halus tanpa lonjakan layout
+            AnimatedVisibility(
+                visible = rawUiState.query.isNotBlank() && rawUiState.source == AudioSourceType.STREAMING,
+                enter = expandVertically(
+                    animationSpec = MupaMotion.emphasizedTween(260),
+                    expandFrom = Alignment.Top,
+                ) + fadeIn(animationSpec = MupaMotion.standardTween(180)),
+                exit = shrinkVertically(
+                    animationSpec = MupaMotion.emphasizedTween(220),
+                    shrinkTowards = Alignment.Top,
+                ) + fadeOut(animationSpec = MupaMotion.standardTween(140)),
+            ) {
                 MupaChipRow {
                     MupaSegmentedTabs(
                         items = SearchSmartFilter.entries.map { it.label },
@@ -763,16 +870,40 @@ private fun SearchMainResultsView(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                IconButton(
-                                    onClick = { onRemoveRecentTrack(recentTrack.id) },
-                                    modifier = Modifier.size(34.dp),
-                                ) {
+                                if (recentTrack.id == currentPlayingTrackId) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Hapus ${disp.title}",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp),
+                                        imageVector = Icons.Rounded.GraphicEq,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp),
                                     )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    IconButton(
+                                        onClick = { onTrackMore(recentTrack) },
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MoreVert,
+                                            contentDescription = "Opsi ${disp.title}",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onRemoveRecentTrack(recentTrack.id) },
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Hapus ${disp.title}",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -851,6 +982,85 @@ private fun SearchMainResultsView(
                                         artist = artist,
                                         onClick = { onOpenArtist(artist) },
                                     )
+                                }
+                            }
+                        }
+                    }
+
+                    // 2.2. Jelajahi Cepat (grid 2 kolom tenang & ramah OLED)
+                    item(key = "quick_explore_header") {
+                        MupaSectionHeader(
+                            title = "Jelajahi Cepat",
+                            subtitle = "Langsung mulai dari suasana pilihan",
+                            modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
+                        )
+                    }
+                    item(key = "quick_explore_grid") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            QuickExploreItems.chunked(2).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    pair.forEach { item ->
+                                        val cardGradient = if (isOled) {
+                                            Brush.horizontalGradient(
+                                                colors = listOf(
+                                                    item.tint.copy(alpha = 0.12f),
+                                                    Color(0xFF0A0A0E),
+                                                ),
+                                            )
+                                        } else {
+                                            Brush.horizontalGradient(
+                                                colors = listOf(
+                                                    item.tint.copy(alpha = 0.16f),
+                                                    MaterialTheme.colorScheme.surfaceContainer,
+                                                ),
+                                            )
+                                        }
+                                        val borderColor = if (isOled) {
+                                            item.tint.copy(alpha = 0.20f)
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(54.dp)
+                                                .clip(MupaRadii.ArtworkMedium)
+                                                .background(cardGradient)
+                                                .border(1.dp, borderColor, MupaRadii.ArtworkMedium)
+                                                .clickable { onSubmitQuery(item.query) }
+                                                .padding(horizontal = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(CircleShape)
+                                                    .background(item.tint.copy(alpha = if (isOled) 0.16f else 0.18f)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = item.icon,
+                                                    contentDescription = null,
+                                                    tint = item.tint,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                            Text(
+                                                text = item.label,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    if (pair.size == 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }
@@ -1091,15 +1301,23 @@ private fun SearchMainResultsView(
                         }
                     }
 
-                    // Saran pintar ala Spotify (autocomplete / kueri terkait instan saat mencari)
-                    if (uiState.smartSuggestions.isNotEmpty() && uiState.query.isNotBlank() && uiState.source == AudioSourceType.STREAMING) {
+                    // Saran pintar ala Spotify (hindari duplikasi dengan strip autocomplete live di atas)
+                    val shownLiveLower = if (showLiveSuggestions) {
+                        liveSuggestions.mapTo(HashSet()) { it.lowercase() }
+                    } else {
+                        emptySet()
+                    }
+                    val extraSmartSuggestions = uiState.smartSuggestions.filterNot {
+                        it.trim().lowercase() in shownLiveLower
+                    }
+                    if (extraSmartSuggestions.isNotEmpty() && uiState.query.isNotBlank() && uiState.source == AudioSourceType.STREAMING) {
                         item(key = "smart_suggestions_strip") {
                             LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 contentPadding = PaddingValues(vertical = 2.dp),
                             ) {
                                 items(
-                                    items = uiState.smartSuggestions,
+                                    items = extraSmartSuggestions,
                                     key = { "smart_sug_$it" },
                                 ) { sug ->
                                     Row(

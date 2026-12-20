@@ -383,6 +383,8 @@ class MainActivity : ComponentActivity() {
                     onUpdateAudioFxConfig = playerViewModel::updateAudioFxConfig,
                     onApplyFxScenePreset = playerViewModel::applyFxScenePreset,
                     onResetAudioFx = playerViewModel::resetAudioFx,
+                    onCopyAudioProfileFrom = playerViewModel::copyAudioProfileFrom,
+                    onResetAndDeleteActiveAudioProfile = playerViewModel::resetAndDeleteActiveAudioProfile,
                     onTogglePerSongTuning = playerViewModel::togglePerSongTuning,
                     onAutoEqQueryChange = playerViewModel::onAutoEqQueryChange,
                     onApplyAutoEqEntry = playerViewModel::applyAutoEqEntry,

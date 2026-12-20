@@ -51,10 +51,20 @@ internal fun SignalPathSheet(
     audioFxConfig: MupaAudioFxConfig,
     onDismiss: () -> Unit,
 ) {
-    if (!visible) return
+    var isMounted by remember { mutableStateOf(visible) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    LaunchedEffect(visible) {
+        if (visible) {
+            isMounted = true
+        } else if (isMounted) {
+            runCatching { sheetState.hide() }
+            isMounted = false
+        }
+    }
+    if (!isMounted) return
     var telemetry by remember { mutableStateOf(MupaSignalPathTelemetry.snapshot()) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(visible) {
+        if (!visible) return@LaunchedEffect
         while (true) {
             telemetry = MupaSignalPathTelemetry.snapshot()
             delay(150L)

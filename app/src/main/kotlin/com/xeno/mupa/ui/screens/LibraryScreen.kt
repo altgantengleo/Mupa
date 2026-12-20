@@ -6,8 +6,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -20,6 +24,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,6 +42,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -72,6 +81,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -96,6 +106,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -104,9 +115,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -258,6 +274,8 @@ fun LibraryScreen(
     }
     var newPlaylistName by remember { mutableStateOf("") }
     var offlineSearchQuery by remember { mutableStateOf("") }
+    var isInlineSearchOpen by remember { mutableStateOf(false) }
+    var inlineSearchQuery by remember { mutableStateOf("") }
     val activeFilter = uiState.activeFilter
     val isGridView = uiState.isGridView
     var contextTrack by remember { mutableStateOf<Track?>(null) }
@@ -357,10 +375,14 @@ fun LibraryScreen(
         )
     }
 
-    BackHandler(enabled = openPlaylist != null || uiState.openCategory != null) {
+    BackHandler(enabled = openPlaylist != null || uiState.openCategory != null || isInlineSearchOpen) {
         when {
             openPlaylist != null -> openPlaylistId = null
-            else -> onCloseCategory()
+            uiState.openCategory != null -> onCloseCategory()
+            else -> {
+                isInlineSearchOpen = false
+                inlineSearchQuery = ""
+            }
         }
     }
 
@@ -664,25 +686,7 @@ fun LibraryScreen(
         targetState = Pair(uiState.openCategory, openPlaylist?.id),
         transitionSpec = {
             val openingDetail = targetState.first != null || targetState.second != null
-            if (openingDetail) {
-                (slideInHorizontally(
-                    animationSpec = MupaMotion.emphasizedTween(300),
-                    initialOffsetX = { fullWidth -> (fullWidth * 0.24f).toInt() },
-                ) + fadeIn(animationSpec = MupaMotion.standardTween(200))) togetherWith
-                    (slideOutHorizontally(
-                        animationSpec = MupaMotion.emphasizedTween(300),
-                        targetOffsetX = { fullWidth -> -(fullWidth * 0.10f).toInt() },
-                    ) + fadeOut(animationSpec = MupaMotion.standardTween(160)))
-            } else {
-                (slideInHorizontally(
-                    animationSpec = MupaMotion.emphasizedTween(280),
-                    initialOffsetX = { fullWidth -> -(fullWidth * 0.10f).toInt() },
-                ) + fadeIn(animationSpec = MupaMotion.standardTween(200))) togetherWith
-                    (slideOutHorizontally(
-                        animationSpec = MupaMotion.emphasizedTween(280),
-                        targetOffsetX = { fullWidth -> (fullWidth * 0.24f).toInt() },
-                    ) + fadeOut(animationSpec = MupaMotion.standardTween(160)))
-            }
+            MupaMotion.hierarchicalContentTransform(forward = openingDetail)
         },
         label = "library_category_transition",
         modifier = modifier.fillMaxSize(),
@@ -884,6 +888,31 @@ fun LibraryScreen(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
+            val layoutDir = LocalLayoutDirection.current
+            val topPad = contentPadding.calculateTopPadding()
+            val startPad = contentPadding.calculateStartPadding(layoutDir)
+            val endPad = contentPadding.calculateEndPadding(layoutDir)
+            val bottomPad = contentPadding.calculateBottomPadding()
+            val isOled = com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance.current.isOledMode
+            val pinnedBg = if (isOled) Color.Black else MaterialTheme.colorScheme.background
+
+            val activeInlineQuery = if (isInlineSearchOpen) inlineSearchQuery.trim() else ""
+            val inlineQ = activeInlineQuery.lowercase()
+            val effectiveOfflineQ = if (inlineQ.isNotEmpty()) inlineQ else offlineSearchQuery.trim().lowercase()
+
+            val showFoldersChip = uiState.activeSource == AudioSourceType.LOCAL ||
+                uiState.connectedFolders.isNotEmpty() ||
+                uiState.localTracksByFolder.isNotEmpty()
+            val visibleChips = if (showFoldersChip) {
+                LibraryFilterChip.entries
+            } else {
+                LibraryFilterChip.entries.filterNot { it == LibraryFilterChip.FOLDERS }
+            }
+            val effectiveActiveFilter = if (activeFilter in visibleChips) activeFilter else LibraryFilterChip.ALL
+            val showLibraryContent = !uiState.isLoading &&
+                !(uiState.errorMessage != null && uiState.tracks.isEmpty()) &&
+                !(uiState.activeSource == AudioSourceType.LOCAL && uiState.tracks.isEmpty() && uiState.offlineTracks.isEmpty() && uiState.activeDownloads.isEmpty())
+
             val sortedTracks = remember(uiState.tracks, uiState.sort, uiState.favoritesOnlyInList, stripArtistName) {
                 val base = if (uiState.favoritesOnlyInList) uiState.tracks.filter { it.isFavorite } else uiState.tracks
                 when (uiState.sort) {
@@ -896,134 +925,6 @@ fun LibraryScreen(
                             .thenBy { TrackDisplayRules.formatTrack(it, stripArtistName).title.lowercase() },
                     )
                     LibrarySort.MOST_PLAYED -> base.sortedByDescending { it.playCount }
-                }
-            }
-            val artistGroups = remember(activeFilter, sortedTracks, uiState.offlineTracks, uiState.activeSource, uiState.sort) {
-                if (activeFilter != LibraryFilterChip.ARTISTS) {
-                    return@remember emptyList()
-                }
-                val pool = if (uiState.activeSource == AudioSourceType.LOCAL) {
-                    (sortedTracks + uiState.offlineTracks).distinctBy { it.id }
-                } else {
-                    sortedTracks
-                }
-                val splitRegex = Regex("""(?i)\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|×|;)\s*""")
-                val ignored = setOf("", "unknown", "<unknown>", "artis tidak diketahui", "unknown artist", "various artists")
-                val buckets = LinkedHashMap<String, Pair<String, MutableList<Track>>>()
-                for (tr in pool) {
-                    val parts = tr.artistName.split(splitRegex).map { it.trim() }.filter { it.lowercase() !in ignored }
-                    val names = parts.ifEmpty {
-                        val c = tr.artistName.trim()
-                        if (c.lowercase() !in ignored) listOf(c) else emptyList()
-                    }
-                    for (name in names) {
-                        val key = name.lowercase()
-                        val ex = buckets[key]
-                        if (ex == null) {
-                            buckets[key] = name to mutableListOf(tr)
-                        } else if (ex.second.none { it.id == tr.id }) {
-                            ex.second.add(tr)
-                        }
-                    }
-                }
-                val rawGroups = buckets.values
-                    .map { (displayName, grp) ->
-                        val first = grp.first()
-                        Triple(
-                            Artist(
-                                id = "lib_artist_${displayName.lowercase().hashCode()}",
-                                name = displayName,
-                                artworkUrl = grp.firstNotNullOfOrNull { it.artworkUrl },
-                                sourceType = if (uiState.activeSource == AudioSourceType.LOCAL) AudioSourceType.LOCAL else first.sourceType,
-                            ),
-                            grp.size,
-                            grp.toList(),
-                        )
-                    }
-                when (uiState.sort) {
-                    LibrarySort.TITLE_ASC, LibrarySort.ARTIST -> rawGroups.sortedBy { it.first.name.lowercase() }
-                    LibrarySort.MOST_PLAYED -> rawGroups.sortedWith(
-                        compareByDescending<Triple<Artist, Int, List<Track>>> { (_, _, grp) -> grp.sumOf { it.playCount } }
-                            .thenByDescending { it.second },
-                    )
-                    LibrarySort.RECENT -> rawGroups.sortedWith(
-                        compareByDescending<Triple<Artist, Int, List<Track>>> { (_, count, grp) ->
-                            grp.sumOf { it.playCount } * 3 + count * 2
-                        }.thenBy { it.first.name.lowercase() },
-                    )
-                }
-            }
-            val downloadArtistBuckets = remember(
-                activeFilter,
-                uiState.offlineTracks,
-                uiState.offlineTrackIds,
-                uiState.offlineLyricsTrackIds,
-                uiState.offlineTrackSizes,
-                offlineSearchQuery,
-                uiState.sort,
-            ) {
-                if (activeFilter != LibraryFilterChip.DOWNLOADS) {
-                    return@remember emptyList()
-                }
-                val q = offlineSearchQuery.trim().lowercase()
-                OfflineArtistGrouping.groupArtists(
-                    tracks = uiState.offlineTracks,
-                    downloadedTrackIds = uiState.offlineTrackIds,
-                    offlineLyricsTrackIds = uiState.offlineLyricsTrackIds,
-                    trackSizes = uiState.offlineTrackSizes,
-                    sortAlphabetical = uiState.sort == LibrarySort.TITLE_ASC || uiState.sort == LibrarySort.ARTIST,
-                ).filter { bucket ->
-                    q.isEmpty() || bucket.artist.name.lowercase().contains(q)
-                }
-            }
-            val offlineOriginArtistBuckets = remember(
-                activeFilter,
-                uiState.activeSource,
-                sortedTracks,
-                uiState.offlineTracks,
-                uiState.offlineTrackIds,
-                uiState.offlineLyricsTrackIds,
-                uiState.offlineTrackSizes,
-                offlineArtistOrigin,
-                uiState.sort,
-            ) {
-                if (activeFilter != LibraryFilterChip.ARTISTS || uiState.activeSource != AudioSourceType.LOCAL) {
-                    return@remember emptyList()
-                }
-                val pool = when (offlineArtistOrigin) {
-                    OfflineArtistOriginFilter.ALL -> (uiState.offlineTracks + sortedTracks).distinctBy { it.id }
-                    OfflineArtistOriginFilter.DOWNLOADS -> uiState.offlineTracks
-                    OfflineArtistOriginFilter.FOLDERS -> sortedTracks.filter { it.sourceType == AudioSourceType.LOCAL }
-                }
-                OfflineArtistGrouping.groupArtists(
-                    tracks = pool,
-                    downloadedTrackIds = uiState.offlineTrackIds,
-                    offlineLyricsTrackIds = uiState.offlineLyricsTrackIds,
-                    trackSizes = uiState.offlineTrackSizes,
-                    sortAlphabetical = uiState.sort == LibrarySort.TITLE_ASC || uiState.sort == LibrarySort.ARTIST,
-                )
-            }
-            val albumGroups = remember(activeFilter, sortedTracks, uiState.sort) {
-                if (activeFilter != LibraryFilterChip.ALBUMS) {
-                    return@remember emptyList()
-                }
-                val rawAlbums = sortedTracks
-                    .filter { !it.albumTitle.isNullOrBlank() }
-                    .groupBy { "${it.albumTitle!!.trim().lowercase()}|${it.artistName.lowercase()}" }
-                    .values
-                    .map { grp ->
-                        val first = grp.first()
-                        Triple(
-                            first.albumTitle!!.trim(),
-                            first.artistName.trim(),
-                            grp,
-                        )
-                    }
-                when (uiState.sort) {
-                    LibrarySort.TITLE_ASC -> rawAlbums.sortedBy { it.first.lowercase() }
-                    LibrarySort.ARTIST -> rawAlbums.sortedWith(compareBy<Triple<String, String, List<Track>>> { it.second.lowercase() }.thenBy { it.first.lowercase() })
-                    LibrarySort.MOST_PLAYED -> rawAlbums.sortedByDescending { it.third.sumOf { t -> t.playCount } }
-                    LibrarySort.RECENT -> rawAlbums.sortedByDescending { it.third.maxOfOrNull { t -> t.dateAddedEpochMs } ?: 0L }
                 }
             }
             val sortedPlaylists = remember(uiState.userPlaylists, uiState.sort) {
@@ -1044,14 +945,6 @@ fun LibraryScreen(
                 uiState.recentlyPlayedTracks.any { it.sourceType == uiState.activeSource }
             }
 
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = contentPadding,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-        // Header Pustaka + tombol Impor Spotify (opsional, bisa disembunyikan di Pengaturan) + Playlist Baru + Switch Awan/Ponsel
-        item(key = "lib_header") {
             val libCtx = LocalContext.current
             LaunchedEffect(libCtx) {
                 com.xeno.mupa.ui.spotify.MupaSpotifyUiPrefs.ensureLoaded(libCtx)
@@ -1063,175 +956,648 @@ fun LibraryScreen(
                     onDismiss = { showSpotifyImport = false },
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "Pustaka",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (uiState.activeSource == AudioSourceType.STREAMING && showSpotifyHeaderBtn) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF1DB954).copy(alpha = 0.14f))
-                                .border(1.dp, Color(0xFF34D399).copy(alpha = 0.42f), CircleShape)
-                                .clickable { showSpotifyImport = true },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CloudSync,
-                                contentDescription = "Impor dari Spotify",
-                                tint = Color(0xFF34D399),
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                            .clickable {
-                                if (uiState.activeSource == AudioSourceType.LOCAL) {
-                                    offlineBuilderInitialName = ""
-                                    showOfflinePlaylistBuilder = true
-                                } else {
-                                    showNewPlaylistDialog = true
-                                }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "Buat playlist baru",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
-                    MupaSourceSwitch(
-                        activeSource = uiState.activeSource,
-                        onSwitch = onSwitchSource,
-                    )
+
+            var isActiveTabScrolled by remember { mutableStateOf(false) }
+            val dividerAlpha by animateFloatAsState(
+                targetValue = if (isActiveTabScrolled) 0.35f else 0f,
+                animationSpec = MupaMotion.standardTween(160),
+                label = "lib_pinned_divider_alpha",
+            )
+            val searchFocusRequester = remember { FocusRequester() }
+            LaunchedEffect(isInlineSearchOpen) {
+                if (isInlineSearchOpen) {
+                    runCatching { searchFocusRequester.requestFocus() }
                 }
             }
-        }
 
-        // Progres / ringkasan import lokal bila berjalan
-        if (uiState.activeSource == AudioSourceType.LOCAL && (uiState.importProgress.isRunning || !uiState.importProgress.message.isNullOrBlank())) {
-            item(key = "lib_import_status") {
+            val listContentPadding = PaddingValues(
+                start = startPad,
+                end = endPad,
+                top = 8.dp,
+                bottom = bottomPad,
+            )
+
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Header sticky/pinned: Judul + Cari Inline + Spotify Sync + Tambah + Switch Awan/Ponsel + Filter Chip + Grid/List
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(MupaRadii.ArtworkMedium)
-                        .background(MaterialTheme.colorScheme.surfaceContainer)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.ArtworkMedium)
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .background(pinnedBg)
+                        .padding(
+                            start = startPad,
+                            end = endPad,
+                            top = topPad,
+                            bottom = 8.dp,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (uiState.importProgress.isRunning) {
-                        val total = uiState.importProgress.total.coerceAtLeast(1)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Text(
-                            text = "Mengimpor lagu lokal (${uiState.importProgress.processed}/$total)...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            text = "Pustaka",
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
-                        LinearProgressIndicator(
-                            progress = { uiState.importProgress.processed.toFloat() / total.toFloat() },
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    } else if (!uiState.importProgress.message.isNullOrBlank()) {
-                        Text(
-                            text = uiState.importProgress.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-
-        when {
-            uiState.isLoading -> {
-                items(count = 4, key = { "lib_skel_$it" }, contentType = { "skeleton" }) { MupaTrackRowSkeleton() }
-            }
-
-            uiState.errorMessage != null && uiState.tracks.isEmpty() -> {
-                item(key = "lib_error") {
-                    MupaErrorState(message = uiState.errorMessage, onRetry = onRetry)
-                }
-            }
-
-            uiState.activeSource == AudioSourceType.LOCAL && uiState.tracks.isEmpty() && uiState.offlineTracks.isEmpty() && uiState.activeDownloads.isEmpty() -> {
-                item(key = "lib_local_empty") {
-                    MupaEmptyState(
-                        icon = Icons.Rounded.LibraryMusic,
-                        title = "Belum ada lagu lokal di-import",
-                        subtitle = "Mupa tidak memindai audio sistem secara liar. Pilih file lagu atau folder musikmu sendiri agar pustaka tetap bersih.",
-                        actionLabel = "Import Lagu",
-                        onAction = onImportLocalFiles,
-                        secondaryActionLabel = "Import Folder",
-                        onSecondaryAction = onImportLocalFolder,
-                    )
-                }
-            }
-
-            else -> {
-                val covers = uiState.tracks.mapNotNull { it.artworkUrl }.distinct()
-                val recentCovers = recentPool.mapNotNull { it.artworkUrl }.distinct()
-
-                // 1. Chip filter cepat (tersimpan lintas tab bawah — tidak pernah balik ke Semua!)
-                val showFoldersChip = uiState.activeSource == AudioSourceType.LOCAL ||
-                    uiState.connectedFolders.isNotEmpty() ||
-                    uiState.localTracksByFolder.isNotEmpty()
-                val visibleChips = if (showFoldersChip) {
-                    LibraryFilterChip.entries
-                } else {
-                    LibraryFilterChip.entries.filterNot { it == LibraryFilterChip.FOLDERS }
-                }
-                val effectiveActiveFilter = if (activeFilter in visibleChips) activeFilter else LibraryFilterChip.ALL
-                item(key = "lib_filter_chips") {
-                    val folderCount = uiState.connectedFolders.size +
-                        if (uiState.localTracksByFolder[OfflineArtistGrouping.SINGLE_IMPORTS_FOLDER_KEY]?.isNotEmpty() == true) 1 else 0
-                    val chipLabels = visibleChips.map { chip ->
-                        when (chip) {
-                            LibraryFilterChip.DOWNLOADS -> when {
-                                uiState.activeDownloads.isNotEmpty() -> "Unduhan · ↓${uiState.activeDownloads.size}"
-                                uiState.offlineTracks.isNotEmpty() -> "Unduhan (${uiState.offlineTracks.size})"
-                                else -> chip.label
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isInlineSearchOpen) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        },
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isInlineSearchOpen) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        },
+                                        CircleShape,
+                                    )
+                                    .clickable {
+                                        if (isInlineSearchOpen) {
+                                            isInlineSearchOpen = false
+                                            inlineSearchQuery = ""
+                                        } else {
+                                            isInlineSearchOpen = true
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = if (isInlineSearchOpen) "Tutup pencarian pustaka" else "Cari di pustaka",
+                                    tint = if (isInlineSearchOpen) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
-                            LibraryFilterChip.FOLDERS -> if (folderCount > 0) "Folder ($folderCount)" else chip.label
-                            else -> chip.label
+                            if (uiState.activeSource == AudioSourceType.STREAMING && showSpotifyHeaderBtn) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF1DB954).copy(alpha = 0.14f))
+                                        .border(1.dp, Color(0xFF34D399).copy(alpha = 0.42f), CircleShape)
+                                        .clickable { showSpotifyImport = true },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CloudSync,
+                                        contentDescription = "Impor dari Spotify",
+                                        tint = Color(0xFF34D399),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                    .clickable {
+                                        if (uiState.activeSource == AudioSourceType.LOCAL) {
+                                            offlineBuilderInitialName = ""
+                                            showOfflinePlaylistBuilder = true
+                                        } else {
+                                            showNewPlaylistDialog = true
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Buat playlist baru",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            MupaSourceSwitch(
+                                activeSource = uiState.activeSource,
+                                onSwitch = onSwitchSource,
+                            )
                         }
                     }
-                    MupaChipRow {
-                        MupaSegmentedTabs(
-                            items = chipLabels,
-                            selectedIndex = visibleChips.indexOf(effectiveActiveFilter).coerceAtLeast(0),
-                            onSelect = { idx ->
-                                visibleChips.getOrNull(idx)?.let(onSelectFilterChip)
+
+                    // Input Pencarian Inline (gaya SearchInputPill, tenang & OLED-friendly)
+                    AnimatedVisibility(
+                        visible = isInlineSearchOpen,
+                        enter = expandVertically(
+                            animationSpec = MupaMotion.emphasizedTween(240),
+                            expandFrom = Alignment.Top,
+                        ) + fadeIn(animationSpec = MupaMotion.standardTween(160)),
+                        exit = shrinkVertically(
+                            animationSpec = MupaMotion.emphasizedTween(200),
+                            shrinkTowards = Alignment.Top,
+                        ) + fadeOut(animationSpec = MupaMotion.standardTween(140)),
+                    ) {
+                        BasicTextField(
+                            value = inlineSearchQuery,
+                            onValueChange = { inlineSearchQuery = it },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(searchFocusRequester),
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { }),
+                            decorationBox = { inner ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 44.dp)
+                                        .clip(MupaRadii.Pill)
+                                        .background(
+                                            if (isOled) Color(0xFF0E0E13) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        )
+                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
+                                        .padding(start = 4.dp, end = if (inlineSearchQuery.isNotEmpty()) 4.dp else 14.dp),
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            isInlineSearchOpen = false
+                                            inlineSearchQuery = ""
+                                        },
+                                        modifier = Modifier.size(36.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                            contentDescription = "Tutup pencarian",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        if (inlineSearchQuery.isEmpty()) {
+                                            Text(
+                                                text = "Cari playlist, artis, album, lagu...",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        inner()
+                                    }
+                                    if (inlineSearchQuery.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = { inlineSearchQuery = "" },
+                                            modifier = Modifier.size(36.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Hapus kata kunci",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
                             },
-                            minimal = true,
                         )
                     }
-                }
 
-                // 2. Pinned Hero Row (Favorit Hero harmonis mengikuti Tema + Baru Diputar/Ditambahkan) saat filter Semua
-                if (activeFilter == LibraryFilterChip.ALL) {
+                    // Baris Filter Chip pinned + tombol cepat Grid/List
+                    if (showLibraryContent) {
+                        val folderCount = uiState.connectedFolders.size +
+                            if (uiState.localTracksByFolder[OfflineArtistGrouping.SINGLE_IMPORTS_FOLDER_KEY]?.isNotEmpty() == true) 1 else 0
+                        val chipLabels = visibleChips.map { chip ->
+                            when (chip) {
+                                LibraryFilterChip.DOWNLOADS -> when {
+                                    uiState.activeDownloads.isNotEmpty() -> "Unduhan · ↓${uiState.activeDownloads.size}"
+                                    uiState.offlineTracks.isNotEmpty() -> "Unduhan (${uiState.offlineTracks.size})"
+                                    else -> chip.label
+                                }
+                                LibraryFilterChip.FOLDERS -> if (folderCount > 0) "Folder ($folderCount)" else chip.label
+                                else -> chip.label
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            MupaChipRow(modifier = Modifier.weight(1f)) {
+                                MupaSegmentedTabs(
+                                    items = chipLabels,
+                                    selectedIndex = visibleChips.indexOf(effectiveActiveFilter).coerceAtLeast(0),
+                                    onSelect = { idx ->
+                                        visibleChips.getOrNull(idx)?.let(onSelectFilterChip)
+                                    },
+                                    minimal = true,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isGridView) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        },
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isGridView) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        },
+                                        CircleShape,
+                                    )
+                                    .clickable(onClick = onToggleGridView),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = if (isGridView) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
+                                    contentDescription = if (isGridView) "Tampilan daftar" else "Tampilan grid",
+                                    tint = if (isGridView) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = dividerAlpha),
+                )
+
+                if (!showLibraryContent) {
+                    val emptyScrolled by remember(listState) {
+                        derivedStateOf {
+                            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8
+                        }
+                    }
+                    LaunchedEffect(emptyScrolled) {
+                        isActiveTabScrolled = emptyScrolled
+                    }
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentPadding = listContentPadding,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        if (uiState.activeSource == AudioSourceType.LOCAL && (uiState.importProgress.isRunning || !uiState.importProgress.message.isNullOrBlank())) {
+                            item(key = "lib_import_status") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(MupaRadii.ArtworkMedium)
+                                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.ArtworkMedium)
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    if (uiState.importProgress.isRunning) {
+                                        val total = uiState.importProgress.total.coerceAtLeast(1)
+                                        Text(
+                                            text = "Mengimpor lagu lokal (${uiState.importProgress.processed}/$total)...",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        LinearProgressIndicator(
+                                            progress = { uiState.importProgress.processed.toFloat() / total.toFloat() },
+                                            color = MaterialTheme.colorScheme.primary,
+                                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    } else if (!uiState.importProgress.message.isNullOrBlank()) {
+                                        Text(
+                                            text = uiState.importProgress.message,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        when {
+                            uiState.isLoading -> {
+                                items(count = 4, key = { "lib_skel_$it" }, contentType = { "skeleton" }) { MupaTrackRowSkeleton() }
+                            }
+                            uiState.errorMessage != null && uiState.tracks.isEmpty() -> {
+                                item(key = "lib_error") {
+                                    MupaErrorState(message = uiState.errorMessage, onRetry = onRetry)
+                                }
+                            }
+                            else -> {
+                                item(key = "lib_local_empty") {
+                                    MupaEmptyState(
+                                        icon = Icons.Rounded.LibraryMusic,
+                                        title = "Belum ada lagu lokal di-import",
+                                        subtitle = "Mupa tidak memindai audio sistem secara liar. Pilih file lagu atau folder musikmu sendiri agar pustaka tetap bersih.",
+                                        actionLabel = "Import Lagu",
+                                        onAction = onImportLocalFiles,
+                                        secondaryActionLabel = "Import Folder",
+                                        onSecondaryAction = onImportLocalFolder,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    AnimatedContent(
+                        targetState = effectiveActiveFilter,
+                        transitionSpec = {
+                            fadeIn(animationSpec = MupaMotion.standardTween(200)) togetherWith
+                                fadeOut(animationSpec = MupaMotion.standardTween(160))
+                        },
+                        label = "library_filter_crossfade",
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    ) { tabFilter ->
+                        val tabListState = rememberLazyListState()
+                        val tabScrolled by remember(tabListState) {
+                            derivedStateOf {
+                                tabListState.firstVisibleItemIndex > 0 || tabListState.firstVisibleItemScrollOffset > 8
+                            }
+                        }
+                        LaunchedEffect(tabScrolled, tabFilter, effectiveActiveFilter) {
+                            if (tabFilter == effectiveActiveFilter) {
+                                isActiveTabScrolled = tabScrolled
+                            }
+                        }
+                        LaunchedEffect(scrollToTopSignal) {
+                            if (scrollToTopSignal > 0 && tabFilter == effectiveActiveFilter &&
+                                (tabListState.firstVisibleItemIndex > 0 || tabListState.firstVisibleItemScrollOffset > 0)
+                            ) {
+                                tabListState.mupaSmoothScrollToTop()
+                            }
+                        }
+
+                        val filteredTracks = remember(sortedTracks, inlineQ, stripArtistName) {
+                            if (inlineQ.isEmpty()) {
+                                sortedTracks
+                            } else {
+                                sortedTracks.filter { tr ->
+                                    val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
+                                    tr.title.lowercase().contains(inlineQ) ||
+                                        tr.artistName.lowercase().contains(inlineQ) ||
+                                        tr.albumTitle.orEmpty().lowercase().contains(inlineQ) ||
+                                        disp.title.lowercase().contains(inlineQ) ||
+                                        disp.subtitle.lowercase().contains(inlineQ)
+                                }
+                            }
+                        }
+                        val artistGroups = remember(tabFilter, filteredTracks, uiState.offlineTracks, uiState.activeSource, uiState.sort, inlineQ) {
+                            if (tabFilter != LibraryFilterChip.ARTISTS) {
+                                return@remember emptyList()
+                            }
+                            val pool = if (uiState.activeSource == AudioSourceType.LOCAL) {
+                                (filteredTracks + uiState.offlineTracks.filter { tr ->
+                                    inlineQ.isEmpty() ||
+                                        tr.title.lowercase().contains(inlineQ) ||
+                                        tr.artistName.lowercase().contains(inlineQ)
+                                }).distinctBy { it.id }
+                            } else {
+                                filteredTracks
+                            }
+                            val splitRegex = Regex("""(?i)\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|×|;)\s*""")
+                            val ignored = setOf("", "unknown", "<unknown>", "artis tidak diketahui", "unknown artist", "various artists")
+                            val buckets = LinkedHashMap<String, Pair<String, MutableList<Track>>>()
+                            for (tr in pool) {
+                                val parts = tr.artistName.split(splitRegex).map { it.trim() }.filter { it.lowercase() !in ignored }
+                                val names = parts.ifEmpty {
+                                    val c = tr.artistName.trim()
+                                    if (c.lowercase() !in ignored) listOf(c) else emptyList()
+                                }
+                                for (name in names) {
+                                    if (inlineQ.isNotEmpty() && !name.lowercase().contains(inlineQ)) continue
+                                    val key = name.lowercase()
+                                    val ex = buckets[key]
+                                    if (ex == null) {
+                                        buckets[key] = name to mutableListOf(tr)
+                                    } else if (ex.second.none { it.id == tr.id }) {
+                                        ex.second.add(tr)
+                                    }
+                                }
+                            }
+                            val rawGroups = buckets.values
+                                .map { (displayName, grp) ->
+                                    val first = grp.first()
+                                    Triple(
+                                        Artist(
+                                            id = "lib_artist_${displayName.lowercase().hashCode()}",
+                                            name = displayName,
+                                            artworkUrl = grp.firstNotNullOfOrNull { it.artworkUrl },
+                                            sourceType = if (uiState.activeSource == AudioSourceType.LOCAL) AudioSourceType.LOCAL else first.sourceType,
+                                        ),
+                                        grp.size,
+                                        grp.toList(),
+                                    )
+                                }
+                            when (uiState.sort) {
+                                LibrarySort.TITLE_ASC, LibrarySort.ARTIST -> rawGroups.sortedBy { it.first.name.lowercase() }
+                                LibrarySort.MOST_PLAYED -> rawGroups.sortedWith(
+                                    compareByDescending<Triple<Artist, Int, List<Track>>> { (_, _, grp) -> grp.sumOf { it.playCount } }
+                                        .thenByDescending { it.second },
+                                )
+                                LibrarySort.RECENT -> rawGroups.sortedWith(
+                                    compareByDescending<Triple<Artist, Int, List<Track>>> { (_, count, grp) ->
+                                        grp.sumOf { it.playCount } * 3 + count * 2
+                                    }.thenBy { it.first.name.lowercase() },
+                                )
+                            }
+                        }
+                        val downloadArtistBuckets = remember(
+                            tabFilter,
+                            uiState.offlineTracks,
+                            uiState.offlineTrackIds,
+                            uiState.offlineLyricsTrackIds,
+                            uiState.offlineTrackSizes,
+                            effectiveOfflineQ,
+                            uiState.sort,
+                        ) {
+                            if (tabFilter != LibraryFilterChip.DOWNLOADS) {
+                                return@remember emptyList()
+                            }
+                            OfflineArtistGrouping.groupArtists(
+                                tracks = uiState.offlineTracks,
+                                downloadedTrackIds = uiState.offlineTrackIds,
+                                offlineLyricsTrackIds = uiState.offlineLyricsTrackIds,
+                                trackSizes = uiState.offlineTrackSizes,
+                                sortAlphabetical = uiState.sort == LibrarySort.TITLE_ASC || uiState.sort == LibrarySort.ARTIST,
+                            ).filter { bucket ->
+                                effectiveOfflineQ.isEmpty() || bucket.artist.name.lowercase().contains(effectiveOfflineQ)
+                            }
+                        }
+                        val offlineOriginArtistBuckets = remember(
+                            tabFilter,
+                            uiState.activeSource,
+                            sortedTracks,
+                            uiState.offlineTracks,
+                            uiState.offlineTrackIds,
+                            uiState.offlineLyricsTrackIds,
+                            uiState.offlineTrackSizes,
+                            offlineArtistOrigin,
+                            inlineQ,
+                            uiState.sort,
+                        ) {
+                            if (tabFilter != LibraryFilterChip.ARTISTS || uiState.activeSource != AudioSourceType.LOCAL) {
+                                return@remember emptyList()
+                            }
+                            val pool = when (offlineArtistOrigin) {
+                                OfflineArtistOriginFilter.ALL -> (uiState.offlineTracks + sortedTracks).distinctBy { it.id }
+                                OfflineArtistOriginFilter.DOWNLOADS -> uiState.offlineTracks
+                                OfflineArtistOriginFilter.FOLDERS -> sortedTracks.filter { it.sourceType == AudioSourceType.LOCAL }
+                            }
+                            OfflineArtistGrouping.groupArtists(
+                                tracks = pool,
+                                downloadedTrackIds = uiState.offlineTrackIds,
+                                offlineLyricsTrackIds = uiState.offlineLyricsTrackIds,
+                                trackSizes = uiState.offlineTrackSizes,
+                                sortAlphabetical = uiState.sort == LibrarySort.TITLE_ASC || uiState.sort == LibrarySort.ARTIST,
+                            ).filter { bucket ->
+                                inlineQ.isEmpty() || bucket.artist.name.lowercase().contains(inlineQ)
+                            }
+                        }
+                        val albumGroups = remember(tabFilter, sortedTracks, uiState.sort, inlineQ) {
+                            if (tabFilter != LibraryFilterChip.ALBUMS) {
+                                return@remember emptyList()
+                            }
+                            val rawAlbums = sortedTracks
+                                .filter { !it.albumTitle.isNullOrBlank() }
+                                .groupBy { "${it.albumTitle!!.trim().lowercase()}|${it.artistName.lowercase()}" }
+                                .values
+                                .map { grp ->
+                                    val first = grp.first()
+                                    Triple(
+                                        first.albumTitle!!.trim(),
+                                        first.artistName.trim(),
+                                        grp,
+                                    )
+                                }
+                                .filter { (albumTitle, artistName, grp) ->
+                                    inlineQ.isEmpty() ||
+                                        albumTitle.lowercase().contains(inlineQ) ||
+                                        artistName.lowercase().contains(inlineQ) ||
+                                        grp.any { it.title.lowercase().contains(inlineQ) }
+                                }
+                            when (uiState.sort) {
+                                LibrarySort.TITLE_ASC -> rawAlbums.sortedBy { it.first.lowercase() }
+                                LibrarySort.ARTIST -> rawAlbums.sortedWith(compareBy<Triple<String, String, List<Track>>> { it.second.lowercase() }.thenBy { it.first.lowercase() })
+                                LibrarySort.MOST_PLAYED -> rawAlbums.sortedByDescending { it.third.sumOf { t -> t.playCount } }
+                                LibrarySort.RECENT -> rawAlbums.sortedByDescending { it.third.maxOfOrNull { t -> t.dateAddedEpochMs } ?: 0L }
+                            }
+                        }
+                        val filteredPlaylists = remember(sortedPlaylists, inlineQ) {
+                            if (inlineQ.isEmpty()) {
+                                sortedPlaylists
+                            } else {
+                                sortedPlaylists.filter { pl ->
+                                    pl.name.lowercase().contains(inlineQ) ||
+                                        pl.tracks.any {
+                                            it.title.lowercase().contains(inlineQ) ||
+                                                it.artistName.lowercase().contains(inlineQ)
+                                        }
+                                }
+                            }
+                        }
+                        val filteredSavedPublicPlaylists = remember(uiState.savedPublicPlaylists, inlineQ) {
+                            if (inlineQ.isEmpty()) {
+                                uiState.savedPublicPlaylists
+                            } else {
+                                uiState.savedPublicPlaylists.filter { col ->
+                                    col.title.lowercase().contains(inlineQ) ||
+                                        col.subtitle.lowercase().contains(inlineQ)
+                                }
+                            }
+                        }
+                        val filteredSavedAlbums = remember(uiState.savedAlbums, inlineQ) {
+                            if (inlineQ.isEmpty()) {
+                                uiState.savedAlbums
+                            } else {
+                                uiState.savedAlbums.filter { col ->
+                                    col.title.lowercase().contains(inlineQ) ||
+                                        col.subtitle.lowercase().contains(inlineQ)
+                                }
+                            }
+                        }
+                        val filteredPinnedPlaylists = remember(filteredPlaylists) {
+                            filteredPlaylists.filter { it.isPinned }
+                        }
+                        val filteredPinnedCollections = remember(uiState.savedCollections, inlineQ) {
+                            uiState.savedCollections.filter { col ->
+                                col.isPinned && (
+                                    inlineQ.isEmpty() ||
+                                        col.title.lowercase().contains(inlineQ) ||
+                                        col.subtitle.lowercase().contains(inlineQ)
+                                )
+                            }
+                        }
+                        val covers = uiState.tracks.mapNotNull { it.artworkUrl }.distinct()
+                        val recentCovers = recentPool.mapNotNull { it.artworkUrl }.distinct()
+
+                        LazyColumn(
+                            state = tabListState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = listContentPadding,
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            if (uiState.activeSource == AudioSourceType.LOCAL && (uiState.importProgress.isRunning || !uiState.importProgress.message.isNullOrBlank())) {
+                                item(key = "lib_import_status") {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(MupaRadii.ArtworkMedium)
+                                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.ArtworkMedium)
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        if (uiState.importProgress.isRunning) {
+                                            val total = uiState.importProgress.total.coerceAtLeast(1)
+                                            Text(
+                                                text = "Mengimpor lagu lokal (${uiState.importProgress.processed}/$total)...",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            LinearProgressIndicator(
+                                                progress = { uiState.importProgress.processed.toFloat() / total.toFloat() },
+                                                color = MaterialTheme.colorScheme.primary,
+                                                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        } else if (!uiState.importProgress.message.isNullOrBlank()) {
+                                            Text(
+                                                text = uiState.importProgress.message,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            run {
+                // 2. Pinned Hero Row (Favorit Hero harmonis mengikuti Tema + Baru Diputar/Ditambahkan) saat filter Semua tanpa pencarian
+                if (tabFilter == LibraryFilterChip.ALL && inlineQ.isEmpty()) {
                     item(key = "lib_pinned_hero_row") {
                         val libAppearance = com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance.current
                         val favHeroSpec = libAppearance.themePreset.paletteSpec()
@@ -1432,17 +1798,19 @@ fun LibraryScreen(
                     ) {
                         Column {
                             Text(
-                                text = when (activeFilter) {
-                                    LibraryFilterChip.ALL -> "Koleksimu"
+                                text = when (tabFilter) {
+                                    LibraryFilterChip.ALL -> if (inlineQ.isNotEmpty()) "Hasil untuk \"$activeInlineQuery\"" else "Koleksimu"
                                     LibraryFilterChip.DOWNLOADS -> "Unduhan Offline (${uiState.offlineTracks.size})"
                                     LibraryFilterChip.FOLDERS -> "Folder Perangkat (${uiState.connectedFolders.size})"
-                                    LibraryFilterChip.PLAYLISTS -> "Playlist (${uiState.userPlaylists.size + uiState.savedPublicPlaylists.size})"
+                                    LibraryFilterChip.PLAYLISTS -> "Playlist (${filteredPlaylists.size + filteredSavedPublicPlaylists.size})"
                                     LibraryFilterChip.ARTISTS -> "Artis (${if (uiState.activeSource == AudioSourceType.LOCAL) offlineOriginArtistBuckets.size else artistGroups.size})"
-                                    LibraryFilterChip.ALBUMS -> "Album (${albumGroups.size + uiState.savedAlbums.size})"
-                                    LibraryFilterChip.SONGS -> "Semua Lagu (${sortedTracks.size})"
+                                    LibraryFilterChip.ALBUMS -> "Album (${albumGroups.size + filteredSavedAlbums.size})"
+                                    LibraryFilterChip.SONGS -> "Semua Lagu (${filteredTracks.size})"
                                 },
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = "${uiState.sort.label}${if (uiState.favoritesOnlyInList) " · Favorit saja" else ""}",
@@ -1454,19 +1822,6 @@ fun LibraryScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            if (activeFilter != LibraryFilterChip.SONGS && activeFilter != LibraryFilterChip.DOWNLOADS) {
-                                IconButton(
-                                    onClick = onToggleGridView,
-                                    modifier = Modifier.size(40.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = if (isGridView) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
-                                        contentDescription = if (isGridView) "Tampilan daftar" else "Tampilan grid",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                            }
                             MupaFilterChip(
                                 label = "Urutkan",
                                 selected = uiState.favoritesOnlyInList,
@@ -1478,7 +1833,7 @@ fun LibraryScreen(
                 }
 
                 // 3B. Pusat Unduhan Offline Pro (v5.0.0: Switch Lagu | Artis + Auto-Lirik Sinkron + Backfill Lirik)
-                if (activeFilter == LibraryFilterChip.DOWNLOADS) {
+                if (tabFilter == LibraryFilterChip.DOWNLOADS) {
                     val mbText = String.format(java.util.Locale.US, "%.1f MB", uiState.offlineTotalBytes / (1024.0 * 1024.0))
                     val totalDurMs = uiState.offlineTracks.sumOf { it.durationMs.coerceAtLeast(0L) }
                     val totalDurMins = (totalDurMs / 60_000L).toInt()
@@ -1488,7 +1843,7 @@ fun LibraryScreen(
                     }
                     val missingLyricsCount = lyricEligibleOfflineTracks.count { it.id !in uiState.offlineLyricsTrackIds }
                     val filteredOffline = run {
-                        val q = offlineSearchQuery.trim().lowercase()
+                        val q = effectiveOfflineQ
                         val matched = uiState.offlineTracks.filter { tr ->
                             val matchesQ = q.isEmpty() ||
                                 tr.title.lowercase().contains(q) ||
@@ -1796,8 +2151,8 @@ fun LibraryScreen(
                             }
                         }
 
-                        // Kotak Cari Instan di dalam Unduhan Offline (muncul saat >= 4 lagu)
-                        if (uiState.offlineTracks.size >= 4) {
+                        // Kotak Cari Instan di dalam Unduhan Offline (disembunyikan saat pencarian header inline aktif)
+                        if (uiState.offlineTracks.size >= 4 && !isInlineSearchOpen) {
                             item(key = "lib_downloads_search") {
                                 OutlinedTextField(
                                     value = offlineSearchQuery,
@@ -1829,7 +2184,7 @@ fun LibraryScreen(
                         }
 
                         // v5.8.0 + v6.1.0 Fix: gabungkan playlist Lokal & Streaming agar playlist yang berisi lagu unduhan TETAP tampil di Mode Ponsel maupun Awan!
-                        val qPl = offlineSearchQuery.trim().lowercase()
+                        val qPl = effectiveOfflineQ
                         val downloadPlaylists = allKnownPlaylists
                             .filter { pl ->
                                 val isOfflineOrHasDownloaded = pl.sourceType == AudioSourceType.LOCAL ||
@@ -2006,7 +2361,7 @@ fun LibraryScreen(
                 }
 
                 // 3B2. Jelajah Folder Lokal dengan Daftar Artis di Dalam Tiap Folder (Mupa v5.0.0)
-                if (activeFilter == LibraryFilterChip.FOLDERS) {
+                if (tabFilter == LibraryFilterChip.FOLDERS) {
                     val folderEntries = buildList {
                         uiState.connectedFolders.forEach { folder ->
                             val trks = uiState.localTracksByFolder[folder.treeUriString].orEmpty()
@@ -2016,6 +2371,13 @@ fun LibraryScreen(
                         if (singleTracks.isNotEmpty()) {
                             add(Triple(OfflineArtistGrouping.SINGLE_IMPORTS_FOLDER_KEY, "Impor Satuan", singleTracks))
                         }
+                    }.filter { (_, folderName, folderTracks) ->
+                        inlineQ.isEmpty() ||
+                            folderName.lowercase().contains(inlineQ) ||
+                            folderTracks.any {
+                                it.title.lowercase().contains(inlineQ) ||
+                                    it.artistName.lowercase().contains(inlineQ)
+                            }
                     }
 
                     item(key = "lib_folders_actions") {
@@ -2040,13 +2402,23 @@ fun LibraryScreen(
 
                     if (folderEntries.isEmpty()) {
                         item(key = "lib_folders_empty") {
-                            MupaEmptyState(
-                                icon = Icons.Rounded.Folder,
-                                title = "Belum ada folder lokal",
-                                subtitle = "Pilih folder musik di perangkatmu untuk langsung melihat daftar lagu & artis di dalamnya.",
-                                actionLabel = "Impor Folder",
-                                onAction = onImportLocalFolder,
-                            )
+                            if (inlineQ.isNotEmpty()) {
+                                MupaEmptyState(
+                                    icon = Icons.Rounded.Search,
+                                    title = "Folder tidak ditemukan",
+                                    subtitle = "Tidak ada folder yang cocok dengan \"$activeInlineQuery\".",
+                                    actionLabel = "Hapus pencarian",
+                                    onAction = { inlineSearchQuery = "" },
+                                )
+                            } else {
+                                MupaEmptyState(
+                                    icon = Icons.Rounded.Folder,
+                                    title = "Belum ada folder lokal",
+                                    subtitle = "Pilih folder musik di perangkatmu untuk langsung melihat daftar lagu & artis di dalamnya.",
+                                    actionLabel = "Impor Folder",
+                                    onAction = onImportLocalFolder,
+                                )
+                            }
                         }
                     } else {
                         items(
@@ -2119,9 +2491,9 @@ fun LibraryScreen(
                 }
 
                 // 3C. Disematkan / Pinned Strip (maks 4 Album/Playlist favorit di puncak Pustaka ala Spotify)
-                val pinnedPlaylists = uiState.userPlaylists.filter { it.isPinned }
-                val pinnedCollections = uiState.savedCollections.filter { it.isPinned }
-                if (activeFilter == LibraryFilterChip.ALL && (pinnedPlaylists.isNotEmpty() || pinnedCollections.isNotEmpty())) {
+                val pinnedPlaylists = filteredPinnedPlaylists
+                val pinnedCollections = filteredPinnedCollections
+                if (tabFilter == LibraryFilterChip.ALL && (pinnedPlaylists.isNotEmpty() || pinnedCollections.isNotEmpty())) {
                     item(key = "lib_pinned_section") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
@@ -2212,28 +2584,56 @@ fun LibraryScreen(
                 }
 
                 // 4. Playlist (Kolase 2×2 otomatis atau Sampul Custom + Playlist Publik Tersimpan)
-                if (activeFilter == LibraryFilterChip.ALL || activeFilter == LibraryFilterChip.PLAYLISTS) {
-                    if (uiState.userPlaylists.isEmpty() && uiState.savedPublicPlaylists.isEmpty() && activeFilter == LibraryFilterChip.PLAYLISTS) {
+                val allTabHasNoMatches = tabFilter == LibraryFilterChip.ALL && inlineQ.isNotEmpty() &&
+                    filteredPinnedPlaylists.isEmpty() &&
+                    filteredPinnedCollections.isEmpty() &&
+                    filteredPlaylists.isEmpty() &&
+                    filteredSavedPublicPlaylists.isEmpty() &&
+                    filteredSavedAlbums.isEmpty() &&
+                    filteredTracks.isEmpty()
+                if (allTabHasNoMatches) {
+                    item(key = "lib_all_search_empty") {
+                        MupaEmptyState(
+                            icon = Icons.Rounded.Search,
+                            title = "Tidak ada hasil di Pustaka",
+                            subtitle = "Tidak ditemukan playlist, album, atau lagu yang cocok dengan \"$activeInlineQuery\".",
+                            actionLabel = "Hapus pencarian",
+                            onAction = { inlineSearchQuery = "" },
+                        )
+                    }
+                }
+                if (!allTabHasNoMatches && (tabFilter == LibraryFilterChip.ALL || tabFilter == LibraryFilterChip.PLAYLISTS)) {
+                    if (filteredPlaylists.isEmpty() && filteredSavedPublicPlaylists.isEmpty() && tabFilter == LibraryFilterChip.PLAYLISTS) {
                         item(key = "lib_playlists_empty") {
-                            MupaEmptyState(
-                                icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                                title = "Belum ada playlist",
-                                subtitle = "Ketuk tombol + di kanan atas untuk membuat playlist pertamamu, atau simpan Playlist Publik dari Cari.",
-                                actionLabel = "Buat Playlist",
-                                onAction = {
-                                    if (uiState.activeSource == AudioSourceType.LOCAL) {
-                                        offlineBuilderInitialName = ""
-                                        showOfflinePlaylistBuilder = true
-                                    } else {
-                                        showNewPlaylistDialog = true
-                                    }
-                                },
-                            )
+                            if (inlineQ.isNotEmpty()) {
+                                MupaEmptyState(
+                                    icon = Icons.Rounded.Search,
+                                    title = "Playlist tidak ditemukan",
+                                    subtitle = "Tidak ada playlist yang cocok dengan \"$activeInlineQuery\".",
+                                    actionLabel = "Hapus pencarian",
+                                    onAction = { inlineSearchQuery = "" },
+                                )
+                            } else {
+                                MupaEmptyState(
+                                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                                    title = "Belum ada playlist",
+                                    subtitle = "Ketuk tombol + di kanan atas untuk membuat playlist pertamamu, atau simpan Playlist Publik dari Cari.",
+                                    actionLabel = "Buat Playlist",
+                                    onAction = {
+                                        if (uiState.activeSource == AudioSourceType.LOCAL) {
+                                            offlineBuilderInitialName = ""
+                                            showOfflinePlaylistBuilder = true
+                                        } else {
+                                            showNewPlaylistDialog = true
+                                        }
+                                    },
+                                )
+                            }
                         }
                     } else {
-                        if (sortedPlaylists.isNotEmpty()) {
+                        if (filteredPlaylists.isNotEmpty()) {
                             items(
-                                items = sortedPlaylists.sortedByDescending { it.isPinned },
+                                items = filteredPlaylists.sortedByDescending { it.isPinned },
                                 key = { "lib_pl_${it.id}" },
                                 contentType = { "lib_playlist" },
                             ) { pl ->
@@ -2290,9 +2690,9 @@ fun LibraryScreen(
                                 }
                             }
                         }
-                        if (uiState.savedPublicPlaylists.isNotEmpty()) {
+                        if (filteredSavedPublicPlaylists.isNotEmpty()) {
                             items(
-                                items = uiState.savedPublicPlaylists.sortedByDescending { it.isPinned },
+                                items = filteredSavedPublicPlaylists.sortedByDescending { it.isPinned },
                                 key = { "lib_saved_pl_${it.id}" },
                                 contentType = { "lib_saved_playlist" },
                             ) { col ->
@@ -2336,9 +2736,9 @@ fun LibraryScreen(
                 }
 
                 // 5. Artis di Koleksi (di Mode Offline: filter Semua | Unduhan | Folder + badge sumber!)
-                if (activeFilter == LibraryFilterChip.ARTISTS) {
+                if (tabFilter == LibraryFilterChip.ARTISTS) {
+                    val originBuckets = offlineOriginArtistBuckets
                     if (uiState.activeSource == AudioSourceType.LOCAL) {
-                        val originBuckets = offlineOriginArtistBuckets
 
                         item(key = "lib_offline_artist_origin_filter") {
                             MupaSegmentedTabs(
@@ -2353,15 +2753,25 @@ fun LibraryScreen(
 
                         if (originBuckets.isEmpty()) {
                             item(key = "lib_offline_artists_empty") {
-                                MupaEmptyState(
-                                    icon = Icons.Rounded.Person,
-                                    title = "Belum ada artis di kategori ini",
-                                    subtitle = when (offlineArtistOrigin) {
-                                        OfflineArtistOriginFilter.DOWNLOADS -> "Unduh lagu terlebih dahulu untuk melihat daftar artis unduhan."
-                                        OfflineArtistOriginFilter.FOLDERS -> "Impor folder atau file audio lokal untuk melihat daftar artis folder."
-                                        OfflineArtistOriginFilter.ALL -> "Artis dari unduhan & folder lokalmu akan tampil di sini."
-                                    },
-                                )
+                                if (inlineQ.isNotEmpty()) {
+                                    MupaEmptyState(
+                                        icon = Icons.Rounded.Search,
+                                        title = "Artis tidak ditemukan",
+                                        subtitle = "Tidak ada artis yang cocok dengan \"$activeInlineQuery\".",
+                                        actionLabel = "Hapus pencarian",
+                                        onAction = { inlineSearchQuery = "" },
+                                    )
+                                } else {
+                                    MupaEmptyState(
+                                        icon = Icons.Rounded.Person,
+                                        title = "Belum ada artis di kategori ini",
+                                        subtitle = when (offlineArtistOrigin) {
+                                            OfflineArtistOriginFilter.DOWNLOADS -> "Unduh lagu terlebih dahulu untuk melihat daftar artis unduhan."
+                                            OfflineArtistOriginFilter.FOLDERS -> "Impor folder atau file audio lokal untuk melihat daftar artis folder."
+                                            OfflineArtistOriginFilter.ALL -> "Artis dari unduhan & folder lokalmu akan tampil di sini."
+                                        },
+                                    )
+                                }
                             }
                         } else if (isGridView) {
                             items(
@@ -2426,11 +2836,21 @@ fun LibraryScreen(
                         }
                     } else if (artistGroups.isEmpty()) {
                         item(key = "lib_artists_empty") {
-                            MupaEmptyState(
-                                icon = Icons.Rounded.Person,
-                                title = "Belum ada artis",
-                                subtitle = "Artis dari lagumu akan tampil di sini.",
-                            )
+                            if (inlineQ.isNotEmpty()) {
+                                MupaEmptyState(
+                                    icon = Icons.Rounded.Search,
+                                    title = "Artis tidak ditemukan",
+                                    subtitle = "Tidak ada artis yang cocok dengan \"$activeInlineQuery\".",
+                                    actionLabel = "Hapus pencarian",
+                                    onAction = { inlineSearchQuery = "" },
+                                )
+                            } else {
+                                MupaEmptyState(
+                                    icon = Icons.Rounded.Person,
+                                    title = "Belum ada artis",
+                                    subtitle = "Artis dari lagumu akan tampil di sini.",
+                                )
+                            }
                         }
                     } else if (isGridView) {
                         items(
@@ -2528,9 +2948,9 @@ fun LibraryScreen(
                 }
 
                 // 6. Album di Koleksi (termasuk Album & EP yang Disimpan dari Pencarian!)
-                if (activeFilter == LibraryFilterChip.ALL && uiState.savedAlbums.isNotEmpty()) {
+                if (!allTabHasNoMatches && tabFilter == LibraryFilterChip.ALL && filteredSavedAlbums.isNotEmpty()) {
                     items(
-                        items = uiState.savedAlbums.sortedByDescending { it.isPinned },
+                        items = filteredSavedAlbums.sortedByDescending { it.isPinned },
                         key = { "lib_all_saved_alb_${it.id}" },
                     ) { col ->
                         Row(
@@ -2569,10 +2989,10 @@ fun LibraryScreen(
                         }
                     }
                 }
-                if (activeFilter == LibraryFilterChip.ALBUMS) {
-                    if (uiState.savedAlbums.isNotEmpty()) {
+                if (tabFilter == LibraryFilterChip.ALBUMS) {
+                    if (filteredSavedAlbums.isNotEmpty()) {
                         items(
-                            items = uiState.savedAlbums.sortedByDescending { it.isPinned },
+                            items = filteredSavedAlbums.sortedByDescending { it.isPinned },
                             key = { "lib_saved_alb_${it.id}" },
                         ) { col ->
                             Row(
@@ -2611,13 +3031,23 @@ fun LibraryScreen(
                             }
                         }
                     }
-                    if (albumGroups.isEmpty() && uiState.savedAlbums.isEmpty()) {
+                    if (albumGroups.isEmpty() && filteredSavedAlbums.isEmpty()) {
                         item(key = "lib_albums_empty") {
-                            MupaEmptyState(
-                                icon = Icons.Rounded.Album,
-                                title = "Belum ada album",
-                                subtitle = "Album dari koleksi lagumu akan tampil di sini.",
-                            )
+                            if (inlineQ.isNotEmpty()) {
+                                MupaEmptyState(
+                                    icon = Icons.Rounded.Search,
+                                    title = "Album tidak ditemukan",
+                                    subtitle = "Tidak ada album yang cocok dengan \"$activeInlineQuery\".",
+                                    actionLabel = "Hapus pencarian",
+                                    onAction = { inlineSearchQuery = "" },
+                                )
+                            } else {
+                                MupaEmptyState(
+                                    icon = Icons.Rounded.Album,
+                                    title = "Belum ada album",
+                                    subtitle = "Album dari koleksi lagumu akan tampil di sini.",
+                                )
+                            }
                         }
                     } else if (isGridView) {
                         items(
@@ -2709,14 +3139,14 @@ fun LibraryScreen(
                 }
 
                 // 7. Daftar Lagu Langsung (Semua atau tab Lagu) dengan Context Sheet seragam
-                if (activeFilter == LibraryFilterChip.ALL || activeFilter == LibraryFilterChip.SONGS) {
-                    if (activeFilter == LibraryFilterChip.ALL && sortedTracks.isNotEmpty()) {
+                if (!allTabHasNoMatches && (tabFilter == LibraryFilterChip.ALL || tabFilter == LibraryFilterChip.SONGS)) {
+                    if (tabFilter == LibraryFilterChip.ALL && filteredTracks.isNotEmpty()) {
                         item(key = "lib_songs_subhead") {
                             MupaSectionHeader(
                                 title = "Lagu di Pustaka",
-                                subtitle = "${sortedTracks.size} lagu siap diputar",
-                                actionText = if (sortedTracks.size > 10) "Lihat semua" else null,
-                                onActionClick = if (sortedTracks.size > 10) {
+                                subtitle = "${filteredTracks.size} lagu siap diputar",
+                                actionText = if (filteredTracks.size > 10 && inlineQ.isEmpty()) "Lihat semua" else null,
+                                onActionClick = if (filteredTracks.size > 10 && inlineQ.isEmpty()) {
                                     { onOpenCategory(LibraryTileCategory.SONGS) }
                                 } else {
                                     null
@@ -2725,14 +3155,26 @@ fun LibraryScreen(
                             )
                         }
                     }
-                    val displayTracks = if (activeFilter == LibraryFilterChip.ALL) sortedTracks.take(12) else sortedTracks
+                    val displayTracks = if (tabFilter == LibraryFilterChip.ALL) filteredTracks.take(12) else filteredTracks
                     if (displayTracks.isEmpty()) {
-                        item(key = "lib_songs_empty") {
-                            MupaEmptyState(
-                                icon = Icons.Rounded.MusicNote,
-                                title = "Belum ada lagu",
-                                subtitle = "Lagu yang kamu favoritkan atau impor akan muncul di sini.",
-                            )
+                        if (inlineQ.isNotEmpty() || tabFilter == LibraryFilterChip.SONGS) {
+                            item(key = "lib_songs_empty") {
+                                if (inlineQ.isNotEmpty()) {
+                                    MupaEmptyState(
+                                        icon = Icons.Rounded.Search,
+                                        title = "Lagu tidak ditemukan",
+                                        subtitle = "Tidak ada lagu yang cocok dengan \"$activeInlineQuery\".",
+                                        actionLabel = "Hapus pencarian",
+                                        onAction = { inlineSearchQuery = "" },
+                                    )
+                                } else {
+                                    MupaEmptyState(
+                                        icon = Icons.Rounded.MusicNote,
+                                        title = "Belum ada lagu",
+                                        subtitle = "Lagu yang kamu favoritkan atau impor akan muncul di sini.",
+                                    )
+                                }
+                            }
                         }
                     } else {
                         itemsIndexed(
@@ -2747,7 +3189,7 @@ fun LibraryScreen(
                                 durationText = display.durationText,
                                 artworkUrl = track.artworkUrl,
                                 isPlaying = track.id == currentPlayingTrackId,
-                                onClick = { onPlayTrack(sortedTracks, index) },
+                                onClick = { onPlayTrack(filteredTracks, index) },
                                 onMoreClick = { contextTrack = track },
                                 onSwipePlayNext = { onPlayNext(track) },
                                 onSwipeAddToQueue = { onAddToQueue(track) },
@@ -2866,9 +3308,11 @@ fun LibraryScreen(
                         }
                     }
                 }
+                            }
+                        }
+                    }
+                }
             }
-        }
-        }
         }
     }
 }

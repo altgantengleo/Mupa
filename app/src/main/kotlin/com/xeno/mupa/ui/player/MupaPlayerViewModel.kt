@@ -555,40 +555,21 @@ class MupaPlayerViewModel @Inject constructor(
                     }
                 }
         }
-        // v3.7 Per-Device Audio Profile (otomatis pindah EQ + Sub-Bass + Boost antara Speaker HP vs TWS Bluetooth vs Kabel)
-        val (initKey, initLabel) = detectActiveAudioDeviceProfile()
-        loadAndApplyDeviceAudioProfile(initKey, initLabel)
+        // v7.3.3 Per-Device Audio Lab Memory (profil terpisah per TWS Bluetooth / USB DAC / Kabel 3.5mm / Speaker HP)
+        val initDevice = detectActiveAudioDevice()
+        loadAndApplyDeviceAudioProfile(initDevice)
         runCatching {
             val am = appContext.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
             val cb = object : android.media.AudioDeviceCallback() {
                 override fun onAudioDevicesAdded(addedDevices: Array<out android.media.AudioDeviceInfo>?) {
-                    val (k, lbl) = detectActiveAudioDeviceProfile()
-                    if (k != activeDeviceProfileKey || lbl != _uiState.value.activeAudioProfileLabel) {
-                        loadAndApplyDeviceAudioProfile(k, lbl)
-                    }
+                    scheduleAudioDeviceRouteCheck()
                 }
                 override fun onAudioDevicesRemoved(removedDevices: Array<out android.media.AudioDeviceInfo>?) {
-                    val (k, lbl) = detectActiveAudioDeviceProfile()
-                    if (k != activeDeviceProfileKey || lbl != _uiState.value.activeAudioProfileLabel) {
-                        loadAndApplyDeviceAudioProfile(k, lbl)
-                    }
+                    scheduleAudioDeviceRouteCheck()
                 }
             }
             audioDeviceCallback = cb
             am?.registerAudioDeviceCallback(cb, android.os.Handler(android.os.Looper.getMainLooper()))
-        }
-        // v3.0+ Kecepatan & Nada/Pitch permanen antar-sesi (v6.0.0 Studio)
-        runCatching {
-            val prefs = appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
-            val savedSpeed = prefs.getFloat("playback_speed", 1.0f).coerceIn(0.50f, 2.0f)
-            val savedPitch = prefs.getFloat("playback_pitch", 1.0f).coerceIn(0.75f, 1.25f)
-            MupaCrossfadeConfig.setUserPlaybackParameters(savedSpeed, savedPitch)
-            if (savedSpeed != 1.0f || savedPitch != 1.0f) {
-                _uiState.update { it.copy(playbackSpeed = savedSpeed, playbackPitch = savedPitch) }
-                withController { ctrl ->
-                    applyDesiredPlaybackParameters(ctrl)
-                }
-            }
         }
         viewModelScope.launch {
             MupaCrossfadeConfig.bpmVersion.collect {
@@ -2143,38 +2124,135 @@ class MupaPlayerViewModel @Inject constructor(
     }
 
     private var activeDeviceProfileKey: String = "speaker"
+    private var activeDeviceProfileKind: String = "speaker"
     private var audioDeviceCallback: android.media.AudioDeviceCallback? = null
+    private var deviceRouteCheckJob: Job? = null
 
-    private fun detectActiveAudioDeviceProfile(): Pair<String, String> =
-        MupaAudioDeviceProfileHelper.detectActiveProfile(appContext)
+    private fun detectActiveAudioDevice(): MupaAudioDeviceProfileHelper.ResolvedAudioDevice =
+        MupaAudioDeviceProfileHelper.detectActiveDevice(appContext)
 
-    private fun loadAndApplyDeviceAudioProfile(profileKey: String, displayLabel: String) {
-        activeDeviceProfileKey = profileKey
+    private fun scheduleAudioDeviceRouteCheck() {
+        deviceRouteCheckJob?.cancel()
+        deviceRouteCheckJob = viewModelScope.launch {
+            val firstCheck = detectActiveAudioDevice()
+            if (firstCheck.isGenericTransientName) {
+                // Tunggu handshake Bluetooth stabil ~350 ms agar nama generik sementara tidak salah menulis/menimpa profil
+                delay(350L)
+                val stableCheck = detectActiveAudioDevice()
+                if (stableCheck.isGenericTransientName && activeDeviceProfileKind == "bluetooth" && activeDeviceProfileKey != "bt_generic") {
+                    return@launch
+                }
+                if (stableCheck.profileKey != activeDeviceProfileKey || stableCheck.displayLabel != _uiState.value.activeAudioProfileLabel) {
+                    loadAndApplyDeviceAudioProfile(stableCheck)
+                }
+            } else {
+                if (firstCheck.profileKey != activeDeviceProfileKey || firstCheck.displayLabel != _uiState.value.activeAudioProfileLabel) {
+                    loadAndApplyDeviceAudioProfile(firstCheck)
+                }
+            }
+        }
+    }
+
+    private fun refreshSavedAudioProfilesList(activeKey: String = activeDeviceProfileKey) {
+        val saved = MupaAudioDeviceProfileHelper.listSavedProfiles(appContext).map {
+            SavedAudioProfileOption(key = it.key, label = it.label, kind = it.kind)
+        }
+        val activeSaved = MupaAudioDeviceProfileHelper.hasSavedProfile(appContext, activeKey)
+        _uiState.update {
+            it.copy(
+                isActiveAudioProfileSaved = activeSaved,
+                savedAudioProfiles = saved,
+            )
+        }
+    }
+
+    private fun loadAndApplyDeviceAudioProfile(device: MupaAudioDeviceProfileHelper.ResolvedAudioDevice) {
+        if (!device.isGenericTransientName) {
+            MupaAudioDeviceProfileHelper.migrateLegacyBluetoothIfNeeded(appContext, device)
+        }
+        activeDeviceProfileKey = device.profileKey
+        activeDeviceProfileKind = device.kind
         runCatching {
-            val loaded = MupaAudioDeviceProfileHelper.loadProfile(appContext, profileKey)
-            val loadedFx = com.xeno.mupa.data.audio.MupaAudioFxStore.load(appContext, profileKey)
+            val loaded = MupaAudioDeviceProfileHelper.loadProfile(appContext, device.profileKey)
+            val loadedFx = com.xeno.mupa.data.audio.MupaAudioFxStore.load(appContext, device.profileKey)
+            val savedList = MupaAudioDeviceProfileHelper.listSavedProfiles(appContext).map {
+                SavedAudioProfileOption(key = it.key, label = it.label, kind = it.kind)
+            }
             equalizerProcessor.setBandGains(loaded.gainsDb)
             equalizerProcessor.setSubBassPunchDb(loaded.subBassDb)
             equalizerProcessor.setVolumeBoostPercent(loaded.volumeBoostPercent)
             audioFxChainProcessor.updateConfig(loadedFx)
+            MupaCrossfadeConfig.setUserPlaybackParameters(loaded.playbackSpeed, loaded.playbackPitch)
+            com.xeno.mupa.playback.MupaAudioEnergyBridge.markPlaybackSegmentBoundary()
             _uiState.update {
                 it.copy(
                     eqPreset = loaded.preset,
                     eqGainsDb = loaded.gainsDb,
                     eqSubBassDb = loaded.subBassDb,
                     volumeBoostPercent = loaded.volumeBoostPercent,
-                    activeAudioProfileLabel = displayLabel,
+                    playbackSpeed = loaded.playbackSpeed,
+                    playbackPitch = loaded.playbackPitch,
+                    activeAutoEqName = loaded.activeAutoEqName,
+                    activeAudioProfileKey = device.profileKey,
+                    activeAudioProfileLabel = device.displayLabel,
+                    activeAudioProfileKind = device.kind,
+                    isActiveAudioProfileSaved = loaded.hasSavedData,
+                    savedAudioProfiles = savedList,
                     audioFxConfig = loadedFx,
                 )
             }
+            if (!MupaMediaSessionBridge.dispatchPlaybackParameters(loaded.playbackSpeed, loaded.playbackPitch)) {
+                withController { ctrl ->
+                    ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(loaded.playbackSpeed, loaded.playbackPitch)
+                }
+            }
             refreshOutputAudioInfo()
         }
+    }
+
+    fun copyAudioProfileFrom(sourceKey: String) {
+        val st = _uiState.value
+        val ok = MupaAudioDeviceProfileHelper.copyProfile(
+            context = appContext,
+            fromKey = sourceKey,
+            toKey = activeDeviceProfileKey,
+            toLabel = st.activeAudioProfileLabel,
+            toKind = activeDeviceProfileKind,
+        )
+        if (ok) {
+            loadAndApplyDeviceAudioProfile(
+                MupaAudioDeviceProfileHelper.ResolvedAudioDevice(
+                    profileKey = activeDeviceProfileKey,
+                    displayLabel = st.activeAudioProfileLabel,
+                    kind = activeDeviceProfileKind,
+                ),
+            )
+        }
+    }
+
+    fun resetAndDeleteActiveAudioProfile() {
+        val st = _uiState.value
+        MupaAudioDeviceProfileHelper.deleteProfile(appContext, activeDeviceProfileKey)
+        loadAndApplyDeviceAudioProfile(
+            MupaAudioDeviceProfileHelper.ResolvedAudioDevice(
+                profileKey = activeDeviceProfileKey,
+                displayLabel = st.activeAudioProfileLabel,
+                kind = activeDeviceProfileKind,
+            ),
+        )
     }
 
     fun updateAudioFxConfig(newConfig: MupaAudioFxConfig) {
         audioFxChainProcessor.updateConfig(newConfig)
         _uiState.update { it.copy(audioFxConfig = newConfig) }
         com.xeno.mupa.data.audio.MupaAudioFxStore.save(appContext, activeDeviceProfileKey, newConfig)
+        MupaAudioDeviceProfileHelper.markFxSavedMetadata(
+            context = appContext,
+            profileKey = activeDeviceProfileKey,
+            displayLabel = _uiState.value.activeAudioProfileLabel,
+            kind = activeDeviceProfileKind,
+        )
+        refreshSavedAudioProfilesList(activeDeviceProfileKey)
     }
 
     fun applyFxScenePreset(scene: MupaFxScenePreset) {
@@ -2211,11 +2289,17 @@ class MupaPlayerViewModel @Inject constructor(
         MupaAudioDeviceProfileHelper.saveProfile(
             context = appContext,
             profileKey = activeDeviceProfileKey,
+            displayLabel = st.activeAudioProfileLabel,
+            kind = activeDeviceProfileKind,
             preset = st.eqPreset,
             gainsDb = st.eqGainsDb,
             subBassDb = st.eqSubBassDb,
             volumeBoostPercent = st.volumeBoostPercent,
+            playbackSpeed = st.playbackSpeed,
+            playbackPitch = st.playbackPitch,
+            activeAutoEqName = st.activeAutoEqName,
         )
+        refreshSavedAudioProfilesList(activeDeviceProfileKey)
     }
 
     private fun applyPerSongOrDeviceTuning(trackId: String?) {
@@ -2239,13 +2323,13 @@ class MupaPlayerViewModel @Inject constructor(
             withController { it.playbackParameters = androidx.media3.common.PlaybackParameters(saved.speed, saved.pitch) }
         } else if (_uiState.value.isPerSongTuningEnabled) {
             _uiState.update { it.copy(isPerSongTuningEnabled = false) }
-            val prefs = runCatching {
-                appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
-            }.getOrNull()
-            val globalSpeed = prefs?.getFloat("playback_speed", 1.0f)?.coerceIn(0.50f, 2.0f) ?: 1.0f
-            val globalPitch = prefs?.getFloat("playback_pitch", 1.0f)?.coerceIn(0.75f, 1.25f) ?: 1.0f
-            applySpeedAndPitch(globalSpeed, globalPitch)
-            loadAndApplyDeviceAudioProfile(activeDeviceProfileKey, _uiState.value.activeAudioProfileLabel)
+            loadAndApplyDeviceAudioProfile(
+                MupaAudioDeviceProfileHelper.ResolvedAudioDevice(
+                    profileKey = activeDeviceProfileKey,
+                    displayLabel = _uiState.value.activeAudioProfileLabel,
+                    kind = activeDeviceProfileKind,
+                ),
+            )
         }
     }
 
@@ -2255,13 +2339,13 @@ class MupaPlayerViewModel @Inject constructor(
         if (st.isPerSongTuningEnabled) {
             songTuningStore.clear(trackId)
             _uiState.update { it.copy(isPerSongTuningEnabled = false) }
-            val prefs = runCatching {
-                appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
-            }.getOrNull()
-            val globalSpeed = prefs?.getFloat("playback_speed", 1.0f)?.coerceIn(0.50f, 2.0f) ?: 1.0f
-            val globalPitch = prefs?.getFloat("playback_pitch", 1.0f)?.coerceIn(0.75f, 1.25f) ?: 1.0f
-            applySpeedAndPitch(globalSpeed, globalPitch)
-            loadAndApplyDeviceAudioProfile(activeDeviceProfileKey, st.activeAudioProfileLabel)
+            loadAndApplyDeviceAudioProfile(
+                MupaAudioDeviceProfileHelper.ResolvedAudioDevice(
+                    profileKey = activeDeviceProfileKey,
+                    displayLabel = st.activeAudioProfileLabel,
+                    kind = activeDeviceProfileKind,
+                ),
+            )
         } else {
             _uiState.update { it.copy(isPerSongTuningEnabled = true) }
             songTuningStore.save(
@@ -2372,11 +2456,11 @@ class MupaPlayerViewModel @Inject constructor(
     }
 
     fun resetEq() {
+        _uiState.update { it.copy(activeAutoEqName = null) }
         selectEqPreset(EqPreset.FLAT)
         setSubBassPunchDb(0f)
         setVolumeBoostPercent(FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT)
         setPlaybackSpeed(1.0f)
-        _uiState.update { it.copy(activeAutoEqName = null) }
     }
 
     fun fetchLyricsForCurrentTrack(forceRefresh: Boolean = false) {
@@ -2582,26 +2666,7 @@ class MupaPlayerViewModel @Inject constructor(
         MupaCrossfadeConfig.setUserPlaybackParameters(clamped, pitchNow)
         com.xeno.mupa.playback.MupaAudioEnergyBridge.markPlaybackSegmentBoundary()
         _uiState.update { it.copy(playbackSpeed = clamped) }
-        val st = _uiState.value
-        val trackId = st.currentTrack?.id
-        if (st.isPerSongTuningEnabled && !trackId.isNullOrBlank()) {
-            songTuningStore.save(
-                trackId,
-                com.xeno.mupa.data.audio.PerSongAudioTuning(
-                    speed = clamped,
-                    pitch = pitchNow,
-                    bandGainsDb = st.eqGainsDb,
-                    subBassDb = st.eqSubBassDb,
-                ),
-            )
-        } else {
-            runCatching {
-                appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
-                    .edit()
-                    .putFloat("playback_speed", clamped)
-                    .apply()
-            }
-        }
+        persistCurrentDeviceAudioProfile()
         if (!MupaMediaSessionBridge.dispatchPlaybackParameters(clamped, pitchNow)) {
             withController { ctrl ->
                 ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(clamped, pitchNow)
@@ -2615,26 +2680,7 @@ class MupaPlayerViewModel @Inject constructor(
         val speedNow = _uiState.value.playbackSpeed.coerceIn(0.50f, 2.0f)
         MupaCrossfadeConfig.setUserPlaybackParameters(speedNow, clamped)
         _uiState.update { it.copy(playbackPitch = clamped) }
-        val st = _uiState.value
-        val trackId = st.currentTrack?.id
-        if (st.isPerSongTuningEnabled && !trackId.isNullOrBlank()) {
-            songTuningStore.save(
-                trackId,
-                com.xeno.mupa.data.audio.PerSongAudioTuning(
-                    speed = speedNow,
-                    pitch = clamped,
-                    bandGainsDb = st.eqGainsDb,
-                    subBassDb = st.eqSubBassDb,
-                ),
-            )
-        } else {
-            runCatching {
-                appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
-                    .edit()
-                    .putFloat("playback_pitch", clamped)
-                    .apply()
-            }
-        }
+        persistCurrentDeviceAudioProfile()
         if (!MupaMediaSessionBridge.dispatchPlaybackParameters(speedNow, clamped)) {
             withController { ctrl ->
                 ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(speedNow, clamped)
@@ -2648,27 +2694,7 @@ class MupaPlayerViewModel @Inject constructor(
         MupaCrossfadeConfig.setUserPlaybackParameters(clampedSpeed, clampedPitch)
         com.xeno.mupa.playback.MupaAudioEnergyBridge.markPlaybackSegmentBoundary()
         _uiState.update { it.copy(playbackSpeed = clampedSpeed, playbackPitch = clampedPitch) }
-        val st = _uiState.value
-        val trackId = st.currentTrack?.id
-        if (st.isPerSongTuningEnabled && !trackId.isNullOrBlank()) {
-            songTuningStore.save(
-                trackId,
-                com.xeno.mupa.data.audio.PerSongAudioTuning(
-                    speed = clampedSpeed,
-                    pitch = clampedPitch,
-                    bandGainsDb = st.eqGainsDb,
-                    subBassDb = st.eqSubBassDb,
-                ),
-            )
-        } else {
-            runCatching {
-                appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
-                    .edit()
-                    .putFloat("playback_speed", clampedSpeed)
-                    .putFloat("playback_pitch", clampedPitch)
-                    .apply()
-            }
-        }
+        persistCurrentDeviceAudioProfile()
         if (!MupaMediaSessionBridge.dispatchPlaybackParameters(clampedSpeed, clampedPitch)) {
             withController { ctrl ->
                 ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(clampedSpeed, clampedPitch)
