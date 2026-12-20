@@ -77,6 +77,7 @@ class MupaSpotifyPersonalRepository internal constructor(
     private val cacheFile: File,
     baseHttpClient: OkHttpClient,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val appContext: Context? = null,
 ) {
     @Inject
     constructor(
@@ -85,6 +86,7 @@ class MupaSpotifyPersonalRepository internal constructor(
     ) : this(
         cacheFile = File(appContext.filesDir, "mupa_spotify_personal_cache.json"),
         baseHttpClient = okHttpClient,
+        appContext = appContext.applicationContext ?: appContext,
     )
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -104,9 +106,20 @@ class MupaSpotifyPersonalRepository internal constructor(
         loadCacheFromDisk()
     }
 
+    fun resetBlockCooldown() {
+        apiBlockedUntilMs = 0L
+    }
+
     suspend fun refreshIfStale(force: Boolean = false): SpotifyPersonalSnapshot = withContext(Dispatchers.IO) {
         if (!SpotifyAuthConfig.hasActiveToken()) {
-            return@withContext _snapshot.value
+            val ctx = appContext
+            if (ctx != null && SpotifyAuthConfig.hasRefreshableCookie()) {
+                val refreshed = MupaSpotifyAuthStore.refreshFromCookie(ctx, httpClient)
+                if (refreshed) resetBlockCooldown()
+            }
+            if (!SpotifyAuthConfig.hasActiveToken()) {
+                return@withContext _snapshot.value
+            }
         }
         if (!force && clockMs() < apiBlockedUntilMs) {
             return@withContext _snapshot.value
@@ -189,6 +202,7 @@ class MupaSpotifyPersonalRepository internal constructor(
     }
 
     fun clearCache() {
+        apiBlockedUntilMs = 0L
         _snapshot.value = SpotifyPersonalSnapshot()
         runCatching { cacheFile.delete() }
     }
@@ -248,7 +262,7 @@ class MupaSpotifyPersonalRepository internal constructor(
         )
     }
 
-    private fun executeGetJson(url: String): JsonObject? {
+    private suspend fun executeGetJson(url: String, allowRetryRefresh: Boolean = true): JsonObject? {
         val bearer = SpotifyAuthConfig.activeBearerToken() ?: return null
         val reqBuilder = Request.Builder()
             .url(url)
@@ -258,23 +272,37 @@ class MupaSpotifyPersonalRepository internal constructor(
             .get()
         SpotifyAuthConfig.activeClientToken()?.let { reqBuilder.header("client-token", it) }
         SpotifyAuthConfig.activeAppVersion()?.let { reqBuilder.header("spotify-app-version", it) }
-        return runCatching {
+        val result = runCatching {
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 if (resp.code == 401) {
-                    SpotifyAuthConfig.markTokenExpired()
-                    apiBlockedUntilMs = clockMs() + 15 * 60 * 1_000L
-                    return null
+                    return@use 401 to null
                 }
                 if (resp.code == 403 || resp.code == 429) {
-                    apiBlockedUntilMs = clockMs() + 15 * 60 * 1_000L
-                    return null
+                    val retrySec = resp.header("Retry-After")?.toLongOrNull()?.coerceIn(30L, 900L)
+                    apiBlockedUntilMs = clockMs() + (retrySec?.times(1_000L) ?: (15 * 60 * 1_000L))
+                    return@use resp.code to null
                 }
-                if (!resp.isSuccessful) return null
+                if (!resp.isSuccessful) return@use resp.code to null
                 val body = resp.body?.string().orEmpty()
-                if (body.isBlank()) return null
-                json.parseToJsonElement(body).jsonObject
+                if (body.isBlank()) return@use resp.code to null
+                resp.code to json.parseToJsonElement(body).jsonObject
             }
-        }.getOrNull()
+        }.getOrNull() ?: return null
+
+        if (result.first == 401) {
+            val ctx = appContext
+            if (allowRetryRefresh && ctx != null && SpotifyAuthConfig.hasRefreshableCookie()) {
+                val refreshed = MupaSpotifyAuthStore.refreshFromCookie(ctx, httpClient)
+                if (refreshed) {
+                    resetBlockCooldown()
+                    return executeGetJson(url, allowRetryRefresh = false)
+                }
+            }
+            SpotifyAuthConfig.markTokenExpired()
+            apiBlockedUntilMs = clockMs() + 15 * 60 * 1_000L
+            return null
+        }
+        return result.second
     }
 
     private fun extractArtists(arr: JsonArray?): String {

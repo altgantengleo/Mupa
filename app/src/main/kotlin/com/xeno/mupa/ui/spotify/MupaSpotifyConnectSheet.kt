@@ -214,15 +214,19 @@ fun MupaSpotifyConnectDialog(
                                             )
                                             Text(
                                                 text = when {
+                                                    authState.isSignedIn && authState.isTokenExpired && authState.canAutoRefresh ->
+                                                        "Token akan disegarkan otomatis saat sinkron · ketuk Sync 1-Ketuk"
                                                     authState.isSignedIn && authState.isTokenExpired ->
                                                         "Sesi token perlu disegarkan · ketuk Perbarui Sesi"
+                                                    authState.isSignedIn && authState.canAutoRefresh ->
+                                                        "Auto-refresh aktif · Search, Beranda & Sync 1-Ketuk"
                                                     authState.isSignedIn ->
                                                         "Aktif untuk Search Spotify, Beranda Personal & Sync 1-Ketuk"
                                                     else ->
                                                         "Aktifkan Search katalog Spotify, Beranda personal, & Sync Playlist/Liked Songs."
                                                 },
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = if (authState.isTokenExpired) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = if (authState.isTokenExpired && !authState.canAutoRefresh) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
                                     }
@@ -880,6 +884,13 @@ private fun MupaSpotifyWebView(
             val currentUrl = wv.url.orEmpty()
             val host = runCatching { Uri.parse(currentUrl).host }.getOrNull().orEmpty()
             if (desktopSwitched) {
+                val cookies = CookieManager.getInstance().getCookie(MupaSpotifyImporter.SPOTIFY_PLAYER_ORIGIN).orEmpty()
+                cookies.split(';')
+                    .firstOrNull { it.substringBefore('=').trim() == "sp_dc" }
+                    ?.substringAfter('=')
+                    ?.trim()
+                    ?.takeIf { it.length >= 16 }
+                    ?.let { onHeaderCaptured(SpotifyCapturedSession.MUPA_SP_DC_HEADER, it) }
                 if (currentUrl.startsWith(MupaSpotifyImporter.SPOTIFY_PLAYER_ORIGIN)) {
                     wv.evaluateJavascript(MUPA_HOOK_JS, null)
                     wv.evaluateJavascript(SPOTIFY_FIND_QUERIES_JS, null)
@@ -890,8 +901,13 @@ private fun MupaSpotifyWebView(
                 host != "challenge.spotify.com"
             ) {
                 val cookies = CookieManager.getInstance().getCookie(MupaSpotifyImporter.SPOTIFY_PLAYER_ORIGIN).orEmpty()
-                val signedIn = cookies.split(';').any { it.substringBefore('=').trim() == "sp_dc" }
-                if (signedIn) {
+                val spDcVal = cookies.split(';')
+                    .firstOrNull { it.substringBefore('=').trim() == "sp_dc" }
+                    ?.substringAfter('=')
+                    ?.trim()
+                    ?.takeIf { it.length >= 16 }
+                if (spDcVal != null) {
+                    onHeaderCaptured(SpotifyCapturedSession.MUPA_SP_DC_HEADER, spDcVal)
                     desktopSwitched = true
                     wv.settings.userAgentString = MupaSpotifyImporter.DESKTOP_UA
                     wv.settings.useWideViewPort = true
@@ -1109,15 +1125,28 @@ private val MUPA_HOOK_JS = """
 private val SPOTIFY_FIND_QUERIES_JS = """
 (function() {
   try {
-    // 1. Tangkap accessToken langsung dari tag <script id="session"> milik open.spotify.com (instan setelah login!)
+    // 1. Tangkap accessToken, clientId, isAnonymous & clientVersion dari <script id="session"> / <script id="appServerConfig">
     if (!window.__mupaSessionExtracted) {
       var sessEl = document.getElementById('session');
+      var cfgVer = null;
+      try {
+        var cfgEl = document.getElementById('appServerConfig');
+        if (cfgEl && cfgEl.textContent) {
+          var cfg = JSON.parse(atob(cfgEl.textContent.trim()));
+          if (cfg && cfg.clientVersion) cfgVer = cfg.clientVersion;
+        }
+      } catch (e) {}
       if (sessEl && sessEl.textContent) {
         try {
           var sJson = JSON.parse(sessEl.textContent);
           if (sJson && sJson.accessToken) {
             window.__mupaSessionExtracted = true;
-            window.$MUPA_BRIDGE.onHeader('authorization', 'Bearer ' + sJson.accessToken);
+            window.$MUPA_BRIDGE.onHeader('${SpotifyCapturedSession.MUPA_TOKEN_META_HEADER}', JSON.stringify({
+              token: sJson.accessToken,
+              clientId: sJson.clientId || null,
+              clientVersion: cfgVer,
+              anonymous: sJson.isAnonymous === true
+            }));
           }
         } catch (e) {}
       }

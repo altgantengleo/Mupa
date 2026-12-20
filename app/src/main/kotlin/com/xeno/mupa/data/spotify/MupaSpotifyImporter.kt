@@ -90,11 +90,19 @@ data class SpotifyImportSummary(
  */
 class SpotifyCapturedSession {
     private val bearers = CopyOnWriteArrayList<Pair<String, Long>>()
+    private val anonymousTokens = ConcurrentHashMap.newKeySet<String>()
     private val triedKeys = ConcurrentHashMap.newKeySet<String>()
     private val sessionHeaders = ConcurrentHashMap<String, String>()
     private val queries = ConcurrentHashMap<String, SpotifyWebQuery>()
+    @Volatile private var capturedSpDc: String? = null
+    @Volatile private var capturedClientId: String? = null
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    fun recordClientId(id: String?) {
+        val clean = id?.trim().orEmpty()
+        if (clean.isNotBlank()) capturedClientId = clean
+    }
 
     fun recordHeader(name: String, value: String) {
         val lower = name.lowercase().trim()
@@ -104,13 +112,40 @@ class SpotifyCapturedSession {
             "authorization" -> {
                 if (cleanVal.startsWith("Bearer ", ignoreCase = true)) {
                     val token = cleanVal.substringAfter(' ').trim()
-                    if (token.length > 20 && bearers.none { it.first == token }) {
+                    if (token.length > 20 && token !in anonymousTokens && bearers.none { it.first == token }) {
                         bearers.add(0, token to System.currentTimeMillis())
                     }
                 }
             }
             "client-token", "app-platform", "spotify-app-version" -> {
                 sessionHeaders[lower] = cleanVal
+            }
+            MUPA_SP_DC_HEADER -> {
+                if (cleanVal.length >= 16) capturedSpDc = cleanVal
+            }
+            MUPA_TOKEN_META_HEADER -> {
+                runCatching {
+                    val obj = json.parseToJsonElement(cleanVal).jsonObject
+                    obj["clientId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let {
+                        capturedClientId = it
+                    }
+                    obj["clientVersion"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let {
+                        sessionHeaders["spotify-app-version"] = it
+                    }
+                    val tok = obj["token"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.length > 20 }
+                    val anon = obj["anonymous"]?.jsonPrimitive?.booleanOrNull
+                    if (tok != null) {
+                        if (anon == true) {
+                            anonymousTokens += tok
+                            bearers.removeIf { it.first == tok }
+                        } else {
+                            anonymousTokens.remove(tok)
+                            if (bearers.none { it.first == tok }) {
+                                bearers.add(0, tok to System.currentTimeMillis())
+                            }
+                        }
+                    }
+                }
             }
             MUPA_QUERY_HEADER -> {
                 runCatching {
@@ -141,6 +176,10 @@ class SpotifyCapturedSession {
 
     fun bearerTokens(): List<String> = bearers.map { it.first }
 
+    fun spDcCookie(): String? = capturedSpDc
+
+    fun clientId(): String? = capturedClientId
+
     fun newestBearerAgeMs(): Long {
         val newest = bearers.firstOrNull() ?: return 0L
         return (System.currentTimeMillis() - newest.second).coerceAtLeast(0L)
@@ -158,13 +197,18 @@ class SpotifyCapturedSession {
 
     fun clear() {
         bearers.clear()
+        anonymousTokens.clear()
         triedKeys.clear()
         sessionHeaders.clear()
         queries.clear()
+        capturedSpDc = null
+        capturedClientId = null
     }
 
     companion object {
         const val MUPA_QUERY_HEADER = "x-mupa-spotify-query"
+        const val MUPA_SP_DC_HEADER = "x-mupa-sp-dc"
+        const val MUPA_TOKEN_META_HEADER = "x-mupa-spotify-token"
     }
 }
 
@@ -197,16 +241,38 @@ class MupaSpotifyImporter @Inject constructor(
         session: SpotifyCapturedSession,
         allowImmediateWebApi: Boolean = false,
     ): SpotifyAccountLibrary? = withContext(Dispatchers.IO) {
-        // 1. Jalur utama: Pathfinder GraphQL
+        // 1. Jalur utama: Pathfinder GraphQL (tunggu/ambil client-token dulu & jangan racuni token valid!)
         val queries = session.snapshotQueries()
         val libraryQ = queries.filter { LIBRARY_QUERY_REGEX.matches(it.name) }
-            .maxByOrNull { LIBRARY_QUERY_REGEX.find(it.name)?.groupValues?.get(1)?.toIntOrNull() ?: 0 }
+            .maxWithOrNull(
+                compareBy<SpotifyWebQuery> { !it.guessed }
+                    .thenBy { LIBRARY_QUERY_REGEX.find(it.name)?.groupValues?.get(1)?.toIntOrNull() ?: 0 },
+            )
 
-        if (libraryQ != null) {
+        if (libraryQ != null && session.bearerTokens().isNotEmpty()) {
+            var hasClientToken = !session.snapshotHeaders()["client-token"].isNullOrBlank()
+            if (!hasClientToken) {
+                val minted = MupaSpotifyAuthStore.ensureClientToken(
+                    okHttpClient = okHttpClient,
+                    clientIdOverride = session.clientId(),
+                    versionOverride = session.snapshotHeaders()["spotify-app-version"],
+                )
+                if (!minted.isNullOrBlank()) {
+                    session.recordHeader("client-token", minted)
+                    hasClientToken = true
+                }
+            }
+            // Beri waktu singkat ~5 dtk bagi WebView mengirim client-token sebelum mencoba tanpa client-token
+            if (!hasClientToken && !allowImmediateWebApi && session.newestBearerAgeMs() < WAIT_FOR_CLIENT_TOKEN_MS) {
+                return@withContext null
+            }
+
             for (token in session.bearerTokens()) {
-                val triedKey = "pf|$token"
-                if (session.isTried(triedKey)) continue
                 val headers = session.snapshotHeaders()
+                val ctTag = if (!headers["client-token"].isNullOrBlank()) "ct" else "noct"
+                val guessTag = if (libraryQ.guessed) "g" else "r"
+                val triedKey = "pf|$token|$ctTag|${libraryQ.hash}|$guessTag"
+                if (session.isTried(triedKey)) continue
                 val firstPage = runCatching {
                     runPathfinderQuery(token, headers, libraryQ, buildLibraryVariables(libraryQ, offset = 0))
                 }.getOrNull()
@@ -227,7 +293,7 @@ class MupaSpotifyImporter @Inject constructor(
             }
         }
 
-        // 2. Jalur cadangan: Spotify Web API v1 (dengan header browser lengkap agar tidak ditolak 403)
+        // 2. Jalur cadangan: Spotify Web API v1 (hormati 429 tanpa meracuni token permanen)
         val tokens = session.bearerTokens()
         if (tokens.isNotEmpty() && (allowImmediateWebApi || session.newestBearerAgeMs() >= WEB_API_FALLBACK_DELAY_MS)) {
             val captured = session.snapshotHeaders()
@@ -241,7 +307,10 @@ class MupaSpotifyImporter @Inject constructor(
                     captured["client-token"]?.let { put("client-token", it) }
                     captured["app-platform"]?.let { put("app-platform", it) }
                 }
-                val me = getSpotifyJson("$SPOTIFY_API/me", reqHeaders)
+                val (status, me) = getSpotifyResponse("$SPOTIFY_API/me", reqHeaders)
+                if (status == 429 || status == 0) {
+                    continue
+                }
                 val userId = me?.str("id")
                 if (userId != null) {
                     return@withContext SpotifyWebApiLibrary(
@@ -719,18 +788,22 @@ class MupaSpotifyImporter @Inject constructor(
         }
     }
 
-    private fun getSpotifyJson(url: String, headers: Map<String, String>): JsonObject? {
+    private fun getSpotifyResponse(url: String, headers: Map<String, String>): Pair<Int, JsonObject?> {
         val reqBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", DESKTOP_UA)
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
         return runCatching {
             okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                if (!resp.isSuccessful) return@use resp.code to null
+                val parsed = runCatching { json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject }.getOrNull()
+                resp.code to parsed
             }
-        }.getOrNull()
+        }.getOrDefault(0 to null)
     }
+
+    private fun getSpotifyJson(url: String, headers: Map<String, String>): JsonObject? =
+        getSpotifyResponse(url, headers).second
 
     private fun resolveShortLink(url: String): String? = runCatching {
         val req = Request.Builder()
@@ -911,7 +984,8 @@ class MupaSpotifyImporter @Inject constructor(
 
         private const val SPOTIFY_API = "https://api.spotify.com/v1"
         private const val LIKED_PLAYLIST_ID = "spotify:liked"
-        private const val WEB_API_FALLBACK_DELAY_MS = 3_000L
+        private const val WAIT_FOR_CLIENT_TOKEN_MS = 5_000L
+        private const val WEB_API_FALLBACK_DELAY_MS = 12_000L
         private val LIBRARY_QUERY_REGEX = Regex("""^libraryV(\d+)$""")
         private val HTTP_URL_REGEX = Regex("""https?://[^\s"'<>]+""", RegexOption.IGNORE_CASE)
         private val SPOTIFY_LINK_REGEX = Regex(

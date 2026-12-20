@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 import javax.inject.Inject
 
 /**
@@ -85,6 +86,7 @@ class MupaSpotifyConnectViewModel @Inject constructor(
     private val userPlaylistStore: UserPlaylistStore,
     private val preferencesRepository: PreferencesRepository,
     private val spotifyCatalogProvider: SpotifyCatalogProvider,
+    private val okHttpClient: OkHttpClient,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<SpotifyConnectUiState>(SpotifyConnectUiState.Idle)
@@ -117,8 +119,9 @@ class MupaSpotifyConnectViewModel @Inject constructor(
                 val connected = runCatching { importer.tryConnectAccount(session) }.getOrNull()
                 if (connected != null) {
                     activeLibrary = connected
-                    // v5.9.0: Simpan sesi Spotify terenkripsi AES-256-GCM agar Search, Beranda & Sync 1-Ketuk aktif permanen!
+                    // v7.3.5: Simpan sesi + sp_dc terenkripsi AES-256-GCM agar token ~1 jam otomatis diperbarui!
                     MupaSpotifyAuthStore.saveFromCapturedSession(appContext, session, connected.accountName)
+                    personalRepository.resetBlockCooldown()
                     viewModelScope.launch { runCatching { personalRepository.refreshIfStale(force = true) } }
                     loadAccountPlaylists(connected)
                     break
@@ -140,10 +143,28 @@ class MupaSpotifyConnectViewModel @Inject constructor(
         }
         _state.value = SpotifyConnectUiState.Loading("Menyambungkan sesi Spotify tersimpan…")
         connectPollerJob = viewModelScope.launch {
-            val connected = runCatching {
+            var connected = runCatching {
                 importer.tryConnectAccount(session, allowImmediateWebApi = true)
             }.getOrNull()
+            // v7.3.5: Jika token ~1 jam kadaluwarsa, perbarui diam-diam lewat cookie sp_dc tanpa login ulang!
+            if (connected == null) {
+                _state.value = SpotifyConnectUiState.Loading("Menyegarkan sesi Spotify secara otomatis…")
+                val refreshed = MupaSpotifyAuthStore.refreshFromCookie(
+                    context = appContext,
+                    okHttpClient = okHttpClient,
+                    spDcOverride = session.spDcCookie(),
+                )
+                if (refreshed) {
+                    personalRepository.resetBlockCooldown()
+                    session.clear()
+                    MupaSpotifyAuthStore.populateCapturedSession(session)
+                    connected = runCatching {
+                        importer.tryConnectAccount(session, allowImmediateWebApi = true)
+                    }.getOrNull()
+                }
+            }
             if (connected != null) {
+                personalRepository.resetBlockCooldown()
                 activeLibrary = connected
                 loadAccountPlaylists(connected)
             } else {
