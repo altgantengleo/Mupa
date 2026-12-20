@@ -591,6 +591,7 @@ fun MupaPlayerOverlayHost(
         var incomingCoverReady by remember { mutableStateOf(false) }
         var pendingCoverStartProgress by remember { mutableFloatStateOf(0f) }
         var pendingCoverReleaseVelocity by remember { mutableFloatStateOf(0f) }
+        var carouselHandoffToken by remember { mutableIntStateOf(0) }
         val coverCarouselAnim = remember { Animatable(1f) }
 
         // Proactive Coil RAM pre-warm untuk lagu tetangga agar Next/Prev di Vinyl, Aura, & Full Bleed selalu 0ms RAM hit!
@@ -682,6 +683,7 @@ fun MupaPlayerOverlayHost(
                 pendingCoverReleaseVelocity = releaseVel
                 incomingCoverTrack = preview
                 incomingCoverReady = true
+                carouselHandoffToken++
             },
             onSetFallbackSwipeStart = { releaseP, releaseVel ->
                 swipeReleaseStartProgress = releaseP
@@ -1060,25 +1062,34 @@ fun MupaPlayerOverlayHost(
                 } else if (track.id == settledCoverTrack.id && track.artworkUrl == settledCoverTrack.artworkUrl) {
                     settledCoverTrack = track
                     incomingCoverTrack = null
+                    incomingCoverReady = false
+                    fullCoverDragAnim.snapTo(0f)
+                    coverCarouselAnim.snapTo(1f)
                 } else {
+                    if (activeIncoming != null && activeIncoming.id != track.id && coverCarouselAnim.value > 0.30f) {
+                        settledCoverTrack = activeIncoming
+                    }
                     val startP = swipeReleaseStartProgress
                     swipeReleaseStartProgress = 0f
                     pendingCoverStartProgress = startP
+                    fullCoverDragAnim.snapTo(0f)
                     coverCarouselAnim.snapTo(startP)
                     incomingCoverTrack = track
                     // v6.3.3 Zero-Delay Next Animation: JANGAN pernah menahan slide cover menunggu Coil onSuccess!
                     // Kartu langsung meluncur di 0 ms sambil Coil mengisi gambar dari RAM/disk/jaringan.
                     incomingCoverReady = true
+                    carouselHandoffToken++
                 }
             }
 
-            LaunchedEffect(incomingCoverTrack?.id, incomingCoverReady) {
+            LaunchedEffect(carouselHandoffToken) {
                 val target = incomingCoverTrack
                 if (target != null && incomingCoverReady && sheetState.isExpanded) {
                     val startP = pendingCoverStartProgress.coerceIn(0f, 0.92f)
                     val releaseVel = pendingCoverReleaseVelocity
                     pendingCoverStartProgress = 0f
                     pendingCoverReleaseVelocity = 0f
+                    fullCoverDragAnim.snapTo(0f)
                     if (kotlin.math.abs(coverCarouselAnim.value - startP) > 0.01f) {
                         coverCarouselAnim.snapTo(startP)
                     }
@@ -1100,10 +1111,12 @@ fun MupaPlayerOverlayHost(
                             ),
                         )
                     }
-                    // v7.3.7 Anti-Desync Guard: selalu kunci settledCoverTrack ke lagu aktif nyata (latestTrack)
-                    // agar artwork tidak pernah nyangkut di lagu sebelumnya bila player tidak jadi pindah.
+                    // v7.3.8 Anti-Desync & Anti-2-Art Guard: kunci settledCoverTrack ke lagu aktif nyata
+                    // dan pastikan fullCoverDragAnim selalu 0f agar kartu tetangga tidak pernah tertinggal!
                     settledCoverTrack = latestTrack
                     incomingCoverTrack = null
+                    incomingCoverReady = false
+                    fullCoverDragAnim.snapTo(0f)
                     coverCarouselAnim.snapTo(1f)
                 }
             }

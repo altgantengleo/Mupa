@@ -18,6 +18,8 @@ import com.xeno.mupa.core.designsystem.haptic.MupaHaptics
 import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.Track
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -175,6 +177,7 @@ internal fun buildFullCoverGestureModifier(
             var longPressTriggered = false
             var thresholdHapticFired = false
             var vinylSkipDispatched = false
+            var latestDragSnapJob: Job? = null
             velocityTracker.resetTracking()
             velocityTracker.addPosition(down.uptimeMillis, down.position)
 
@@ -188,7 +191,9 @@ internal fun buildFullCoverGestureModifier(
                             longPressTriggered = true
                             currentDragDx = 0f
                             lockMode = 0
-                            coverScope.launch { fullCoverDragAnim.snapTo(0f) }
+                            latestDragSnapJob?.cancel()
+                            latestDragSnapJob = null
+                            coverScope.launch(start = CoroutineStart.UNDISPATCHED) { fullCoverDragAnim.snapTo(0f) }
                             haptics.confirm()
                             styleSelectorState.open(activeFullPlayerStyleProvider())
                             break
@@ -200,7 +205,9 @@ internal fun buildFullCoverGestureModifier(
                     if (styleSelectorState.isVisible) {
                         currentDragDx = 0f
                         lockMode = 0
-                        coverScope.launch { fullCoverDragAnim.snapTo(0f) }
+                        latestDragSnapJob?.cancel()
+                        latestDragSnapJob = null
+                        coverScope.launch(start = CoroutineStart.UNDISPATCHED) { fullCoverDragAnim.snapTo(0f) }
                         break
                     }
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -252,16 +259,19 @@ internal fun buildFullCoverGestureModifier(
                                     }
                                 } else {
                                     val releaseVelNorm = (-vel.x / activeStridePx.coerceAtLeast(1f)).coerceIn(0f, 5.5f)
+                                    latestDragSnapJob?.cancel()
+                                    latestDragSnapJob = null
+                                    currentDragDx = 0f
                                     if (preview != null) {
-                                        // v7.3.7: Set incoming handoff sinkron sebelum dispatch skip (bebas race frame!)
+                                        // v7.3.8: Cancel queued drag snap + set handoff sinkron sebelum dispatch skip (bebas 2-art stuck!)
                                         onStartCarouselHandoff(releaseP, releaseVelNorm, preview)
-                                        coverScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                        coverScope.launch(start = CoroutineStart.UNDISPATCHED) {
                                             coverCarouselAnim.snapTo(releaseP)
                                             fullCoverDragAnim.snapTo(0f)
                                         }
                                     } else {
                                         onSetFallbackSwipeStart(releaseP, releaseVelNorm)
-                                        coverScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { fullCoverDragAnim.snapTo(0f) }
+                                        coverScope.launch(start = CoroutineStart.UNDISPATCHED) { fullCoverDragAnim.snapTo(0f) }
                                     }
                                     onRawSkipNext()
                                 }
@@ -285,16 +295,19 @@ internal fun buildFullCoverGestureModifier(
                                     }
                                 } else {
                                     val releaseVelNorm = (vel.x / activeStridePx.coerceAtLeast(1f)).coerceIn(0f, 5.5f)
+                                    latestDragSnapJob?.cancel()
+                                    latestDragSnapJob = null
+                                    currentDragDx = 0f
                                     if (preview != null) {
-                                        // v7.3.7: Set incoming handoff sinkron sebelum dispatch swipe-prev (Opsi A: langsung mundur lagu)
+                                        // v7.3.8: Cancel queued drag snap + set handoff sinkron sebelum dispatch swipe-prev (Opsi A)
                                         onStartCarouselHandoff(releaseP, releaseVelNorm, preview)
-                                        coverScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                        coverScope.launch(start = CoroutineStart.UNDISPATCHED) {
                                             coverCarouselAnim.snapTo(releaseP)
                                             fullCoverDragAnim.snapTo(0f)
                                         }
                                     } else {
                                         onSetFallbackSwipeStart(releaseP, releaseVelNorm)
-                                        coverScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { fullCoverDragAnim.snapTo(0f) }
+                                        coverScope.launch(start = CoroutineStart.UNDISPATCHED) { fullCoverDragAnim.snapTo(0f) }
                                     }
                                     onRawSkipPrev()
                                 }
@@ -304,6 +317,9 @@ internal fun buildFullCoverGestureModifier(
                                         velocityStepsPerSec = (-vel.x / vinylStridePx.coerceAtLeast(1f)).coerceIn(-4f, 4f),
                                     )
                                 } else {
+                                    latestDragSnapJob?.cancel()
+                                    latestDragSnapJob = null
+                                    currentDragDx = 0f
                                     coverScope.launch {
                                         fullCoverDragAnim.animateTo(
                                             targetValue = 0f,
@@ -363,11 +379,16 @@ internal fun buildFullCoverGestureModifier(
                                 discDiameterPx = vinylDiscDiameter,
                             )
                         } else {
-                            coverScope.launch { fullCoverDragAnim.snapTo(currentDragDx) }
+                            latestDragSnapJob?.cancel()
+                            latestDragSnapJob = coverScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                fullCoverDragAnim.snapTo(currentDragDx)
+                            }
                         }
                     }
                 }
             } finally {
+                latestDragSnapJob?.cancel()
+                latestDragSnapJob = null
                 if (vinylCarouselState.isDragging && !vinylSkipDispatched) {
                     vinylCarouselState.cancelDrag()
                 }
