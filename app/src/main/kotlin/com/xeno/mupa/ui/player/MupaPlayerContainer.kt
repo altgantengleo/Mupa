@@ -199,6 +199,7 @@ fun MupaPlayerOverlayHost(
     onSeekTo: (Long) -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
+    onSwipeSkipPrevious: () -> Unit = onSkipPrevious,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -281,6 +282,7 @@ fun MupaPlayerOverlayHost(
     val latestSkipPrev by rememberUpdatedState(skipPreviousWithDir)
     val latestRawSkipNext by rememberUpdatedState(onSkipNext)
     val latestRawSkipPrev by rememberUpdatedState(onSkipPrevious)
+    val latestSwipeSkipPrev by rememberUpdatedState(onSwipeSkipPrevious)
 
     // v5.5.0 Native Predictive Back (Android 14–16 / HyperOS 3.0):
     // Geser tepi layar meluncurkan Full Player mengikuti jari secara real-time, lalu tutup mulus saat dilepas!
@@ -551,6 +553,7 @@ fun MupaPlayerOverlayHost(
         }
         val latestNextPreview by rememberUpdatedState(nextPreviewTrack)
         val latestPrevPreview by rememberUpdatedState(prevPreviewTrack)
+        val latestTrack by rememberUpdatedState(track)
         val latestTrackId by rememberUpdatedState(track.id)
         val latestTrackArtUrl by rememberUpdatedState(track.artworkUrl)
         val latestPlayerIsPlaying by rememberUpdatedState(playerState.isPlaying)
@@ -685,7 +688,7 @@ fun MupaPlayerOverlayHost(
                 pendingCoverReleaseVelocity = releaseVel
             },
             onRawSkipNext = { latestRawSkipNext() },
-            onRawSkipPrev = { latestRawSkipPrev() },
+            onRawSkipPrev = { latestSwipeSkipPrev() },
             onSeekTo = { latestOnSeekTo(it) },
         )
 
@@ -1058,10 +1061,6 @@ fun MupaPlayerOverlayHost(
                     settledCoverTrack = track
                     incomingCoverTrack = null
                 } else {
-                    // Rapid Next/Prev tap protection: jika slide sebelumnya sudah melewati 30%, promosikan dulu agar tidak flash balik!
-                    if (activeIncoming != null && activeIncoming.id != track.id && coverCarouselAnim.value > 0.30f) {
-                        settledCoverTrack = activeIncoming
-                    }
                     val startP = swipeReleaseStartProgress
                     swipeReleaseStartProgress = 0f
                     pendingCoverStartProgress = startP
@@ -1101,7 +1100,9 @@ fun MupaPlayerOverlayHost(
                             ),
                         )
                     }
-                    settledCoverTrack = target
+                    // v7.3.7 Anti-Desync Guard: selalu kunci settledCoverTrack ke lagu aktif nyata (latestTrack)
+                    // agar artwork tidak pernah nyangkut di lagu sebelumnya bila player tidak jadi pindah.
+                    settledCoverTrack = latestTrack
                     incomingCoverTrack = null
                     coverCarouselAnim.snapTo(1f)
                 }

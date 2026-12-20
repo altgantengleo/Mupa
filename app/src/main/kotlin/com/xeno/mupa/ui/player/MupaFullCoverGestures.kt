@@ -253,14 +253,15 @@ internal fun buildFullCoverGestureModifier(
                                 } else {
                                     val releaseVelNorm = (-vel.x / activeStridePx.coerceAtLeast(1f)).coerceIn(0f, 5.5f)
                                     if (preview != null) {
-                                        coverScope.launch {
+                                        // v7.3.7: Set incoming handoff sinkron sebelum dispatch skip (bebas race frame!)
+                                        onStartCarouselHandoff(releaseP, releaseVelNorm, preview)
+                                        coverScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                                             coverCarouselAnim.snapTo(releaseP)
-                                            onStartCarouselHandoff(releaseP, releaseVelNorm, preview)
                                             fullCoverDragAnim.snapTo(0f)
                                         }
                                     } else {
                                         onSetFallbackSwipeStart(releaseP, releaseVelNorm)
-                                        coverScope.launch { fullCoverDragAnim.snapTo(0f) }
+                                        coverScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { fullCoverDragAnim.snapTo(0f) }
                                     }
                                     onRawSkipNext()
                                 }
@@ -285,14 +286,15 @@ internal fun buildFullCoverGestureModifier(
                                 } else {
                                     val releaseVelNorm = (vel.x / activeStridePx.coerceAtLeast(1f)).coerceIn(0f, 5.5f)
                                     if (preview != null) {
-                                        coverScope.launch {
+                                        // v7.3.7: Set incoming handoff sinkron sebelum dispatch swipe-prev (Opsi A: langsung mundur lagu)
+                                        onStartCarouselHandoff(releaseP, releaseVelNorm, preview)
+                                        coverScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                                             coverCarouselAnim.snapTo(releaseP)
-                                            onStartCarouselHandoff(releaseP, releaseVelNorm, preview)
                                             fullCoverDragAnim.snapTo(0f)
                                         }
                                     } else {
                                         onSetFallbackSwipeStart(releaseP, releaseVelNorm)
-                                        coverScope.launch { fullCoverDragAnim.snapTo(0f) }
+                                        coverScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { fullCoverDragAnim.snapTo(0f) }
                                     }
                                     onRawSkipPrev()
                                 }

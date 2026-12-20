@@ -109,6 +109,7 @@ class LyricsRepository internal constructor(
     private val localProvider: LyricsProvider,
     private val externalProviders: List<LyricsProvider>,
     private val offlineLyricsStore: OfflineLyricsStore? = null,
+    private val resourceStore: MupaLyricsResourceStore? = null,
     internal var clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     /** Konstruktor kompatibilitas untuk pengujian unit R4 (1 provider eksternal). */
@@ -122,6 +123,7 @@ class LyricsRepository internal constructor(
         localProvider = localProvider,
         externalProviders = listOf(externalProvider),
         offlineLyricsStore = null,
+        resourceStore = null,
         clockMs = clockMs,
     )
 
@@ -130,18 +132,28 @@ class LyricsRepository internal constructor(
         cacheDao: LyricsCacheDao,
         localProvider: LocalLyricsProvider,
         youLyPlus: LyricsPlusLyricsProvider,
+        simpMusic: SimpMusicLyricsProvider,
         lrcRed: LrcRedBetterLyricsProvider,
         netEase: NetEaseLyricsProvider,
         kugouJp: KugouAndJapanLyricsProvider,
         lrcLib: LrcLibLyricsProvider,
+        lyricsOvh: LyricsOvhProvider,
         ytMusic: YouTubeMusicLyricsProvider,
         offlineLyricsStore: OfflineLyricsStore,
+        resourceStore: MupaLyricsResourceStore,
     ) : this(
         cacheDao = cacheDao,
         localProvider = localProvider as LyricsProvider,
-        externalProviders = listOf(youLyPlus, lrcRed, netEase, kugouJp, lrcLib, ytMusic).sortedBy { it.priority },
+        externalProviders = listOf(youLyPlus, simpMusic, lrcRed, netEase, kugouJp, lrcLib, lyricsOvh, ytMusic).sortedBy { it.priority },
         offlineLyricsStore = offlineLyricsStore,
+        resourceStore = resourceStore,
     )
+
+    private fun activeExternalProviders(): List<LyricsProvider> {
+        val extras = resourceStore?.activeDynamicProviders().orEmpty()
+        if (extras.isEmpty()) return externalProviders
+        return (externalProviders + extras).distinctBy { it.providerId }.sortedBy { it.priority }
+    }
 
     suspend fun getLyrics(
         request: LyricsRequest,
@@ -209,8 +221,9 @@ class LyricsRepository internal constructor(
             }
         }
 
-        if (externalProviders.size == 1) {
-            val single = externalProviders.first()
+        val activeProviders = activeExternalProviders()
+        if (activeProviders.size == 1) {
+            val single = activeProviders.first()
             val res = single.fetch(request)
             if (res.isSuccess) {
                 val doc = res.getOrThrow()
@@ -226,7 +239,7 @@ class LyricsRepository internal constructor(
 
         // Mode multi-provider: jalankan paralel dan pilih Word-Sync terbaik
         val results = coroutineScope {
-            externalProviders.map { provider ->
+            activeProviders.map { provider ->
                 async(Dispatchers.IO) { provider to provider.fetch(request) }
             }.map { it.await() }
         }
@@ -289,13 +302,14 @@ class LyricsRepository internal constructor(
             return@channelFlow
         }
         var bestEntry: Pair<LyricsProvider?, LyricsDocument>? = null
+        val activeProviders = activeExternalProviders()
 
         // v5.0.0 Prioritas #1: Lirik Offline permanen (< 5 ms, jalan 100% di Mode Pesawat!)
         if (!forceRefresh) {
             val offlineDoc = runCatching { offlineLyricsStore?.read(request.trackId) }.getOrNull()
             if (offlineDoc != null && offlineDoc.lines.isNotEmpty()) {
                 val quality = offlineDoc.syncQuality()
-                val baseAttempts = externalProviders.map { p ->
+                val baseAttempts = activeProviders.map { p ->
                     val matched = p.providerId == offlineDoc.providerId
                     LyricsProviderAttempt(
                         providerId = p.providerId,
@@ -346,7 +360,7 @@ class LyricsRepository internal constructor(
                 cachedDoc.providerId == MANUAL_IMPORT_ID ||
                 cachedDoc.providerId.startsWith("local_")
             if (isPinnedOrWord) {
-                val baseAttempts = externalProviders.map { p ->
+                val baseAttempts = activeProviders.map { p ->
                     val matched = p.providerId == cachedDoc.providerId
                     LyricsProviderAttempt(
                         providerId = p.providerId,
@@ -375,7 +389,7 @@ class LyricsRepository internal constructor(
             send(
                 LyricsResolutionUpdate(
                     bestDocument = null,
-                    attempts = externalProviders.map { p ->
+                    attempts = activeProviders.map { p ->
                         LyricsProviderAttempt(providerId = p.providerId, providerLabel = p.providerLabel)
                     },
                     isSearching = false,
@@ -400,7 +414,7 @@ class LyricsRepository internal constructor(
                                 syncQuality = localRes.syncQuality(),
                                 document = localRes,
                             ),
-                        ) + externalProviders.map { p ->
+                        ) + activeProviders.map { p ->
                             LyricsProviderAttempt(providerId = p.providerId, providerLabel = p.providerLabel)
                         },
                         isSearching = false,
@@ -412,7 +426,7 @@ class LyricsRepository internal constructor(
 
         val stateMutex = Mutex()
         val attemptsMap = LinkedHashMap<String, LyricsProviderAttempt>()
-        externalProviders.forEach { p ->
+        activeProviders.forEach { p ->
             attemptsMap[p.providerId] = LyricsProviderAttempt(
                 providerId = p.providerId,
                 providerLabel = p.providerLabel,
@@ -431,7 +445,7 @@ class LyricsRepository internal constructor(
         var finishedCount = 0
 
         coroutineScope {
-            externalProviders.forEach { provider ->
+            activeProviders.forEach { provider ->
                 launch(Dispatchers.IO) {
                     val result = runCatching { provider.fetch(request) }.getOrElse { Result.failure(it) }
                     val doc = result.getOrNull()
@@ -473,7 +487,7 @@ class LyricsRepository internal constructor(
                             }
                         }
 
-                        val allDone = finishedCount >= externalProviders.size
+                        val allDone = finishedCount >= activeProviders.size
                         LyricsResolutionUpdate(
                             bestDocument = bestEntry?.second,
                             attempts = attemptsMap.values.toList(),
@@ -560,9 +574,10 @@ class LyricsRepository internal constructor(
         // 3. Kueri paralel seluruh provider eksternal dengan timeout aman agar unduhan audio tidak terhambat
         var bestPair: Pair<LyricsProvider, LyricsDocument>? = null
         val mutex = Mutex()
+        val activeProviders = activeExternalProviders()
         withTimeoutOrNull(timeoutMs) {
             coroutineScope {
-                externalProviders.map { provider ->
+                activeProviders.map { provider ->
                     async(Dispatchers.IO) {
                         val doc = runCatching { provider.fetch(req).getOrNull() }.getOrNull() ?: return@async
                         if (doc.lines.isEmpty()) return@async
@@ -767,12 +782,14 @@ class LyricsRepository internal constructor(
             "local_tag" -> "Tag Audio"
             MANUAL_IMPORT_ID -> "Lirik Impor"
             LyricsPlusLyricsProvider.PROVIDER_ID -> "YouLyPlus"
+            SimpMusicLyricsProvider.PROVIDER_ID -> "SimpMusic"
             LrcRedBetterLyricsProvider.PROVIDER_ID -> "lrc.red"
             NetEaseLyricsProvider.PROVIDER_ID -> "NetEase"
             KugouAndJapanLyricsProvider.PROVIDER_ID -> "Kugou · JP/Asia"
             LrcLibLyricsProvider.PROVIDER_ID -> "LRCLIB"
+            LyricsOvhProvider.PROVIDER_ID -> "Lyrics.ovh"
             YouTubeMusicLyricsProvider.PROVIDER_ID -> "YouTube Music"
-            else -> providerId
+            else -> MupaLyricsResourceStore.activeInstance?.labelForProviderId(providerId) ?: providerId
         }
     }
 }

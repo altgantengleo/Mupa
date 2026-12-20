@@ -3039,6 +3039,11 @@ fun SettingsScreen(
 
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                            // v7.3.7 Sumber Lirik Tambahan (Resource) permanen -> muncul di Sumber Lirik pemutar
+                            MupaLyricsResourcesSection(themePrimary = themePrimary)
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                             // v2.9 Offline Cache Manager per Kategori (Audio vs Sampul & Lirik)
                             var dataAudioCacheBytes by remember { mutableStateOf(0L) }
                             var dataArtCacheBytes by remember { mutableStateOf(0L) }

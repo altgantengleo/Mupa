@@ -841,3 +841,256 @@ internal fun MupaDataUsageChartCard(
         }
     }
 }
+
+/**
+ * v7.3.7: Bagian "Sumber Lirik Tambahan (Resource)" di Pengaturan -> Data & Cadangan.
+ * Memungkinkan pengunduhan paket resource lirik kurasi & penambahan mirror URL kustom secara permanen
+ * sehingga langsung tersedia di lembar Sumber Lirik tanpa rebuild APK.
+ */
+@Composable
+internal fun MupaLyricsResourcesSection(
+    themePrimary: Color,
+) {
+    val store = com.xeno.mupa.data.lyrics.MupaLyricsResourceStore.activeInstance
+    val resources by (store?.resources ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList()) })
+        .collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var isDownloading by remember { mutableStateOf(false) }
+    var statusNote by remember { mutableStateOf<String?>(null) }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var customName by remember { mutableStateOf("") }
+    var customUrl by remember { mutableStateOf("") }
+    var customProtocol by remember { mutableStateOf(com.xeno.mupa.data.lyrics.LyricsResourceProtocol.YOULYPLUS_MIRROR) }
+    var customErr by remember { mutableStateOf<String?>(null) }
+
+    if (showAddDialog && store != null) {
+        AlertDialog(
+            onDismissRequest = { showAddDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            title = {
+                Text(
+                    text = mupaTr("Tambah Resource Lirik", "Add Lyrics Resource", "添加歌词资源"),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = customName,
+                        onValueChange = { customName = it.take(36); customErr = null },
+                        singleLine = true,
+                        label = { Text(mupaTr("Nama sumber", "Source name", "资源名称")) },
+                        placeholder = { Text("Mirror YouLyPlus") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = customUrl,
+                        onValueChange = { customUrl = it; customErr = null },
+                        singleLine = true,
+                        label = { Text("Base URL (HTTPS)") },
+                        placeholder = { Text("https://lyricsplus.binimum.org") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        com.xeno.mupa.data.lyrics.LyricsResourceProtocol.entries.forEach { proto ->
+                            val selected = customProtocol == proto
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(MupaRadii.Pill)
+                                    .background(if (selected) themePrimary.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .border(
+                                        1.dp,
+                                        if (selected) themePrimary else MaterialTheme.colorScheme.outlineVariant,
+                                        MupaRadii.Pill,
+                                    )
+                                    .clickable { customProtocol = proto }
+                                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = proto.id.uppercase(),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
+                                    color = if (selected) themePrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    if (!customErr.isNullOrBlank()) {
+                        Text(
+                            text = customErr!!,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                MupaTextButton(
+                    text = mupaTr("Simpan", "Save", "保存"),
+                    accent = true,
+                    onClick = {
+                        scope.launch {
+                            val res = store.addCustomResource(customName, customProtocol, customUrl)
+                            res.fold(
+                                onSuccess = {
+                                    customName = ""
+                                    customUrl = ""
+                                    customErr = null
+                                    showAddDialog = false
+                                    statusNote = mupaText(
+                                        "Resource \"${it.name}\" tersimpan permanen di Sumber Lirik.",
+                                        "Resource \"${it.name}\" saved permanently to Lyrics Sources.",
+                                        "资源“${it.name}”已永久保存到歌词来源。",
+                                    )
+                                },
+                                onFailure = { customErr = it.message },
+                            )
+                        }
+                    },
+                )
+            },
+            dismissButton = {
+                MupaTextButton(
+                    text = mupaTr("Batal", "Cancel", "取消"),
+                    onClick = { showAddDialog = false },
+                )
+            },
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = mupaTr("Sumber Lirik Tambahan (Resource)", "Extra Lyrics Resources", "扩展歌词资源"),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = mupaTr(
+                    "8 bawaan + ${resources.count { it.enabled }} ekstra",
+                    "8 built-in + ${resources.count { it.enabled }} extra",
+                    "8 内置 + ${resources.count { it.enabled }} 扩展",
+                ),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = themePrimary,
+            )
+        }
+        Text(
+            text = statusNote ?: mupaTr(
+                "Unduh paket resource cadangan (butuh internet 1×) atau tambah mirror URL — otomatis tersimpan permanen di Sumber Lirik.",
+                "Download curated backup resources (needs internet once) or add custom mirror URLs — saved permanently in Lyrics Sources.",
+                "下载精选备用歌词资源（仅首次联网）或添加自定义镜像地址，将永久显示在歌词来源中。",
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (isDownloading) themePrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            MupaSecondaryButton(
+                text = if (isDownloading) {
+                    mupaTr("Mengunduh…", "Downloading…", "下载中…")
+                } else {
+                    mupaTr("Unduh Resource", "Download Pack", "下载资源包")
+                },
+                icon = Icons.Rounded.CloudSync,
+                onClick = {
+                    if (isDownloading || store == null) return@MupaSecondaryButton
+                    isDownloading = true
+                    statusNote = mupaText(
+                        "Memverifikasi & mengunduh paket resource lirik…",
+                        "Verifying & downloading lyrics resource pack…",
+                        "正在校验并下载歌词资源包…",
+                    )
+                    scope.launch {
+                        val res = store.downloadCuratedPack()
+                        statusNote = res.fold(
+                            onSuccess = { n ->
+                                mupaText(
+                                    "$n resource lirik terverifikasi & aktif permanen di Sumber Lirik.",
+                                    "$n lyrics resources verified & permanently active in Lyrics Sources.",
+                                    "已校验 $n 个歌词资源，现已永久加入歌词来源。",
+                                )
+                            },
+                            onFailure = {
+                                mupaText(
+                                    "Gagal mengunduh resource — cek koneksi internet.",
+                                    "Failed to download resources — check internet connection.",
+                                    "下载资源失败，请检查网络连接。",
+                                )
+                            },
+                        )
+                        isDownloading = false
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            )
+            MupaSecondaryButton(
+                text = mupaTr("+ URL Kustom", "+ Custom URL", "+ 自定义源"),
+                icon = Icons.Rounded.Edit,
+                onClick = {
+                    customErr = null
+                    showAddDialog = true
+                },
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        if (resources.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                resources.forEach { resEntry ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f))
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = resEntry.name,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (resEntry.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${resEntry.protocol.label} · ${resEntry.baseUrl.removePrefix("https://")}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        MupaTextButton(
+                            text = if (resEntry.enabled) mupaTr("Aktif", "On", "开启") else mupaTr("Mati", "Off", "关闭"),
+                            accent = resEntry.enabled,
+                            onClick = { store?.setEnabled(resEntry.id, !resEntry.enabled) },
+                        )
+                        MupaTextButton(
+                            text = mupaTr("Hapus", "Remove", "移除"),
+                            onClick = { store?.removeResource(resEntry.id) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1828,7 +1828,7 @@ class MupaPlayerViewModel @Inject constructor(
         }
     }
 
-    fun skipPrevious() {
+    fun skipPrevious(allowRestart: Boolean = true) {
         val state = _uiState.value
         if (state.queue.isEmpty()) return
         val now = android.os.SystemClock.elapsedRealtime()
@@ -1836,8 +1836,9 @@ class MupaPlayerViewModel @Inject constructor(
         val isQuickDoubleTap = (now - lastPrevTapElapsedMs) <= 1_800L
         lastPrevTapElapsedMs = now
 
-        // Ketuk sekali saat lagu sudah berjalan > 4 dtk -> ulang dari 0:00; ketuk cepat kedua kali (atau <= 4 dtk) -> mundur ke lagu sebelumnya!
-        if (livePosMs > 4_000L && !isQuickDoubleTap) {
+        // Ketuk tombol Prev sekali saat lagu sudah berjalan > 4 dtk -> ulang dari 0:00;
+        // ketuk cepat kedua kali, <= 4 dtk, atau geser art kanan (allowRestart = false) -> langsung mundur ke lagu sebelumnya!
+        if (allowRestart && livePosMs > 4_000L && !isQuickDoubleTap) {
             seekTo(0L)
             return
         }
