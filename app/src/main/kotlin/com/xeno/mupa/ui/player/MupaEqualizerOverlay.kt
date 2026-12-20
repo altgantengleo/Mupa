@@ -339,9 +339,9 @@ fun MupaEqualizerOverlay(
                     Text(
                         text = if (volumeBoostPercent > 100) {
                             mupaTr(
-                                id = "Soft-limiter aktif · lebih lantang tanpa pecah",
-                                en = "Soft-limiter on · louder without clipping",
-                                zh = "软限幅已开启 · 响亮不破音",
+                                id = "Limiter halus aktif · lebih lantang tanpa retak",
+                                en = "Smooth limiter on · louder without crackle",
+                                zh = "平滑限幅已开启 · 响亮不破音",
                             )
                         } else {
                             mupaTr(
@@ -360,14 +360,22 @@ fun MupaEqualizerOverlay(
                     color = if (volumeBoostPercent > 100) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            val boostHaptics = LocalMupaHaptics.current
             Slider(
                 value = volumeBoostPercent.toFloat(),
                 onValueChange = { raw ->
-                    val stepped = ((raw / 5f).roundToInt() * 5).coerceIn(
+                    val stepped = raw.roundToInt().coerceIn(
                         FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT,
                         FiveBandEqualizerProcessor.MAX_VOLUME_BOOST_PERCENT,
                     )
-                    onVolumeBoostChange(stepped)
+                    if (stepped != volumeBoostPercent) {
+                        if (stepped == FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT) {
+                            boostHaptics.confirm()
+                        } else if (stepped % 10 == 0) {
+                            boostHaptics.tick()
+                        }
+                        onVolumeBoostChange(stepped)
+                    }
                 },
                 valueRange = FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT.toFloat()..FiveBandEqualizerProcessor.MAX_VOLUME_BOOST_PERCENT.toFloat(),
                 colors = SliderDefaults.colors(

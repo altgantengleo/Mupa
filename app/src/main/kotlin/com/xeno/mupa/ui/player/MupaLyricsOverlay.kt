@@ -1,11 +1,13 @@
 package com.xeno.mupa.ui.player
 
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -31,14 +33,21 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Refresh
@@ -49,6 +58,7 @@ import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -83,6 +93,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -105,6 +116,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.LyricsLine
+import com.xeno.mupa.data.lyrics.LyricsProviderAttempt
 import com.xeno.mupa.data.lyrics.LyricsSyncQuality
 import com.xeno.mupa.data.lyrics.MupaLyricsRomanizer
 import com.xeno.mupa.data.lyrics.MupaLyricsTranslator
@@ -191,6 +203,19 @@ fun MupaInlineLyricsPanel(
 
     if (showSourcesSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val sheetScope = rememberCoroutineScope()
+        val configuration = LocalConfiguration.current
+        val isLandscapeSheet = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE || isLandscapeMode
+        val maxSheetHeight = (configuration.screenHeightDp * if (isLandscapeSheet) 0.80f else 0.58f).dp
+        var showUnavailableProviders by remember(playerState.currentTrack?.id, showSourcesSheet) {
+            mutableStateOf(false)
+        }
+        val dismissSmoothly: () -> Unit = {
+            sheetScope.launch {
+                runCatching { sheetState.hide() }
+                onDismissSourcesSheet()
+            }
+        }
         ModalBottomSheet(
             onDismissRequest = onDismissSourcesSheet,
             sheetState = sheetState,
@@ -200,133 +225,163 @@ fun MupaInlineLyricsPanel(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .heightIn(max = maxSheetHeight)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp),
             ) {
+                // Header sticky agar Refresh & Close (X) selalu terjangkau tanpa perlu scroll ke atas
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = mupaTr(id = "Sumber Lirik", en = "Lyrics Sources", zh = "歌词来源"),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = Color.White,
+                            maxLines = 1,
                         )
                         Text(
                             text = mupaTr(
-                                id = "Utamakan Word Sync · Ketuk sumber hijau untuk pindah",
-                                en = "Word Sync preferred · Tap green source to switch",
-                                zh = "优先逐字同步 · 轻点绿色来源切换",
+                                id = "Ketuk sumber hijau untuk berpindah",
+                                en = "Tap a green source to switch",
+                                zh = "轻点绿色来源即可切换",
                             ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.62f),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.60f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    IconButton(onClick = onRetry) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = mupaTr(
-                                id = "Muat ulang semua sumber",
-                                en = "Refresh all sources",
-                                zh = "刷新全部来源",
-                            ),
-                            tint = Color.White.copy(alpha = 0.85f),
-                        )
-                    }
-                }
-
-                // Kartu Tambah Lirik Manual (.lrc, .ttml, .txt) + Bagikan Kartu Lirik (v6.0.0)
-                if (playerState.lyrics.isNotEmpty() && playerState.currentTrack != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(MupaRadii.ArtworkMedium)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
-                            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), MupaRadii.ArtworkMedium)
-                            .clickable {
-                                onDismissSourcesSheet()
-                                val posIdx = LyricsSyncCalculator.compute(
-                                    playerState.lyrics,
-                                    positionProvider(),
-                                    playerState.lyricsOffsetMs,
-                                ).index.coerceAtLeast(0)
-                                shareCardLineIndex = posIdx
-                            }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Share,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = mupaTr(id = "Bagikan Kartu Lirik", en = "Share Lyric Card", zh = "分享歌词卡片"),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.White,
-                            )
-                            Text(
-                                text = mupaTr(
-                                    id = "Buat gambar estetik (atau tekan-tahan baris lirik)",
-                                    en = "Create a lyric image (or long-press a line)",
-                                    zh = "生成精美歌词图（或长按歌词行）",
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onRetry, modifier = Modifier.size(38.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = mupaTr(
+                                    id = "Muat ulang semua sumber",
+                                    en = "Refresh all sources",
+                                    zh = "刷新全部来源",
                                 ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.65f),
+                                tint = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        IconButton(onClick = dismissSmoothly, modifier = Modifier.size(38.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = mupaTr(
+                                    id = "Tutup sumber lirik",
+                                    en = "Close lyrics sources",
+                                    zh = "关闭歌词来源",
+                                ),
+                                tint = Color.White.copy(alpha = 0.90f),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
                 }
 
-                // Kartu Tambah Lirik Manual (.lrc, .ttml, .txt)
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(MupaRadii.ArtworkMedium)
-                        .background(Color.White.copy(alpha = 0.05f))
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), MupaRadii.ArtworkMedium)
-                        .clickable {
-                            lyricsFilePicker.launch(arrayOf("*/*"))
-                        }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 16.dp)
+                        .animateContentSize(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.UploadFile,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = mupaTr(id = "Tambah Lirik", en = "Import Lyrics", zh = "导入歌词"),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color.White,
-                        )
-                        Text(
-                            text = mupaTr(
-                                id = "File .lrc, .ttml atau .txt dari perangkat",
-                                en = ".lrc, .ttml or .txt file from device",
-                                zh = "从设备选择 .lrc、.ttml 或 .txt 文件",
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.58f),
-                        )
-                    }
-                }
+                    // Aksi cepat ringkas berdampingan (Bagikan Kartu & Impor File)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (playerState.lyrics.isNotEmpty() && playerState.currentTrack != null) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(MupaRadii.ArtworkSmall)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.34f), MupaRadii.ArtworkSmall)
+                                    .clickable {
+                                        onDismissSourcesSheet()
+                                        val posIdx = LyricsSyncCalculator.compute(
+                                            playerState.lyrics,
+                                            positionProvider(),
+                                            playerState.lyricsOffsetMs,
+                                        ).index.coerceAtLeast(0)
+                                        shareCardLineIndex = posIdx
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = mupaTr(id = "Bagikan Kartu", en = "Share Card", zh = "分享卡片"),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
 
-                // Daftar penyedia & status (mirip daftar status Word synced / Line synced / Plain / Not found)
-                val attempts = playerState.lyricsProviderAttempts
-                if (attempts.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        attempts.forEach { attempt ->
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(MupaRadii.ArtworkSmall)
+                                .background(Color.White.copy(alpha = 0.055f))
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), MupaRadii.ArtworkSmall)
+                                .clickable {
+                                    lyricsFilePicker.launch(arrayOf("*/*"))
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.UploadFile,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = mupaTr(id = "Impor File", en = "Import File", zh = "导入文件"),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    // Daftar penyedia terurut: Aktif -> Ditemukan (hijau) -> Mencari -> Tidak ditemukan (dilipat otomatis)
+                    val attempts = playerState.lyricsProviderAttempts
+                    if (attempts.isNotEmpty()) {
+                        val isAnySearching = attempts.any { it.isSearching }
+                        val prioritized = attempts.filter {
+                            playerState.lyricsProviderId == it.providerId || it.isFound || it.isSearching
+                        }.sortedBy {
+                            when {
+                                playerState.lyricsProviderId == it.providerId -> 0
+                                it.isFound -> 1
+                                else -> 2
+                            }
+                        }
+                        val unavailable = attempts.filter {
+                            playerState.lyricsProviderId != it.providerId && !it.isFound && !it.isSearching
+                        }
+                        val collapseUnavailable = prioritized.isNotEmpty() && !isAnySearching
+
+                        val renderAttemptRow: @Composable (LyricsProviderAttempt) -> Unit = { attempt ->
                             val isActive = playerState.lyricsProviderId == attempt.providerId
                             val dotColor = when {
                                 attempt.isSearching -> MupaPalette.WarmAmber
@@ -357,15 +412,15 @@ fun MupaInlineLyricsPanel(
                                     )
                                     .clickable(enabled = attempt.isFound) {
                                         onSelectProvider(attempt.providerId)
-                                        onDismissSourcesSheet()
+                                        dismissSmoothly()
                                     }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(8.dp)
+                                        .size(7.dp)
                                         .clip(CircleShape)
                                         .background(dotColor),
                                 )
@@ -396,7 +451,7 @@ fun MupaInlineLyricsPanel(
                                 }
                                 Text(
                                     text = statusText,
-                                    style = MaterialTheme.typography.labelMedium.copy(
+                                    style = MaterialTheme.typography.labelSmall.copy(
                                         fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                                     ),
                                     color = when {
@@ -405,206 +460,239 @@ fun MupaInlineLyricsPanel(
                                         attempt.isFound -> Color.White.copy(alpha = 0.72f)
                                         else -> Color.White.copy(alpha = 0.42f)
                                     },
+                                    maxLines = 1,
                                 )
                             }
                         }
-                    }
-                }
 
-                // Toggle Terjemahan ID & Romaji rapi di dalam sheet Sumber Lirik (bukan mengambang di atas teks lirik!)
-                if (playerState.lyrics.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(MupaRadii.ArtworkSmall)
-                            .background(Color.White.copy(alpha = 0.05f))
-                            .clickable(onClick = onToggleTranslation)
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Translate,
-                            contentDescription = null,
-                            tint = if (showTranslation) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.72f),
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = mupaTr(
-                                    id = "Terjemahan Bahasa Indonesia",
-                                    en = "Indonesian Translation",
-                                    zh = "印尼语翻译",
-                                ),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.White,
-                            )
-                            Text(
-                                text = mupaTr(
-                                    id = "Terjemahkan setiap baris lirik secara otomatis",
-                                    en = "Automatically translate each lyric line",
-                                    zh = "自动翻译每一行歌词",
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.58f),
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            prioritized.forEach { renderAttemptRow(it) }
+                            if (unavailable.isNotEmpty()) {
+                                if (collapseUnavailable) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(MupaRadii.ArtworkSmall)
+                                            .background(Color.White.copy(alpha = 0.03f))
+                                            .clickable { showUnavailableProviders = !showUnavailableProviders }
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = mupaTr(
+                                                id = "Tidak ditemukan (${unavailable.size})",
+                                                en = "Not found (${unavailable.size})",
+                                                zh = "未找到 (${unavailable.size})",
+                                            ),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = Color.White.copy(alpha = 0.56f),
+                                        )
+                                        Icon(
+                                            imageVector = if (showUnavailableProviders) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = null,
+                                            tint = Color.White.copy(alpha = 0.56f),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    if (showUnavailableProviders) {
+                                        unavailable.forEach { renderAttemptRow(it) }
+                                    }
+                                } else {
+                                    unavailable.forEach { renderAttemptRow(it) }
+                                }
+                            }
                         }
-                        Switch(
-                            checked = showTranslation,
-                            onCheckedChange = { onToggleTranslation() },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFFE6E4DE),
-                                checkedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.44f),
-                                checkedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                                uncheckedThumbColor = Color.White.copy(alpha = 0.55f),
-                                uncheckedTrackColor = Color.White.copy(alpha = 0.10f),
-                                uncheckedBorderColor = Color.White.copy(alpha = 0.16f),
-                            ),
-                        )
                     }
 
-                    if (hasCjkOrKorean) {
-                        Row(
+                    // Toggle Terjemahan ID & Romanisasi dalam 1 kartu grup ringkas
+                    if (playerState.lyrics.isNotEmpty()) {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(MupaRadii.ArtworkSmall)
-                                .background(Color.White.copy(alpha = 0.05f))
-                                .clickable(onClick = onToggleRomaji)
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                .background(Color.White.copy(alpha = 0.05f)),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Lyrics,
-                                contentDescription = null,
-                                tint = if (showRomaji) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.72f),
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = mupaTr(
-                                        id = "Romanisasi (Korea / Jepang / Mandarin)",
-                                        en = "Romanization (Korean / Japanese / Chinese)",
-                                        zh = "罗马音（韩语 / 日语 / 中文）",
-                                    ),
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color.White,
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(onClick = onToggleTranslation)
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Translate,
+                                    contentDescription = null,
+                                    tint = if (showTranslation) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(18.dp),
                                 )
                                 Text(
                                     text = mupaTr(
-                                        id = "Tampilkan pelafalan alfabet di bawah lirik asli",
-                                        en = "Show phonetic reading below original lyrics",
-                                        zh = "在原歌词下方显示拉丁注音",
+                                        id = "Terjemahan Bahasa Indonesia",
+                                        en = "Indonesian Translation",
+                                        zh = "印尼语翻译",
                                     ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.58f),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Switch(
+                                    checked = showTranslation,
+                                    onCheckedChange = { onToggleTranslation() },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color(0xFFE6E4DE),
+                                        checkedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.44f),
+                                        checkedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                                        uncheckedThumbColor = Color.White.copy(alpha = 0.55f),
+                                        uncheckedTrackColor = Color.White.copy(alpha = 0.10f),
+                                        uncheckedBorderColor = Color.White.copy(alpha = 0.16f),
+                                    ),
                                 )
                             }
-                            Switch(
-                                checked = showRomaji,
-                                onCheckedChange = { onToggleRomaji() },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color(0xFFE6E4DE),
-                                    checkedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.44f),
-                                    checkedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                                    uncheckedThumbColor = Color.White.copy(alpha = 0.55f),
-                                    uncheckedTrackColor = Color.White.copy(alpha = 0.10f),
-                                    uncheckedBorderColor = Color.White.copy(alpha = 0.16f),
-                                ),
-                            )
+
+                            if (hasCjkOrKorean) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    thickness = 0.5.dp,
+                                    color = Color.White.copy(alpha = 0.08f),
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(onClick = onToggleRomaji)
+                                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lyrics,
+                                        contentDescription = null,
+                                        tint = if (showRomaji) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = mupaTr(
+                                            id = "Romanisasi (KR / JP / ZH)",
+                                            en = "Romanization (KR / JP / ZH)",
+                                            zh = "罗马音（韩 / 日 / 中）",
+                                        ),
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Switch(
+                                        checked = showRomaji,
+                                        onCheckedChange = { onToggleRomaji() },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color(0xFFE6E4DE),
+                                            checkedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.44f),
+                                            checkedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                                            uncheckedThumbColor = Color.White.copy(alpha = 0.55f),
+                                            uncheckedTrackColor = Color.White.copy(alpha = 0.10f),
+                                            uncheckedBorderColor = Color.White.copy(alpha = 0.16f),
+                                        ),
+                                    )
+                                }
+                            }
                         }
                     }
-                }
 
-                // Kontrol offset halus (-0.25s / reset / +0.25s)
-                if (!playerState.lyricsIsPlain && playerState.lyrics.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(MupaRadii.Pill)
-                            .background(Color.White.copy(alpha = 0.06f))
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f, fill = false)) {
-                            Text(
-                                text = mupaTr(id = "Sinkronisasi Waktu", en = "Timing Sync", zh = "时间轴同步"),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.78f),
-                                maxLines = 1,
-                            )
-                            if (!playerState.lyricsAutoSyncNote.isNullOrBlank()) {
-                                Text(
-                                    text = playerState.lyricsAutoSyncNote,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
+                    // Kontrol offset halus (-0.25s / reset / +0.25s)
+                    if (!playerState.lyricsIsPlain && playerState.lyrics.isNotEmpty()) {
                         Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MupaRadii.Pill)
+                                .background(Color.White.copy(alpha = 0.06f))
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(MupaRadii.Pill)
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
-                                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), MupaRadii.Pill)
-                                    .clickable { onAutoSyncOffset() }
-                                    .padding(horizontal = 9.dp, vertical = 5.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
+                            Column(modifier = Modifier.weight(1f, fill = false)) {
                                 Text(
-                                    text = mupaTr(id = "Auto", en = "Auto", zh = "自动"),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.primary,
+                                    text = mupaTr(id = "Sinkronisasi Waktu", en = "Timing Sync", zh = "时间轴同步"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.78f),
                                     maxLines = 1,
                                 )
+                                if (!playerState.lyricsAutoSyncNote.isNullOrBlank()) {
+                                    Text(
+                                        text = playerState.lyricsAutoSyncNote,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .clickable { onAdjustOffset(-250L) },
-                                contentAlignment = Alignment.Center,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Icon(
-                                    Icons.Rounded.Remove,
-                                    contentDescription = mupaTr(
-                                        id = "Mundur 0.25 dtk",
-                                        en = "Shift -0.25s",
-                                        zh = "偏移 -0.25 秒",
-                                    ),
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp),
+                                Box(
+                                    modifier = Modifier
+                                        .clip(MupaRadii.Pill)
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
+                                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), MupaRadii.Pill)
+                                        .clickable { onAutoSyncOffset() }
+                                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = mupaTr(id = "Auto", en = "Auto", zh = "自动"),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onAdjustOffset(-250L) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Remove,
+                                        contentDescription = mupaTr(
+                                            id = "Mundur 0.25 dtk",
+                                            en = "Shift -0.25s",
+                                            zh = "偏移 -0.25 秒",
+                                        ),
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                val secStr = String.format(Locale.US, "%+.2fs", playerState.lyricsOffsetMs / 1000f)
+                                Text(
+                                    text = secStr,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (playerState.lyricsOffsetMs == 0L) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.clickable { onResetOffset() }.padding(horizontal = 4.dp),
                                 )
-                            }
-                            val secStr = String.format(Locale.US, "%+.2fs", playerState.lyricsOffsetMs / 1000f)
-                            Text(
-                                text = secStr,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (playerState.lyricsOffsetMs == 0L) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.clickable { onResetOffset() }.padding(horizontal = 4.dp),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .clickable { onAdjustOffset(250L) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Add,
-                                    contentDescription = mupaTr(
-                                        id = "Maju 0.25 dtk",
-                                        en = "Shift +0.25s",
-                                        zh = "偏移 +0.25 秒",
-                                    ),
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp),
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onAdjustOffset(250L) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Add,
+                                        contentDescription = mupaTr(
+                                            id = "Maju 0.25 dtk",
+                                            en = "Shift +0.25s",
+                                            zh = "偏移 +0.25 秒",
+                                        ),
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
                         }
                     }

@@ -28,8 +28,12 @@ internal class MupaDynamicsStage {
     private var compAmount = 0f
     private var rmsEnv = 0f
     private var compGain = 1f
+    private var smoothedBoostLinear = 1f
     private var compAttack = 0f
     private var compRelease = 0f
+    private var compGainAttack = 0f
+    private var compGainRelease = 0f
+    private var boostSmoothCoeff = 0f
 
     // Lookahead peak limiter state (O(1) monotonic deque)
     private var latencyFrames = 1
@@ -56,8 +60,11 @@ internal class MupaDynamicsStage {
     fun configure(sampleRateHz: Int, channelCount: Int) {
         sampleRate = sampleRateHz.coerceAtLeast(8_000)
         channels = channelCount.coerceIn(1, 2)
-        compAttack = exp(-1.0 / (0.012 * sampleRate)).toFloat()
-        compRelease = exp(-1.0 / (0.140 * sampleRate)).toFloat()
+        compAttack = exp(-1.0 / (0.018 * sampleRate)).toFloat()
+        compRelease = exp(-1.0 / (0.150 * sampleRate)).toFloat()
+        compGainAttack = exp(-1.0 / (0.016 * sampleRate)).toFloat()
+        compGainRelease = exp(-1.0 / (0.130 * sampleRate)).toFloat()
+        boostSmoothCoeff = exp(-1.0 / (0.025 * sampleRate)).toFloat()
         latencyFrames = (sampleRate * LOOKAHEAD_SECONDS).toInt().coerceAtLeast(1)
         window = latencyFrames + 1
         holdFrames = (sampleRate * HOLD_SECONDS).toInt().coerceAtLeast(1)
@@ -73,6 +80,7 @@ internal class MupaDynamicsStage {
         compAmount = 0f
         rmsEnv = 0f
         compGain = 1f
+        smoothedBoostLinear = 1f
         delayBuf.fill(0f)
         delayPos = 0
         minHead = 0
@@ -131,6 +139,8 @@ internal class MupaDynamicsStage {
                 } else {
                     max(targetComp, compAmount - toggleStep)
                 }
+                val nextBoost = boostLinear + (smoothedBoostLinear - boostLinear) * boostSmoothCoeff
+                smoothedBoostLinear = if (abs(nextBoost - boostLinear) < 1e-4f) boostLinear else nextBoost
                 val l = buffer[idx].let { if (it.isFinite()) it else 0f }
                 val r = (if (channels == 2) buffer[idx + 1] else l).let { if (it.isFinite()) it else 0f }
                 val inst = max(abs(l), abs(r))
@@ -140,11 +150,12 @@ internal class MupaDynamicsStage {
                 val targetGain = if (rmsEnv > threshold && rmsEnv > 1e-5f) {
                     val over = rmsEnv / threshold
                     val reduced = over.toDouble().pow((1.0 / ratio) - 1.0).toFloat()
-                    if (reduced.isFinite()) reduced * boostLinear else boostLinear
+                    if (reduced.isFinite()) reduced * smoothedBoostLinear else smoothedBoostLinear
                 } else {
-                    boostLinear
+                    smoothedBoostLinear
                 }
-                val nextCompGain = compGain + (targetGain - compGain) * 0.015f
+                val gainCoeff = if (targetGain < compGain) compGainAttack else compGainRelease
+                val nextCompGain = targetGain + (compGain - targetGain) * gainCoeff
                 compGain = if (nextCompGain.isFinite()) nextCompGain else 1f
                 val effGain = 1f + (compGain - 1f) * compAmount
                 if (effGain < minAppliedGain) minAppliedGain = effGain
