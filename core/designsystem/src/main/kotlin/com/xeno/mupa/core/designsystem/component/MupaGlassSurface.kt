@@ -21,7 +21,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.LocalMupaBackdropState
-import com.xeno.mupa.core.designsystem.theme.LocalMupaHazeState
 import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
@@ -30,15 +29,12 @@ import com.xeno.mupa.core.designsystem.theme.paletteSpec
 import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.MupaThemePreset
 import com.xeno.mupa.core.model.TopSheetStyle
-import dev.chrisbanes.haze.HazeProgressive
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
 
 /**
  * Permukaan lapisan melayang Mupa (Mini Player, Floating Bottom Bar, Sheet) terpisah dari Tema:
  * - SOLID: Permukaan solid satin bertingkat mengikuti palet tema aktif tanpa lag.
- * - CRYSTAL (Frosted): Kaca buram matte dengan Haze blur 26dp + FrostGrain 64x64 anti-banding & rim frost.
+ * - CRYSTAL (Crystal Glass v2, v8.1.0): Kaca buram creamy zero-dependency berbasis single
+ *   [MupaBackdropState] (`0.5x` downsample + `16px` bleed + adaptive satin veil + dual-rim specular + FrostGrain).
  * - LIQUID_PLUS (Mupa Optical Liquid Glass v4.9.0): AGSL RuntimeShader API 33+ dengan pembiasan lensa
  *   SDF superellipse bebas garis medial, dispersi kromatik RGB, kilau Fresnel spekular, caustic sentuh
  *   interaktif di GPU, luminance adaptif bebas stall, & auto-degradasi aman saat Thermal Saver / API < 33.
@@ -61,13 +57,13 @@ fun MupaGlassSurface(
     val isAccentTintedTheme = themePreset != MupaThemePreset.AMBER
     val isOled = appearance.isOledMode
     val udPalette = appearance.effectiveUltraDynamicPalette
-    val hazeState = LocalMupaHazeState.current
     val backdropState = LocalMupaBackdropState.current
     val isThermalSaver = LocalMupaThermalSaver.current
     val density = LocalDensity.current
+    val isHardwareAccel = LocalView.current.isHardwareAccelerated
 
     val useOpticalAgslGlass = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-        LocalView.current.isHardwareAccelerated &&
+        isHardwareAccel &&
         style == GlassStyle.LIQUID_PLUS &&
         appearance.shouldUseBlurEffect &&
         !isThermalSaver &&
@@ -75,13 +71,19 @@ fun MupaGlassSurface(
         backdropState.isCaptureActive
 
     val canUseBackdropBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        isHardwareAccel &&
         style != GlassStyle.SOLID &&
         appearance.shouldUseBlurEffect &&
         !isThermalSaver &&
         !useOpticalAgslGlass &&
-        hazeState != null
+        backdropState != null &&
+        backdropState.isCaptureActive
 
-    val glassInteraction = if (interactive && useOpticalAgslGlass) rememberMupaGlassInteraction() else null
+    val glassInteraction = if (interactive && (useOpticalAgslGlass || (canUseBackdropBlur && style == GlassStyle.CRYSTAL))) {
+        rememberMupaGlassInteraction()
+    } else {
+        null
+    }
     val adaptiveLuminance = MupaGlassLuminance.estimateAdaptiveLuminance(
         baseColor = if (isOled) MupaPalette.OledBackground else themeSpec.background,
         udPalette = udPalette,
@@ -121,9 +123,9 @@ fun MupaGlassSurface(
         )
         style == GlassStyle.CRYSTAL -> Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.42f),
-                if (isAccentTintedTheme) themeSpec.liquidRimAccent.copy(alpha = 0.24f) else accentRim.copy(alpha = 0.18f),
-                Color.White.copy(alpha = 0.08f),
+                Color.White.copy(alpha = 0.52f),
+                if (isAccentTintedTheme) themeSpec.liquidRimAccent.copy(alpha = 0.28f) else accentRim.copy(alpha = 0.22f),
+                Color.White.copy(alpha = 0.12f),
             ),
         )
         else -> Brush.linearGradient(
@@ -137,7 +139,9 @@ fun MupaGlassSurface(
         )
     }
 
-    val effectiveBackdropBase = if (isOled) MupaPalette.OledBackground else themeSpec.background
+    val lumFactor = ((adaptiveLuminance - 0.15f) / 0.65f).coerceIn(0f, 1f)
+    val crystalVeilAlpha = 0.34f + lumFactor * 0.22f
+    val crystalTintBase = if (isOled) Color(0xFF0A0C12) else themeSpec.crystalGlassTint
     val baseSurfaceModifier = when {
         useOpticalAgslGlass -> {
             val cornerPx = with(density) { cornerRadiusDp.toPx() }
@@ -160,27 +164,25 @@ fun MupaGlassSurface(
             )
         }
         canUseBackdropBlur && style == GlassStyle.CRYSTAL -> {
-            Modifier.hazeEffect(
-                state = hazeState!!,
-                style = HazeStyle(
-                    backgroundColor = effectiveBackdropBase,
-                    tint = HazeTint((if (isOled) Color(0xFF0A0C12) else themeSpec.crystalGlassTint).copy(alpha = 0.46f)),
-                    blurRadius = 26.dp,
-                    noiseFactor = 0.04f,
-                ),
-            )
+            val blurPx = with(density) { 26.dp.toPx() }
+            Modifier
+                .mupaCrystalFrostedGlass(
+                    backdropState = backdropState!!,
+                    blurRadiusPx = blurPx,
+                    interaction = glassInteraction,
+                    pressedScale = pressedScale,
+                )
+                .background(crystalTintBase.copy(alpha = crystalVeilAlpha))
         }
         canUseBackdropBlur && style == GlassStyle.LIQUID_PLUS -> {
-            // iOS 26 Crystal Liquid Glass: tetap aktif penuh di OLED Mode di atas latar hitam pekat #000000
-            Modifier.hazeEffect(
-                state = hazeState!!,
-                style = HazeStyle(
-                    backgroundColor = effectiveBackdropBase,
-                    tint = HazeTint(Color.White.copy(alpha = 0.04f)),
-                    blurRadius = 12.dp,
-                    noiseFactor = 0f,
-                ),
-            )
+            // Fallback blur native Android 12 (API 31–32) tanpa Haze untuk mode LIQUID_PLUS
+            val blurPx = with(density) { 12.dp.toPx() }
+            Modifier
+                .mupaCrystalFrostedGlass(
+                    backdropState = backdropState!!,
+                    blurRadiusPx = blurPx,
+                )
+                .background(Color.White.copy(alpha = 0.05f))
         }
         style == GlassStyle.SOLID && isOled -> Modifier.background(MupaPalette.OledCard)
         style == GlassStyle.SOLID -> {
@@ -251,13 +253,26 @@ fun MupaGlassSurface(
                     )
                 }
                 GlassStyle.CRYSTAL -> {
+                    // Crystal Glass v2: satin sheen atas + inner bevel tipis + accent tint halus + FrostGrain anti-banding
                     drawRect(
                         brush = Brush.verticalGradient(
-                            0.0f to Color.White.copy(alpha = 0.16f),
-                            0.32f to (if (isAccentTintedTheme) themeSpec.liquidRimAccent.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.04f)),
-                            0.72f to Color.Transparent,
-                            1.0f to Color.Black.copy(alpha = 0.10f),
+                            0.0f to Color.White.copy(alpha = 0.22f),
+                            0.18f to (if (isAccentTintedTheme) themeSpec.liquidRimAccent.copy(alpha = 0.08f) else accentRim.copy(alpha = 0.06f)),
+                            0.62f to Color.Transparent,
+                            1.0f to Color.Black.copy(alpha = 0.14f),
                         ),
+                    )
+                    drawLine(
+                        brush = Brush.horizontalGradient(
+                            0.0f to Color.Transparent,
+                            0.16f to Color.White.copy(alpha = 0.52f),
+                            0.50f to Color.White.copy(alpha = 0.20f),
+                            0.84f to accentRim.copy(alpha = 0.26f),
+                            1.0f to Color.Transparent,
+                        ),
+                        start = Offset(0f, 0.85f),
+                        end = Offset(size.width, 0.85f),
+                        strokeWidth = 1.15f,
                     )
                     if (frostGrainBrush != null) {
                         drawRect(brush = frostGrainBrush)
@@ -508,11 +523,10 @@ fun Modifier.mupaThemeCardSurface(
 }
 
 /**
- * Bilah status blur progresif ala Mochy (v5.6.2):
- * - Wajib dipasang sebagai SIBLING di luar `mupaBackdropSource` / `hazeSource` (0 render-feedback loop).
- * - LIQUID_PLUS (API 33+): AGSL downscale 1/2 + blur terkuantisasi + fade smoothstep (< 0.1 ms/frame).
- * - CRYSTAL (API 31+): HazeProgressive.verticalGradient bawaan Haze 1.5.2.
- * - SOLID / Thermal Saver / API < 31: Gradasi scrim ringan (0 beban GPU blur).
+ * Bilah status blur progresif ala Mochy (v5.6.2, zero-Haze v8.1.0):
+ * - Wajib dipasang sebagai SIBLING di luar `mupaBackdropSource` (0 render-feedback loop).
+ * - API 33+ (`TopSheetStyle.BLUR`): AGSL downscale 1/2 + blur terkuantisasi + fade smoothstep (< 0.1 ms/frame).
+ * - SOLID / Thermal Saver / API < 33: Gradasi scrim ringan (0 beban GPU blur).
  */
 @Composable
 fun MupaProgressiveTopStatusBar(
@@ -521,8 +535,6 @@ fun MupaProgressiveTopStatusBar(
     modifier: Modifier = Modifier,
 ) {
     val appearance = LocalMupaAppearance.current
-    val style = appearance.glassStyle
-    val hazeState = LocalMupaHazeState.current
     val backdropState = LocalMupaBackdropState.current
     val isThermalSaver = LocalMupaThermalSaver.current
     val density = LocalDensity.current
@@ -531,17 +543,11 @@ fun MupaProgressiveTopStatusBar(
     val useOpticalProgressive = wantsBlur &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         LocalView.current.isHardwareAccelerated &&
-        style == GlassStyle.LIQUID_PLUS &&
         backdropState != null &&
         backdropState.isCaptureActive
 
-    val useHazeProgressive = wantsBlur &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-        !useOpticalProgressive &&
-        hazeState != null
-
-    val topScrimBrush = androidx.compose.runtime.remember(bgColor, useOpticalProgressive, useHazeProgressive) {
-        if (useOpticalProgressive || useHazeProgressive) {
+    val topScrimBrush = androidx.compose.runtime.remember(bgColor, useOpticalProgressive) {
+        if (useOpticalProgressive) {
             // Scrim tipis supaya blur kaca tetap tembus bening & jam tetap kontras
             Brush.verticalGradient(
                 0.0f to bgColor.copy(alpha = 0.56f),
@@ -558,28 +564,16 @@ fun MupaProgressiveTopStatusBar(
         }
     }
 
-    val blurModifier = when {
-        useOpticalProgressive -> {
-            val blurPx = with(density) { 14.dp.toPx() }
-            Modifier.mupaProgressiveTopBlur(
-                backdropState = backdropState!!,
-                blurRadiusPx = blurPx,
-                tintColor = bgColor,
-                tintAlpha = 0f,
-            )
-        }
-        useHazeProgressive -> {
-            Modifier.hazeEffect(state = hazeState!!) {
-                blurRadius = 16.dp
-                backgroundColor = bgColor
-                tints = listOf(HazeTint(bgColor.copy(alpha = 0.20f)))
-                progressive = HazeProgressive.verticalGradient(
-                    startIntensity = 1f,
-                    endIntensity = 0f,
-                )
-            }
-        }
-        else -> Modifier
+    val blurModifier = if (useOpticalProgressive) {
+        val blurPx = with(density) { 14.dp.toPx() }
+        Modifier.mupaProgressiveTopBlur(
+            backdropState = backdropState!!,
+            blurRadiusPx = blurPx,
+            tintColor = bgColor,
+            tintAlpha = 0f,
+        )
+    } else {
+        Modifier
     }
 
     Box(

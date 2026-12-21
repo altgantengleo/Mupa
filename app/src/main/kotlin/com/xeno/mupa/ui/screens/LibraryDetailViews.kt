@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Add
@@ -68,7 +69,6 @@ import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -633,7 +633,7 @@ internal fun LibraryCategoryDetailList(
                     item(key = "act_playlist") {
                         MupaSecondaryButton(
                             text = mupaTr(id = "Ke Playlist", en = "To Playlist", zh = "添加到歌单"),
-                            icon = Icons.Rounded.PlaylistAdd,
+                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                             onClick = { if (selectedTracks.isNotEmpty()) showAddSelectedToPlaylistDialog = true },
                         )
                     }

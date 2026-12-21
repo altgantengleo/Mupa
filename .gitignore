@@ -30,8 +30,9 @@ Thumbs.db
 *.swo
 *~
 
-# Local built APKs & JVM crash logs
+# Local built APKs, archives & JVM crash logs
 *.apk
+build-archive/
 hs_err_pid*.log
 replay_pid*.log
 

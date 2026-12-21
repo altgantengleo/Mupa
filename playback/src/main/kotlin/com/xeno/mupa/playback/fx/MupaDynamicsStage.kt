@@ -173,7 +173,7 @@ internal class MupaDynamicsStage {
                 for (c in 0 until channels) {
                     val raw = buffer[idx + c]
                     val safe = if (raw.isFinite()) raw else 0f
-                    if (safe !== raw) buffer[idx + c] = safe
+                    if (safe.isNaN() != raw.isNaN() || safe != raw) buffer[idx + c] = safe
                     val s = abs(safe)
                     if (s > framePeak) framePeak = s
                 }

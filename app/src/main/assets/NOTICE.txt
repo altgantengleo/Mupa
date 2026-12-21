@@ -32,7 +32,8 @@ open-source libraries, fonts, and tools:
    https://coil-kt.github.io/coil/
    https://square.github.io/leakcanary/
 
-5. Haze (Backdrop Blur for Jetpack Compose)
+5. Haze (Backdrop Blur for Jetpack Compose Multiplatform — used in :shared/iOS only;
+   Android uses native Mupa Optical Liquid Glass & Crystal Glass v2)
    License: Apache License 2.0
    https://github.com/chrisbanes/haze
 

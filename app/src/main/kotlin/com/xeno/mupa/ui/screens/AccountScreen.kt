@@ -246,7 +246,7 @@ fun AccountScreen(
     val firstEventDateText = remember(listeningStats.firstEventEpochMs, currentLang) {
         if (listeningStats.firstEventEpochMs > 0L) {
             val dateLocale = when (currentLang) {
-                MupaAppLanguage.ID -> Locale("id", "ID")
+                MupaAppLanguage.ID -> Locale.forLanguageTag("id-ID")
                 MupaAppLanguage.EN -> Locale.ENGLISH
                 MupaAppLanguage.ZH_CN -> Locale.SIMPLIFIED_CHINESE
             }

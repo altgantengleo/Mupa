@@ -13,7 +13,6 @@ import androidx.compose.ui.unit.dp
 import com.xeno.mupa.core.designsystem.component.MupaBackdropState
 import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.MupaThemePreset
-import dev.chrisbanes.haze.HazeState
 
 @Immutable
 data class MupaAppearance(
@@ -78,7 +77,6 @@ data class PlayerChromeInsets(
 
 val LocalMupaAppearance = staticCompositionLocalOf { MupaAppearance() }
 val LocalPlayerChromeInsets = compositionLocalOf { PlayerChromeInsets() }
-val LocalMupaHazeState = compositionLocalOf<HazeState?> { null }
 val LocalMupaBackdropState = compositionLocalOf<MupaBackdropState?> { null }
 val LocalMupaThermalSaver = compositionLocalOf { false }
 val LocalMupaHomeTopBlurAlpha = compositionLocalOf<MutableFloatState?> { null }

@@ -64,7 +64,6 @@ import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.haptic.rememberMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.LocalMupaBackdropState
-import com.xeno.mupa.core.designsystem.theme.LocalMupaHazeState
 import com.xeno.mupa.core.designsystem.theme.LocalMupaHomeTopBlurAlpha
 import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
 import com.xeno.mupa.core.designsystem.theme.LocalPlayerChromeInsets
@@ -73,8 +72,6 @@ import com.xeno.mupa.core.designsystem.theme.PlayerChromeInsets
 import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.TopSheetStyle
 import com.xeno.mupa.core.model.Track
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 import com.xeno.mupa.navigation.MupaFloatingBottomBar
 import com.xeno.mupa.navigation.MupaNavHost
 import com.xeno.mupa.navigation.MupaTopLevelDestination
@@ -274,7 +271,6 @@ fun MupaApp(
         hasMiniPlayer = hasActiveTrack,
     )
     val screenContentPadding = chromeInsets.screenPaddingValues()
-    val hazeState = remember { HazeState() }
     val backdropState = rememberMupaBackdropState()
     val homeTopBlurAlpha = remember { mutableFloatStateOf(0f) }
     val isThermalSaver by com.xeno.mupa.performance.MupaThermalGovernor.isThermalSaverActive.collectAsStateWithLifecycle()
@@ -291,7 +287,6 @@ fun MupaApp(
 
     CompositionLocalProvider(
         LocalPlayerChromeInsets provides chromeInsets,
-        LocalMupaHazeState provides hazeState,
         LocalMupaBackdropState provides backdropState,
         LocalMupaThermalSaver provides isThermalSaver,
         LocalMupaHomeTopBlurAlpha provides homeTopBlurAlpha,
@@ -308,19 +303,15 @@ fun MupaApp(
             val useHazeSource = appearance.shouldUseBlurEffect
             val isPlayerSheetDraggingOrOpen by remember { derivedStateOf { playerSheetState.progress > 0.001f } }
             val isPlayerSheetMostlyCollapsed by remember { derivedStateOf { playerSheetState.progress < 0.2f } }
-            // v2.9 + v4.9.0 ADR-010 VRAM Diet: matikan tangkapan backdrop/Haze saat Full Player penuh (>96%) atau Thermal Saver aktif!
+            // v2.9 + v4.9.0 ADR-010 + v8.1.0 zero-Haze: satu capture MupaBackdropState tunggal untuk LIQUID_PLUS, CRYSTAL, & TopSheetStyle.BLUR!
             val isPlayerSheetFullyExpanded by remember { derivedStateOf { playerSheetState.progress > 0.96f } }
-            val activeOpticalBackdrop = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                appearance.glassStyle == GlassStyle.LIQUID_PLUS &&
-                useHazeSource &&
+            val needsTopBlurBackdrop = uiState.preferences.topSheetStyle == TopSheetStyle.BLUR &&
+                !appearance.isPerformanceMode &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            val activeBackdropCapture = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                (useHazeSource || needsTopBlurBackdrop) &&
                 !isPlayerSheetFullyExpanded &&
                 !isThermalSaver
-            val needsTopBlurHaze = uiState.preferences.topSheetStyle == TopSheetStyle.BLUR &&
-                !appearance.isPerformanceMode
-            val activeHazeSource = (useHazeSource || needsTopBlurHaze) &&
-                !isPlayerSheetFullyExpanded &&
-                !isThermalSaver &&
-                !activeOpticalBackdrop
             // v7.3.8 Overdraw Diet: sembunyikan draw/hit-test seluruh layar belakang saat Full Player sudah menutup penuh.
             Box(
                 modifier = Modifier
@@ -328,8 +319,7 @@ fun MupaApp(
                     .graphicsLayer {
                         alpha = if (playerSheetState.progress > 0.995f) 0f else 1f
                     }
-                    .mupaBackdropSource(state = backdropState, active = activeOpticalBackdrop)
-                    .then(if (activeHazeSource) Modifier.hazeSource(state = hazeState) else Modifier)
+                    .mupaBackdropSource(state = backdropState, active = activeBackdropCapture)
                     .background(bgColor),
             ) {
                 if (!isPlayerSheetFullyExpanded) {
@@ -566,8 +556,8 @@ fun MupaApp(
                 }
             }
 
-            // Sibling Progressive Top Status Blur ala Mochy (v5.6.2):
-            // Di luar `mupaBackdropSource` & `hazeSource` -> 0 feedback loop, 0 extra capture, alpha-only anti-jank!
+            // Sibling Progressive Top Status Blur ala Mochy (v5.6.2, zero-Haze v8.1.0):
+            // Di luar `mupaBackdropSource` -> 0 feedback loop, 0 extra capture, alpha-only anti-jank!
             val isHomeRoute = currentRoute == MupaTopLevelDestination.HOME.route
             val showTopStatusBlur by remember(isHomeRoute) {
                 derivedStateOf {

@@ -253,6 +253,7 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
             .build()
     }
 
+    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {

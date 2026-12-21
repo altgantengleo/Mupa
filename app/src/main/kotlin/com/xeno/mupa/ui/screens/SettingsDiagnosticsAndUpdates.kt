@@ -471,7 +471,7 @@ fun AttributionScreen(
         }.getOrElse {
             "Mupa — Open-Source Android Music Player (GNU GPL-3.0).\n" +
                 "Pustaka: AndroidX/Media3 (Apache-2.0), Kotlin & Coroutines (Apache-2.0), " +
-                "Hilt (Apache-2.0), OkHttp & Coil 3 (Apache-2.0), Haze (Apache-2.0), " +
+                "Hilt (Apache-2.0), OkHttp & Coil 3 (Apache-2.0), " +
                 "Plus Jakarta Sans (OFL-1.1), NewPipeExtractor (GPL-3.0), Rust crates (MIT/Apache-2.0/MPL-2.0)."
         }
     }

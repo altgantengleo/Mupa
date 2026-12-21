@@ -513,6 +513,82 @@ fun Modifier.mupaOpticalLiquidGlass(
 }
 
 /**
+ * v8.1.0 Crystal Glass v2 — zero-dependency frosted glass berbasis single [MupaBackdropState]:
+ * - Menggantikan `dev.chrisbanes.haze` di Android sehingga `:core:designsystem` 100% tanpa dependensi UI pihak ketiga.
+ * - Downsample 0.5x + bleed margin 16px penuh (8px half-res) -> bebas tarikan tepi CLAMP & ~75% lebih hemat fill-rate GPU.
+ * - Mendukung seluruh Android 12–16 (API 31+) via [MupaBlurEffectCache] terkuantisasi + micro-press opsional.
+ */
+fun Modifier.mupaCrystalFrostedGlass(
+    backdropState: MupaBackdropState,
+    blurRadiusPx: Float,
+    interaction: MupaGlassInteraction? = null,
+    pressedScale: Float = 1.0f,
+): Modifier = composed {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !LocalView.current.isHardwareAccelerated) {
+        return@composed this
+    }
+
+    val surfaceLayer = rememberGraphicsLayer()
+    var surfaceOffsetInRoot by remember { mutableStateOf(Offset.Zero) }
+
+    this
+        .onGloballyPositioned { coords ->
+            surfaceOffsetInRoot = coords.positionInRoot()
+        }
+        .then(
+            if (interaction != null) {
+                Modifier
+                    .pointerInput(interaction) { interaction.observeTouch(this) }
+                    .graphicsLayer {
+                        val p = interaction.pressProgress
+                        if (p > 0.001f && pressedScale != 1f) {
+                            val s = 1f + (pressedScale - 1f) * p
+                            scaleX = s
+                            scaleY = s
+                        }
+                    }
+            } else {
+                Modifier
+            },
+        )
+        .drawBehind {
+            if (!drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@drawBehind
+            if (!backdropState.isCaptureActive || !backdropState.hasCapturedFrame) return@drawBehind
+            val w = size.width
+            val h = size.height
+            if (w < 2f || h < 2f) return@drawBehind
+
+            val dx = backdropState.sourceOffsetInRoot.x - surfaceOffsetInRoot.x
+            val dy = backdropState.sourceOffsetInRoot.y - surfaceOffsetInRoot.y
+
+            val ds = 0.5f
+            val bleedFullPx = 16f
+            val recW = ((w + bleedFullPx * 2f) * ds).roundToInt().coerceAtLeast(2)
+            val recH = ((h + bleedFullPx * 2f) * ds).roundToInt().coerceAtLeast(2)
+
+            surfaceLayer.record(size = IntSize(recW, recH)) {
+                scale(scaleX = ds, scaleY = ds, pivot = Offset.Zero) {
+                    translate(left = dx + bleedFullPx, top = dy + bleedFullPx) {
+                        drawLayer(backdropState.layer)
+                    }
+                }
+            }
+
+            val compBlurPx = MupaBlurEffectCache.compensatedDownsampledRadiusPx(blurRadiusPx, downscale = ds)
+            val blurEffect = MupaBlurEffectCache.getBlurEffect(compBlurPx)
+            surfaceLayer.renderEffect = blurEffect?.asComposeRenderEffect()
+
+            clipRect(left = 0f, top = 0f, right = w, bottom = h) {
+                translate(left = -bleedFullPx, top = -bleedFullPx) {
+                    scale(scaleX = 1f / ds, scaleY = 1f / ds, pivot = Offset.Zero) {
+                        drawLayer(surfaceLayer)
+                    }
+                }
+            }
+        }
+}
+
+/**
  * Port 1:1 Mochy Separable 25-Tap Variable-Radius Gaussian Progressive Blur (API 33+):
  * - 2 pass separable Gaussian (Horizontal -12..+12 -> Vertical -12..+12 = setara 625-tap Gaussian murni!)
  *   dengan radius menyusut kontinu `r = maxRadius * (1 - y/h)^2` hingga `0px` di tepi bawah.
