@@ -264,6 +264,7 @@ internal fun AudioFxContent(
                 when (sp.mode) {
                     MupaSpatialMode.CROSSFEED -> mupaTr(id = sp.mode.label, en = sp.mode.label, zh = "交叉馈送")
                     MupaSpatialMode.VIRTUAL_SPEAKERS -> mupaTr(id = sp.mode.label, en = sp.mode.label, zh = "虚拟扬声器")
+                    MupaSpatialMode.HRTF -> mupaTr(id = "HRTF 3D · ±${sp.speakerAngleDeg.roundToInt()}°", en = "HRTF 3D · ±${sp.speakerAngleDeg.roundToInt()}°", zh = "HRTF 3D · ±${sp.speakerAngleDeg.roundToInt()}°")
                     MupaSpatialMode.MONO -> mupaTr(id = sp.mode.label, en = sp.mode.label, zh = "单声道")
                 }
             } else {
@@ -280,6 +281,7 @@ internal fun AudioFxContent(
                     when (it) {
                         MupaSpatialMode.CROSSFEED -> mupaTr(id = "Crossfeed", en = "Crossfeed", zh = "交叉馈送")
                         MupaSpatialMode.VIRTUAL_SPEAKERS -> mupaTr(id = "Speakers", en = "Speakers", zh = "扬声器")
+                        MupaSpatialMode.HRTF -> mupaTr(id = "HRTF 3D", en = "HRTF 3D", zh = "HRTF")
                         MupaSpatialMode.MONO -> mupaTr(id = "Mono", en = "Mono", zh = "单声道")
                     }
                 },
@@ -326,6 +328,16 @@ internal fun AudioFxContent(
                                 }
                                 FxSliderRow(mupaTr(id = "Feed Level", en = "Feed Level", zh = "馈送电平"), String.format(Locale.US, "−%.1f dB", sp.feedDb), sp.feedDb, 1.5f..12f) { v ->
                                     onUpdateConfig(config.copy(spatial = sp.copy(feedDb = v), activeSceneId = "custom"))
+                                }
+                            }
+                        } else if (sp.mode == MupaSpatialMode.HRTF) {
+                            Column {
+                                FxSliderRow(mupaTr(id = "Sudut Speaker", en = "Speaker Angle", zh = "扬声器角度"), "±${sp.speakerAngleDeg.roundToInt()}°", sp.speakerAngleDeg, 10f..75f) { v ->
+                                    onUpdateConfig(config.copy(spatial = sp.copy(speakerAngleDeg = v), activeSceneId = "custom"))
+                                }
+                                val elSign = if (sp.hrtfElevationDeg > 0f) "+" else ""
+                                FxSliderRow(mupaTr(id = "Elevasi 3D", en = "3D Elevation", zh = "3D 仰角"), "$elSign${sp.hrtfElevationDeg.roundToInt()}°", sp.hrtfElevationDeg, -30f..45f) { v ->
+                                    onUpdateConfig(config.copy(spatial = sp.copy(hrtfElevationDeg = v), activeSceneId = "custom"))
                                 }
                             }
                         } else {

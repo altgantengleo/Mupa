@@ -195,6 +195,8 @@ class MainActivity : ComponentActivity() {
             var pendingUpdateRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
             LaunchedEffect(uiState.isReady) {
                 if (!uiState.isReady) return@LaunchedEffect
+                // v7.3.8 Overdraw Diet: lepas windowBackground setelah frame UI siap (0 kilatan putih saat cold start)
+                runCatching { window.setBackgroundDrawable(null) }
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
                     com.xeno.mupa.performance.MupaLiveIslandLyricsManager.shouldAutoRequestNotificationPermission(applicationContext)
                 ) {

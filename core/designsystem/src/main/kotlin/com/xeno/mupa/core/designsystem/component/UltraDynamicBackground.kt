@@ -95,7 +95,6 @@ fun UltraDynamicBackground(
     val isHardwareAccel = LocalView.current.isHardwareAccelerated
     val useDownscaledAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         isHardwareAccel &&
-        !headerOnly &&
         isUdEnabled &&
         !isPerformance &&
         !isThermalSaver
@@ -205,10 +204,11 @@ fun UltraDynamicBackground(
                     if (!isUdEnabled || k <= 0.005f) return@onDrawBehind
 
                     val w = size.width
-                    val h = if (headerOnly) (size.height * 0.46f).coerceAtLeast(w * 0.85f) else size.height
+                    val h = if (headerOnly) (size.height * 0.42f).coerceAtLeast(w * 0.72f) else size.height
                     val maxDim = max(w, h)
 
-                    // v4.9.0: AGSL Living Ambient Shader pada 1/4 resolusi (1/16 fill rate GPU!) + Glare Protection + 1/255 dither
+                    // v4.9.0 / v7.3.8 Overdraw Diet: AGSL Living Ambient Shader pada 1/4 resolusi (1/16 fill rate GPU!)
+                    // Kini aktif juga untuk headerOnly = true (1 draw pass alih-alih 3x drawRect radialGradient tumpang-tindih!)
                     if (useDownscaledAgsl &&
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                         drawContext.canvas.nativeCanvas.isHardwareAccelerated &&
@@ -229,6 +229,7 @@ fun UltraDynamicBackground(
                             glow1 = g1,
                             glow2 = g2,
                             glow3 = g3,
+                            headerOnly = headerOnly,
                         )
                         if (brush != null) {
                             downscaledLayer.record(size = IntSize(downW, downH)) {
@@ -400,6 +401,7 @@ private object MupaAmbientShaderApi33 {
         uniform float2 uSize;
         uniform float uPhase;
         uniform float uIntensity;
+        uniform float uHeaderOnly;
         uniform float3 uBgDeep;
         uniform float3 uGlow1;
         uniform float3 uGlow2;
@@ -470,7 +472,11 @@ private object MupaAmbientShaderApi33 {
             float grain = ign(fragCoord + float2(uPhase * 64.0, uPhase * 37.0));
             col += float3((grain - 0.5) * (1.5 / 255.0));
 
-            return half4(half3(clamp(col, 0.0, 1.0)), 1.0);
+            // v7.3.8 Overdraw Diet: pada mode headerOnly, pudarkan alpha secara halus ke 0 di tepi bawah
+            // agar hanya 1 drawRect 1/4-res yang menutupi zona atas layar tanpa garis potong keras.
+            float outAlpha = mix(1.0, smoothstep(1.0, 0.12, uv.y), uHeaderOnly);
+            float3 safeCol = clamp(col, 0.0, 1.0);
+            return half4(half3(safeCol * outAlpha), half(outAlpha));
         }
     """
 
@@ -488,11 +494,13 @@ private object MupaAmbientShaderApi33 {
         glow1: Color,
         glow2: Color,
         glow3: Color,
+        headerOnly: Boolean = false,
     ): ShaderBrush? {
         val shader = shaderHolder as? RuntimeShader ?: return null
         shader.setFloatUniform("uSize", widthPx, heightPx)
         shader.setFloatUniform("uPhase", phase)
         shader.setFloatUniform("uIntensity", intensity)
+        shader.setFloatUniform("uHeaderOnly", if (headerOnly) 1f else 0f)
         shader.setFloatUniform("uBgDeep", bgDeep.red, bgDeep.green, bgDeep.blue)
         shader.setFloatUniform("uGlow1", glow1.red, glow1.green, glow1.blue)
         shader.setFloatUniform("uGlow2", glow2.red, glow2.green, glow2.blue)

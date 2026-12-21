@@ -1546,10 +1546,9 @@ fun HomeScreen(
             .take(6)
     }
 
+    // v7.3.8 Overdraw Diet: warna dasar layar sudah digambar 1x oleh inner Box MupaApp (isOledMode ? Black : bgColor).
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .then(if (heroPages.isNotEmpty()) Modifier.background(homeBaseBg) else Modifier),
+        modifier = modifier.fillMaxSize(),
     ) {
         LazyColumn(
             state = listState,

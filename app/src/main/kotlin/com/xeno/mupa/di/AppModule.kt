@@ -30,6 +30,7 @@ import com.xeno.mupa.playback.PlaybackServiceConfig
 import com.xeno.mupa.playback.QueuePersistenceStore
 import com.xeno.mupa.playback.eq.FiveBandEqualizerProcessor
 import com.xeno.mupa.playback.fx.MupaAudioFxChainProcessor
+import com.xeno.mupa.playback.fx.MupaHrtfSphere
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
 import com.xeno.mupa.streaming.aggregator.ProviderRegistry
 import com.xeno.mupa.streaming.aggregator.providers.AudiusCatalogProvider
@@ -235,8 +236,15 @@ object AppInfrastructureModule {
     @Provides
     @Singleton
     @OptIn(UnstableApi::class)
-    fun provideAudioFxChainProcessor(): MupaAudioFxChainProcessor =
-        MupaAudioFxChainProcessor()
+    fun provideAudioFxChainProcessor(
+        @ApplicationContext context: Context,
+    ): MupaAudioFxChainProcessor = MupaAudioFxChainProcessor().apply {
+        setHrtfSphereLoader {
+            context.assets.open("hrtf/mupa_hrtf_128.mhrir").use { stream ->
+                MupaHrtfSphere.fromStream(stream)
+            }
+        }
+    }
 
     @Provides
     @Singleton

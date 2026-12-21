@@ -432,10 +432,17 @@ internal fun SpatialStageVisual(
         animationSpec = tween(360),
         label = "fxSpatialOn",
     )
+    val isSpeakerOrHrtf = config.mode == MupaSpatialMode.VIRTUAL_SPEAKERS || config.mode == MupaSpatialMode.HRTF
+    val isHrtf = config.mode == MupaSpatialMode.HRTF
     val animSpeakers by animateFloatAsState(
-        targetValue = if (config.mode == MupaSpatialMode.VIRTUAL_SPEAKERS) 1f else 0f,
+        targetValue = if (isSpeakerOrHrtf) 1f else 0f,
         animationSpec = tween(380),
         label = "fxSpatialSpeakers",
+    )
+    val animHrtf by animateFloatAsState(
+        targetValue = if (isHrtf) 1f else 0f,
+        animationSpec = tween(380),
+        label = "fxSpatialHrtf",
     )
     val animMono by animateFloatAsState(
         targetValue = if (config.mode == MupaSpatialMode.MONO) 1f else 0f,
@@ -449,9 +456,10 @@ internal fun SpatialStageVisual(
     )
     val lastBucket = remember { intArrayOf((config.speakerAngleDeg / 5f).roundToInt()) }
 
-    val canDragSpeakers = config.enabled && config.mode == MupaSpatialMode.VIRTUAL_SPEAKERS
+    val maxAngleDeg = if (isHrtf) 75f else 60f
+    val canDragSpeakers = config.enabled && isSpeakerOrHrtf
     FxStageBox(
-        modifier = modifier.pointerInput(canDragSpeakers) {
+        modifier = modifier.pointerInput(canDragSpeakers, maxAngleDeg) {
             if (!canDragSpeakers) return@pointerInput
             detectDragGestures { change, _ ->
                 change.consume()
@@ -459,7 +467,7 @@ internal fun SpatialStageVisual(
                 val headY = size.height * 0.67f
                 val dx = abs(change.position.x - headX)
                 val dy = max(headY - change.position.y, 12f)
-                val deg = (atan2(dx, dy) * 180.0 / PI).toFloat().coerceIn(10f, 60f)
+                val deg = (atan2(dx, dy) * 180.0 / PI).toFloat().coerceIn(10f, maxAngleDeg)
                 val bucket = (deg / 5f).roundToInt()
                 if (bucket != lastBucket[0]) {
                     lastBucket[0] = bucket
@@ -470,7 +478,13 @@ internal fun SpatialStageVisual(
         },
         hint = if (canDragSpeakers) {
             val deg = config.speakerAngleDeg.roundToInt()
-            mupaTr(id = "Geser speaker · ±$deg°", en = "Drag speakers · ±$deg°", zh = "拖动扬声器 · ±$deg°")
+            if (isHrtf) {
+                val el = config.hrtfElevationDeg.roundToInt()
+                val elStr = if (el > 0) "+$el°" else "$el°"
+                mupaTr(id = "HRTF 3D · ±$deg° · El $elStr", en = "HRTF 3D · ±$deg° · El $elStr", zh = "HRTF 3D · ±$deg° · 仰角 $elStr")
+            } else {
+                mupaTr(id = "Geser speaker · ±$deg°", en = "Drag speakers · ±$deg°", zh = "拖动扬声器 · ±$deg°")
+            }
         } else null,
     ) {
         FxStageCanvas(animate = config.enabled) { clock ->
@@ -516,11 +530,21 @@ internal fun SpatialStageVisual(
             val speakerAmt = activeStereo * animSpeakers
             val crossfeedAmt = activeStereo * (1f - animSpeakers)
 
-            // Virtual Speakers
+            // Virtual Speakers / HRTF 3D binaural
             if (speakerAmt > 0.02f) {
                 val rad = animAngle * PI.toFloat() / 180f
-                val spL = Offset(head.x - sin(rad) * ring, head.y - cos(rad) * ring)
-                val spR = Offset(head.x + sin(rad) * ring, head.y - cos(rad) * ring)
+                val elevLift = animHrtf * (latestConfig.hrtfElevationDeg / 45f) * 8.dp.toPx()
+                val spL = Offset(head.x - sin(rad) * ring, head.y - cos(rad) * ring - elevLift)
+                val spR = Offset(head.x + sin(rad) * ring, head.y - cos(rad) * ring - elevLift)
+                if (animHrtf > 0.02f) {
+                    val hrtfRing = ring * (0.94f + 0.06f * pulse)
+                    drawCircle(
+                        color = ink.copy(alpha = 0.16f * speakerAmt * animHrtf),
+                        radius = hrtfRing,
+                        center = head,
+                        style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))),
+                    )
+                }
                 drawFlowDots(spL, earL, LeftChannelColor.copy(alpha = 0.85f * speakerAmt), t, 1.0f)
                 drawFlowDots(spL, earR, LeftChannelColor.copy(alpha = 0.32f * speakerAmt), t - 0.08f, 0.65f)
                 drawFlowDots(spR, earR, RightChannelColor.copy(alpha = 0.85f * speakerAmt), t, 1.0f)

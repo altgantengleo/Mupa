@@ -34,6 +34,7 @@ enum class MupaReverbPreset(
 enum class MupaSpatialMode(val label: String) {
     CROSSFEED("Crossfeed"),
     VIRTUAL_SPEAKERS("Virtual Speakers"),
+    HRTF("HRTF 3D"),
     MONO("Mono"),
 }
 
@@ -70,6 +71,7 @@ data class MupaSpatialConfig(
     val cutoffHz: Float = 700f,
     val feedDb: Float = 4.5f,
     val speakerAngleDeg: Float = 30f,
+    val hrtfElevationDeg: Float = 0f,
 )
 
 data class MupaEightDConfig(

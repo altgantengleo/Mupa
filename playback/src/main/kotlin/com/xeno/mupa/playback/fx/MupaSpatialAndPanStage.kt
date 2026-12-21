@@ -19,13 +19,22 @@ internal class MupaSpatialAndPanStage {
     private var sampleRate = 48_000
     private var channels = 2
 
-    // Spatial state (BS2B crossfeed / virtual speakers delay + 1-pole shadowing LP)
+    // Spatial state (BS2B crossfeed / virtual speakers delay + 1-pole shadowing LP + optional HRTF 3D)
     private var spatialAmount = 0f
     private var delayL = FloatArray(1)
     private var delayR = FloatArray(1)
     private var delayPos = 0
     private var lpCrossL = 0f
     private var lpCrossR = 0f
+    private val hrtfProcessor = MupaHrtfProcessor()
+    private val hrtfPair = FloatArray(2)
+    @Volatile private var hrtfSphere: MupaHrtfSphere? = null
+
+    fun setHrtfSphere(sphere: MupaHrtfSphere?) {
+        if (hrtfSphere === sphere) return
+        hrtfSphere = sphere
+        hrtfProcessor.configure(sampleRate, sphere)
+    }
 
     // 8D orbit state
     private var eightDAmount = 0f
@@ -45,6 +54,7 @@ internal class MupaSpatialAndPanStage {
         val maxDelay = (sampleRate * 0.00065f).roundToInt().coerceAtLeast(2)
         delayL = FloatArray(maxDelay)
         delayR = FloatArray(maxDelay)
+        hrtfProcessor.configure(sampleRate, hrtfSphere)
         reset()
     }
 
@@ -54,6 +64,7 @@ internal class MupaSpatialAndPanStage {
         delayPos = 0
         lpCrossL = 0f
         lpCrossR = 0f
+        hrtfProcessor.reset()
         spatialAmount = 0f
         eightDAmount = 0f
         eightDDepth = 0f
@@ -99,49 +110,41 @@ internal class MupaSpatialAndPanStage {
                         idx += 2
                     }
                 }
+                MupaSpatialMode.HRTF -> {
+                    if (hrtfProcessor.isReady) {
+                        val angleDeg = spatial.speakerAngleDeg.coerceIn(10f, 75f)
+                        val elevDeg = spatial.hrtfElevationDeg.coerceIn(-30f, 45f)
+                        var idx = 0
+                        for (f in 0 until frames) {
+                            spatialAmount = approach(spatialAmount, targetAmt, toggleStep)
+                            val inL = buffer[idx].let { if (it.isFinite()) it else 0f }
+                            val inR = buffer[idx + 1].let { if (it.isFinite()) it else 0f }
+                            hrtfProcessor.processSample(inL, inR, angleDeg, elevDeg, hrtfPair)
+                            buffer[idx] = inL + (hrtfPair[0] - inL) * spatialAmount
+                            buffer[idx + 1] = inR + (hrtfPair[1] - inR) * spatialAmount
+                            idx += 2
+                        }
+                    } else {
+                        // Fallback halus ke BS2B Virtual Speakers bila dataset HRTF belum selesai dimuat
+                        processCrossfeedOrSpeakers(
+                            buffer = buffer,
+                            frames = frames,
+                            spatial = spatial,
+                            isSpeakers = true,
+                            targetAmt = targetAmt,
+                            toggleStep = toggleStep,
+                        )
+                    }
+                }
                 MupaSpatialMode.CROSSFEED, MupaSpatialMode.VIRTUAL_SPEAKERS -> {
-                    val isSpeakers = spatial.mode == MupaSpatialMode.VIRTUAL_SPEAKERS
-                    val cutoffHz = if (isSpeakers) {
-                        (900f - spatial.speakerAngleDeg.coerceIn(10f, 60f) * 5f).coerceIn(450f, 950f)
-                    } else {
-                        spatial.cutoffHz.coerceIn(300f, 1_500f)
-                    }
-                    val feedDb = if (isSpeakers) 3.2f else spatial.feedDb.coerceIn(1.5f, 12f)
-                    val feedGain = 10.0.pow(-feedDb / 20.0).toFloat()
-                    val directGain = 1f / (1f + feedGain * 0.72f)
-                    val lpKeep = exp(-2.0 * PI * cutoffHz / sampleRate).toFloat()
-                    val delaySec = if (isSpeakers) {
-                        (0.00022f + (spatial.speakerAngleDeg.coerceIn(10f, 60f) / 60f) * 0.00032f)
-                    } else {
-                        0.00026f
-                    }
-                    val delayFrames = (delaySec * sampleRate).roundToInt().coerceIn(1, delayL.size - 1)
-
-                    var idx = 0
-                    for (f in 0 until frames) {
-                        spatialAmount = approach(spatialAmount, targetAmt, toggleStep)
-                        val inL = buffer[idx].let { if (it.isFinite()) it else 0f }
-                        val inR = buffer[idx + 1].let { if (it.isFinite()) it else 0f }
-
-                        delayL[delayPos] = inL
-                        delayR[delayPos] = inR
-                        var readIdx = delayPos - delayFrames
-                        if (readIdx < 0) readIdx += delayL.size
-                        delayPos++
-                        if (delayPos == delayL.size) delayPos = 0
-
-                        val dL = delayL[readIdx]
-                        val dR = delayR[readIdx]
-                        lpCrossL = (dL + (lpCrossL - dL) * lpKeep).let { if (it.isFinite()) it else 0f }
-                        lpCrossR = (dR + (lpCrossR - dR) * lpKeep).let { if (it.isFinite()) it else 0f }
-
-                        // Head shadow: sisi seberang masuk teredam frekuensi tinggi + sedikit delay ITD
-                        val outL = (inL + lpCrossR * feedGain) * directGain
-                        val outR = (inR + lpCrossL * feedGain) * directGain
-                        buffer[idx] = inL + (outL - inL) * spatialAmount
-                        buffer[idx + 1] = inR + (outR - inR) * spatialAmount
-                        idx += 2
-                    }
+                    processCrossfeedOrSpeakers(
+                        buffer = buffer,
+                        frames = frames,
+                        spatial = spatial,
+                        isSpeakers = spatial.mode == MupaSpatialMode.VIRTUAL_SPEAKERS,
+                        targetAmt = targetAmt,
+                        toggleStep = toggleStep,
+                    )
                 }
             }
         }
@@ -199,6 +202,57 @@ internal class MupaSpatialAndPanStage {
                 buffer[idx + 1] = shapedR * gR
                 idx += 2
             }
+        }
+    }
+
+    private fun processCrossfeedOrSpeakers(
+        buffer: FloatArray,
+        frames: Int,
+        spatial: MupaSpatialConfig,
+        isSpeakers: Boolean,
+        targetAmt: Float,
+        toggleStep: Float,
+    ) {
+        val cutoffHz = if (isSpeakers) {
+            (900f - spatial.speakerAngleDeg.coerceIn(10f, 60f) * 5f).coerceIn(450f, 950f)
+        } else {
+            spatial.cutoffHz.coerceIn(300f, 1_500f)
+        }
+        val feedDb = if (isSpeakers) 3.2f else spatial.feedDb.coerceIn(1.5f, 12f)
+        val feedGain = 10.0.pow(-feedDb / 20.0).toFloat()
+        val directGain = 1f / (1f + feedGain * 0.72f)
+        val lpKeep = exp(-2.0 * PI * cutoffHz / sampleRate).toFloat()
+        val delaySec = if (isSpeakers) {
+            (0.00022f + (spatial.speakerAngleDeg.coerceIn(10f, 60f) / 60f) * 0.00032f)
+        } else {
+            0.00026f
+        }
+        val delayFrames = (delaySec * sampleRate).roundToInt().coerceIn(1, delayL.size - 1)
+
+        var idx = 0
+        for (f in 0 until frames) {
+            spatialAmount = approach(spatialAmount, targetAmt, toggleStep)
+            val inL = buffer[idx].let { if (it.isFinite()) it else 0f }
+            val inR = buffer[idx + 1].let { if (it.isFinite()) it else 0f }
+
+            delayL[delayPos] = inL
+            delayR[delayPos] = inR
+            var readIdx = delayPos - delayFrames
+            if (readIdx < 0) readIdx += delayL.size
+            delayPos++
+            if (delayPos == delayL.size) delayPos = 0
+
+            val dL = delayL[readIdx]
+            val dR = delayR[readIdx]
+            lpCrossL = (dL + (lpCrossL - dL) * lpKeep).let { if (it.isFinite()) it else 0f }
+            lpCrossR = (dR + (lpCrossR - dR) * lpKeep).let { if (it.isFinite()) it else 0f }
+
+            // Head shadow: sisi seberang masuk teredam frekuensi tinggi + sedikit delay ITD
+            val outL = (inL + lpCrossR * feedGain) * directGain
+            val outR = (inR + lpCrossL * feedGain) * directGain
+            buffer[idx] = inL + (outL - inL) * spatialAmount
+            buffer[idx + 1] = inR + (outR - inR) * spatialAmount
+            idx += 2
         }
     }
 

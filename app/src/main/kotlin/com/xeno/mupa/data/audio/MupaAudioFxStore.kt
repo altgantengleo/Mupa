@@ -77,6 +77,7 @@ internal object MupaAudioFxStore {
                 put("cutoffHz", s.cutoffHz.toDouble())
                 put("feedDb", s.feedDb.toDouble())
                 put("speakerAngleDeg", s.speakerAngleDeg.toDouble())
+                put("hrtfElevationDeg", s.hrtfElevationDeg.toDouble())
             },
         )
         put(
@@ -140,7 +141,8 @@ internal object MupaAudioFxStore {
                 amount = sObj.optDouble("amount", 0.85).toFloat().coerceIn(0f, 1f),
                 cutoffHz = sObj.optDouble("cutoffHz", 700.0).toFloat().coerceIn(300f, 1_500f),
                 feedDb = sObj.optDouble("feedDb", 4.5).toFloat().coerceIn(1.5f, 12f),
-                speakerAngleDeg = sObj.optDouble("speakerAngleDeg", 30.0).toFloat().coerceIn(10f, 60f),
+                speakerAngleDeg = sObj.optDouble("speakerAngleDeg", 30.0).toFloat().coerceIn(10f, 75f),
+                hrtfElevationDeg = sObj.optDouble("hrtfElevationDeg", 0.0).toFloat().coerceIn(-30f, 45f),
             )
         } else {
             MupaSpatialConfig()

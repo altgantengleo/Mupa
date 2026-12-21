@@ -299,10 +299,10 @@ fun MupaApp(
         com.xeno.mupa.core.designsystem.theme.LocalMupaStrings provides mupaStrings,
         com.xeno.mupa.core.designsystem.theme.LocalMupaLanguage provides uiState.preferences.appLanguage,
     ) {
+        // v7.3.8 Overdraw Diet: jangan cat background ganda di outer Box karena inner Box (backing Haze/Backdrop)
+        // sudah menutup 100% viewport dengan warna solid bgColor.
         Box(
-            modifier = modifier
-                .fillMaxSize()
-                .background(bgColor),
+            modifier = modifier.fillMaxSize(),
         ) {
             val appearance = LocalMupaAppearance.current
             val useHazeSource = appearance.shouldUseBlurEffect
@@ -321,9 +321,13 @@ fun MupaApp(
                 !isPlayerSheetFullyExpanded &&
                 !isThermalSaver &&
                 !activeOpticalBackdrop
+            // v7.3.8 Overdraw Diet: sembunyikan draw/hit-test seluruh layar belakang saat Full Player sudah menutup penuh.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = if (playerSheetState.progress > 0.995f) 0f else 1f
+                    }
                     .mupaBackdropSource(state = backdropState, active = activeOpticalBackdrop)
                     .then(if (activeHazeSource) Modifier.hazeSource(state = hazeState) else Modifier)
                     .background(bgColor),
