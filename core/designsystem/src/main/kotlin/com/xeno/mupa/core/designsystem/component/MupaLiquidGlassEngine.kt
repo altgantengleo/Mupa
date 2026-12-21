@@ -513,14 +513,89 @@ fun Modifier.mupaOpticalLiquidGlass(
 }
 
 /**
- * v8.1.0 Crystal Glass v2 — zero-dependency frosted glass berbasis single [MupaBackdropState]:
+ * v8.1.0 Crystal Glass v2.1 — AGSL Creamy Frosted Glare-Protection Shader (API 33+):
+ * - Kompresi silau putih real-time per-piksel (`smoothstep` knee) -> 0 delay saat area putih terang lewat di belakang kaca!
+ * - Vibrancy optik halus (+14% saturasi) menjaga warna cover tetap hidup di area gelap/OLED.
+ * - Interleaved Gradient Noise (IGN) 1.8/255 anti-banding OLED.
+ */
+internal object MupaCrystalGlassShaderApi33 {
+
+    private const val CRYSTAL_FROSTED_AGSL = """
+        uniform shader uBackdrop;
+        uniform float3 uTintRgb;
+        uniform float uBaseVeil;
+        uniform float uIsOled;
+
+        float ign(float2 p) {
+            float3 magic = float3(0.06711056, 0.00583715, 52.9829189);
+            return fract(magic.z * fract(dot(p, magic.xy)));
+        }
+
+        half4 main(float2 fragCoord) {
+            half3 col = uBackdrop.eval(fragCoord).rgb;
+
+            // Vibrancy halus agar kaca buram di atas cover gelap tidak tampak kusam/abu
+            float luma = dot(float3(col), float3(0.2126, 0.7152, 0.0722));
+            col = half3(mix(float3(luma), float3(col), 1.14));
+
+            // Instant per-pixel highlight knee (anti-silau putih langsung di frame GPU yang sama, 0 delay!)
+            float glare = smoothstep(0.32, 0.88, luma);
+            float compressedLuma = luma / (1.0 + glare * 0.92);
+            float3 glareSafe = float3(col) * (compressedLuma / max(luma, 0.001));
+
+            // Veil satin adaptif: bening di area gelap/OLED, lebih creamy-matte tepat di piksel putih terang
+            float veil = clamp(mix(uBaseVeil, max(uBaseVeil + 0.34, 0.66), glare), 0.18, 0.78);
+            float3 frosted = mix(glareSafe, uTintRgb, veil);
+
+            // Sedikit angkat micro-sheen gelap supaya kontras teks tetap tajam >= 4.5:1
+            float darkLift = mix(0.035, 0.015, uIsOled) * (1.0 - glare);
+            frosted += float3(darkLift);
+
+            // IGN dither 1.8/255 bebas color banding 10-bit OLED
+            frosted += float3((ign(fragCoord) - 0.5) * (1.8 / 255.0));
+            return half4(half3(clamp(frosted, 0.0, 1.0)), 1.0);
+        }
+    """
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    fun createShaderHolder(): Any = RuntimeShader(CRYSTAL_FROSTED_AGSL)
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    fun buildChainedEffect(
+        shaderHolder: Any,
+        blurRadiusPx: Float,
+        tintColor: Color,
+        baseVeilAlpha: Float,
+        isOled: Boolean,
+    ): RenderEffect? {
+        val shader = shaderHolder as? RuntimeShader ?: return null
+        shader.setFloatUniform("uTintRgb", tintColor.red, tintColor.green, tintColor.blue)
+        shader.setFloatUniform("uBaseVeil", baseVeilAlpha.coerceIn(0.18f, 0.68f))
+        shader.setFloatUniform("uIsOled", if (isOled) 1f else 0f)
+
+        val frostEffect = RenderEffect.createRuntimeShaderEffect(shader, "uBackdrop")
+        val blurEffect = MupaBlurEffectCache.getBlurEffect(blurRadiusPx)
+        return if (blurEffect != null) {
+            RenderEffect.createChainEffect(frostEffect, blurEffect)
+        } else {
+            frostEffect
+        }
+    }
+}
+
+/**
+ * v8.1.0 Crystal Glass v2.1 — zero-dependency frosted glass berbasis single [MupaBackdropState]:
  * - Menggantikan `dev.chrisbanes.haze` di Android sehingga `:core:designsystem` 100% tanpa dependensi UI pihak ketiga.
- * - Downsample 0.5x + bleed margin 16px penuh (8px half-res) -> bebas tarikan tepi CLAMP & ~75% lebih hemat fill-rate GPU.
- * - Mendukung seluruh Android 12–16 (API 31+) via [MupaBlurEffectCache] terkuantisasi + micro-press opsional.
+ * - Downsample 0.5x + bleed margin adaptif (`>= 24px`) -> bebas tarikan tepi CLAMP & ~75% lebih hemat fill-rate GPU.
+ * - API 33+: chaining blur -> [MupaCrystalGlassShaderApi33] (kompresi silau putih instan 0-delay + IGN dither).
+ * - API 31–32: blur terkuantisasi murni via [MupaBlurEffectCache].
  */
 fun Modifier.mupaCrystalFrostedGlass(
     backdropState: MupaBackdropState,
     blurRadiusPx: Float,
+    tintColor: Color = Color(0xFF0A0C12),
+    baseVeilAlpha: Float = 0.34f,
+    isOled: Boolean = false,
     interaction: MupaGlassInteraction? = null,
     pressedScale: Float = 1.0f,
 ): Modifier = composed {
@@ -529,7 +604,17 @@ fun Modifier.mupaCrystalFrostedGlass(
     }
 
     val surfaceLayer = rememberGraphicsLayer()
+    val useAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val shaderHolder = remember(useAgsl) {
+        if (useAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            MupaCrystalGlassShaderApi33.createShaderHolder()
+        } else {
+            null
+        }
+    }
     var surfaceOffsetInRoot by remember { mutableStateOf(Offset.Zero) }
+    var lastEffectKey by remember { mutableStateOf(0) }
+    var cachedEffect by remember { mutableStateOf<androidx.compose.ui.graphics.RenderEffect?>(null) }
 
     this
         .onGloballyPositioned { coords ->
@@ -562,7 +647,7 @@ fun Modifier.mupaCrystalFrostedGlass(
             val dy = backdropState.sourceOffsetInRoot.y - surfaceOffsetInRoot.y
 
             val ds = 0.5f
-            val bleedFullPx = 16f
+            val bleedFullPx = (blurRadiusPx * 0.45f).coerceIn(24f, 44f)
             val recW = ((w + bleedFullPx * 2f) * ds).roundToInt().coerceAtLeast(2)
             val recH = ((h + bleedFullPx * 2f) * ds).roundToInt().coerceAtLeast(2)
 
@@ -575,8 +660,26 @@ fun Modifier.mupaCrystalFrostedGlass(
             }
 
             val compBlurPx = MupaBlurEffectCache.compensatedDownsampledRadiusPx(blurRadiusPx, downscale = ds)
-            val blurEffect = MupaBlurEffectCache.getBlurEffect(compBlurPx)
-            surfaceLayer.renderEffect = blurEffect?.asComposeRenderEffect()
+            val effectKey = ((compBlurPx * 10f).roundToInt() * 31 + tintColor.hashCode()) * 31 +
+                (baseVeilAlpha * 100f).roundToInt() * 2 + (if (isOled) 1 else 0)
+            if (effectKey != lastEffectKey || cachedEffect == null) {
+                lastEffectKey = effectKey
+                cachedEffect = if (useAgsl &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    shaderHolder != null
+                ) {
+                    MupaCrystalGlassShaderApi33.buildChainedEffect(
+                        shaderHolder = shaderHolder,
+                        blurRadiusPx = compBlurPx,
+                        tintColor = tintColor,
+                        baseVeilAlpha = baseVeilAlpha,
+                        isOled = isOled,
+                    )?.asComposeRenderEffect()
+                } else {
+                    MupaBlurEffectCache.getBlurEffect(compBlurPx)?.asComposeRenderEffect()
+                }
+            }
+            surfaceLayer.renderEffect = cachedEffect
 
             clipRect(left = 0f, top = 0f, right = w, bottom = h) {
                 translate(left = -bleedFullPx, top = -bleedFullPx) {

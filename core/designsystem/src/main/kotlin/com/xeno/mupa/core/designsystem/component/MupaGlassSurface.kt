@@ -164,15 +164,22 @@ fun MupaGlassSurface(
             )
         }
         canUseBackdropBlur && style == GlassStyle.CRYSTAL -> {
-            val blurPx = with(density) { 26.dp.toPx() }
+            // Crystal Glass v2.1: blur 18dp (lebih responsif & 2x lebih ringan) + AGSL glare-knee real-time API 33+
+            val blurPx = with(density) { 18.dp.toPx() }
+            val hasAgslFrost = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
             Modifier
                 .mupaCrystalFrostedGlass(
                     backdropState = backdropState!!,
                     blurRadiusPx = blurPx,
+                    tintColor = crystalTintBase,
+                    baseVeilAlpha = crystalVeilAlpha,
+                    isOled = isOled,
                     interaction = glassInteraction,
                     pressedScale = pressedScale,
                 )
-                .background(crystalTintBase.copy(alpha = crystalVeilAlpha))
+                .then(
+                    if (hasAgslFrost) Modifier else Modifier.background(crystalTintBase.copy(alpha = crystalVeilAlpha)),
+                )
         }
         canUseBackdropBlur && style == GlassStyle.LIQUID_PLUS -> {
             // Fallback blur native Android 12 (API 31–32) tanpa Haze untuk mode LIQUID_PLUS
@@ -181,6 +188,9 @@ fun MupaGlassSurface(
                 .mupaCrystalFrostedGlass(
                     backdropState = backdropState!!,
                     blurRadiusPx = blurPx,
+                    tintColor = Color(0xFF0A0C12),
+                    baseVeilAlpha = 0.24f,
+                    isOled = isOled,
                 )
                 .background(Color.White.copy(alpha = 0.05f))
         }
