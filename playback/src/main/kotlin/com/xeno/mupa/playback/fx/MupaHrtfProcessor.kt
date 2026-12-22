@@ -60,16 +60,22 @@ internal class MupaHrtfProcessor {
     private var lastElevDeg = Float.NaN
     private var filtersReady = false
 
-    val isReady: Boolean get() = sphere != null && fftSize >= 64
+    val isReady: Boolean get() = sphere != null && inputRingL.isNotEmpty() && fftSize >= 64
+    val latencySamples: Int get() = blockLen
 
     fun configure(sampleRateHz: Int, baseSphere: MupaHrtfSphere?) {
         sampleRate = sampleRateHz.coerceIn(8_000, 192_000)
-        sphere = baseSphere?.resampleTo(sampleRate)
-        val activeSphere = sphere ?: return
-        hrirLen = activeSphere.hrirLength
-        blockLen = 256
+        val nextSphere = baseSphere?.resampleTo(sampleRate)
+        if (nextSphere == null) {
+            sphere = null
+            return
+        }
+        val newHrirLen = nextSphere.hrirLength
+        val newBlockLen = 256
         var n = 64
-        while (n < blockLen + hrirLen - 1) n = n shl 1
+        while (n < newBlockLen + newHrirLen - 1) n = n shl 1
+        hrirLen = newHrirLen
+        blockLen = newBlockLen
         fftSize = n
         fft = MupaRadix2Fft(fftSize)
 
@@ -101,6 +107,8 @@ internal class MupaHrtfProcessor {
         prevOutR = FloatArray(blockLen)
 
         reset()
+        // Publish sphere TERAKHIR setelah seluruh array siap
+        sphere = nextSphere
     }
 
     fun reset() {
@@ -138,8 +146,9 @@ internal class MupaHrtfProcessor {
         inputRingR[overlap + ringFill] = inR
         ringFill++
 
-        val outL = if (outReadPos < blockLen) outQueueL[outReadPos] else inL * 0.85f
-        val outR = if (outReadPos < blockLen) outQueueR[outReadPos] else inR * 0.85f
+        // v8.1.1: keluarkan 0f saat pengisian blok pertama (hindari double-play stutter 5.3 ms!)
+        val outL = if (outReadPos < blockLen) outQueueL[outReadPos] else 0f
+        val outR = if (outReadPos < blockLen) outQueueR[outReadPos] else 0f
         outReadPos++
 
         if (ringFill >= blockLen) {
@@ -156,8 +165,8 @@ internal class MupaHrtfProcessor {
     }
 
     private fun processBlock(activeSphere: MupaHrtfSphere, angleDeg: Float, elevationDeg: Float) {
-        val safeAngle = angleDeg.coerceIn(10f, 75f)
-        val safeElev = elevationDeg.coerceIn(-30f, 45f)
+        val safeAngle = (if (angleDeg.isFinite()) angleDeg else 30f).coerceIn(10f, 75f)
+        val safeElev = (if (elevationDeg.isFinite()) elevationDeg else 0f).coerceIn(-30f, 45f)
         val angleChanged = !filtersReady || abs(safeAngle - lastAngleDeg) > 0.25f || abs(safeElev - lastElevDeg) > 0.25f
 
         val doCrossfade = filtersReady && angleChanged

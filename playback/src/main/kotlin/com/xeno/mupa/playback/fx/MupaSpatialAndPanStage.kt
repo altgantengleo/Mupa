@@ -28,12 +28,33 @@ internal class MupaSpatialAndPanStage {
     private var lpCrossR = 0f
     private val hrtfProcessor = MupaHrtfProcessor()
     private val hrtfPair = FloatArray(2)
-    @Volatile private var hrtfSphere: MupaHrtfSphere? = null
+    @Volatile private var pendingHrtfSphere: MupaHrtfSphere? = null
+    private var appliedHrtfSphere: MupaHrtfSphere? = null
+    private var dryDelayL = FloatArray(256)
+    private var dryDelayR = FloatArray(256)
+    private var dryDelayPos = 0
+    private var wasHrtfActive = false
 
+    // v8.1.1 CRITICAL: hanya tulis pending volatile — DILARANG configure() dari loader thread!
     fun setHrtfSphere(sphere: MupaHrtfSphere?) {
-        if (hrtfSphere === sphere) return
-        hrtfSphere = sphere
-        hrtfProcessor.configure(sampleRate, sphere)
+        pendingHrtfSphere = sphere
+    }
+
+    private fun syncHrtfOnAudioThread() {
+        val next = pendingHrtfSphere
+        if (appliedHrtfSphere !== next) {
+            appliedHrtfSphere = next
+            hrtfProcessor.configure(sampleRate, next)
+            val delayLen = hrtfProcessor.latencySamples.coerceAtLeast(1)
+            if (dryDelayL.size != delayLen) {
+                dryDelayL = FloatArray(delayLen)
+                dryDelayR = FloatArray(delayLen)
+            } else {
+                dryDelayL.fill(0f)
+                dryDelayR.fill(0f)
+            }
+            dryDelayPos = 0
+        }
     }
 
     // 8D orbit state
@@ -54,7 +75,12 @@ internal class MupaSpatialAndPanStage {
         val maxDelay = (sampleRate * 0.00065f).roundToInt().coerceAtLeast(2)
         delayL = FloatArray(maxDelay)
         delayR = FloatArray(maxDelay)
-        hrtfProcessor.configure(sampleRate, hrtfSphere)
+        appliedHrtfSphere = pendingHrtfSphere
+        hrtfProcessor.configure(sampleRate, appliedHrtfSphere)
+        val dLen = hrtfProcessor.latencySamples.coerceAtLeast(1)
+        dryDelayL = FloatArray(dLen)
+        dryDelayR = FloatArray(dLen)
+        dryDelayPos = 0
         reset()
     }
 
@@ -65,6 +91,10 @@ internal class MupaSpatialAndPanStage {
         lpCrossL = 0f
         lpCrossR = 0f
         hrtfProcessor.reset()
+        dryDelayL.fill(0f)
+        dryDelayR.fill(0f)
+        dryDelayPos = 0
+        wasHrtfActive = false
         spatialAmount = 0f
         eightDAmount = 0f
         eightDDepth = 0f
@@ -76,6 +106,7 @@ internal class MupaSpatialAndPanStage {
     }
 
     fun isIdle(spatial: MupaSpatialConfig, eightD: MupaEightDConfig, seat: MupaSeatPanConfig): Boolean {
+        if (channels != 2) return true
         val spIdle = !spatial.enabled && spatialAmount <= 0.0005f
         val d8Idle = !eightD.enabled && eightDAmount <= 0.0005f
         val stIdle = !seat.enabled && abs(seatPanCurrent) <= 0.0005f && abs(seatDepthCurrent) <= 0.0005f
@@ -94,7 +125,15 @@ internal class MupaSpatialAndPanStage {
 
         val toggleStep = 1f / (sampleRate * SMOOTH_SECONDS).coerceAtLeast(1f)
 
-        // 1. Spatial (Crossfeed / Virtual Speakers / Mono)
+        // 1. Spatial (Crossfeed / Virtual Speakers / HRTF 3D / Mono)
+        val isHrtfModeNow = spatial.mode == MupaSpatialMode.HRTF && (spatial.enabled || spatialAmount > 0.0005f)
+        if (wasHrtfActive && !isHrtfModeNow) {
+            hrtfProcessor.reset()
+            dryDelayL.fill(0f)
+            dryDelayR.fill(0f)
+            dryDelayPos = 0
+            wasHrtfActive = false
+        }
         if (spatial.enabled || spatialAmount > 0.0005f) {
             val targetAmt = if (spatial.enabled) spatial.amount.coerceIn(0f, 1f) else 0f
             when (spatial.mode) {
@@ -111,17 +150,28 @@ internal class MupaSpatialAndPanStage {
                     }
                 }
                 MupaSpatialMode.HRTF -> {
+                    syncHrtfOnAudioThread()
                     if (hrtfProcessor.isReady) {
-                        val angleDeg = spatial.speakerAngleDeg.coerceIn(10f, 75f)
-                        val elevDeg = spatial.hrtfElevationDeg.coerceIn(-30f, 45f)
+                        wasHrtfActive = true
+                        val angleDeg = (if (spatial.speakerAngleDeg.isFinite()) spatial.speakerAngleDeg else 30f).coerceIn(10f, 75f)
+                        val elevDeg = (if (spatial.hrtfElevationDeg.isFinite()) spatial.hrtfElevationDeg else 0f).coerceIn(-30f, 45f)
+                        val dLen = dryDelayL.size
                         var idx = 0
                         for (f in 0 until frames) {
                             spatialAmount = approach(spatialAmount, targetAmt, toggleStep)
                             val inL = buffer[idx].let { if (it.isFinite()) it else 0f }
                             val inR = buffer[idx + 1].let { if (it.isFinite()) it else 0f }
+                            // v8.1.1: sejajarkan dry delay == latensi overlap-save agar bebas comb-filtering!
+                            val dryL = dryDelayL[dryDelayPos]
+                            val dryR = dryDelayR[dryDelayPos]
+                            dryDelayL[dryDelayPos] = inL
+                            dryDelayR[dryDelayPos] = inR
+                            dryDelayPos++
+                            if (dryDelayPos >= dLen) dryDelayPos = 0
+
                             hrtfProcessor.processSample(inL, inR, angleDeg, elevDeg, hrtfPair)
-                            buffer[idx] = inL + (hrtfPair[0] - inL) * spatialAmount
-                            buffer[idx + 1] = inR + (hrtfPair[1] - inR) * spatialAmount
+                            buffer[idx] = dryL + (hrtfPair[0] - dryL) * spatialAmount
+                            buffer[idx + 1] = dryR + (hrtfPair[1] - dryR) * spatialAmount
                             idx += 2
                         }
                     } else {

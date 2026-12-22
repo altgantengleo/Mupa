@@ -107,7 +107,7 @@ class AutoEqRepository @Inject constructor(
                     }
                     val url = "$RAW_BASE/$encodedPath/${URLEncoder.encode(entry.name, "UTF-8").replace("+", "%20")}%20ParametricEQ.txt"
                     val downloaded = downloadText(url)
-                    file.writeText(downloaded)
+                    writeFileAtomic(file, downloaded)
                     downloaded
                 }
                 val filters = parseParametricEq(txt)
@@ -126,14 +126,31 @@ class AutoEqRepository @Inject constructor(
             }
         }
 
+    private fun writeFileAtomic(target: File, content: String) {
+        val tmp = File(target.parentFile, "${target.name}.${System.nanoTime()}.tmp")
+        try {
+            java.io.FileOutputStream(tmp).use { fos ->
+                fos.write(content.toByteArray(Charsets.UTF_8))
+                fos.fd.sync()
+            }
+            if (!tmp.renameTo(target)) {
+                target.writeText(content, Charsets.UTF_8)
+            }
+        } finally {
+            if (tmp.exists()) runCatching { tmp.delete() }
+        }
+    }
+
     private fun loadIndex(): List<AutoEqHeadphoneEntry> {
         if (memoryIndex.isNotEmpty()) return memoryIndex
-        val stale = !indexFile.exists() || (System.currentTimeMillis() - indexFile.lastModified() > SEVEN_DAYS_MS)
+        val stale = !indexFile.exists() ||
+            indexFile.length() <= 32L ||
+            (System.currentTimeMillis() - indexFile.lastModified() > SEVEN_DAYS_MS)
         val content = if (!stale) {
             indexFile.readText()
         } else {
             val downloaded = downloadText("$RAW_BASE/INDEX.md")
-            indexFile.writeText(downloaded)
+            writeFileAtomic(indexFile, downloaded)
             downloaded
         }
         val parsed = parseIndexMarkdown(content)

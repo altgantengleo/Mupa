@@ -32,6 +32,9 @@ class MupaAudioFxChainProcessor : BaseAudioProcessor() {
     private var hrtfSphereLoader: (() -> MupaHrtfSphere?)? = null
 
     private val hrtfLoadInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile
+    private var lastHrtfLoadFailureMs: Long = 0L
+    private var isSyncedClone: Boolean = false
 
     private var sampleRateHz: Int = 48_000
     private var channelCount: Int = 2
@@ -57,15 +60,21 @@ class MupaAudioFxChainProcessor : BaseAudioProcessor() {
     }
 
     private fun ensureHrtfSphereLoadedIfNeeded(newConfig: MupaAudioFxConfig) {
+        if (isSyncedClone) return
         if (!newConfig.spatial.enabled || newConfig.spatial.mode != MupaSpatialMode.HRTF) return
         if (sharedHrtfSphere != null) return
         val loader = hrtfSphereLoader ?: return
+        val nowMs = System.currentTimeMillis()
+        if (lastHrtfLoadFailureMs > 0L && nowMs - lastHrtfLoadFailureMs < 30_000L) return
         if (!hrtfLoadInFlight.compareAndSet(false, true)) return
         Thread({
             try {
                 val loaded = runCatching { loader() }.getOrNull()
                 if (loaded != null) {
+                    lastHrtfLoadFailureMs = 0L
                     attachHrtfSphere(loaded)
+                } else {
+                    lastHrtfLoadFailureMs = System.currentTimeMillis()
                 }
             } finally {
                 hrtfLoadInFlight.set(false)
@@ -86,6 +95,7 @@ class MupaAudioFxChainProcessor : BaseAudioProcessor() {
 
     fun createSyncedClone(): MupaAudioFxChainProcessor {
         val clone = MupaAudioFxChainProcessor()
+        clone.isSyncedClone = true
         clone.hrtfSphereLoader = hrtfSphereLoader
         sharedHrtfSphere?.let { clone.attachHrtfSphere(it) }
         clone.updateConfig(config)

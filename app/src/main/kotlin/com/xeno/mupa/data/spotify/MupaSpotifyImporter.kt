@@ -31,6 +31,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -154,6 +155,8 @@ class SpotifyCapturedSession {
                     val qHash = obj["hash"]?.jsonPrimitive?.contentOrNull ?: return
                     val qUrl = obj["url"]?.jsonPrimitive?.contentOrNull
                         ?: "https://api-partner.spotify.com/pathfinder/v2/query"
+                    val parsedQUrl = qUrl.toHttpUrlOrNull() ?: return
+                    if (parsedQUrl.scheme != "https" || parsedQUrl.host != "api-partner.spotify.com") return
                     val qPost = obj["post"]?.jsonPrimitive?.booleanOrNull ?: true
                     val qGuessed = obj["guessed"]?.jsonPrimitive?.booleanOrNull ?: false
                     val qVars = (obj["variables"] as? JsonObject) ?: buildJsonObject {}
@@ -336,11 +339,12 @@ class MupaSpotifyImporter @Inject constructor(
             if (extractedHttp != null) {
                 resolvedUrl = extractedHttp
             }
-            if (resolvedUrl.contains("spotify.link", ignoreCase = true) ||
-                resolvedUrl.contains("spoti.fi", ignoreCase = true) ||
-                resolvedUrl.contains("spotify.app.link", ignoreCase = true)
+            val extractedHttpObj = extractedHttp?.toHttpUrlOrNull()
+            if (extractedHttpObj != null &&
+                extractedHttpObj.scheme == "https" &&
+                extractedHttpObj.host.lowercase() in setOf("spotify.link", "spoti.fi", "spotify.app.link")
             ) {
-                resolvedUrl = resolveShortLink(resolvedUrl) ?: resolvedUrl
+                resolvedUrl = resolveShortLink(extractedHttp) ?: resolvedUrl
             }
             val match = SPOTIFY_LINK_REGEX.find(resolvedUrl)
                 ?: SPOTIFY_URI_REGEX.find(resolvedUrl)
@@ -443,7 +447,8 @@ class MupaSpotifyImporter @Inject constructor(
         // v2.7 Fix: batasi concurrency ke 5 agar tidak membanjiri provider (56 request paralel memicu 429 & timeout!)
         val concurrency = 5
         val semaphore = Semaphore(concurrency)
-        val matchCache = ConcurrentHashMap<String, Track?>()
+        val matchCache = ConcurrentHashMap<String, Track>()
+        val missedKeys = ConcurrentHashMap.newKeySet<String>()
         val savedPlaylists = mutableListOf<MupaUserPlaylist>()
         var addedToFavorites = 0
         var totalMatched = 0
@@ -455,10 +460,12 @@ class MupaSpotifyImporter @Inject constructor(
                     async {
                         semaphore.withPermit {
                             val key = "${normalizeKey(rt.title)}|${normalizeKey(rt.artist)}"
-                            val found = if (matchCache.containsKey(key)) {
-                                matchCache[key]
-                            } else {
-                                findBestStreamingMatch(rt).also { matchCache[key] = it }
+                            val found = when {
+                                missedKeys.contains(key) -> null
+                                matchCache.containsKey(key) -> matchCache[key]
+                                else -> findBestStreamingMatch(rt).also { res ->
+                                    if (res != null) matchCache[key] = res else missedKeys.add(key)
+                                }
                             }
                             val done = doneCounter.incrementAndGet()
                             onProgress(done, totalSource.coerceAtLeast(1), "${rt.title} — ${rt.artist}")
@@ -763,6 +770,8 @@ class MupaSpotifyImporter @Inject constructor(
         sessionHeaders["app-platform"]?.let { reqBuilder.header("app-platform", it) }
         sessionHeaders["spotify-app-version"]?.let { reqBuilder.header("spotify-app-version", it) }
 
+        val safeUrl = query.url.toHttpUrlOrNull() ?: return null
+        if (safeUrl.scheme != "https" || safeUrl.host != "api-partner.spotify.com") return null
         if (query.post) {
             val payload = buildJsonObject {
                 put("operationName", query.name)

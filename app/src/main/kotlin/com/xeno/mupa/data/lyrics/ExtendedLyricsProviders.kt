@@ -75,7 +75,7 @@ class SimpMusicLyricsProvider @Inject constructor(
 
     override val providerId: String = PROVIDER_ID
     override val providerLabel: String = "SimpMusic"
-    override val priority: Int = 12
+    override val priority: Int = 26
 
     private val client: OkHttpClient = httpClient.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
@@ -154,8 +154,14 @@ class SimpMusicLyricsProvider @Inject constructor(
         if (entries.isEmpty()) {
             return Result.failure(StreamingError.Unavailable("Lirik tidak tersedia di $resolvedProviderLabel"))
         }
+        val expectedSec = if (expectedDurationMs > 0L) expectedDurationMs / 1_000L else 0L
         // Pilih entri dengan kualitas terbaik (richSyncLyrics > syncedLyrics > plainLyric, lalu vote tertinggi)
+        // dan tolak entri yang durasinya menyimpang jauh dari trek aktif (cegah mapping videoId salah).
         val bestDoc = entries
+            .filter { entry ->
+                val durSec = entry["durationSeconds"]?.jsonPrimitive?.intOrNull ?: 0
+                expectedSec < 60L || durSec <= 0 || abs(durSec - expectedSec) <= 12L
+            }
             .sortedByDescending { entry ->
                 val rich = if (!entry["richSyncLyrics"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()) 3_000 else 0
                 val synced = if (!entry["syncedLyrics"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()) 2_000 else 0
@@ -196,10 +202,16 @@ class SimpMusicLyricsProvider @Inject constructor(
                 val durSec = entry["durationSeconds"]?.jsonPrimitive?.intOrNull ?: 0
                 val titleScore = tokenOverlapScore(cleanTitle, title)
                 val artistScore = if (cleanArtist.isBlank()) 0.5f else tokenOverlapScore(cleanArtist, artist)
-                if (titleScore < 0.45f) return@mapNotNull null
-                if (cleanArtist.isNotBlank() && artistScore < 0.25f && titleScore < 0.85f) return@mapNotNull null
-                if (expectedSec >= 60L && durSec > 0 && abs(durSec - expectedSec) > 12L) return@mapNotNull null
-                val durBonus = if (expectedSec > 0L && durSec > 0) (12L - abs(durSec - expectedSec).coerceAtMost(12L)) * 0.03f else 0f
+                val titleOk = LrcLibLyricsProvider.isTitleMatchStrict(cleanTitle, title)
+                if (!titleOk) return@mapNotNull null
+                if (expectedSec >= 60L && durSec > 0 && abs(durSec - expectedSec) > 10L) return@mapNotNull null
+                if (cleanArtist.isNotBlank()) {
+                    val artistOk = artistScore >= 0.40f || LrcLibLyricsProvider.isArtistMatchStrict(cleanArtist, artist)
+                    val exactSameTitle = LrcLibLyricsProvider.normalizeForMatch(cleanTitle) == LrcLibLyricsProvider.normalizeForMatch(title)
+                    val tightDur = expectedSec > 0L && durSec > 0 && abs(durSec - expectedSec) <= 4L
+                    if (!artistOk && !(exactSameTitle && tightDur)) return@mapNotNull null
+                }
+                val durBonus = if (expectedSec > 0L && durSec > 0) (10L - abs(durSec - expectedSec).coerceAtMost(10L)) * 0.04f else 0f
                 entry to (titleScore * 2.0f + artistScore + durBonus)
             }
             .maxByOrNull { it.second }
@@ -378,6 +390,7 @@ class MupaLyricsResourceStore @Inject constructor(
     private val simpMusicProvider: SimpMusicLyricsProvider,
 ) {
     private val storeFile: File = File(context.filesDir, FILE_NAME)
+    private val stateLock = Any()
     private val _resources = MutableStateFlow<List<MupaLyricsResourceEntry>>(emptyList())
     val resources: StateFlow<List<MupaLyricsResourceEntry>> = _resources.asStateFlow()
 
@@ -390,9 +403,15 @@ class MupaLyricsResourceStore @Inject constructor(
         _resources.value
             .filter { it.enabled && it.baseUrl.startsWith("https://") }
             .mapIndexed { idx, entry ->
+                val basePriority = when (entry.protocol) {
+                    LyricsResourceProtocol.BETTERLYRICS_TTML -> 16
+                    LyricsResourceProtocol.YOULYPLUS_MIRROR -> 17
+                    LyricsResourceProtocol.SIMPMUSIC_API -> 27
+                    LyricsResourceProtocol.LRCLIB_MIRROR -> 31
+                }
                 CustomResourceLyricsProvider(
                     entry = entry,
-                    priority = 22 + idx,
+                    priority = basePriority + idx,
                     httpClient = httpClient,
                     simpMusicProvider = simpMusicProvider,
                 )
@@ -415,16 +434,8 @@ class MupaLyricsResourceStore @Inject constructor(
         val now = System.currentTimeMillis()
         val curated = listOf(
             MupaLyricsResourceEntry(
-                id = "res_simpmusic_alt",
-                name = "SimpMusic Resource",
-                protocol = LyricsResourceProtocol.SIMPMUSIC_API,
-                baseUrl = "https://api-lyrics.simpmusic.org",
-                enabled = true,
-                verifiedAtMs = now,
-            ),
-            MupaLyricsResourceEntry(
                 id = "res_betterlyrics_ttml",
-                name = "BetterLyrics TTML",
+                name = "Apple Music · BetterLyrics",
                 protocol = LyricsResourceProtocol.BETTERLYRICS_TTML,
                 baseUrl = "https://lyrics-api.boidu.dev",
                 enabled = true,
@@ -438,6 +449,14 @@ class MupaLyricsResourceStore @Inject constructor(
                 enabled = true,
                 verifiedAtMs = now,
             ),
+            MupaLyricsResourceEntry(
+                id = "res_simpmusic_alt",
+                name = "SimpMusic Resource",
+                protocol = LyricsResourceProtocol.SIMPMUSIC_API,
+                baseUrl = "https://api-lyrics.simpmusic.org",
+                enabled = true,
+                verifiedAtMs = now,
+            ),
         )
 
         val verified = curated.filter { entry ->
@@ -447,11 +466,16 @@ class MupaLyricsResourceStore @Inject constructor(
             return@withContext Result.failure(IOException("Server resource tidak merespons"))
         }
 
-        val currentById = _resources.value.associateBy { it.id }.toMutableMap()
-        verified.forEach { currentById[it.id] = it }
-        val merged = currentById.values.toList()
-        persistToDisk(merged)
-        _resources.value = merged
+        synchronized(stateLock) {
+            val currentById = _resources.value.associateBy { it.id }.toMutableMap()
+            verified.forEach { entry ->
+                val existing = currentById[entry.id]
+                currentById[entry.id] = if (existing != null) entry.copy(enabled = existing.enabled) else entry
+            }
+            val merged = currentById.values.toList()
+            persistToDisk(merged)
+            _resources.value = merged
+        }
         Result.success(verified.size)
     }
 
@@ -470,30 +494,37 @@ class MupaLyricsResourceStore @Inject constructor(
             return@withContext Result.failure(IllegalArgumentException("URL wajib HTTPS valid"))
         }
         val slug = cleanName.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "custom" }
+        val urlHash = Integer.toHexString(cleanUrl.hashCode()).takeLast(6)
         val entry = MupaLyricsResourceEntry(
-            id = "res_$slug",
+            id = "res_${slug}_$urlHash",
             name = cleanName,
             protocol = protocol,
             baseUrl = cleanUrl,
             enabled = true,
             verifiedAtMs = System.currentTimeMillis(),
         )
-        val updated = _resources.value.filterNot { it.id == entry.id } + entry
-        persistToDisk(updated)
-        _resources.value = updated
+        synchronized(stateLock) {
+            val updated = _resources.value.filterNot { it.id == entry.id } + entry
+            persistToDisk(updated)
+            _resources.value = updated
+        }
         Result.success(entry)
     }
 
     fun setEnabled(id: String, enabled: Boolean) {
-        val updated = _resources.value.map { if (it.id == id) it.copy(enabled = enabled) else it }
-        persistToDisk(updated)
-        _resources.value = updated
+        synchronized(stateLock) {
+            val updated = _resources.value.map { if (it.id == id) it.copy(enabled = enabled) else it }
+            persistToDisk(updated)
+            _resources.value = updated
+        }
     }
 
     fun removeResource(id: String) {
-        val updated = _resources.value.filterNot { it.id == id }
-        persistToDisk(updated)
-        _resources.value = updated
+        synchronized(stateLock) {
+            val updated = _resources.value.filterNot { it.id == id }
+            persistToDisk(updated)
+            _resources.value = updated
+        }
     }
 
     private fun probeEntryAlive(client: OkHttpClient, entry: MupaLyricsResourceEntry): Boolean {
@@ -553,11 +584,17 @@ class MupaLyricsResourceStore @Inject constructor(
                     },
                 )
             }
-            val tmp = File(storeFile.parentFile, "$FILE_NAME.tmp")
-            tmp.writeText(arr.toString(), Charsets.UTF_8)
-            if (!tmp.renameTo(storeFile)) {
-                storeFile.writeText(arr.toString(), Charsets.UTF_8)
-                tmp.delete()
+            val tmp = File(storeFile.parentFile, "$FILE_NAME.${System.nanoTime()}.tmp")
+            try {
+                java.io.FileOutputStream(tmp).use { fos ->
+                    fos.write(arr.toString().toByteArray(Charsets.UTF_8))
+                    fos.fd.sync()
+                }
+                if (!tmp.renameTo(storeFile)) {
+                    storeFile.writeText(arr.toString(), Charsets.UTF_8)
+                }
+            } finally {
+                if (tmp.exists()) runCatching { tmp.delete() }
             }
         }
     }
@@ -602,7 +639,10 @@ internal class CustomResourceLyricsProvider(
                 simpMusicProvider.fetchFromBase(request, entry.baseUrl, providerId, providerLabel)
 
             LyricsResourceProtocol.YOULYPLUS_MIRROR -> {
-                val url = "${entry.baseUrl}/v2/lyrics/get".toHttpUrl().newBuilder()
+                val baseHttp = entry.baseUrl.toHttpUrlOrNull()
+                    ?: return@withContext Result.failure(StreamingError.Unavailable("URL mirror tidak valid"))
+                val url = baseHttp.newBuilder()
+                    .addPathSegments("v2/lyrics/get")
                     .addQueryParameter("title", cleanTitle)
                     .addQueryParameter("artist", cleanArtist)
                     .apply { if (durationSec > 0) addQueryParameter("duration", durationSec.toString()) }
@@ -619,6 +659,22 @@ internal class CustomResourceLyricsProvider(
                 if (parsed == null || parsed.parsed.lines.isEmpty()) {
                     return@withContext Result.failure(StreamingError.Unavailable("Kosong"))
                 }
+                val metaTitle = parsed.metadataTitle?.trim().orEmpty()
+                val metaArtist = parsed.metadataArtist?.trim().orEmpty()
+                if (metaTitle.isNotEmpty() && !LrcLibLyricsProvider.isTitleMatchStrict(cleanTitle, metaTitle)) {
+                    return@withContext Result.failure(StreamingError.Unavailable("Judul tidak cocok"))
+                }
+                if (cleanArtist.isNotBlank() && metaArtist.isNotEmpty() &&
+                    !LrcLibLyricsProvider.isArtistMatchStrict(cleanArtist, metaArtist)
+                ) {
+                    return@withContext Result.failure(StreamingError.Unavailable("Artis tidak cocok"))
+                }
+                val lastEndMs = parsed.parsed.lines.maxOfOrNull { line ->
+                    line.wordTimings.maxOfOrNull { it.endMs } ?: line.endTimestampMs ?: line.timestampMs
+                } ?: 0L
+                if (parsed.parsed.isSynced && request.durationMs >= 60_000L && lastEndMs > request.durationMs + 8_000L) {
+                    return@withContext Result.failure(StreamingError.Unavailable("Durasi tidak cocok"))
+                }
                 Result.success(
                     LyricsDocument(
                         lines = parsed.parsed.lines,
@@ -631,7 +687,10 @@ internal class CustomResourceLyricsProvider(
             }
 
             LyricsResourceProtocol.BETTERLYRICS_TTML -> {
-                val url = "${entry.baseUrl}/getLyrics".toHttpUrl().newBuilder()
+                val baseHttp = entry.baseUrl.toHttpUrlOrNull()
+                    ?: return@withContext Result.failure(StreamingError.Unavailable("URL TTML tidak valid"))
+                val url = baseHttp.newBuilder()
+                    .addPathSegment("getLyrics")
                     .addQueryParameter("s", cleanTitle)
                     .addQueryParameter("a", cleanArtist)
                     .apply { if (durationSec > 0) addQueryParameter("d", durationSec.toString()) }
@@ -656,6 +715,12 @@ internal class CustomResourceLyricsProvider(
                 if (parsed.lines.isEmpty()) {
                     return@withContext Result.failure(StreamingError.Unavailable("Kosong"))
                 }
+                val lastEndMs = parsed.lines.maxOfOrNull { line ->
+                    line.wordTimings.maxOfOrNull { it.endMs } ?: line.endTimestampMs ?: line.timestampMs
+                } ?: 0L
+                if (parsed.isSynced && request.durationMs >= 60_000L && lastEndMs > request.durationMs + 8_000L) {
+                    return@withContext Result.failure(StreamingError.Unavailable("Durasi tidak cocok"))
+                }
                 Result.success(
                     LyricsDocument(
                         lines = parsed.lines,
@@ -668,7 +733,10 @@ internal class CustomResourceLyricsProvider(
             }
 
             LyricsResourceProtocol.LRCLIB_MIRROR -> {
-                val url = "${entry.baseUrl}/api/search".toHttpUrl().newBuilder()
+                val baseHttp = entry.baseUrl.toHttpUrlOrNull()
+                    ?: return@withContext Result.failure(StreamingError.Unavailable("URL LRCLIB mirror tidak valid"))
+                val url = baseHttp.newBuilder()
+                    .addPathSegments("api/search")
                     .addQueryParameter("track_name", cleanTitle)
                     .apply { if (cleanArtist.isNotBlank()) addQueryParameter("artist_name", cleanArtist) }
                     .build()
@@ -680,21 +748,16 @@ internal class CustomResourceLyricsProvider(
                     }
                 }.getOrElse { return@withContext Result.failure(StreamingError.Unavailable(it.message ?: "Gagal")) }
 
-                val arr = runCatching { json.parseToJsonElement(body).jsonArray }.getOrNull().orEmpty()
-                val firstObj = arr.firstOrNull()?.let { runCatching { it.jsonObject }.getOrNull() }
-                    ?: return@withContext Result.failure(StreamingError.Unavailable("Kosong"))
-                val rawLrc = firstObj["syncedLyrics"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-                    ?: firstObj["plainLyrics"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-                    ?: return@withContext Result.failure(StreamingError.Unavailable("Kosong"))
-                val parsed = LrcParser.parseDetailed(rawLrc)
-                if (parsed.lines.isEmpty()) {
-                    return@withContext Result.failure(StreamingError.Unavailable("Kosong"))
-                }
+                val arrObjs = runCatching { json.parseToJsonElement(body).jsonArray }.getOrNull().orEmpty()
+                    .mapNotNull { runCatching { it.jsonObject }.getOrNull() }
+                val matched = LrcLibLyricsProvider.selectBestCandidate(
+                    candidates = arrObjs,
+                    targetDurationMs = request.durationMs,
+                    expectedTitle = cleanTitle,
+                    expectedArtist = cleanArtist,
+                ) ?: return@withContext Result.failure(StreamingError.Unavailable("Tidak cocok"))
                 Result.success(
-                    LyricsDocument(
-                        lines = parsed.lines,
-                        rawText = rawLrc,
-                        isSynced = parsed.isSynced,
+                    matched.copy(
                         providerId = providerId,
                         providerLabel = providerLabel,
                     ),

@@ -23,6 +23,9 @@ object MupaPoTokenManager {
     @Volatile
     private var headlessWebView: WebView? = null
 
+    @Volatile
+    private var pendingTimeoutRunnable: Runnable? = null
+
     @SuppressLint("SetJavaScriptEnabled")
     fun preWarmIfNeeded(context: Context) {
         if (!InnerTubeAuthConfig.hasValidAuth()) return
@@ -35,11 +38,16 @@ object MupaPoTokenManager {
                 val wv = WebView(appCtx).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
                     settings.cacheMode = WebSettings.LOAD_DEFAULT
                     settings.userAgentString = settings.userAgentString.replace("; wv", "")
                     webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView?, url: String?) {
                             if (view == null) return
+                            if (url == null || !url.startsWith("https://music.youtube.com")) {
+                                return
+                            }
                             view.evaluateJavascript(
                                 """
                                 (function() {
@@ -59,12 +67,23 @@ object MupaPoTokenManager {
                                 teardownInternal()
                             }
                         }
+
+                        override fun onRenderProcessGone(
+                            view: WebView?,
+                            detail: android.webkit.RenderProcessGoneDetail?,
+                        ): Boolean {
+                            teardownInternal()
+                            return true
+                        }
                     }
                 }
                 headlessWebView = wv
                 wv.loadUrl("https://music.youtube.com/")
                 // Batas aman 12 detik agar headless WebView tidak pernah menggantung di RAM
-                mainHandler.postDelayed({ teardownInternal() }, 12_000L)
+                val timeoutRun = Runnable { teardownInternal() }
+                pendingTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                pendingTimeoutRunnable = timeoutRun
+                mainHandler.postDelayed(timeoutRun, 12_000L)
             }.onFailure {
                 teardownInternal()
             }
@@ -77,6 +96,8 @@ object MupaPoTokenManager {
     }
 
     private fun teardownInternal() {
+        pendingTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingTimeoutRunnable = null
         runCatching {
             headlessWebView?.let { wv ->
                 wv.stopLoading()

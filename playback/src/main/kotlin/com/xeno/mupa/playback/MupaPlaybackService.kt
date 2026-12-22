@@ -326,10 +326,8 @@ class MupaPlaybackService : MediaLibraryService() {
     // 2. Mendeteksi STATE_READY && playWhenReady dengan currentPosition beku >= 5.5 dtk.
     // 3. Wajib memanggil p.stop() sebelum seekTo/prepare/play (karena prepare() di Media3 NO-OP saat buffering!)
     //    + evict cache parsial korup + rotasi profil InnerTube + evict pool soket mati!
-    @Volatile
-    private var forceRefreshTrackId: String? = null
-    @Volatile
-    private var evictCacheBeforeResumeTrackId: String? = null
+    private val forceRefreshTrackIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val evictCacheBeforeResumeTrackIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val activeStreamRequestsByCacheKey = java.util.concurrent.ConcurrentHashMap<String, StreamLookupRequest>()
     private var stallTrackId: String? = null
     private var stallLastBufferedMs: Long = -1L
@@ -418,8 +416,8 @@ class MupaPlaybackService : MediaLibraryService() {
                 }
                 val idx = active.currentMediaItemIndex.takeIf { it >= 0 } ?: 0
                 val resumePos = maxOf(curPos, lastKnownPositionMs)
-                if (isHardRescue || isZeroBufferStall) {
-                    forceRefreshTrackId = mediaId
+                if ((isHardRescue || isZeroBufferStall) && !mediaId.isNullOrBlank()) {
+                    forceRefreshTrackIds.add(mediaId)
                 }
                 serviceScope.launch {
                     try {
@@ -450,10 +448,15 @@ class MupaPlaybackService : MediaLibraryService() {
                             if (p.playbackState == Player.STATE_READY && p.isPlaying && p.currentPosition > curPos + 200L) {
                                 return@post
                             }
-                            if (idx in 0 until p.mediaItemCount) {
+                            val resolvedIdx = if (!mediaId.isNullOrBlank()) {
+                                (0 until p.mediaItemCount).firstOrNull { p.getMediaItemAt(it).mediaId == mediaId } ?: -1
+                            } else {
+                                idx
+                            }
+                            if (resolvedIdx in 0 until p.mediaItemCount) {
                                 // WAJIB p.stop() dulu! Tanpa stop(), prepare() di Media3 adalah NO-OP saat buffering!
                                 p.stop()
-                                p.seekTo(idx, resumePos)
+                                p.seekTo(resolvedIdx, resumePos)
                                 p.prepare()
                                 p.play()
                             }
@@ -561,7 +564,8 @@ class MupaPlaybackService : MediaLibraryService() {
             recoveryMediaId = currentItem.mediaId
             val currentPos = active.currentPosition.coerceAtLeast(0L)
             recoveryPositionMs = maxOf(currentPos, lastKnownPositionMs)
-            awaitingNetworkRecovery = true
+            // v8.1.1: hanya aktifkan auto-resume jaringan bila pengguna memang ingin memutar (playWhenReady)
+            awaitingNetworkRecovery = active.playWhenReady
 
             // Bila server CDN menolak HTTP 403/410 atau chunk MP4/M4A di cache korup (Skipping atom > 2GB),
             // bersihkan cache audio lagu ini & paksa InnerTube ambil URL stream segar!
@@ -573,18 +577,18 @@ class MupaPlaybackService : MediaLibraryService() {
                 error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
             val shouldEvictCache = isContainerParseError || isForbiddenOrExpired || serviceRetryAttempts >= 1
             if (isForbiddenOrExpired) {
-                MupaMediaSessionBridge.onStreamForbidden?.invoke()
+                runCatching { MupaMediaSessionBridge.onStreamForbidden?.invoke() }
             } else {
                 if (MupaCronetEngineHolder.isQuicReady) {
                     MupaCronetEngineHolder.recordCronetFailure("player_error_${error.errorCode}")
                 }
                 if (serviceRetryAttempts >= 1) {
-                    MupaMediaSessionBridge.onRotateStreamProfile?.invoke()
+                    runCatching { MupaMediaSessionBridge.onRotateStreamProfile?.invoke() }
                 }
             }
             if (shouldEvictCache) {
-                evictCacheBeforeResumeTrackId = currentItem.mediaId
-                forceRefreshTrackId = currentItem.mediaId
+                evictCacheBeforeResumeTrackIds.add(currentItem.mediaId)
+                forceRefreshTrackIds.add(currentItem.mediaId)
                 runCatching { providerRegistry.invalidateCachedStream(currentItem.mediaId) }
             }
 
@@ -650,8 +654,7 @@ class MupaPlaybackService : MediaLibraryService() {
         serviceScope.launch {
             runCatching { streamingHttpClient?.connectionPool?.evictAll() }
             if (!targetMediaId.isNullOrBlank()) {
-                if (evictCacheBeforeResumeTrackId == targetMediaId) {
-                    evictCacheBeforeResumeTrackId = null
+                if (evictCacheBeforeResumeTrackIds.remove(targetMediaId)) {
                     runCatching { audioCache.evictTrack(targetMediaId) }
                 }
                 runCatching { providerRegistry.invalidateCachedStream(targetMediaId) }
@@ -663,16 +666,24 @@ class MupaPlaybackService : MediaLibraryService() {
                     awaitingNetworkRecovery = false
                     return@post
                 }
-                if (targetIdx !in 0 until p.mediaItemCount) return@post
+                val resolvedIdx = if (!targetMediaId.isNullOrBlank()) {
+                    (0 until p.mediaItemCount).firstOrNull { p.getMediaItemAt(it).mediaId == targetMediaId } ?: -1
+                } else {
+                    targetIdx
+                }
+                if (resolvedIdx !in 0 until p.mediaItemCount) {
+                    awaitingNetworkRecovery = false
+                    return@post
+                }
                 if (p.playbackState == Player.STATE_READY && p.isPlaying) {
                     awaitingNetworkRecovery = false
                     serviceRetryAttempts = 0
                     return@post
                 }
                 p.stop()
-                p.seekTo(targetIdx, targetPos)
+                p.seekTo(resolvedIdx, targetPos)
                 p.prepare()
-                p.play()
+                if (p.playWhenReady) p.play()
                 mediaLibrarySession?.let { session ->
                     val allowFg = MupaMediaSessionBridge.isAppForeground || p.isPlaying
                     runCatching { onUpdateNotification(session, /* startInForegroundRequired = */ allowFg) }
@@ -711,7 +722,7 @@ class MupaPlaybackService : MediaLibraryService() {
                 if (isValidated && !wasValidated) {
                     // Wi-Fi/seluler baru saja pulih dari kedip/blackhole tanpa ganti SSID -> buang semua soket zombie!
                     evictSocketsAndResetStreams(clearStreamUrls = false)
-                    stallRescuesForCurrentTrack = 0
+                    mainHandler.post { stallRescuesForCurrentTrack = 0 }
                 }
                 wasValidated = isValidated
                 if (hasInternet) {
@@ -1356,9 +1367,8 @@ class MupaPlaybackService : MediaLibraryService() {
             }
         }
 
-        val shouldForceRefresh = forceRefreshTrackId == trackId
+        val shouldForceRefresh = forceRefreshTrackIds.remove(trackId)
         if (shouldForceRefresh) {
-            forceRefreshTrackId = null
             runCatching { audioCache.evictTrack(trackId) }
         } else {
             // v5.4.0 Cache-First 0ms (setara Mochy): bila seluruh lagu sudah tersimpan utuh di SimpleCache disk,

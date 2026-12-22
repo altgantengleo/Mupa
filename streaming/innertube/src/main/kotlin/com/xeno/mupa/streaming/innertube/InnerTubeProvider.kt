@@ -525,7 +525,8 @@ class InnerTubeProvider(
         preferredStreamProfileId = null
         if (!current.isNullOrBlank()) {
             demotedProfilesUntilMs[current] = System.currentTimeMillis() + PROFILE_DEMOTE_COOLDOWN_MS
-            visitorCache.remove(current)
+            val prefix = "$current:"
+            visitorCache.keys.filter { it == current || it.startsWith(prefix) }.forEach { visitorCache.remove(it) }
         }
     }
 
@@ -1039,9 +1040,15 @@ class InnerTubeProvider(
             .readTimeout(15, TimeUnit.SECONDS)
             .build()
 
+        private val newPipeLock = Any()
+
         private fun ensureNewPipeInitialized(client: OkHttpClient) {
-            if (newPipeReady.compareAndSet(false, true)) {
-                NewPipe.init(OkHttpNewPipeDownloader(client))
+            if (newPipeReady.get()) return
+            synchronized(newPipeLock) {
+                if (!newPipeReady.get()) {
+                    NewPipe.init(OkHttpNewPipeDownloader(client))
+                    newPipeReady.set(true)
+                }
             }
         }
 

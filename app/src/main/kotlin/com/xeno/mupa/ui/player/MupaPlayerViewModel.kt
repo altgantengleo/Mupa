@@ -1823,7 +1823,7 @@ class MupaPlayerViewModel @Inject constructor(
         val nextIdx = state.currentIndex + 1
         if (nextIdx in state.queue.indices) {
             selectQueueIndex(nextIdx, autoPlay = true)
-        } else if (state.repeatMode == RepeatMode.ALL || state.queue.size > 1) {
+        } else if (state.repeatMode == RepeatMode.ALL && state.queue.size > 1) {
             selectQueueIndex(0, autoPlay = true)
         }
     }
@@ -1850,8 +1850,15 @@ class MupaPlayerViewModel @Inject constructor(
         }
 
         // 2. Jika berada di awal antrean baru (mis. habis ganti pencarian), kembali ke lagu yang benar-benar diputar sebelumnya!
-        val historyTrack = backwardHistory.removeLastOrNull()?.withFavoriteStatus()
-        if (historyTrack != null && historyTrack.id != state.currentTrack?.id) {
+        var historyTrack: com.xeno.mupa.core.model.Track? = null
+        while (backwardHistory.isNotEmpty()) {
+            val candidate = backwardHistory.removeLastOrNull()?.withFavoriteStatus() ?: break
+            if (candidate.id != state.currentTrack?.id) {
+                historyTrack = candidate
+                break
+            }
+        }
+        if (historyTrack != null) {
             val prepended = listOf(historyTrack) + state.queue.filterNot { it.id == historyTrack.id }
             _uiState.update {
                 it.copy(
@@ -1958,7 +1965,7 @@ class MupaPlayerViewModel @Inject constructor(
 
     fun toggleShuffle() {
         val state = _uiState.value
-        if (state.queue.isEmpty()) return
+        if (state.queue.isEmpty() || state.currentIndex !in state.queue.indices) return
         val next = !state.isShuffleEnabled
         val manualEnd = (state.currentIndex + 1 + state.manualQueueCount).coerceIn(state.currentIndex + 1, state.queue.size)
         val lockedPrefix = state.queue.take(manualEnd)
@@ -1967,9 +1974,10 @@ class MupaPlayerViewModel @Inject constructor(
             val seed = System.nanoTime()
             val original = state.originalQueueOrder.ifEmpty { state.queue }
             // Spotify-style: zona prioritas "Antrean Berikutnya" TIDAK ikut teracak!
-            val shuffledTail = if (contextTail.size >= 2) {
+            val anchorTrack = lockedPrefix.lastOrNull()
+            val shuffledTail = if (contextTail.size >= 2 && anchorTrack != null) {
                 SmartShuffleEngine.shuffleUpcoming(
-                    queue = listOf(lockedPrefix.last()) + contextTail,
+                    queue = listOf(anchorTrack) + contextTail,
                     currentIndex = 0,
                     seed = seed,
                 ).drop(1)

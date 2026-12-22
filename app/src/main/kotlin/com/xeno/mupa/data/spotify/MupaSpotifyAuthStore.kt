@@ -154,10 +154,10 @@ object MupaSpotifyAuthStore {
         val cleanBearer = bearerToken.trim().removePrefix("Bearer ").removePrefix("bearer ").trim()
         if (cleanBearer.length <= 20) return false
         val encBearer = encrypt(cleanBearer) ?: return false
-        val cleanSpDc = spDc?.trim()?.takeIf { it.length >= 16 } ?: SpotifyAuthConfig.activeSpDcCookie()
+        val cleanSpDc = spDc?.trim()?.takeIf { it.length >= 16 }
         val encSpDc = cleanSpDc?.let { encrypt(it) }
         val encClient = clientToken?.trim()?.takeIf { it.isNotBlank() }?.let { encrypt(it) }
-        val safeClientId = clientId?.trim()?.takeIf { it.isNotBlank() } ?: SpotifyAuthConfig.activeClientId()
+        val safeClientId = clientId?.trim()?.takeIf { it.isNotBlank() }
         val safeName = accountName?.trim()?.takeIf { it.isNotBlank() }
             ?: SpotifyAuthConfig.activeAccountName().ifBlank { "Akun Spotify Tersambung" }
         val now = System.currentTimeMillis()

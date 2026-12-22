@@ -35,7 +35,7 @@ class LyricsPlusLyricsProvider @Inject constructor(
 
     override val providerId: String = PROVIDER_ID
     override val providerLabel: String = "YouLyPlus"
-    override val priority: Int = 15
+    override val priority: Int = 14
 
     private val client = httpClient.newBuilder()
         .callTimeout(5, TimeUnit.SECONDS)
@@ -106,7 +106,21 @@ class LyricsPlusLyricsProvider @Inject constructor(
             if (attempt.isSuccess) {
                 val parsed = LyricsPlusParser.parse(attempt.getOrThrow())
                 if (parsed != null && parsed.parsed.lines.isNotEmpty()) {
+                    // Validasi metadata jika API menyertakannya agar lagu salah tidak lolos
+                    val metaTitle = parsed.metadataTitle?.trim().orEmpty()
+                    val metaArtist = parsed.metadataArtist?.trim().orEmpty()
+                    if (metaTitle.isNotEmpty() && !LrcLibLyricsProvider.isTitleMatchStrict(cleanTitle, metaTitle)) {
+                        gotDefinitiveNotFound = true
+                        break
+                    }
+                    if (cleanArtist.isNotBlank() && metaArtist.isNotEmpty() &&
+                        !LrcLibLyricsProvider.isArtistMatchStrict(cleanArtist, metaArtist)
+                    ) {
+                        gotDefinitiveNotFound = true
+                        break
+                    }
                     // Cegah lirik versi normal dipasangkan paksa pada upload sped-up/dipotong (>8 dtk melewati akhir trek)
+                    // maupun potongan pendek (< 30%) pada lagu penuh >= 2 menit
                     val lastEndMs = parsed.parsed.lines.maxOfOrNull { line ->
                         line.wordTimings.maxOfOrNull { it.endMs } ?: line.endTimestampMs ?: line.timestampMs
                     } ?: 0L
@@ -117,7 +131,10 @@ class LyricsPlusLyricsProvider @Inject constructor(
                     val canonical = EnhancedLrcCodec.encode(parsed.parsed.lines, parsed.parsed.isSynced)
                     val label = parsed.metadataSource
                         ?.takeIf { it.isNotBlank() }
-                        ?.let { "YouLyPlus ($it)" }
+                        ?.let { src ->
+                            if (src.contains("apple", ignoreCase = true)) "Apple Music · YouLyPlus"
+                            else "YouLyPlus ($src)"
+                        }
                         ?: providerLabel
                     return@withContext Result.success(
                         LyricsDocument(
@@ -160,8 +177,8 @@ class LrcRedBetterLyricsProvider @Inject constructor(
 ) : LyricsProvider {
 
     override val providerId: String = PROVIDER_ID
-    override val providerLabel: String = "lrc.red"
-    override val priority: Int = 18
+    override val providerLabel: String = "Apple Music · TTML"
+    override val priority: Int = 12
 
     private val client = httpClient.newBuilder()
         .callTimeout(5, TimeUnit.SECONDS)
@@ -222,11 +239,12 @@ class LrcRedBetterLyricsProvider @Inject constructor(
             return@withContext Result.failure(StreamingError.Unavailable("TTML lrc.red kosong"))
         }
         // Cegah lirik versi normal dipasangkan paksa pada upload sped-up/dipotong (>8 dtk melewati akhir trek)
+        // maupun potongan pendek (< 30%) pada lagu penuh >= 2 menit
         val lastEndMs = parsed.lines.maxOfOrNull { line ->
             line.wordTimings.maxOfOrNull { it.endMs } ?: line.endTimestampMs ?: line.timestampMs
         } ?: 0L
         if (parsed.isSynced && request.durationMs >= 60_000L && lastEndMs > request.durationMs + 8_000L) {
-            return@withContext Result.failure(StreamingError.Unavailable("Durasi lirik lrc.red tidak cocok"))
+            return@withContext Result.failure(StreamingError.Unavailable("Durasi lirik Apple TTML tidak cocok"))
         }
         val canonical = EnhancedLrcCodec.encode(parsed.lines, parsed.isSynced)
         Result.success(
@@ -256,7 +274,7 @@ class NetEaseLyricsProvider @Inject constructor(
 
     override val providerId: String = PROVIDER_ID
     override val providerLabel: String = "NetEase"
-    override val priority: Int = 22
+    override val priority: Int = 20
 
     private val client = httpClient.newBuilder()
         .callTimeout(5, TimeUnit.SECONDS)
@@ -309,34 +327,44 @@ class NetEaseLyricsProvider @Inject constructor(
                 }.orEmpty().lowercase().replace(Regex("""[^a-z0-9\p{L}]"""), "")
             val durMs = obj["duration"]?.jsonPrimitive?.longOrNull ?: 0L
 
+            fun tightMatch(a: String, b: String): Boolean {
+                if (a.isEmpty() || b.isEmpty()) return false
+                if (a == b) return true
+                val shorter = minOf(a.length, b.length)
+                val longer = maxOf(a.length, b.length)
+                if (shorter < 2) return false
+                return (a.contains(b) || b.contains(a)) && (shorter.toFloat() / longer.toFloat() >= 0.55f)
+            }
+            val exactTitleMatch = normTitle.isNotEmpty() &&
+                ((name.isNotEmpty() && name == normTitle) || (songAliases.isNotEmpty() && songAliases == normTitle))
             val titleMatches = normTitle.isEmpty() ||
-                name.contains(normTitle) ||
-                normTitle.contains(name) ||
-                (songAliases.isNotEmpty() && (songAliases.contains(normTitle) || normTitle.contains(songAliases)))
+                tightMatch(name, normTitle) ||
+                tightMatch(songAliases, normTitle)
             if (!titleMatches) {
                 return@mapNotNull null
             }
             var score = 0
-            if (name == normTitle) score += 50 else if (normTitle.isNotEmpty()) score += 28
-            val artistMatches = normArtist.isNotEmpty() &&
+            if (exactTitleMatch) score += 50 else if (normTitle.isNotEmpty()) score += 26
+            val artistMatches = normArtist.isNotEmpty() && artistStr.isNotEmpty() &&
                 (artistStr.contains(normArtist) || normArtist.contains(artistStr))
             val tightDurationMatch = request.durationMs > 0L && durMs > 0L && abs(durMs - request.durationMs) <= 4_000L
             if (artistMatches) {
                 score += 40
-            } else if (normArtist.isNotEmpty() && !tightDurationMatch) {
-                // Izinkan perbedaan skrip artis (mis. "IU" vs "아이유" / "李知恩") HANYA jika judul + durasi cocok ketat!
+            } else if (normArtist.isNotEmpty() && !(exactTitleMatch && tightDurationMatch)) {
+                // Izinkan perbedaan skrip artis (mis. "IU" vs "아이유" / "李知恩") HANYA jika judul SAMA PERSIS + durasi cocok ketat!
                 return@mapNotNull null
             }
             if (request.durationMs > 0L && durMs > 0L) {
                 val diff = abs(durMs - request.durationMs)
+                if (diff > 18_000L) return@mapNotNull null
                 score += when {
                     diff <= 3_000L -> 30
                     diff <= 8_000L -> 15
                     diff <= 15_000L -> 0
-                    else -> -40
+                    else -> -25
                 }
             }
-            if (score < 40) return@mapNotNull null
+            if (score < 45) return@mapNotNull null
             id to score
         }.maxByOrNull { it.second }?.first
             ?: return@withContext Result.failure(StreamingError.Unavailable("Lagu tidak cocok di NetEase"))
@@ -357,7 +385,11 @@ class NetEaseLyricsProvider @Inject constructor(
         val rawYrc = lyricObj["yrc"]?.let { runCatching { it.jsonObject["lyric"]?.jsonPrimitive?.contentOrNull }.getOrNull() }
         if (!rawYrc.isNullOrBlank()) {
             val parsedYrc = NetEaseYrcParser.parse(rawYrc)
-            if (parsedYrc.lines.isNotEmpty()) {
+            val yrcEndMs = parsedYrc.lines.maxOfOrNull { line ->
+                line.wordTimings.maxOfOrNull { it.endMs } ?: line.endTimestampMs ?: line.timestampMs
+            } ?: 0L
+            val yrcDurationOk = !parsedYrc.isSynced || request.durationMs < 60_000L || yrcEndMs <= request.durationMs + 8_000L
+            if (parsedYrc.lines.isNotEmpty() && yrcDurationOk) {
                 val canonical = EnhancedLrcCodec.encode(parsedYrc.lines, parsedYrc.isSynced)
                 return@withContext Result.success(
                     LyricsDocument(
@@ -374,7 +406,11 @@ class NetEaseLyricsProvider @Inject constructor(
         val rawLrc = lyricObj["lrc"]?.let { runCatching { it.jsonObject["lyric"]?.jsonPrimitive?.contentOrNull }.getOrNull() }
         if (!rawLrc.isNullOrBlank()) {
             val parsedLrc = LrcParser.parseDetailed(rawLrc)
-            if (parsedLrc.lines.isNotEmpty()) {
+            val lrcEndMs = parsedLrc.lines.maxOfOrNull { line ->
+                line.wordTimings.maxOfOrNull { it.endMs } ?: line.endTimestampMs ?: line.timestampMs
+            } ?: 0L
+            val lrcDurationOk = !parsedLrc.isSynced || request.durationMs < 60_000L || lrcEndMs <= request.durationMs + 8_000L
+            if (parsedLrc.lines.isNotEmpty() && lrcDurationOk) {
                 return@withContext Result.success(
                     LyricsDocument(
                         lines = parsedLrc.lines,

@@ -472,9 +472,8 @@ private object MupaAmbientShaderApi33 {
             float grain = ign(fragCoord + float2(uPhase * 64.0, uPhase * 37.0));
             col += float3((grain - 0.5) * (1.5 / 255.0));
 
-            // v7.3.8 Overdraw Diet: pada mode headerOnly, pudarkan alpha secara halus ke 0 di tepi bawah
-            // agar hanya 1 drawRect 1/4-res yang menutupi zona atas layar tanpa garis potong keras.
-            float outAlpha = mix(1.0, smoothstep(1.0, 0.12, uv.y), uHeaderOnly);
+            // v8.1.1: ascending smoothstep edges (GLSL/SkSL UB fix: 1.0 - smoothstep(0.12, 1.0, uv.y))
+            float outAlpha = mix(1.0, 1.0 - smoothstep(0.12, 1.0, uv.y), uHeaderOnly);
             float3 safeCol = clamp(col, 0.0, 1.0);
             return half4(half3(safeCol * outAlpha), half(outAlpha));
         }

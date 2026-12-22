@@ -237,11 +237,21 @@ class LyricsRepository internal constructor(
             return@withContext Result.failure(err ?: StreamingError.Unavailable("Lirik tidak tersedia"))
         }
 
-        // Mode multi-provider: jalankan paralel dan pilih Word-Sync terbaik
+        // Mode multi-provider: jalankan paralel dengan isolasi error + timeout per provider dan pilih Apple Word-Sync terbaik
         val results = coroutineScope {
             activeProviders.map { provider ->
-                async(Dispatchers.IO) { provider to provider.fetch(request) }
-            }.map { it.await() }
+                async(Dispatchers.IO) {
+                    val outcome = try {
+                        withTimeoutOrNull(10_000L) { provider.fetch(request) }
+                            ?: Result.failure(StreamingError.Network("${provider.providerLabel} timeout"))
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        Result.failure(t)
+                    }
+                    provider to outcome
+                }
+            }.awaitAll()
         }
         val bestPair = results
             .mapNotNull { (provider, r) -> r.getOrNull()?.let { doc -> provider to doc } }
@@ -356,10 +366,13 @@ class LyricsRepository internal constructor(
 
         if (cachedDoc != null) {
             val cachedQuality = cachedDoc.syncQuality()
-            val isPinnedOrWord = cachedQuality == LyricsSyncQuality.WORD_SYNCED ||
-                cachedDoc.providerId == MANUAL_IMPORT_ID ||
-                cachedDoc.providerId.startsWith("local_")
-            if (isPinnedOrWord) {
+            val isAppleOrPinned = cachedDoc.providerId == MANUAL_IMPORT_ID ||
+                cachedDoc.providerId.startsWith("local_") ||
+                (cachedQuality == LyricsSyncQuality.WORD_SYNCED && (
+                    cachedDoc.providerId == LrcRedBetterLyricsProvider.PROVIDER_ID ||
+                        cachedDoc.providerId == LyricsPlusLyricsProvider.PROVIDER_ID
+                    ))
+            if (isAppleOrPinned) {
                 val baseAttempts = activeProviders.map { p ->
                     val matched = p.providerId == cachedDoc.providerId
                     LyricsProviderAttempt(
@@ -724,7 +737,15 @@ class LyricsRepository internal constructor(
             LyricsSyncQuality.LINE_SYNCED -> 2_000
             LyricsSyncQuality.PLAIN -> 1_000
         }
-        return tier - priority
+        val appleBonus = if (
+            doc.providerId == LrcRedBetterLyricsProvider.PROVIDER_ID ||
+            doc.providerLabel.contains("apple", ignoreCase = true)
+        ) {
+            20
+        } else {
+            0
+        }
+        return tier + appleBonus - priority
     }
 
     companion object {
@@ -783,7 +804,7 @@ class LyricsRepository internal constructor(
             MANUAL_IMPORT_ID -> "Lirik Impor"
             LyricsPlusLyricsProvider.PROVIDER_ID -> "YouLyPlus"
             SimpMusicLyricsProvider.PROVIDER_ID -> "SimpMusic"
-            LrcRedBetterLyricsProvider.PROVIDER_ID -> "lrc.red"
+            LrcRedBetterLyricsProvider.PROVIDER_ID -> "Apple Music · TTML"
             NetEaseLyricsProvider.PROVIDER_ID -> "NetEase"
             KugouAndJapanLyricsProvider.PROVIDER_ID -> "Kugou · JP/Asia"
             LrcLibLyricsProvider.PROVIDER_ID -> "LRCLIB"

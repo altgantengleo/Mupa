@@ -301,13 +301,21 @@ class OfflineLyricsStore internal constructor(
     private fun publishAndPersistLocked() {
         _offlineLyricsTrackIds.value = entriesByTrackId.keys.toSet()
         val snapshot = entriesByTrackId.values.toList()
-        runCatching {
+        synchronized(lock) {
             metaIndexFile.parentFile?.mkdirs()
-            val tmp = File(metaIndexFile.parentFile, "${metaIndexFile.name}.tmp")
-            tmp.writeText(json.encodeToString(snapshot), Charsets.UTF_8)
-            if (!tmp.renameTo(metaIndexFile)) {
-                metaIndexFile.writeText(json.encodeToString(snapshot), Charsets.UTF_8)
-                tmp.delete()
+            val tmp = File(metaIndexFile.parentFile, "${metaIndexFile.name}.${System.nanoTime()}.tmp")
+            runCatching {
+                val encoded = json.encodeToString(snapshot)
+                try {
+                    java.io.FileOutputStream(tmp).use { fos ->
+                        fos.write(encoded.toByteArray(Charsets.UTF_8))
+                        fos.flush()
+                        runCatching { fos.fd.sync() }
+                    }
+                    tmp.renameTo(metaIndexFile)
+                } finally {
+                    if (tmp.exists()) runCatching { tmp.delete() }
+                }
             }
         }
     }

@@ -92,6 +92,7 @@ internal fun buildFullCoverGestureModifier(
         val velocityTracker = VelocityTracker()
         val topBarClearancePx = with(density) { 104.dp.toPx() }
         val tonearmGrabRadiusPx = with(density) { 26.dp.toPx() }
+        var tonearmFadeJob: kotlinx.coroutines.Job? = null
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             if (down.isConsumed || sheetState.progress < 0.5f || isCinemaMode || sheetOverlayVisible || showInlineLyrics || styleSelectorState.isVisible) {
@@ -117,6 +118,7 @@ internal fun buildFullCoverGestureModifier(
                 }
                 if (isPointOnVinylTonearm(rootDownPos, metrics, curArmAngle, tonearmGrabRadiusPx)) {
                     down.consume()
+                    tonearmFadeJob?.cancel()
                     val startAngle = curArmAngle.coerceIn(metrics.leadInAngle, metrics.leadOutAngle)
                     val initialFingerAngle = tonearmPointerAngleDeg(rootDownPos, metrics.pivotOffset)
                     val grabOffset = startAngle - initialFingerAngle
@@ -130,11 +132,15 @@ internal fun buildFullCoverGestureModifier(
                         val anim = Animatable(vinylCarouselState.tonearmScrubHeld)
                         anim.animateTo(1f, tween(160)) { vinylCarouselState.tonearmScrubHeld = value }
                     }
+                    var scrubCompleted = false
                     try {
                         while (true) {
                             val ev = awaitPointerEvent()
                             val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!ch.pressed) break
+                            if (!ch.pressed) {
+                                scrubCompleted = true
+                                break
+                            }
                             ch.consume()
                             val pt = Offset(ch.position.x + gestureZoneOffsetXProvider(), ch.position.y + gestureZoneOffsetYProvider())
                             val nextAngle = (tonearmPointerAngleDeg(pt, metrics.pivotOffset) + grabOffset)
@@ -151,10 +157,13 @@ internal fun buildFullCoverGestureModifier(
                         }
                     } finally {
                         heldAnimJob.cancel()
-                        val finalMs = vinylCarouselState.tonearmScrubMs.coerceIn(0L, durAtDown)
-                        onSeekTo(finalMs)
+                        if (scrubCompleted) {
+                            val finalMs = vinylCarouselState.tonearmScrubMs.coerceIn(0L, durAtDown)
+                            onSeekTo(finalMs)
+                        }
                         vinylCarouselState.isTonearmScrubbing = false
-                        coverScope.launch {
+                        tonearmFadeJob?.cancel()
+                        tonearmFadeJob = coverScope.launch {
                             delay(360L)
                             val anim = Animatable(vinylCarouselState.tonearmScrubHeld)
                             anim.animateTo(0f, tween(280)) { vinylCarouselState.tonearmScrubHeld = value }

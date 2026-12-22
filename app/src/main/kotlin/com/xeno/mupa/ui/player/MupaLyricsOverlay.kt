@@ -391,9 +391,11 @@ fun MupaInlineLyricsPanel(
                             val statusText = when {
                                 attempt.isSearching -> mupaTr(id = "Mencari…", en = "Searching…", zh = "搜索中…")
                                 isActive -> {
-                                    val base = "In use · ${attempt.syncQuality?.badgeLabel ?: ""}".trimEnd(' ', '·')
-                                    val zhBase = "使用中 · ${attempt.syncQuality?.badgeLabel ?: ""}".trimEnd(' ', '·')
-                                    mupaTr(id = base, en = base, zh = zhBase)
+                                    val quality = attempt.syncQuality?.badgeLabel.orEmpty()
+                                    val idBase = "Dipakai · $quality".trimEnd(' ', '·')
+                                    val enBase = "In use · $quality".trimEnd(' ', '·')
+                                    val zhBase = "使用中 · $quality".trimEnd(' ', '·')
+                                    mupaTr(id = idBase, en = enBase, zh = zhBase)
                                 }
                                 attempt.isFound -> attempt.syncQuality?.badgeLabel ?: mupaTr(
                                     id = "Ditemukan",

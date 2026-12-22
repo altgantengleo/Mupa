@@ -344,6 +344,7 @@ fun MupaFloatingBottomBar(
                                 .coerceIn(0, destinations.lastIndex)
 
                             var lensTriggered = false
+                            var releasedCleanly = false
                             var currentHover = startIndex
                             var activePointerId = down.id
 
@@ -375,6 +376,7 @@ fun MupaFloatingBottomBar(
                                                 .toInt()
                                                 .coerceIn(0, destinations.lastIndex)
                                         }
+                                        releasedCleanly = true
                                         isLensActive = false
                                         dragPhysics.onRelease(finalIndex.toFloat())
                                         val targetDest = destinations[finalIndex]
@@ -415,8 +417,10 @@ fun MupaFloatingBottomBar(
                                 }
                             } finally {
                                 holdJob.cancel()
-                                isLensActive = false
-                                dragPhysics.onRelease(selectedIndex.toFloat())
+                                if (!releasedCleanly) {
+                                    isLensActive = false
+                                    dragPhysics.onRelease(selectedIndex.toFloat())
+                                }
                             }
                         }
                     },

@@ -439,6 +439,61 @@ class LrcLibLyricsProvider(
                 .trim()
         }
 
+        private val NON_MATCH_REGEX = Regex("""[^\p{L}\p{N}\s]""")
+        private val MULTI_SPACE_REGEX = Regex("""\s+""")
+
+        internal fun normalizeForMatch(raw: String): String =
+            raw.lowercase(java.util.Locale.ROOT)
+                .replace(NON_MATCH_REGEX, " ")
+                .replace(MULTI_SPACE_REGEX, " ")
+                .trim()
+
+        internal fun tokenizeForMatch(raw: String): Set<String> =
+            normalizeForMatch(raw)
+                .split(' ')
+                .filter { tok -> tok.length >= 2 || tok.any { isCjkOrHangulChar(it) } }
+                .toSet()
+
+        internal fun isTitleMatchStrict(expectedTitle: String, candidateTitle: String): Boolean {
+            val normExp = normalizeForMatch(expectedTitle)
+            val normCand = normalizeForMatch(candidateTitle)
+            if (normExp.isEmpty()) return true
+            if (normCand.isEmpty()) return false
+            if (normExp == normCand) return true
+
+            val expCompact = normExp.replace(" ", "")
+            val candCompact = normCand.replace(" ", "")
+            if (expCompact == candCompact) return true
+            val shorter = minOf(expCompact.length, candCompact.length)
+            val longer = maxOf(expCompact.length, candCompact.length)
+            if (shorter >= 2 && (expCompact.contains(candCompact) || candCompact.contains(expCompact))) {
+                if (shorter.toFloat() / longer.toFloat() >= 0.62f) return true
+            }
+
+            val expTokens = tokenizeForMatch(expectedTitle)
+            val candTokens = tokenizeForMatch(candidateTitle)
+            if (expTokens.isEmpty() || candTokens.isEmpty()) return false
+            val hits = expTokens.count { it in candTokens }
+            val recall = hits.toFloat() / expTokens.size.toFloat()
+            val precision = hits.toFloat() / candTokens.size.toFloat()
+            return recall >= 0.70f && precision >= 0.60f
+        }
+
+        internal fun isArtistMatchStrict(expectedArtist: String, candidateArtist: String): Boolean {
+            val normExp = normalizeForMatch(expectedArtist)
+            val normCand = normalizeForMatch(candidateArtist)
+            if (normExp.isEmpty()) return true
+            if (normCand.isEmpty()) return false
+            if (normExp == normCand) return true
+            if (normExp.length >= 2 && normCand.contains(normExp)) return true
+            if (normCand.length >= 2 && normExp.contains(normCand)) return true
+            val expTokens = tokenizeForMatch(expectedArtist)
+            val candTokens = tokenizeForMatch(candidateArtist)
+            if (expTokens.isEmpty() || candTokens.isEmpty()) return false
+            val hits = expTokens.count { it in candTokens }
+            return hits.toFloat() / expTokens.size.toFloat() >= 0.50f
+        }
+
         internal fun selectBestCandidate(
             candidates: List<JsonObject>,
             targetDurationMs: Long,
@@ -447,66 +502,76 @@ class LrcLibLyricsProvider(
         ): LyricsDocument? {
             if (candidates.isEmpty()) return null
 
-            // v5.0.1: Normalisasi Unicode-aware (\p{L}\p{N}) agar Hangul Korea, Kana/Kanji Jepang,
-            // Hanzi Mandarin, Thailand, Sirilik, dll. TIDAK terhapus seperti regex ASCII lama!
-            val nonWordRegex = Regex("""[^\p{L}\p{N}\s]""")
-            val normExpectedTitle = expectedTitle.lowercase().replace(nonWordRegex, " ").replace(Regex("""\s+"""), " ").trim()
-            val normExpectedArtist = expectedArtist.lowercase().replace(nonWordRegex, " ").replace(Regex("""\s+"""), " ").trim()
-            val queryTokens = (normExpectedTitle + " " + normExpectedArtist)
-                .split(Regex("""\s+"""))
-                .filter { tok -> tok.length >= 2 || tok.any { isCjkOrHangulChar(it) } }
-                .toSet()
+            // v8.1.1: Pisahkan pencocokan judul & artis berbasis token Unicode agar substring pendek
+            // ("go"/"me"/"love") tidak meloloskan lirik lagu lain yang salah.
+            val normExpectedTitle = normalizeForMatch(expectedTitle)
+            val normExpectedArtist = normalizeForMatch(expectedArtist)
+            val hasAnyExpectedMeta = normExpectedTitle.isNotEmpty() || normExpectedArtist.isNotEmpty()
 
             data class ScoredDoc(val doc: LyricsDocument, val score: Int)
 
             val scored = candidates.mapNotNull { obj ->
                 val doc = candidateToDocument(obj) ?: return@mapNotNull null
-                val candTitle = obj["trackName"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    .lowercase().replace(nonWordRegex, " ").replace(Regex("""\s+"""), " ").trim()
-                val candArtist = obj["artistName"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    .lowercase().replace(nonWordRegex, " ").replace(Regex("""\s+"""), " ").trim()
-                val candCombined = "$candTitle $candArtist"
+                val rawCandTitle = obj["trackName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val rawCandArtist = obj["artistName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val candTitle = normalizeForMatch(rawCandTitle)
+                val candArtist = normalizeForMatch(rawCandArtist)
 
                 var score = 0
                 if (doc.isSynced) score += 50
 
-                // Toleransi durasi bertingkat (cocok untuk perbedaan intro/outro YouTube vs studio, tapi tolak versi salah saat artis kosong!)
+                var diffMs: Long? = null
                 if (targetDurationMs > 0L) {
                     val durSec = obj["duration"]?.jsonPrimitive?.doubleOrNull
                     if (durSec != null && durSec > 0.0) {
-                        val diffMs = abs((durSec * 1_000.0).roundToLong() - targetDurationMs)
-                        if (normExpectedArtist.isEmpty() && diffMs > 12_000L) {
+                        val d = abs((durSec * 1_000.0).roundToLong() - targetDurationMs)
+                        diffMs = d
+                        if (normExpectedTitle.isNotEmpty() && normExpectedArtist.isEmpty() && d > 6_000L) {
+                            return@mapNotNull null
+                        }
+                        if (hasAnyExpectedMeta && d > 18_000L) {
                             return@mapNotNull null
                         }
                         score += when {
-                            diffMs <= DURATION_TOLERANCE_MS -> 35
-                            diffMs <= 6_000L -> 24
-                            diffMs <= 12_000L -> 12
-                            diffMs <= 20_000L -> -10
+                            d <= DURATION_TOLERANCE_MS -> 35
+                            d <= 6_000L -> 24
+                            d <= 12_000L -> 12
+                            d <= 18_000L -> -15
                             else -> -60
                         }
+                    } else if (!hasAnyExpectedMeta) {
+                        score -= 10
                     }
                 }
 
-                // Kecocokan judul & artis berbasis token Unicode (mendukung Hangul/CJK 1 karakter & skrip campuran)
-                if (queryTokens.isNotEmpty()) {
-                    val hits = queryTokens.count { candCombined.contains(it) }
-                    val ratio = hits.toFloat() / queryTokens.size.toFloat()
-                    val titleDirectMatch = normExpectedTitle.isNotEmpty() &&
-                        candTitle.isNotEmpty() &&
-                        (candTitle == normExpectedTitle || candTitle.contains(normExpectedTitle) || normExpectedTitle.contains(candTitle))
-                    if (ratio < 0.35f && !titleDirectMatch) return@mapNotNull null
-                    score += (ratio * 50f).toInt()
+                // Tolak lirik synced yang melampaui durasi lagu (+8 dtk)
+                if (doc.isSynced && targetDurationMs >= 60_000L) {
+                    val lastEndMs = doc.lines.maxOfOrNull { line ->
+                        line.wordTimings.maxOfOrNull { it.endMs } ?: line.endTimestampMs ?: line.timestampMs
+                    } ?: 0L
+                    if (lastEndMs > targetDurationMs + 8_000L) return@mapNotNull null
                 }
-                if (normExpectedTitle.isNotEmpty() && candTitle.isNotEmpty() &&
-                    (candTitle == normExpectedTitle || normExpectedTitle.contains(candTitle) || candTitle.contains(normExpectedTitle))
-                ) {
-                    score += 22
+
+                if (normExpectedTitle.isNotEmpty()) {
+                    if (!isTitleMatchStrict(expectedTitle, rawCandTitle)) return@mapNotNull null
+                    // Pada fallback judul-saja (artis kosong), wajib judul sama persis agar lagu umum ("Stay", "Home") tidak tertukar
+                    if (normExpectedArtist.isEmpty() && candTitle != normExpectedTitle) {
+                        return@mapNotNull null
+                    }
+                    score += if (candTitle == normExpectedTitle) 45 else 28
                 }
-                if (normExpectedArtist.isNotEmpty() && candArtist.isNotEmpty() &&
-                    (candArtist.contains(normExpectedArtist) || normExpectedArtist.contains(candArtist))
-                ) {
-                    score += 20
+
+                if (normExpectedArtist.isNotEmpty()) {
+                    val artistOk = isArtistMatchStrict(expectedArtist, rawCandArtist)
+                    val crossScriptBypass = normExpectedTitle.isNotEmpty() &&
+                        candTitle == normExpectedTitle &&
+                        diffMs != null && diffMs <= 3_000L
+                    if (!artistOk && !crossScriptBypass) return@mapNotNull null
+                    score += if (artistOk) 35 else 8
+                }
+
+                if (normExpectedArtist.isNotEmpty() && candArtist == normExpectedArtist) {
+                    score += 10
                 }
 
                 ScoredDoc(doc, score)

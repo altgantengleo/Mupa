@@ -134,7 +134,7 @@ object MupaBackupCodec {
             profileAccentIndex = preferences.profileAccentIndex.coerceIn(0, 4),
             eqPreset = eqPreset.name,
             eqGainsDb = eqGainsDb.take(FiveBandEqualizerProcessor.BAND_COUNT).map {
-                it.coerceIn(FiveBandEqualizerProcessor.MIN_GAIN_DB, FiveBandEqualizerProcessor.MAX_GAIN_DB)
+                (if (it.isFinite()) it else 0f).coerceIn(FiveBandEqualizerProcessor.MIN_GAIN_DB, FiveBandEqualizerProcessor.MAX_GAIN_DB)
             },
             favoriteTracks = favoriteTracks.map { it.toBackupItem() },
             playlists = playlists.map { pl ->
@@ -186,7 +186,7 @@ object MupaBackupCodec {
         if (cleaned.isEmpty()) {
             return Result.failure(IllegalArgumentException("Berkas cadangan kosong."))
         }
-        if (cleaned.toByteArray(Charsets.UTF_8).size > MAX_BACKUP_BYTES) {
+        if (cleaned.length > MAX_BACKUP_BYTES || cleaned.toByteArray(Charsets.UTF_8).size > MAX_BACKUP_BYTES) {
             return Result.failure(IllegalArgumentException("Ukuran berkas cadangan melebihi batas 8 MB."))
         }
         val payload = runCatching { json.decodeFromString<MupaBackupPayload>(cleaned) }
@@ -205,9 +205,10 @@ object MupaBackupCodec {
         val preset = EqPreset.entries.firstOrNull { it.name == payload.eqPreset } ?: EqPreset.FLAT
         val gains = List(FiveBandEqualizerProcessor.BAND_COUNT) { idx ->
             payload.eqGainsDb.getOrElse(idx) { 0f }
+                .let { if (it.isFinite()) it else 0f }
                 .coerceIn(FiveBandEqualizerProcessor.MIN_GAIN_DB, FiveBandEqualizerProcessor.MAX_GAIN_DB)
         }
-        val favArtists = payload.favoriteArtistIds.filter { it.isNotBlank() }.take(8).toSet()
+        val favArtists = payload.favoriteArtistIds.filter { it.isNotBlank() }.toSet()
         val followedArtists = payload.followedArtistIds.filter { it.isNotBlank() }.toSet()
         val restoredFavTracks = payload.favoriteTracks
             .filter { it.id.isNotBlank() && it.title.isNotBlank() }

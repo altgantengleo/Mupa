@@ -245,8 +245,8 @@ class MultiProviderCatalogAggregator(
                             send(snapshot)
                         }
                     } else {
-                        val err = result?.exceptionOrNull()
-                        if (err != null) circuitBreaker.recordFailure(provider.providerId)
+                        // v8.1.1: catat kegagalan juga saat timeout (result == null) agar circuit breaker membuka provider macet
+                        circuitBreaker.recordFailure(provider.providerId)
                     }
                 }
             }
@@ -532,14 +532,7 @@ class MultiProviderCatalogAggregator(
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@runCatching emptyList()
                 val raw = resp.body?.string().orEmpty()
-                val arrStart = raw.indexOf('[', startIndex = raw.indexOf(',') + 1)
-                val arrEnd = raw.lastIndexOf(']')
-                if (arrStart < 0 || arrEnd <= arrStart) return@runCatching emptyList()
-                val inner = raw.substring(arrStart + 1, arrEnd).trimEnd(']', ' ')
-                val parsed = Regex("\"((?:\\\\\"|[^\"])+)\"")
-                    .findAll(inner)
-                    .map { it.groupValues[1].replace("\\\"", "\"").trim() }
-                    .toList()
+                val parsed = parseGoogleSuggestArray(raw)
                 cleanAndRank(parsed)
             }
         }.getOrDefault(emptyList())
@@ -568,14 +561,7 @@ class MultiProviderCatalogAggregator(
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@runCatching null
                 val raw = resp.body?.string().orEmpty()
-                val arrStart = raw.indexOf('[', startIndex = raw.indexOf(',') + 1)
-                val arrEnd = raw.lastIndexOf(']')
-                if (arrStart < 0 || arrEnd <= arrStart) return@runCatching null
-                val inner = raw.substring(arrStart + 1, arrEnd).trimEnd(']', ' ')
-                val suggestions = Regex("\"((?:\\\\\"|[^\"])+)\"")
-                    .findAll(inner)
-                    .map { it.groupValues[1].replace("\\\"", "\"").trim() }
-                    .toList()
+                val suggestions = parseGoogleSuggestArray(raw)
                 val noiseSuffix = Regex(
                     """\s+(?:lyrics?|lirik|karaoke|piano|guitar|gitar|cover|slowed|slow|sped\s*up|chord|1\s*jam|1\s*hour|official(?:\s+video|\s+audio)?|mv|music\s+video|instrumental|remix|live|acoustic|audio)\b.*$""",
                     RegexOption.IGNORE_CASE,
@@ -1445,6 +1431,12 @@ class MultiProviderCatalogAggregator(
         }
         resolved
     }
+
+    private fun parseGoogleSuggestArray(raw: String): List<String> = runCatching {
+        val arr = lyricJson.parseToJsonElement(raw).jsonArray
+        val suggestionsEl = arr.getOrNull(1)?.jsonArray ?: return@runCatching emptyList()
+        suggestionsEl.mapNotNull { it.jsonPrimitive.content.trim().takeIf { s -> s.isNotEmpty() } }
+    }.getOrDefault(emptyList())
 
     private val lyricJson = Json { ignoreUnknownKeys = true; isLenient = true }
 

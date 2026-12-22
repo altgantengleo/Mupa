@@ -2003,6 +2003,7 @@ fun MupaVinylTurntableArtwork(
                 .drawBehind {
                     val center = Offset(size.width * 0.5f, size.height * 0.5f)
                     val outerRadius = size.minDimension * 0.485f
+                    if (outerRadius <= 1f) return@drawBehind
 
                     // Ambient plinth drop glow
                     drawCircle(

@@ -875,6 +875,12 @@ class MupaCrossfadeEngine(
 
         // Kunci tempo dek masuk SEKALI sebelum play() relatif terhadap Kecepatan & Nada Studio pengguna!
         val userParams = MupaCrossfadeConfig.getUserPlaybackParameters()
+        // v8.1.1: cek playWhenReady & audio focus SEBELUM mengubah role DSP atau playbackParameters!
+        if (!activePlayer.playWhenReady || activePlayer.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+            isCrossfading = false
+            return
+        }
+
         val lockSpeed = plan.incomingLockedSpeed.coerceIn(0.92f, 1.08f)
         val effectiveLockRatio = if (plan.useDjFilterSweep && abs(lockSpeed - 1f) >= 0.008f) lockSpeed else 1f
         activeTempoLockRatio = effectiveLockRatio
@@ -891,11 +897,6 @@ class MupaCrossfadeEngine(
             activeMixDsp?.setPassThrough()
             standbyMixDsp?.setPassThrough()
             standby.volume = 0f
-        }
-
-        if (!activePlayer.playWhenReady || activePlayer.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
-            isCrossfading = false
-            return
         }
         standby.seekTo(plan.incomingCueOffsetMs.coerceAtLeast(0L))
         standby.play()
@@ -918,8 +919,13 @@ class MupaCrossfadeEngine(
             cancelCrossfade(resetActiveVolume = true)
             return
         }
-        // v5.2.0 Paired Pause & Buffering Guard: saat dijeda/buffering, tahan progres fade tanpa membatalkan transisi!
+        // v5.2.0 / v8.1.1 Paired Pause & Buffering Guard: saat dijeda atau salah satu dek buffering, tahan progres fade!
         if (isCrossfadePaused || !activePlayer.playWhenReady) {
+            return
+        }
+        val activeBuffering = activePlayer.playbackState == Player.STATE_BUFFERING
+        val standbyBuffering = standby.playbackState == Player.STATE_BUFFERING
+        if (activeBuffering || standbyBuffering) {
             return
         }
 
@@ -974,8 +980,17 @@ class MupaCrossfadeEngine(
         val outgoingDeck = activePlayer
         val outgoingDsp = activeMixDsp
         val incomingDsp = standbyMixDsp
-        val targetIdx = handoffTargetIndex
         val totalItems = outgoingDeck.mediaItemCount
+        val stagedId = incomingDeck.currentMediaItem?.mediaId
+        val targetIdx = when {
+            !stagedId.isNullOrBlank() && handoffTargetIndex in 0 until totalItems &&
+                outgoingDeck.getMediaItemAt(handoffTargetIndex).mediaId == stagedId -> handoffTargetIndex
+            !stagedId.isNullOrBlank() -> (0 until totalItems).firstOrNull {
+                outgoingDeck.getMediaItemAt(it).mediaId == stagedId
+            } ?: C.INDEX_UNSET
+            handoffTargetIndex in 0 until totalItems -> handoffTargetIndex
+            else -> C.INDEX_UNSET
+        }
         if (targetIdx == C.INDEX_UNSET || targetIdx !in 0 until totalItems) {
             cancelCrossfade(resetActiveVolume = true)
             return

@@ -133,9 +133,23 @@ class MupaHrtfSphere private constructor(
         private const val MAGIC_MHR1 = "MHR1"
         private const val MAGIC_HRIR = "HRIR"
         private const val MAX_VERTICES = 2_048
+        private const val MAX_INDEX_COUNT = 24_000
         private const val MAX_HRIR_LEN = 1_024
+        private const val MAX_STREAM_BYTES = 16 * 1024 * 1024
 
-        fun fromStream(input: InputStream): MupaHrtfSphere = fromBytes(input.readBytes())
+        fun fromStream(input: InputStream): MupaHrtfSphere {
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                require(total <= MAX_STREAM_BYTES) { "HRTF stream too large (> $MAX_STREAM_BYTES B)" }
+                out.write(buf, 0, n)
+            }
+            return fromBytes(out.toByteArray())
+        }
 
         fun fromBytes(bytes: ByteArray): MupaHrtfSphere {
             require(bytes.size >= 20) { "HRIR data too short" }
@@ -158,16 +172,22 @@ class MupaHrtfSphere private constructor(
             require(sampleRate in 8_000..192_000) { "Invalid sampleRate: $sampleRate" }
             require(hrirLen in 16..MAX_HRIR_LEN) { "Invalid hrirLen: $hrirLen" }
             require(vertexCount in 4..MAX_VERTICES) { "Invalid vertexCount: $vertexCount" }
-            require(indexCount >= 12 && indexCount % 3 == 0) { "Invalid indexCount: $indexCount" }
+            require(indexCount in 12..MAX_INDEX_COUNT && indexCount % 3 == 0) { "Invalid indexCount: $indexCount" }
+            val expectedBytes = indexCount.toLong() * 2L + vertexCount.toLong() * (16L + hrirLen.toLong() * 4L)
+            require(buf.remaining().toLong() >= expectedBytes) { "Truncated MHR1 payload" }
 
             val faceCount = indexCount / 3
             val faceA = IntArray(faceCount)
             val faceB = IntArray(faceCount)
             val faceC = IntArray(faceCount)
             for (f in 0 until faceCount) {
-                faceA[f] = buf.short.toInt() and 0xFFFF
-                faceB[f] = buf.short.toInt() and 0xFFFF
-                faceC[f] = buf.short.toInt() and 0xFFFF
+                val a = buf.short.toInt() and 0xFFFF
+                val b = buf.short.toInt() and 0xFFFF
+                val c = buf.short.toInt() and 0xFFFF
+                require(a in 0 until vertexCount && b in 0 until vertexCount && c in 0 until vertexCount) { "Face index out of bounds" }
+                faceA[f] = a
+                faceB[f] = b
+                faceC[f] = c
             }
 
             val posX = FloatArray(vertexCount)
@@ -176,14 +196,14 @@ class MupaHrtfSphere private constructor(
             val leftHrirs = Array(vertexCount) { FloatArray(hrirLen) }
             val rightHrirs = Array(vertexCount) { FloatArray(hrirLen) }
             for (v in 0 until vertexCount) {
-                posX[v] = buf.float
-                posY[v] = buf.float
-                posZ[v] = buf.float
+                val px = buf.float; val py = buf.float; val pz = buf.float
                 val scale = buf.float
+                require(px.isFinite() && py.isFinite() && pz.isFinite() && scale.isFinite()) { "Non-finite MHR1 float" }
+                posX[v] = px; posY[v] = py; posZ[v] = pz
                 val lArr = leftHrirs[v]
                 val rArr = rightHrirs[v]
-                for (i in 0 until hrirLen) lArr[i] = buf.short * scale
-                for (i in 0 until hrirLen) rArr[i] = buf.short * scale
+                for (i in 0 until hrirLen) lArr[i] = (buf.short * scale).let { if (it.isFinite()) it else 0f }
+                for (i in 0 until hrirLen) rArr[i] = (buf.short * scale).let { if (it.isFinite()) it else 0f }
             }
             return finalizeSphere(sampleRate, hrirLen, posX, posY, posZ, leftHrirs, rightHrirs, faceA, faceB, faceC)
         }
@@ -196,16 +216,18 @@ class MupaHrtfSphere private constructor(
             require(sampleRate in 8_000..192_000) { "Invalid sampleRate: $sampleRate" }
             require(hrirLen in 16..MAX_HRIR_LEN) { "Invalid hrirLen: $hrirLen" }
             require(vertexCount in 4..MAX_VERTICES) { "Invalid vertexCount: $vertexCount" }
-            require(indexCount >= 12 && indexCount % 3 == 0) { "Invalid indexCount: $indexCount" }
+            require(indexCount in 12..MAX_INDEX_COUNT && indexCount % 3 == 0) { "Invalid indexCount: $indexCount" }
+            val expectedBytes = indexCount.toLong() * 4L + vertexCount.toLong() * (12L + hrirLen.toLong() * 8L)
+            require(buf.remaining().toLong() >= expectedBytes) { "Truncated HRIR payload" }
 
             val faceCount = indexCount / 3
             val faceA = IntArray(faceCount)
             val faceB = IntArray(faceCount)
             val faceC = IntArray(faceCount)
             for (f in 0 until faceCount) {
-                faceA[f] = buf.int
-                faceB[f] = buf.int
-                faceC[f] = buf.int
+                val a = buf.int; val b = buf.int; val c = buf.int
+                require(a in 0 until vertexCount && b in 0 until vertexCount && c in 0 until vertexCount) { "Face index out of bounds" }
+                faceA[f] = a; faceB[f] = b; faceC[f] = c
             }
 
             val posX = FloatArray(vertexCount)
@@ -214,13 +236,13 @@ class MupaHrtfSphere private constructor(
             val leftHrirs = Array(vertexCount) { FloatArray(hrirLen) }
             val rightHrirs = Array(vertexCount) { FloatArray(hrirLen) }
             for (v in 0 until vertexCount) {
-                posX[v] = buf.float
-                posY[v] = buf.float
-                posZ[v] = buf.float
+                val px = buf.float; val py = buf.float; val pz = buf.float
+                require(px.isFinite() && py.isFinite() && pz.isFinite()) { "Non-finite HRIR pos" }
+                posX[v] = px; posY[v] = py; posZ[v] = pz
                 val lArr = leftHrirs[v]
                 val rArr = rightHrirs[v]
-                for (i in 0 until hrirLen) lArr[i] = buf.float
-                for (i in 0 until hrirLen) rArr[i] = buf.float
+                for (i in 0 until hrirLen) lArr[i] = buf.float.let { if (it.isFinite()) it else 0f }
+                for (i in 0 until hrirLen) rArr[i] = buf.float.let { if (it.isFinite()) it else 0f }
             }
             return finalizeSphere(sampleRate, hrirLen, posX, posY, posZ, leftHrirs, rightHrirs, faceA, faceB, faceC)
         }

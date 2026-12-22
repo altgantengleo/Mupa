@@ -88,10 +88,17 @@ object BluetoothCodecInspector {
         val adapter = bm.adapter ?: return "Bluetooth A2DP" to ""
         if (!adapter.isEnabled) return "Bluetooth A2DP" to ""
 
+        val appCtx = context.applicationContext
         return withTimeoutOrNull(700L) {
             suspendCancellableCoroutine { cont ->
+                val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+                cont.invokeOnCancellation { cancelled.set(true) }
                 val listener = object : BluetoothProfile.ServiceListener {
                     override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                        if (cancelled.get() || !cont.isActive) {
+                            runCatching { adapter.closeProfileProxy(BluetoothProfile.A2DP, proxy) }
+                            return
+                        }
                         val result = runCatching {
                             val a2dp = proxy as? BluetoothA2dp ?: return@runCatching "Bluetooth A2DP" to ""
                             val activeDev = a2dp.connectedDevices.firstOrNull { a2dp.isA2dpPlaying(it) }
@@ -127,7 +134,7 @@ object BluetoothCodecInspector {
                     override fun onServiceDisconnected(profile: Int) {}
                 }
                 val ok = runCatching {
-                    adapter.getProfileProxy(context, listener, BluetoothProfile.A2DP)
+                    adapter.getProfileProxy(appCtx, listener, BluetoothProfile.A2DP)
                 }.getOrDefault(false)
                 if (!ok && cont.isActive) cont.resume("Bluetooth A2DP" to "")
             }

@@ -222,6 +222,13 @@ internal class MupaDynamicsStage {
     }
 
     private fun pushMinDeque(frameIdx: Long, value: Float): Float {
+        // v8.1.1 CRITICAL: Buang elemen di luar jendela lookahead SEBELUM insert
+        // agar ring buffer tidak pernah overflow/wrap dan menimpa head saat release panjang!
+        val cutoff = frameIdx - window + 1
+        while (minSize > 0 && minFrameDeque[minHead] < cutoff) {
+            minHead = (minHead + 1) % window
+            minSize--
+        }
         // Buang elemen yang lebih besar di belakang
         while (minSize > 0) {
             val tailIdx = (minHead + minSize - 1) % window
@@ -231,12 +238,6 @@ internal class MupaDynamicsStage {
         minGainDeque[insertIdx] = value
         minFrameDeque[insertIdx] = frameIdx
         minSize++
-        // Buang elemen di luar jendela lookahead
-        val cutoff = frameIdx - window + 1
-        while (minSize > 0 && minFrameDeque[minHead] < cutoff) {
-            minHead = (minHead + 1) % window
-            minSize--
-        }
         return minGainDeque[minHead]
     }
 

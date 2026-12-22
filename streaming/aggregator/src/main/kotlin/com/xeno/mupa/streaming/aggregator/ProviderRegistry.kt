@@ -10,6 +10,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.select
 import java.util.concurrent.ConcurrentHashMap
 
@@ -159,7 +160,10 @@ class ProviderRegistry(
                 val joined = try {
                     existing.await()
                 } catch (_: kotlinx.coroutines.CancellationException) {
-                    // Pemilik prefetch dibatalkan (mis. user baru saja tap Next) -> lanjut resolve sendiri!
+                    // v8.1.1: hanya lanjut jika pemanggil ini MASIH aktif (bukan ikut dibatalkan saat Rapid Skip!)
+                    kotlinx.coroutines.currentCoroutineContext().let { ctx ->
+                        if (!ctx.isActive) throw kotlinx.coroutines.CancellationException("Caller cancelled")
+                    }
                     null
                 }
                 if (joined != null) return joined

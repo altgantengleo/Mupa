@@ -77,12 +77,13 @@ fun rememberMupaBackdropState(): MupaBackdropState {
 fun Modifier.mupaBackdropSource(
     state: MupaBackdropState,
     active: Boolean,
-): Modifier = this
+): Modifier {
+    state.isCaptureActive = active
+    return this
     .onGloballyPositioned { coords ->
         state.sourceOffsetInRoot = coords.positionInRoot()
     }
     .drawWithContent {
-        state.isCaptureActive = active
         if (!active || size.width < 2f || size.height < 2f) {
             drawContent()
             return@drawWithContent
@@ -92,9 +93,12 @@ fun Modifier.mupaBackdropSource(
         state.layer.record(size = IntSize(w, h)) {
             this@drawWithContent.drawContent()
         }
-        state.hasCapturedFrame = true
+        if (!state.hasCapturedFrame) {
+            state.hasCapturedFrame = true
+        }
         drawLayer(state.layer)
     }
+}
 
 /**
  * Mengisolasi subtree animasi ke RenderNode/layer terbatas agar animasi kecil tidak me-redraw seluruh layar.
@@ -322,21 +326,21 @@ internal object MupaOpticalGlassShaderApi33 {
             half3 obsidianTint = half3(0.035, 0.045, 0.070);
             col = mix(col, obsidianTint, half(veilAlpha));
 
-            // Schlick Fresnel Rim + Velocity-Reactive Specular Caustic (tenang & taktil, tanpa kedip audio)
-            float fresnel = pow(clamp(1.0 - nz, 0.0, 1.0), 2.10);
+            // Schlick Fresnel Rim + Velocity-Reactive Specular Caustic (v8.1.1: safe pow > 0 & ascending smoothstep)
+            float fresnel = pow(max(clamp(1.0 - nz, 0.0, 1.0), 0.0001), 2.10);
             float bias = clamp(uSpecularBias, -1.0, 1.0);
             float2 keyDir = normalize(float2(-0.68 + bias * 0.42, -0.73));
             float2 bounceDir = normalize(float2(0.68 - bias * 0.42, 0.73));
-            float keyLight = pow(clamp(abs(dot(dir, keyDir)), 0.0, 1.0), 1.6);
-            float bounceLight = pow(clamp(abs(dot(dir, bounceDir)), 0.0, 1.0), 1.8);
-            float rimLine = smoothstep(1.5, 0.0, distFromEdge);
+            float keyLight = pow(max(clamp(abs(dot(dir, keyDir)), 0.0, 1.0), 0.0001), 1.6);
+            float bounceLight = pow(max(clamp(abs(dot(dir, bounceDir)), 0.0, 1.0), 0.0001), 1.8);
+            float rimLine = 1.0 - smoothstep(0.0, 1.5, distFromEdge);
 
             half3 specular = half3(1.0) * half(fresnel * (0.22 + 0.28 * keyLight) + rimLine * (0.14 + 0.24 * keyLight));
             half3 causticAccent = half3(uAccentRgb) * half(fresnel * 0.26 * bounceLight + rimLine * 0.16 * bounceLight);
             half3 touchGlow = (half3(0.85, 0.93, 1.0) * half(0.65) + half3(uAccentRgb) * half(0.35)) * half(touchFalloff * uPress * 0.24);
 
             // Kedalaman ketebalan optik halus tepat di dalam bibir atas
-            float innerDepth = smoothstep(safeBezel * 0.36, 0.0, distFromEdge) * smoothstep(0.0, 1.8, distFromEdge);
+            float innerDepth = (1.0 - smoothstep(0.0, max(safeBezel * 0.36, 0.001), distFromEdge)) * smoothstep(0.0, 1.8, distFromEdge);
             col *= half(1.0 - innerDepth * 0.10);
 
             half3 finalRgb = col + specular + causticAccent + touchGlow;
@@ -613,8 +617,12 @@ fun Modifier.mupaCrystalFrostedGlass(
         }
     }
     var surfaceOffsetInRoot by remember { mutableStateOf(Offset.Zero) }
-    var lastEffectKey by remember { mutableStateOf(0) }
-    var cachedEffect by remember { mutableStateOf<androidx.compose.ui.graphics.RenderEffect?>(null) }
+    val effectCache = remember {
+        object {
+            var lastKey: Int = 0
+            var cached: androidx.compose.ui.graphics.RenderEffect? = null
+        }
+    }
 
     this
         .onGloballyPositioned { coords ->
@@ -662,9 +670,9 @@ fun Modifier.mupaCrystalFrostedGlass(
             val compBlurPx = MupaBlurEffectCache.compensatedDownsampledRadiusPx(blurRadiusPx, downscale = ds)
             val effectKey = ((compBlurPx * 10f).roundToInt() * 31 + tintColor.hashCode()) * 31 +
                 (baseVeilAlpha * 100f).roundToInt() * 2 + (if (isOled) 1 else 0)
-            if (effectKey != lastEffectKey || cachedEffect == null) {
-                lastEffectKey = effectKey
-                cachedEffect = if (useAgsl &&
+            if (effectKey != effectCache.lastKey || effectCache.cached == null) {
+                effectCache.lastKey = effectKey
+                effectCache.cached = if (useAgsl &&
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     shaderHolder != null
                 ) {
@@ -679,7 +687,7 @@ fun Modifier.mupaCrystalFrostedGlass(
                     MupaBlurEffectCache.getBlurEffect(compBlurPx)?.asComposeRenderEffect()
                 }
             }
-            surfaceLayer.renderEffect = cachedEffect
+            surfaceLayer.renderEffect = effectCache.cached
 
             clipRect(left = 0f, top = 0f, right = w, bottom = h) {
                 translate(left = -bleedFullPx, top = -bleedFullPx) {
@@ -731,14 +739,11 @@ internal object MupaMochyProgressiveBlurApi33 {
         }
     """
 
-    @Volatile
-    private var sharedShader: RuntimeShader? = null
-
-    private fun getShader(): RuntimeShader {
-        return sharedShader ?: RuntimeShader(VARIABLE_BLUR_AGSL).also { sharedShader = it }
-    }
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    fun createShaderHolder(): Any = RuntimeShader(VARIABLE_BLUR_AGSL)
 
     fun buildEffect(
+        shaderHolder: Any,
         layerW: Int,
         layerH: Int,
         fullW: Float,
@@ -750,7 +755,7 @@ internal object MupaMochyProgressiveBlurApi33 {
         val strongestSigma = 0.57735f * scaledMaxR + 0.5f
         val preSigma = (strongestSigma * 0.15f).takeIf { it >= 0.6f } ?: 0f
 
-        val shader = getShader()
+        val shader = shaderHolder as RuntimeShader
         shader.setFloatUniform("size", layerW.toFloat(), layerH.toFloat())
         shader.setFloatUniform("full", fullW / downscale, fullH / downscale)
         shader.setFloatUniform("maxRadius", scaledMaxR)
@@ -811,12 +816,17 @@ fun Modifier.mupaProgressiveTopBlur(
     }
 
     val layer = rememberGraphicsLayer()
+    val shaderHolder = remember { MupaMochyProgressiveBlurApi33.createShaderHolder() }
     var surfaceOffsetInRoot by remember { mutableStateOf(Offset.Zero) }
 
-    val cachedEffect = remember { arrayOfNulls<RenderEffect>(1) }
-    var lastLayerW by remember { mutableStateOf(-1) }
-    var lastLayerH by remember { mutableStateOf(-1) }
-    var lastRadiusBucket by remember { mutableStateOf(-1) }
+    val effectCache = remember {
+        object {
+            var effect: RenderEffect? = null
+            var lastLayerW: Int = -1
+            var lastLayerH: Int = -1
+            var lastRadiusBucket: Int = -1
+        }
+    }
 
     this
         .onGloballyPositioned { coords ->
@@ -836,11 +846,12 @@ fun Modifier.mupaProgressiveTopBlur(
             val dy = backdropState.sourceOffsetInRoot.y - surfaceOffsetInRoot.y
 
             val rBucket = (blurRadiusPx / 4f).roundToInt().coerceAtLeast(2) * 4
-            if (lastLayerW != layerW || lastLayerH != layerH || lastRadiusBucket != rBucket) {
-                lastLayerW = layerW
-                lastLayerH = layerH
-                lastRadiusBucket = rBucket
-                cachedEffect[0] = MupaMochyProgressiveBlurApi33.buildEffect(
+            if (effectCache.lastLayerW != layerW || effectCache.lastLayerH != layerH || effectCache.lastRadiusBucket != rBucket) {
+                effectCache.lastLayerW = layerW
+                effectCache.lastLayerH = layerH
+                effectCache.lastRadiusBucket = rBucket
+                effectCache.effect = MupaMochyProgressiveBlurApi33.buildEffect(
+                    shaderHolder = shaderHolder,
                     layerW = layerW,
                     layerH = layerH,
                     fullW = w,
@@ -857,7 +868,7 @@ fun Modifier.mupaProgressiveTopBlur(
                     }
                 }
             }
-            layer.renderEffect = cachedEffect[0]?.asComposeRenderEffect()
+            layer.renderEffect = effectCache.effect?.asComposeRenderEffect()
             layer.clip = true
             layer.pivotOffset = Offset.Zero
             layer.scaleX = k

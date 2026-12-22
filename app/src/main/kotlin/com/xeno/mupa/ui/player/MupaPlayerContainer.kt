@@ -378,11 +378,12 @@ fun MupaPlayerOverlayHost(
         // Gestur Mini Player dengan dead zone 12dp + kunci arah:
         // - Geser kiri/kanan -> Next / Prev lagu
         // - Geser naik -> langsung buka Full Now Playing
+        val isCinemaModeLatest by rememberUpdatedState(playerState.isCinemaMode)
         val miniGestureModifier = Modifier.pointerInput(sheetState, fullHeightPx) {
             val velocityTracker = VelocityTracker()
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
-                if (sheetState.progress >= 0.5f || playerState.isCinemaMode) return@awaitEachGesture
+                if (sheetState.progress >= 0.5f || isCinemaModeLatest) return@awaitEachGesture
                 val startX = down.position.x
                 val startY = down.position.y
                 var lastY = startY
@@ -391,56 +392,60 @@ fun MupaPlayerOverlayHost(
                 velocityTracker.resetTracking()
                 velocityTracker.addPosition(down.uptimeMillis, down.position)
 
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                    if (!change.pressed) {
-                        if (lockMode == 1) {
-                            sheetState.onDragEnd(velocityTracker.calculateVelocity().y)
-                        } else if (lockMode == 2) {
-                            val finalDx = miniSwipeDragPx
-                            miniSwipeDragPx = 0f
-                            if (finalDx <= -miniSkipThresholdPx) {
-                                if (!miniThresholdTicked) haptics.tick()
-                                latestSkipNext()
-                            } else if (finalDx >= miniSkipThresholdPx) {
-                                if (!miniThresholdTicked) haptics.tick()
-                                latestSkipPrev()
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (lockMode == 1) {
+                                sheetState.onDragEnd(velocityTracker.calculateVelocity().y)
+                            } else if (lockMode == 2) {
+                                val finalDx = miniSwipeDragPx
+                                miniSwipeDragPx = 0f
+                                if (finalDx <= -miniSkipThresholdPx) {
+                                    if (!miniThresholdTicked) haptics.tick()
+                                    latestSkipNext()
+                                } else if (finalDx >= miniSkipThresholdPx) {
+                                    if (!miniThresholdTicked) haptics.tick()
+                                    latestSkipPrev()
+                                }
+                            }
+                            break
+                        }
+                        val totalDx = change.position.x - startX
+                        val totalDy = change.position.y - startY
+                        if (lockMode == 0) {
+                            val absDx = kotlin.math.abs(totalDx)
+                            val absDy = kotlin.math.abs(totalDy)
+                            if (absDx >= miniDeadZonePx && absDx > absDy * 1.25f) {
+                                lockMode = 2
+                            } else if (-totalDy >= miniDeadZonePx && absDy > absDx * 1.25f) {
+                                lockMode = 1
+                                lastY = change.position.y
+                                sheetState.onDragStart()
                             }
                         }
-                        break
-                    }
-                    val totalDx = change.position.x - startX
-                    val totalDy = change.position.y - startY
-                    if (lockMode == 0) {
-                        val absDx = kotlin.math.abs(totalDx)
-                        val absDy = kotlin.math.abs(totalDy)
-                        if (absDx >= miniDeadZonePx && absDx > absDy * 1.25f) {
-                            lockMode = 2
-                        } else if (-totalDy >= miniDeadZonePx && absDy > absDx * 1.25f) {
-                            lockMode = 1
+                        if (lockMode == 1) {
+                            change.consume()
+                            val dy = change.position.y - lastY
                             lastY = change.position.y
-                            sheetState.onDragStart()
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            sheetState.onDragDelta(dy)
+                        } else if (lockMode == 2) {
+                            change.consume()
+                            val nextMiniDrag = (totalDx * 0.65f).coerceIn(-miniMaxOffsetPx, miniMaxOffsetPx)
+                            miniSwipeDragPx = nextMiniDrag
+                            val absMini = kotlin.math.abs(nextMiniDrag)
+                            if (!miniThresholdTicked && absMini >= miniSkipThresholdPx) {
+                                miniThresholdTicked = true
+                                haptics.tick()
+                            } else if (miniThresholdTicked && absMini < miniSkipThresholdPx * 0.72f) {
+                                miniThresholdTicked = false
+                            }
                         }
                     }
-                    if (lockMode == 1) {
-                        change.consume()
-                        val dy = change.position.y - lastY
-                        lastY = change.position.y
-                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-                        sheetState.onDragDelta(dy)
-                    } else if (lockMode == 2) {
-                        change.consume()
-                        val nextMiniDrag = (totalDx * 0.65f).coerceIn(-miniMaxOffsetPx, miniMaxOffsetPx)
-                        miniSwipeDragPx = nextMiniDrag
-                        val absMini = kotlin.math.abs(nextMiniDrag)
-                        if (!miniThresholdTicked && absMini >= miniSkipThresholdPx) {
-                            miniThresholdTicked = true
-                            haptics.tick()
-                        } else if (miniThresholdTicked && absMini < miniSkipThresholdPx * 0.72f) {
-                            miniThresholdTicked = false
-                        }
-                    }
+                } finally {
+                    miniSwipeDragPx = 0f
                 }
             }
         }
@@ -712,7 +717,10 @@ fun MupaPlayerOverlayHost(
                 ambientBleedBitmap = null
                 return@LaunchedEffect
             }
-            if (!shouldPrepareBleedBitmap || bleedArtUrl.isNullOrBlank()) return@LaunchedEffect
+            if (!shouldPrepareBleedBitmap || bleedArtUrl.isNullOrBlank()) {
+                if (bleedArtUrl.isNullOrBlank()) ambientBleedBitmap = null
+                return@LaunchedEffect
+            }
             val computed = withContext(Dispatchers.IO) {
                 runCatching {
                     val model: Any = if (bleedArtUrl.startsWith("/")) File(bleedArtUrl) else bleedArtUrl
@@ -779,6 +787,9 @@ fun MupaPlayerOverlayHost(
             if (!sheetState.isExpanded) {
                 topMenuOpen = false
                 showSleepTimerSheet = false
+                showSongDnaSheet = false
+                sheetOverlayVisible = false
+                onCloseOverlay()
                 styleSelectorState.snapReset()
             }
         }

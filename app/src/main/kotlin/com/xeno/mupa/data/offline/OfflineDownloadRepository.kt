@@ -523,13 +523,16 @@ class OfflineDownloadRepository @Inject constructor(
                         }
 
                         if (success) {
-                            if (targetFile.exists()) targetFile.delete()
                             if (!tmpFile.renameTo(targetFile)) {
                                 tmpFile.copyTo(targetFile, overwrite = true)
                                 tmpFile.delete()
                             }
                             finalBytes = targetFile.length()
                             val coverPath = withTimeoutOrNull(3_500L) { coverDeferred.await() }
+                                ?: run {
+                                    coverDeferred.cancel()
+                                    null
+                                }
                             val record = OfflineTrackRecord(
                                 id = track.id,
                                 title = track.title,
@@ -774,13 +777,18 @@ class OfflineDownloadRepository @Inject constructor(
                                         .apply { headers.forEach { (k, v) -> header(k, v) } }
                                         .build()
                                     downloadHttpClient.newCall(segReq).execute().use { resp ->
-                                        if (!resp.isSuccessful) error("Chunk $idx HTTP ${resp.code}")
+                                        if (resp.code != 206) error("Chunk $idx expected HTTP 206, got ${resp.code}")
+                                        val cr = resp.header("Content-Range")
+                                        if (cr != null && !cr.startsWith("bytes $start-", ignoreCase = true)) {
+                                            error("Chunk $idx invalid Content-Range: $cr")
+                                        }
                                         val body = resp.body ?: error("Body chunk kosong")
                                         RandomAccessFile(tmpFile, "rw").use { raf ->
                                             raf.seek(start)
                                             body.byteStream().use { input ->
-                                                while (true) {
-                                                    val n = input.read(buf)
+                                                while (chunkWrittenThisAttempt < expectedLen) {
+                                                    val maxRead = minOf(buf.size.toLong(), expectedLen - chunkWrittenThisAttempt).toInt()
+                                                    val n = input.read(buf, 0, maxRead)
                                                     if (n < 0) break
                                                     raf.write(buf, 0, n)
                                                     chunkWrittenThisAttempt += n
@@ -842,7 +850,7 @@ class OfflineDownloadRepository @Inject constructor(
                             } else {
                                 0.55f
                             }
-                            updateProgress(trackId, frac)
+                            onProgressAdvance(frac)
                         }
                     }
                 }
@@ -916,6 +924,11 @@ class OfflineDownloadRepository @Inject constructor(
     }
 
     fun clearAllDownloads() {
+        synchronized(queueLock) {
+            downloadQueue.clear()
+        }
+        queueRunnerJob?.cancel()
+        queueRunnerJob = null
         synchronized(lock) {
             recordsById.values.forEach { rec ->
                 runCatching { File(rec.audioFilePath).delete() }
@@ -935,7 +948,23 @@ class OfflineDownloadRepository @Inject constructor(
             val req = Request.Builder().url(url).get().build()
             okHttpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@runCatching null
-                val bytes = resp.body?.bytes() ?: return@runCatching null
+                val body = resp.body ?: return@runCatching null
+                val maxCoverBytes = 5 * 1024 * 1024
+                val contentLen = body.contentLength()
+                if (contentLen > maxCoverBytes) return@runCatching null
+                val out = java.io.ByteArrayOutputStream(minOf(contentLen.takeIf { it > 0 }?.toInt() ?: 65_536, maxCoverBytes))
+                val buf = ByteArray(8_192)
+                var total = 0
+                body.byteStream().use { input ->
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        total += read
+                        if (total > maxCoverBytes) return@runCatching null
+                        out.write(buf, 0, read)
+                    }
+                }
+                val bytes = out.toByteArray()
                 if (bytes.size < 256) return@runCatching null
                 coverFile.writeBytes(bytes)
                 coverFile.absolutePath

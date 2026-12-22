@@ -310,6 +310,7 @@ fun MupaGlassSurface(
                         ),
                     )
                     // 3. Titik pantul spekular rapat di sudut kiri-atas & dispersi prismatik tipis kanan-bawah
+                    if (size.width <= 1f || size.height <= 1f) return@drawBehind
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),

@@ -309,21 +309,21 @@ object TtmlLyricsParser {
     internal fun parseTtmlTimeMs(raw: String?): Long? {
         val s = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         if (s.endsWith("ms", ignoreCase = true)) {
-            return s.dropLast(2).toDoubleOrNull()?.roundToLong()?.coerceAtLeast(0L)
+            return s.dropLast(2).toDoubleOrNull()?.takeIf { it.isFinite() }?.roundToLong()?.coerceAtLeast(0L)
         }
         val clean = if (s.endsWith("s", ignoreCase = true)) s.dropLast(1) else s
         val parts = clean.split(':')
         return when (parts.size) {
-            1 -> clean.toDoubleOrNull()?.let { (it * 1_000.0).roundToLong().coerceAtLeast(0L) }
+            1 -> clean.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { (it * 1_000.0).roundToLong().coerceAtLeast(0L) }
             2 -> {
                 val min = parts[0].toLongOrNull() ?: return null
-                val sec = parts[1].toDoubleOrNull() ?: return null
+                val sec = parts[1].toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
                 (min * 60_000L + (sec * 1_000.0).roundToLong()).coerceAtLeast(0L)
             }
             3 -> {
                 val hr = parts[0].toLongOrNull() ?: return null
                 val min = parts[1].toLongOrNull() ?: return null
-                val sec = parts[2].toDoubleOrNull() ?: return null
+                val sec = parts[2].toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
                 (hr * 3_600_000L + min * 60_000L + (sec * 1_000.0).roundToLong()).coerceAtLeast(0L)
             }
             else -> null
@@ -350,14 +350,17 @@ object LyricsPlusParser {
     data class ResultData(
         val parsed: ParsedLyrics,
         val metadataSource: String?,
+        val metadataTitle: String? = null,
+        val metadataArtist: String? = null,
     )
 
     fun parse(body: String): ResultData? {
         val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
         val type = root["type"]?.jsonPrimitive?.contentOrNull.orEmpty()
-        val metaSource = root["metadata"]?.let {
-            runCatching { it.jsonObject["source"]?.jsonPrimitive?.contentOrNull }.getOrNull()
-        }
+        val metaObj = root["metadata"]?.let { runCatching { it.jsonObject }.getOrNull() }
+        val metaSource = metaObj?.get("source")?.jsonPrimitive?.contentOrNull
+        val metaTitle = metaObj?.get("title")?.jsonPrimitive?.contentOrNull
+        val metaArtist = metaObj?.get("artist")?.jsonPrimitive?.contentOrNull
         val arr = root["lyrics"]?.let { runCatching { it.jsonArray }.getOrNull() } ?: return null
 
         val lines = mutableListOf<LyricsLine>()
@@ -428,6 +431,8 @@ object LyricsPlusParser {
         return ResultData(
             parsed = ParsedLyrics(lines = normalized, isSynced = !isPlainType),
             metadataSource = metaSource,
+            metadataTitle = metaTitle,
+            metadataArtist = metaArtist,
         )
     }
 }

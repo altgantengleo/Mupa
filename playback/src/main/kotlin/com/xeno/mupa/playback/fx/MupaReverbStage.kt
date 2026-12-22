@@ -175,7 +175,7 @@ internal class MupaReverbStage {
         dryGain = targetDry
         mix = targetMix
         tailPeak = if (maxWet.isFinite()) maxWet else 0f
-        if (sawNonFinite || (target == 0f && amount <= 0.0005f && tailPeak < SILENT_TAIL_EPS)) {
+        if (sawNonFinite || (target == 0f && amount <= 0.0005f)) {
             reset()
         }
     }

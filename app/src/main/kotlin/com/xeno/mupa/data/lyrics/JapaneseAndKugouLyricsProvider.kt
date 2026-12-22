@@ -56,9 +56,9 @@ class KugouAndJapanLyricsProvider @Inject constructor(
         // 2. Cari alias asli Korea (country=kr) & Jepang (country=jp) lewat iTunes (cepat, gratis, cached)
         val hasHangul = containsHangul(cleanTitle) || containsHangul(cleanArtist)
         val hasKana = containsKana(cleanTitle) || containsKana(cleanArtist)
-        val krAlias = if (!hasKana) resolveRegionalNativeAlias(cleanTitle, cleanArtist, country = "kr") else null
+        val krAlias = if (!hasKana) resolveRegionalNativeAlias(cleanTitle, cleanArtist, request.durationMs, country = "kr") else null
         val jpAlias = if (!hasHangul && (krAlias == null || !containsHangul(krAlias.first))) {
-            resolveRegionalNativeAlias(cleanTitle, cleanArtist, country = "jp")
+            resolveRegionalNativeAlias(cleanTitle, cleanArtist, request.durationMs, country = "jp")
         } else {
             null
         }
@@ -99,8 +99,13 @@ class KugouAndJapanLyricsProvider @Inject constructor(
         Result.failure(StreamingError.Unavailable("Lirik KR/JP/Kugou tidak ditemukan"))
     }
 
-    private fun resolveRegionalNativeAlias(title: String, artist: String, country: String): Pair<String, String>? {
-        val cacheKey = "$country|${title.lowercase()}|${artist.lowercase()}"
+    private fun resolveRegionalNativeAlias(
+        title: String,
+        artist: String,
+        durationMs: Long,
+        country: String,
+    ): Pair<String, String>? {
+        val cacheKey = "$country|${title.lowercase()}|${artist.lowercase()}|${durationMs / 2_000L}"
         aliasCache.get(cacheKey)?.let { return it }
 
         val query = listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
@@ -109,7 +114,7 @@ class KugouAndJapanLyricsProvider @Inject constructor(
         return runCatching {
             val encoded = URLEncoder.encode(query, "UTF-8")
             val req = Request.Builder()
-                .url("https://itunes.apple.com/search?term=$encoded&country=$country&media=music&entity=song&limit=3")
+                .url("https://itunes.apple.com/search?term=$encoded&country=$country&media=music&entity=song&limit=5")
                 .header("User-Agent", USER_AGENT)
                 .get()
                 .build()
@@ -117,16 +122,28 @@ class KugouAndJapanLyricsProvider @Inject constructor(
                 if (!resp.isSuccessful) return@use null
                 val body = resp.body?.string().orEmpty()
                 val results = json.parseToJsonElement(body).jsonObject["results"]?.jsonArray ?: return@use null
-                val best = results.firstOrNull()?.jsonObject ?: return@use null
-                val nativeTitle = cleanJapaneseTitle(best["trackName"]?.jsonPrimitive?.contentOrNull.orEmpty())
-                val nativeArtist = cleanJapaneseArtist(best["artistName"]?.jsonPrimitive?.contentOrNull.orEmpty())
-                if (nativeTitle.isNotBlank()) {
-                    val pair = nativeTitle to nativeArtist.ifBlank { artist }
-                    aliasCache.put(cacheKey, pair)
-                    pair
-                } else {
-                    null
-                }
+                // v8.1.1: Jangan ambil results.firstOrNull() secara buta (bisa lagu Barat/asing yang salah!)
+                val best = results.mapNotNull { el ->
+                    val obj = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
+                    val trackName = cleanJapaneseTitle(obj["trackName"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    val trackArtist = cleanJapaneseArtist(obj["artistName"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    val trackDurMs = obj["trackTimeMillis"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+                    if (trackName.isBlank()) return@mapNotNull null
+                    val durDiff = if (durationMs > 0L && trackDurMs > 0L) kotlin.math.abs(trackDurMs - durationMs) else 0L
+                    if (durationMs > 0L && trackDurMs > 0L && durDiff > 12_000L) return@mapNotNull null
+
+                    val titleOk = LrcLibLyricsProvider.isTitleMatchStrict(title, trackName)
+                    val artistOk = artist.isBlank() || LrcLibLyricsProvider.isArtistMatchStrict(artist, trackArtist)
+                    val crossScriptOk = durationMs > 0L && trackDurMs > 0L && durDiff <= 3_500L && artistOk
+                    if (!titleOk && !crossScriptOk) return@mapNotNull null
+                    if (artist.isNotBlank() && !artistOk && !(titleOk && durationMs > 0L && durDiff <= 3_500L)) {
+                        return@mapNotNull null
+                    }
+                    val score = (if (titleOk) 60 else 0) + (if (artistOk) 40 else 0) - (durDiff / 500L).toInt()
+                    (trackName to trackArtist.ifBlank { artist }) to score
+                }.maxByOrNull { it.second }?.first ?: return@use null
+                aliasCache.put(cacheKey, best)
+                best
             }
         }.getOrNull()
     }
@@ -149,19 +166,27 @@ class KugouAndJapanLyricsProvider @Inject constructor(
             if (!resp.isSuccessful) return@use null
             val body = resp.body?.string().orEmpty()
             val candidates = json.parseToJsonElement(body).jsonObject["candidates"]?.jsonArray ?: return@use null
-            val picked = if (durationMs > 0L) {
-                candidates.mapNotNull { runCatching { it.jsonObject }.getOrNull() }
-                    .filter { cand ->
-                        val candDur = cand["duration"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: return@filter true
-                        candDur <= 0L || kotlin.math.abs(candDur - durationMs) <= 15_000L
+            // v8.1.1: Wajib verifikasi judul & penyanyi Kugou (sebelumnya hanya filter durasi ±15s!)
+            val picked = candidates.mapNotNull { runCatching { it.jsonObject }.getOrNull() }
+                .mapNotNull { cand ->
+                    val candTitle = cand["song"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val candSinger = cand["singer"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val candDur = cand["duration"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+                    val durDiff = if (durationMs > 0L && candDur > 0L) kotlin.math.abs(candDur - durationMs) else 0L
+                    if (durationMs > 0L && candDur > 0L && durDiff > 12_000L) return@mapNotNull null
+
+                    val titleOk = LrcLibLyricsProvider.isTitleMatchStrict(title, candTitle)
+                    if (!titleOk) return@mapNotNull null
+                    val artistOk = artist.isBlank() || LrcLibLyricsProvider.isArtistMatchStrict(artist, candSinger)
+                    if (artist.isNotBlank() && !artistOk) {
+                        val exactSameTitle = LrcLibLyricsProvider.normalizeForMatch(title) == LrcLibLyricsProvider.normalizeForMatch(candTitle)
+                        val tightDur = durationMs > 0L && candDur > 0L && durDiff <= 3_500L
+                        if (!(exactSameTitle && tightDur)) return@mapNotNull null
                     }
-                    .minByOrNull { cand ->
-                        val candDur = cand["duration"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: durationMs
-                        kotlin.math.abs(candDur - durationMs)
-                    }
-            } else {
-                candidates.firstOrNull()?.jsonObject
-            } ?: return@use null
+                    val score = (if (titleOk) 60 else 0) + (if (artistOk) 40 else 0) - (durDiff / 500L).toInt()
+                    cand to score
+                }
+                .maxByOrNull { it.second }?.first ?: return@use null
             val id = picked["id"]?.jsonPrimitive?.contentOrNull ?: return@use null
             val key = picked["accesskey"]?.jsonPrimitive?.contentOrNull ?: return@use null
             id to key
@@ -180,6 +205,12 @@ class KugouAndJapanLyricsProvider @Inject constructor(
             val decoded = String(Base64.decode(b64, Base64.DEFAULT), Charsets.UTF_8)
             val parsed = LrcParser.parseDetailed(decoded)
             if (parsed.lines.isEmpty()) return@use null
+            val lastEndMs = parsed.lines.maxOfOrNull { line ->
+                line.wordTimings.maxOfOrNull { it.endMs } ?: line.endTimestampMs ?: line.timestampMs
+            } ?: 0L
+            if (parsed.isSynced && durationMs >= 60_000L && lastEndMs > durationMs + 8_000L) {
+                return@use null
+            }
             LyricsDocument(
                 lines = parsed.lines,
                 rawText = decoded,

@@ -50,13 +50,16 @@ object EmbeddedAudioLyricsReader {
         val tagEnd = minOf(data.size, 10 + tagSize)
         var pos = 10
 
-        // Lewati extended header bila ada
-        if ((flags and 0x40) != 0 && pos + 4 <= tagEnd) {
+        // Lewati extended header bila ada (subtraction check anti integer overflow)
+        if ((flags and 0x40) != 0 && pos <= tagEnd - 4) {
             val extSize = if (majorVersion == 4) readSyncSafeInt(data, pos) else readBigEndianInt(data, pos)
-            pos += extSize.coerceAtLeast(4)
+            if (extSize < 0) return null
+            val skip = extSize.coerceAtLeast(4)
+            if (skip > tagEnd - pos) return null
+            pos += skip
         }
 
-        while (pos + 10 <= tagEnd) {
+        while (pos <= tagEnd - 10) {
             val frameId = String(data, pos, 4, StandardCharsets.ISO_8859_1)
             if (frameId.all { it == '\u0000' }) break
             val frameSize = if (majorVersion == 4) {
@@ -64,9 +67,8 @@ object EmbeddedAudioLyricsReader {
             } else {
                 readBigEndianInt(data, pos + 4)
             }
-            if (frameSize <= 0 || pos + 10 + frameSize > tagEnd) break
-
             val contentStart = pos + 10
+            if (frameSize <= 0 || frameSize > tagEnd - contentStart) break
             if (frameId == "USLT" && frameSize > 4) {
                 val decoded = decodeUsltPayload(data, contentStart, frameSize)
                 if (!decoded.isNullOrBlank()) return decoded
@@ -108,20 +110,22 @@ object EmbeddedAudioLyricsReader {
     private fun parseVorbisCommentBlock(data: ByteArray, offset: Int, length: Int): String? {
         val end = offset + length
         var pos = offset
-        if (pos + 4 > end) return null
+        if (pos > end - 4) return null
         val vendorLen = readLittleEndianInt(data, pos)
-        pos += 4 + vendorLen
-        if (vendorLen < 0 || pos + 4 > end) return null
+        pos += 4
+        if (vendorLen < 0 || vendorLen > end - pos) return null
+        pos += vendorLen
+        if (pos > end - 4) return null
         val commentCount = readLittleEndianInt(data, pos)
         pos += 4
         if (commentCount <= 0 || commentCount > 2_000) return null
 
         var fallbackPlain: String? = null
         repeat(commentCount) {
-            if (pos + 4 > end) return fallbackPlain
+            if (pos > end - 4) return fallbackPlain
             val len = readLittleEndianInt(data, pos)
             pos += 4
-            if (len < 0 || pos + len > end) return fallbackPlain
+            if (len < 0 || len > end - pos) return fallbackPlain
             val comment = String(data, pos, len, StandardCharsets.UTF_8)
             pos += len
             val eq = comment.indexOf('=')

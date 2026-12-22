@@ -49,6 +49,14 @@ internal object MupaAudioFxStore {
         }
     }
 
+    private fun Float.safeDouble(default: Double, min: Double, max: Double): Double =
+        (if (isFinite()) toDouble() else default).coerceIn(min, max)
+
+    private fun JSONObject.safeFloat(key: String, default: Float, min: Float, max: Float): Float {
+        val raw = optDouble(key, default.toDouble())
+        return (if (raw.isFinite()) raw.toFloat() else default).coerceIn(min, max)
+    }
+
     internal fun encode(config: MupaAudioFxConfig): JSONObject = JSONObject().apply {
         put("sceneId", config.activeSceneId)
         put(
@@ -57,14 +65,14 @@ internal object MupaAudioFxStore {
                 val r = config.reverb
                 put("enabled", r.enabled)
                 put("presetId", r.presetId)
-                put("mix", r.mix.toDouble())
-                put("roomSize", r.roomSize.toDouble())
-                put("damping", r.damping.toDouble())
-                put("wet", r.wet.toDouble())
-                put("dry", r.dry.toDouble())
-                put("width", r.width.toDouble())
-                put("preDelayMs", r.preDelayMs.toDouble())
-                put("lowCutHz", r.lowCutHz.toDouble())
+                put("mix", r.mix.safeDouble(MupaReverbPreset.ROOM.mix.toDouble(), 0.0, 1.0))
+                put("roomSize", r.roomSize.safeDouble(MupaReverbPreset.ROOM.roomSize.toDouble(), 0.0, 1.0))
+                put("damping", r.damping.safeDouble(MupaReverbPreset.ROOM.damping.toDouble(), 0.0, 1.0))
+                put("wet", r.wet.safeDouble(MupaReverbPreset.ROOM.wet.toDouble(), 0.0, 1.0))
+                put("dry", r.dry.safeDouble(1.0, 0.0, 1.0))
+                put("width", r.width.safeDouble(MupaReverbPreset.ROOM.width.toDouble(), 0.0, 1.0))
+                put("preDelayMs", r.preDelayMs.safeDouble(MupaReverbPreset.ROOM.preDelayMs.toDouble(), 0.0, 80.0))
+                put("lowCutHz", r.lowCutHz.safeDouble(MupaReverbPreset.ROOM.lowCutHz.toDouble(), 10.0, 600.0))
             },
         )
         put(
@@ -73,11 +81,11 @@ internal object MupaAudioFxStore {
                 val s = config.spatial
                 put("enabled", s.enabled)
                 put("mode", s.mode.name)
-                put("amount", s.amount.toDouble())
-                put("cutoffHz", s.cutoffHz.toDouble())
-                put("feedDb", s.feedDb.toDouble())
-                put("speakerAngleDeg", s.speakerAngleDeg.toDouble())
-                put("hrtfElevationDeg", s.hrtfElevationDeg.toDouble())
+                put("amount", s.amount.safeDouble(0.85, 0.0, 1.0))
+                put("cutoffHz", s.cutoffHz.safeDouble(700.0, 300.0, 1_500.0))
+                put("feedDb", s.feedDb.safeDouble(4.5, 1.5, 12.0))
+                put("speakerAngleDeg", s.speakerAngleDeg.safeDouble(30.0, 10.0, 75.0))
+                put("hrtfElevationDeg", s.hrtfElevationDeg.safeDouble(0.0, -30.0, 45.0))
             },
         )
         put(
@@ -85,8 +93,8 @@ internal object MupaAudioFxStore {
             JSONObject().apply {
                 val d = config.eightD
                 put("enabled", d.enabled)
-                put("speedHz", d.rotationSpeedHz.toDouble())
-                put("depth", d.depth.toDouble())
+                put("speedHz", d.rotationSpeedHz.safeDouble(0.14, 0.05, 0.50))
+                put("depth", d.depth.safeDouble(0.82, 0.0, 1.0))
             },
         )
         put(
@@ -94,8 +102,8 @@ internal object MupaAudioFxStore {
             JSONObject().apply {
                 val p = config.seatPan
                 put("enabled", p.enabled)
-                put("pan", p.pan.toDouble())
-                put("depth", p.depth.toDouble())
+                put("pan", p.pan.safeDouble(0.0, -1.0, 1.0))
+                put("depth", p.depth.safeDouble(0.0, -1.0, 1.0))
             },
         )
         put(
@@ -103,8 +111,8 @@ internal object MupaAudioFxStore {
             JSONObject().apply {
                 val l = config.loudness
                 put("enabled", l.enabled)
-                put("boostDb", l.boostDb.toDouble())
-                put("compression", l.compression.toDouble())
+                put("boostDb", l.boostDb.safeDouble(3.5, 0.0, 12.0))
+                put("compression", l.compression.safeDouble(0.35, 0.0, 1.0))
                 put("limiterEnabled", l.limiterEnabled)
             },
         )
@@ -118,14 +126,14 @@ internal object MupaAudioFxStore {
             MupaReverbConfig(
                 enabled = rObj.optBoolean("enabled", false),
                 presetId = rObj.optString("presetId", def.id),
-                mix = rObj.optDouble("mix", def.mix.toDouble()).toFloat().coerceIn(0f, 1f),
-                roomSize = rObj.optDouble("roomSize", def.roomSize.toDouble()).toFloat().coerceIn(0f, 1f),
-                damping = rObj.optDouble("damping", def.damping.toDouble()).toFloat().coerceIn(0f, 1f),
-                wet = rObj.optDouble("wet", def.wet.toDouble()).toFloat().coerceIn(0f, 1f),
-                dry = rObj.optDouble("dry", 1.0).toFloat().coerceIn(0f, 1f),
-                width = rObj.optDouble("width", def.width.toDouble()).toFloat().coerceIn(0f, 1f),
-                preDelayMs = rObj.optDouble("preDelayMs", def.preDelayMs.toDouble()).toFloat().coerceIn(0f, 80f),
-                lowCutHz = rObj.optDouble("lowCutHz", def.lowCutHz.toDouble()).toFloat().coerceIn(10f, 600f),
+                mix = rObj.safeFloat("mix", def.mix, 0f, 1f),
+                roomSize = rObj.safeFloat("roomSize", def.roomSize, 0f, 1f),
+                damping = rObj.safeFloat("damping", def.damping, 0f, 1f),
+                wet = rObj.safeFloat("wet", def.wet, 0f, 1f),
+                dry = rObj.safeFloat("dry", 1f, 0f, 1f),
+                width = rObj.safeFloat("width", def.width, 0f, 1f),
+                preDelayMs = rObj.safeFloat("preDelayMs", def.preDelayMs, 0f, 80f),
+                lowCutHz = rObj.safeFloat("lowCutHz", def.lowCutHz, 10f, 600f),
             )
         } else {
             MupaReverbConfig()
@@ -138,11 +146,11 @@ internal object MupaAudioFxStore {
             MupaSpatialConfig(
                 enabled = sObj.optBoolean("enabled", false),
                 mode = mode,
-                amount = sObj.optDouble("amount", 0.85).toFloat().coerceIn(0f, 1f),
-                cutoffHz = sObj.optDouble("cutoffHz", 700.0).toFloat().coerceIn(300f, 1_500f),
-                feedDb = sObj.optDouble("feedDb", 4.5).toFloat().coerceIn(1.5f, 12f),
-                speakerAngleDeg = sObj.optDouble("speakerAngleDeg", 30.0).toFloat().coerceIn(10f, 75f),
-                hrtfElevationDeg = sObj.optDouble("hrtfElevationDeg", 0.0).toFloat().coerceIn(-30f, 45f),
+                amount = sObj.safeFloat("amount", 0.85f, 0f, 1f),
+                cutoffHz = sObj.safeFloat("cutoffHz", 700f, 300f, 1_500f),
+                feedDb = sObj.safeFloat("feedDb", 4.5f, 1.5f, 12f),
+                speakerAngleDeg = sObj.safeFloat("speakerAngleDeg", 30f, 10f, 75f),
+                hrtfElevationDeg = sObj.safeFloat("hrtfElevationDeg", 0f, -30f, 45f),
             )
         } else {
             MupaSpatialConfig()
@@ -152,8 +160,8 @@ internal object MupaAudioFxStore {
         val eightD = if (dObj != null) {
             MupaEightDConfig(
                 enabled = dObj.optBoolean("enabled", false),
-                rotationSpeedHz = dObj.optDouble("speedHz", 0.14).toFloat().coerceIn(0.05f, 0.50f),
-                depth = dObj.optDouble("depth", 0.82).toFloat().coerceIn(0f, 1f),
+                rotationSpeedHz = dObj.safeFloat("speedHz", 0.14f, 0.05f, 0.50f),
+                depth = dObj.safeFloat("depth", 0.82f, 0f, 1f),
             )
         } else {
             MupaEightDConfig()
@@ -163,8 +171,8 @@ internal object MupaAudioFxStore {
         val seatPan = if (pObj != null) {
             MupaSeatPanConfig(
                 enabled = pObj.optBoolean("enabled", false),
-                pan = pObj.optDouble("pan", 0.0).toFloat().coerceIn(-1f, 1f),
-                depth = pObj.optDouble("depth", 0.0).toFloat().coerceIn(-1f, 1f),
+                pan = pObj.safeFloat("pan", 0f, -1f, 1f),
+                depth = pObj.safeFloat("depth", 0f, -1f, 1f),
             )
         } else {
             MupaSeatPanConfig()
@@ -174,8 +182,8 @@ internal object MupaAudioFxStore {
         val loudness = if (lObj != null) {
             MupaLoudnessConfig(
                 enabled = lObj.optBoolean("enabled", false),
-                boostDb = lObj.optDouble("boostDb", 3.5).toFloat().coerceIn(0f, 12f),
-                compression = lObj.optDouble("compression", 0.35).toFloat().coerceIn(0f, 1f),
+                boostDb = lObj.safeFloat("boostDb", 3.5f, 0f, 12f),
+                compression = lObj.safeFloat("compression", 0.35f, 0f, 1f),
                 limiterEnabled = lObj.optBoolean("limiterEnabled", true),
             )
         } else {

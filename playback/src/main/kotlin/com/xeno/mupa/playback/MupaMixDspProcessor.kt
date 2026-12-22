@@ -7,6 +7,7 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -51,7 +52,7 @@ object MupaJointDeckLevel {
         blockPeak: Float,
         nowMs: Long = SystemClock.elapsedRealtime(),
     ): Float {
-        val safePeak = blockPeak.coerceIn(0f, 4f)
+        val safePeak = if (blockPeak.isFinite()) blockPeak.coerceIn(0f, 4f) else 0f
         val partnerPeak = when (role) {
             MixDeckRole.OUTGOING -> {
                 outgoingPeak = safePeak
@@ -202,17 +203,18 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
     }
 
     fun setReplayGainLinear(linear: Float) {
-        replayGainLinear = linear.coerceIn(0.18f, 1.995f)
+        replayGainLinear = (if (linear.isFinite()) linear else 1f).coerceIn(0.18f, 1.995f)
     }
 
     fun prepareIncomingDeck(loudnessTrim: Float = 1f) {
-        role = MixDeckRole.INCOMING
         targetProgress = 0f
         targetGain = 0f
         smoothedGain = 0f
         smoothedFilterWet = 1f
-        loudnessTrimLinear = loudnessTrim.coerceIn(0.75f, 1.25f)
+        loudnessTrimLinear = (if (loudnessTrim.isFinite()) loudnessTrim else 1f).coerceIn(0.75f, 1.25f)
         hasDetectedAudioOnDeck = false
+        // Publish volatile role TERAKHIR agar audio thread tidak melihat burst gain penuh
+        role = MixDeckRole.INCOMING
     }
 
     fun updateMixProgress(
@@ -269,11 +271,20 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
         val rgTarget = replayGainLinear
         val replayGainActive = abs(rgTarget - 1f) >= 0.004f || abs(smoothedReplayGain - 1f) >= 0.004f
         if (activeRole == MixDeckRole.PASS_THROUGH && !superOn && !captureVocal && !replayGainActive) {
+            if (lastFilterRole != MixDeckRole.PASS_THROUGH || smoothedGain < 0.999f || smoothedJointDuck < 0.999f) {
+                resetFilterState()
+                lastFilterRole = MixDeckRole.PASS_THROUGH
+                smoothedGain = 1f
+                smoothedFilterWet = 0f
+                targetJointDuck = 1f
+                smoothedJointDuck = 1f
+            }
             val out = replaceOutputBuffer(remaining)
             out.put(inputBuffer)
             out.flip()
             return
         }
+        inputBuffer.order(ByteOrder.nativeOrder())
 
         val startPos = inputBuffer.position()
         val channels = channelCount
@@ -715,6 +726,18 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
     }
 
     override fun onReset() {
+        role = MixDeckRole.PASS_THROUGH
+        targetProgress = 0f
+        targetGain = 1f
+        smoothedGain = 1f
+        smoothedFilterWet = 0f
+        loudnessTrimLinear = 1f
+        replayGainLinear = 1f
+        smoothedReplayGain = 1f
+        targetJointDuck = 1f
+        smoothedJointDuck = 1f
+        lastFilterRole = MixDeckRole.PASS_THROUGH
+        hasDetectedAudioOnDeck = false
         resetFilterState()
         resetAnalyzerWindow()
         com.xeno.mupa.core.model.MupaLiveAudioTelemetry.reset()

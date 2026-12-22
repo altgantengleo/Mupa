@@ -287,15 +287,30 @@ class QueuePersistenceStore(
             originalOrderIds = originalOrderIds,
             recentTrackIds = recentTrackIds.takeLast(20),
         )
-        val encoded = json.encodeToString(snapshot)
+        val encoded = runCatching { json.encodeToString(snapshot) }.getOrNull() ?: return
         synchronized(ioLock) {
             runCatching {
                 file.parentFile?.mkdirs()
                 val tmp = File(file.parentFile, "${file.name}.tmp")
-                tmp.writeText(encoded, Charsets.UTF_8)
-                if (!tmp.renameTo(file)) {
-                    file.writeText(encoded, Charsets.UTF_8)
-                    tmp.delete()
+                try {
+                    java.io.FileOutputStream(tmp).use { fos ->
+                        fos.write(encoded.toByteArray(Charsets.UTF_8))
+                        fos.flush()
+                        runCatching { fos.fd.sync() }
+                    }
+                    if (!tmp.renameTo(file)) {
+                        try {
+                            java.nio.file.Files.move(
+                                tmp.toPath(),
+                                file.toPath(),
+                                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                            )
+                        } catch (_: Exception) {
+                            tmp.copyTo(file, overwrite = true)
+                        }
+                    }
+                } finally {
+                    if (tmp.exists()) runCatching { tmp.delete() }
                 }
             }
         }

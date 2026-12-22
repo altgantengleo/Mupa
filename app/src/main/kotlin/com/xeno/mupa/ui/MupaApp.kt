@@ -256,6 +256,12 @@ fun MupaApp(
             playerSheetState.expand()
         }
     }
+    // v8.1.1: cegah layar hitam permanen bila antrean dikosongkan / currentTrack menjadi null saat Full Player terbuka
+    LaunchedEffect(playerState.currentTrack == null) {
+        if (playerState.currentTrack == null && playerSheetState.progress > 0f) {
+            playerSheetState.collapse()
+        }
+    }
     val density = LocalDensity.current
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -322,7 +328,9 @@ fun MupaApp(
                     .mupaBackdropSource(state = backdropState, active = activeBackdropCapture)
                     .background(bgColor),
             ) {
-                if (!isPlayerSheetFullyExpanded) {
+                // v8.1.1: jangan tampilkan headerOnly glow global di HOME (hero carousel punya glow & scrim sendiri;
+                // mencegah garis potong keras hitam -> ungu tepat di atas chip Untukmu/Santai/Energi/Viral saat discroll).
+                if (!isPlayerSheetFullyExpanded && currentDestination != MupaTopLevelDestination.HOME) {
                     UltraDynamicBackground(
                         palette = LocalMupaAppearance.current.effectiveUltraDynamicPalette,
                         headerOnly = true,
@@ -615,11 +623,11 @@ fun MupaApp(
                                     1.0f to bgColor.copy(alpha = 0.64f),
                                 )
                             else ->
-                                // iOS 26 Crystal Liquid Glass: biarkan sampul & konten tembus jernih penuh warna di belakang kaca
+                                // iOS 26 Crystal Liquid Glass: biarkan sampul tembus hidup namun beri scrim bawah halus agar tab terbaca tegas
                                 Brush.verticalGradient(
                                     0.0f to Color.Transparent,
-                                    0.80f to bgColor.copy(alpha = 0.05f),
-                                    1.0f to bgColor.copy(alpha = 0.18f),
+                                    0.46f to bgColor.copy(alpha = 0.18f),
+                                    1.0f to bgColor.copy(alpha = 0.48f),
                                 )
                         }
                     }

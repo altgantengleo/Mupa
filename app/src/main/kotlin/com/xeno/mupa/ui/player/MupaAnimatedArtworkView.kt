@@ -66,6 +66,11 @@ fun MupaAnimatedArtworkOverlay(
             override fun onRenderedFirstFrame() {
                 firstFrameReady = true
             }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                firstFrameReady = false
+                exoPlayer.stop()
+            }
         }
         exoPlayer.addListener(listener)
         onDispose {
@@ -93,11 +98,15 @@ fun MupaAnimatedArtworkOverlay(
     AndroidView(
         factory = { ctx ->
             TextureView(ctx).also { tv ->
+                tv.tag = exoPlayer
                 exoPlayer.setVideoTextureView(tv)
             }
         },
         update = { tv ->
-            exoPlayer.setVideoTextureView(tv)
+            if (tv.tag !== exoPlayer) {
+                tv.tag = exoPlayer
+                exoPlayer.setVideoTextureView(tv)
+            }
         },
         modifier = modifier.graphicsLayer { alpha = revealAlpha },
     )
