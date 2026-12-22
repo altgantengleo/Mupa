@@ -878,6 +878,7 @@ internal fun LibraryPlaylistDetailView(
 ) {
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameText by remember(playlist.name) { mutableStateOf(playlist.name) }
+    val isAutoPlaylist = com.xeno.mupa.data.playlists.isAutoOfflinePlaylistId(playlist.id)
     var isReorderMode by remember { mutableStateOf(false) }
 
     if (showRenameDialog) {
@@ -940,6 +941,7 @@ internal fun LibraryPlaylistDetailView(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                if (!isAutoPlaylist) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onTogglePin, modifier = Modifier.size(40.dp)) {
                         Icon(
@@ -973,6 +975,7 @@ internal fun LibraryPlaylistDetailView(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
                 }
             }
         }
@@ -1086,7 +1089,7 @@ internal fun LibraryPlaylistDetailView(
                         )
                     }
                 }
-                if (playlist.tracks.isNotEmpty()) {
+                if (!isAutoPlaylist && playlist.tracks.isNotEmpty()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),

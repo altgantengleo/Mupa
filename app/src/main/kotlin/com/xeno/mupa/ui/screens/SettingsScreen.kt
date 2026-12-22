@@ -2957,6 +2957,23 @@ fun SettingsScreen(
                                 },
                             )
 
+                            LaunchedEffect(dsCtx) {
+                                com.xeno.mupa.data.playlists.AutoOfflinePlaylistPrefs.ensureLoaded(dsCtx)
+                            }
+                            val autoOfflinePlaylistsOn by com.xeno.mupa.data.playlists.AutoOfflinePlaylistPrefs.enabledFlow.collectAsStateWithLifecycle()
+                            MupaSettingRow(
+                                title = mupaTr("Playlist Otomatis Offline", "Auto Offline Playlists", "自动离线歌单"),
+                                subtitle = mupaTr(
+                                    "Otomatis buat playlist Favorit Offline & Unduhan Terbaru dari lagu unduhanmu (muncul di Playlist Offline & Beranda)",
+                                    "Automatically show Offline Favorites & Recent Downloads from your downloaded songs in Offline Playlists & Home",
+                                    "自动将已下载的收藏与最近下载生成歌单，显示在离线歌单和首页",
+                                ),
+                                checked = autoOfflinePlaylistsOn,
+                                onCheckedChange = { enabled ->
+                                    com.xeno.mupa.data.playlists.AutoOfflinePlaylistPrefs.setEnabled(dsCtx, enabled)
+                                },
+                            )
+
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

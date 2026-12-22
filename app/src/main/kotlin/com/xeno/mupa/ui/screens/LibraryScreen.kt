@@ -332,8 +332,40 @@ fun LibraryScreen(
     var openPlaylistId by remember { mutableStateOf<String?>(null) }
     var showAddTracksPickerForPlaylistId by remember { mutableStateOf<String?>(null) }
 
-    val allKnownPlaylists = remember(uiState.userPlaylists, uiState.streamingPlaylists) {
-        (uiState.userPlaylists + uiState.streamingPlaylists).distinctBy { it.id }
+    val libPrefsCtx = LocalContext.current
+    LaunchedEffect(libPrefsCtx) {
+        com.xeno.mupa.data.playlists.AutoOfflinePlaylistPrefs.ensureLoaded(libPrefsCtx)
+    }
+    val autoOfflineEnabled by com.xeno.mupa.data.playlists.AutoOfflinePlaylistPrefs.enabledFlow.collectAsStateWithLifecycle()
+    val autoFavOfflineLabel = mupaTr(id = "Favorit Offline", en = "Offline Favorites", zh = "离线收藏")
+    val autoRecentOfflineLabel = mupaTr(id = "Unduhan Terbaru", en = "Recent Downloads", zh = "最近下载")
+    val autoOfflinePlaylists = remember(
+        autoOfflineEnabled,
+        uiState.offlineTracks,
+        uiState.streamingFavorites,
+        uiState.tracks,
+        autoFavOfflineLabel,
+        autoRecentOfflineLabel,
+    ) {
+        if (!autoOfflineEnabled) {
+            emptyList()
+        } else {
+            val favSources = uiState.streamingFavorites + uiState.tracks.filter { it.isFavorite }
+            val favIds = favSources.mapTo(HashSet()) { it.id }
+            val favCanonKeys = favSources.mapTo(HashSet()) {
+                com.xeno.mupa.core.model.SmartQueueFilter.canonicalTrackKey(it)
+            }
+            com.xeno.mupa.data.playlists.buildAutoOfflinePlaylists(
+                offlineTracks = uiState.offlineTracks,
+                favoriteTrackIds = favIds,
+                favoriteCanonicalKeys = favCanonKeys,
+                favoritesLabel = autoFavOfflineLabel,
+                recentLabel = autoRecentOfflineLabel,
+            )
+        }
+    }
+    val allKnownPlaylists = remember(autoOfflinePlaylists, uiState.userPlaylists, uiState.streamingPlaylists) {
+        (autoOfflinePlaylists + uiState.userPlaylists + uiState.streamingPlaylists).distinctBy { it.id }
     }
     val openPlaylist = remember(allKnownPlaylists, openPlaylistId) {
         openPlaylistId?.let { id -> allKnownPlaylists.firstOrNull { it.id == id } }
@@ -1037,11 +1069,16 @@ fun LibraryScreen(
                     LibrarySort.MOST_PLAYED -> base.sortedByDescending { it.playCount }
                 }
             }
-            val sortedPlaylists = remember(uiState.userPlaylists, uiState.sort) {
+            val sortedPlaylists = remember(uiState.userPlaylists, autoOfflinePlaylists, uiState.activeSource, uiState.sort) {
+                val basePlaylists = if (uiState.activeSource == AudioSourceType.LOCAL) {
+                    (autoOfflinePlaylists + uiState.userPlaylists).distinctBy { it.id }
+                } else {
+                    uiState.userPlaylists
+                }
                 when (uiState.sort) {
-                    LibrarySort.TITLE_ASC, LibrarySort.ARTIST -> uiState.userPlaylists.sortedBy { it.name.lowercase() }
-                    LibrarySort.MOST_PLAYED -> uiState.userPlaylists.sortedByDescending { it.tracks.size }
-                    LibrarySort.RECENT -> uiState.userPlaylists
+                    LibrarySort.TITLE_ASC, LibrarySort.ARTIST -> basePlaylists.sortedBy { it.name.lowercase() }
+                    LibrarySort.MOST_PLAYED -> basePlaylists.sortedByDescending { it.tracks.size }
+                    LibrarySort.RECENT -> basePlaylists
                 }
             }
             val recentPool = remember(uiState.recentlyPlayedTracks, uiState.tracks, uiState.activeSource) {
@@ -2499,19 +2536,71 @@ fun LibraryScreen(
 
                         if (downloadsSubTab == 2) {
                             item(key = "lib_downloads_create_playlist_btn") {
-                                MupaSecondaryButton(
-                                    text = mupaTr(
-                                        id = "Buat Playlist Offline Manual",
-                                        en = "Create Manual Offline Playlist",
-                                        zh = "手动创建离线歌单",
-                                    ),
-                                    icon = Icons.Rounded.Add,
-                                    onClick = {
-                                        offlineBuilderInitialName = ""
-                                        showOfflinePlaylistBuilder = true
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    MupaSecondaryButton(
+                                        text = mupaTr(
+                                            id = "Buat Playlist Offline Manual",
+                                            en = "Create Manual Offline Playlist",
+                                            zh = "手动创建离线歌单",
+                                        ),
+                                        icon = Icons.Rounded.Add,
+                                        onClick = {
+                                            offlineBuilderInitialName = ""
+                                            showOfflinePlaylistBuilder = true
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(MupaRadii.ArtworkMedium)
+                                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.ArtworkMedium)
+                                            .clickable {
+                                                com.xeno.mupa.data.playlists.AutoOfflinePlaylistPrefs.setEnabled(
+                                                    libPrefsCtx,
+                                                    !autoOfflineEnabled,
+                                                )
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = mupaTr(
+                                                    id = "Playlist Otomatis Offline",
+                                                    en = "Auto Offline Playlists",
+                                                    zh = "自动离线歌单",
+                                                ),
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = mupaTr(
+                                                    id = "Favorit Offline & Unduhan Terbaru otomatis",
+                                                    en = "Auto Offline Favorites & Recent Downloads",
+                                                    zh = "自动生成离线收藏与最近下载",
+                                                ),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        androidx.compose.material3.Switch(
+                                            checked = autoOfflineEnabled,
+                                            onCheckedChange = { enabled ->
+                                                com.xeno.mupa.data.playlists.AutoOfflinePlaylistPrefs.setEnabled(
+                                                    libPrefsCtx,
+                                                    enabled,
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
                             }
                             if (downloadPlaylists.isEmpty()) {
                                 item(key = "lib_downloads_playlists_empty") {
@@ -2971,6 +3060,60 @@ fun LibraryScreen(
                     }
                 }
                 if (!allTabHasNoMatches && (tabFilter == LibraryFilterChip.ALL || tabFilter == LibraryFilterChip.PLAYLISTS)) {
+                    if (tabFilter == LibraryFilterChip.PLAYLISTS && uiState.activeSource == AudioSourceType.LOCAL) {
+                        item(key = "lib_auto_offline_toggle_pl_tab") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MupaRadii.ArtworkMedium)
+                                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.ArtworkMedium)
+                                    .clickable {
+                                        com.xeno.mupa.data.playlists.AutoOfflinePlaylistPrefs.setEnabled(
+                                            libPrefsCtx,
+                                            !autoOfflineEnabled,
+                                        )
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = mupaTr(
+                                            id = "Playlist Otomatis Offline",
+                                            en = "Auto Offline Playlists",
+                                            zh = "自动离线歌单",
+                                        ),
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = mupaTr(
+                                            id = "Favorit Offline & Unduhan Terbaru otomatis",
+                                            en = "Auto Offline Favorites & Recent Downloads",
+                                            zh = "自动生成离线收藏与最近下载",
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                androidx.compose.material3.Switch(
+                                    checked = autoOfflineEnabled,
+                                    onCheckedChange = { enabled ->
+                                        com.xeno.mupa.data.playlists.AutoOfflinePlaylistPrefs.setEnabled(
+                                            libPrefsCtx,
+                                            enabled,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
                     if (filteredPlaylists.isEmpty() && filteredSavedPublicPlaylists.isEmpty() && tabFilter == LibraryFilterChip.PLAYLISTS) {
                         item(key = "lib_playlists_empty") {
                             if (inlineQ.isNotEmpty()) {

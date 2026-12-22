@@ -1,6 +1,7 @@
 package com.xeno.mupa.ui.screens
 
 import android.graphics.Bitmap
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -1514,10 +1515,45 @@ fun HomeScreen(
     val hasContent = heroPages.isNotEmpty() || uiState.shelves.isNotEmpty()
     val appearance = LocalMupaAppearance.current
     val homeBaseBg = if (appearance.isOledMode) Color.Black else bgColor
-    val offlinePlaylists = remember(uiState.userPlaylists, uiState.offlineTrackIds) {
-        uiState.userPlaylists.filter { pl ->
+    val homePrefsCtx = LocalContext.current
+    LaunchedEffect(homePrefsCtx) {
+        com.xeno.mupa.data.playlists.AutoOfflinePlaylistPrefs.ensureLoaded(homePrefsCtx)
+    }
+    val autoOfflineEnabled by com.xeno.mupa.data.playlists.AutoOfflinePlaylistPrefs.enabledFlow.collectAsStateWithLifecycle()
+    val autoFavOfflineLabel = mupaTr(id = "Favorit Offline", en = "Offline Favorites", zh = "离线收藏")
+    val autoRecentOfflineLabel = mupaTr(id = "Unduhan Terbaru", en = "Recent Downloads", zh = "最近下载")
+    val offlinePlaylists = remember(
+        uiState.userPlaylists,
+        uiState.offlineTrackIds,
+        uiState.allOfflinePlayableTracks,
+        uiState.favoriteTrackIds,
+        uiState.favoriteMatchKeys,
+        autoOfflineEnabled,
+        autoFavOfflineLabel,
+        autoRecentOfflineLabel,
+    ) {
+        val manual = uiState.userPlaylists.filter { pl ->
             pl.sourceType == AudioSourceType.LOCAL || pl.tracks.any { it.id in uiState.offlineTrackIds }
         }
+        val auto = if (autoOfflineEnabled) {
+            val downloadedOnly = uiState.allOfflinePlayableTracks.filter { it.id in uiState.offlineTrackIds }
+            val favMatchSet = buildSet {
+                addAll(uiState.favoriteMatchKeys)
+                downloadedOnly.filter { it.isFavorite || it.id in uiState.favoriteTrackIds }.forEach {
+                    add(com.xeno.mupa.core.model.SmartQueueFilter.canonicalTrackKey(it))
+                }
+            }
+            com.xeno.mupa.data.playlists.buildAutoOfflinePlaylists(
+                offlineTracks = downloadedOnly,
+                favoriteTrackIds = uiState.favoriteTrackIds,
+                favoriteCanonicalKeys = favMatchSet,
+                favoritesLabel = autoFavOfflineLabel,
+                recentLabel = autoRecentOfflineLabel,
+            )
+        } else {
+            emptyList()
+        }
+        (auto + manual).distinctBy { it.id }
     }
     val quickAccessTracks = remember(
         uiState.recentlyPlayedTracks,
