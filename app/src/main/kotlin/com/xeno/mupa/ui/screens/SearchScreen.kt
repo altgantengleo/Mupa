@@ -571,7 +571,7 @@ private fun SearchMainResultsView(
     Column(
         modifier = Modifier.fillMaxSize(),
     ) {
-        // Sticky header: judul + MupaSourceSwitch kanan-atas + input pencarian + SegmentedTabs penuh
+        // Header: judul + MupaSourceSwitch kanan-atas + input pencarian (tab filter di dalam LazyColumn agar ikut scroll)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -579,7 +579,7 @@ private fun SearchMainResultsView(
                     start = MupaSpacing.ScreenHorizontal,
                     end = MupaSpacing.ScreenHorizontal,
                     top = contentPadding.calculateTopPadding(),
-                    bottom = 12.dp,
+                    bottom = 8.dp,
                 ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -742,36 +742,6 @@ private fun SearchMainResultsView(
                 }
             }
 
-            MupaChipRow {
-                MupaSegmentedTabs(
-                    items = SearchScope.entries.map { it.localizedLabel() },
-                    selectedIndex = uiState.activeScope.ordinal,
-                    onSelect = { idx -> onSelectScope(SearchScope.entries[idx]) },
-                    minimal = true,
-                )
-            }
-
-            // Filter Cerdas (Resmi & Asli / Semua Versi / Remix & Live) memakai animasi halus tanpa lonjakan layout
-            AnimatedVisibility(
-                visible = rawUiState.query.isNotBlank() && rawUiState.source == AudioSourceType.STREAMING,
-                enter = expandVertically(
-                    animationSpec = MupaMotion.emphasizedTween(260),
-                    expandFrom = Alignment.Top,
-                ) + fadeIn(animationSpec = MupaMotion.standardTween(180)),
-                exit = shrinkVertically(
-                    animationSpec = MupaMotion.emphasizedTween(220),
-                    shrinkTowards = Alignment.Top,
-                ) + fadeOut(animationSpec = MupaMotion.standardTween(140)),
-            ) {
-                MupaChipRow {
-                    MupaSegmentedTabs(
-                        items = SearchSmartFilter.entries.map { it.localizedLabel() },
-                        selectedIndex = rawUiState.smartFilter.ordinal,
-                        onSelect = { idx -> onSelectSmartFilter(SearchSmartFilter.entries[idx]) },
-                        minimal = true,
-                    )
-                }
-            }
         }
 
         // Daftar hasil terstruktur
@@ -786,6 +756,46 @@ private fun SearchMainResultsView(
             ),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            item(key = "search_scope_filters", contentType = "search_filters") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    MupaChipRow {
+                        MupaSegmentedTabs(
+                            items = SearchScope.entries.map { it.localizedLabel() },
+                            selectedIndex = uiState.activeScope.ordinal,
+                            onSelect = { idx -> onSelectScope(SearchScope.entries[idx]) },
+                            minimal = true,
+                        )
+                    }
+
+                    // Filter Cerdas (Resmi & Asli / Semua Versi / Remix & Live) memakai animasi halus tanpa lonjakan layout
+                    AnimatedVisibility(
+                        visible = rawUiState.query.isNotBlank() && rawUiState.source == AudioSourceType.STREAMING,
+                        enter = expandVertically(
+                            animationSpec = MupaMotion.emphasizedTween(260),
+                            expandFrom = Alignment.Top,
+                        ) + fadeIn(animationSpec = MupaMotion.standardTween(180)),
+                        exit = shrinkVertically(
+                            animationSpec = MupaMotion.emphasizedTween(220),
+                            shrinkTowards = Alignment.Top,
+                        ) + fadeOut(animationSpec = MupaMotion.standardTween(140)),
+                    ) {
+                        MupaChipRow {
+                            MupaSegmentedTabs(
+                                items = SearchSmartFilter.entries.map { it.localizedLabel() },
+                                selectedIndex = rawUiState.smartFilter.ordinal,
+                                onSelect = { idx -> onSelectSmartFilter(SearchSmartFilter.entries[idx]) },
+                                minimal = true,
+                            )
+                        }
+                    }
+                }
+            }
+
             when {
                 uiState.isLoading -> {
                     items(count = 6, key = { "search_skel_$it" }, contentType = { "skeleton" }) { MupaTrackRowSkeleton() }
