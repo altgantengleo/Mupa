@@ -222,7 +222,21 @@ class MupaPlayerViewModel @Inject constructor(
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            _uiState.update { it.copy(isPlaying = isPlaying) }
+            if (isPlaying) {
+                _uiState.update { it.copy(isPlaying = true) }
+            } else {
+                val ctrl = mediaController
+                val currentTrackId = _uiState.value.currentTrack?.id
+                val ctrlPos = ctrl
+                    ?.takeIf { it.mediaItemCount > 0 && it.currentMediaItem?.mediaId == currentTrackId }
+                    ?.currentPosition
+                    ?.coerceAtLeast(0L)
+                val pausedPos = ctrlPos
+                    ?: _playbackProgress.value.positionMs.takeIf { it > 0L }
+                    ?: _uiState.value.positionMs
+                _playbackProgress.value = _playbackProgress.value.copy(positionMs = pausedPos)
+                _uiState.update { it.copy(isPlaying = false, positionMs = pausedPos) }
+            }
             val hasSyncedLyrics = !_uiState.value.lyricsIsPlain && _uiState.value.lyrics.isNotEmpty()
             com.xeno.mupa.playback.MupaAudioEnergyBridge.captureEnabled = isPlaying && hasSyncedLyrics
             if (isPlaying) {
@@ -230,7 +244,7 @@ class MupaPlayerViewModel @Inject constructor(
                 startPositionSync()
             } else {
                 stopPositionSync()
-                persistCurrentQueue()
+                persistCurrentQueue(positionOverrideMs = _uiState.value.positionMs)
             }
         }
 
@@ -676,13 +690,16 @@ class MupaPlayerViewModel @Inject constructor(
         }
     }
 
-    /** Dibaca ringan oleh ticker lirik 45ms tanpa me-recompose layar utama. */
+    /** Dibaca ringan oleh ticker lirik tanpa me-recompose layar utama (tetap akurat saat paused!). */
     fun currentPlaybackPositionMs(): Long {
         val ctrl = mediaController
-        return if (ctrl != null && ctrl.isPlaying) {
+        val currentTrackId = _uiState.value.currentTrack?.id
+        return if (ctrl != null && ctrl.mediaItemCount > 0 &&
+            (currentTrackId == null || ctrl.currentMediaItem?.mediaId == currentTrackId)
+        ) {
             ctrl.currentPosition.coerceAtLeast(0L)
         } else {
-            _uiState.value.positionMs
+            _playbackProgress.value.positionMs.takeIf { it > 0L } ?: _uiState.value.positionMs
         }
     }
 
