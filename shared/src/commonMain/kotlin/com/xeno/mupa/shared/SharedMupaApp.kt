@@ -2141,7 +2141,7 @@ private fun SharedFullPlayerOverlay(
                                     text = line.text,
                                     fontSize = 22.sp,
                                     lineHeight = 30.sp,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    fontWeight = FontWeight.Bold,
                                     color = if (active) Color.White else Color.White.copy(alpha = 0.42f),
                                     modifier = Modifier.clickable {
                                         if (line.timestampMs > 0L) onSeek(line.timestampMs)

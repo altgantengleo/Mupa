@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -68,6 +69,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -925,7 +927,8 @@ fun MupaSyncedLyricsList(
             }
         }
     }
-    // v6.3.0 Adaptive Long-Line Typography (0 reflow: style identik antara aktif & non-aktif + LineHeightStyle seragam!)
+    // Satu TextStyle seragam (FontWeight.Bold) untuk SEMUA status (upcoming/active/past/plain)
+    // agar TextLayoutResult & pemenggalan kata 100% identik tanpa reflow di semua lebar & fontScale.
     val baseTitleLarge = MaterialTheme.typography.titleLarge
     val uniformLineHeightStyle = remember {
         androidx.compose.ui.text.style.LineHeightStyle(
@@ -933,29 +936,17 @@ fun MupaSyncedLyricsList(
             trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.None,
         )
     }
-    val activeMainTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
-        baseTitleLarge.copy(fontSize = textSize, lineHeight = lineHeight, fontWeight = FontWeight.ExtraBold, lineHeightStyle = uniformLineHeightStyle)
+    val mainTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
+        baseTitleLarge.copy(fontSize = textSize, lineHeight = lineHeight, fontWeight = FontWeight.Bold, lineHeightStyle = uniformLineHeightStyle)
     }
-    val inactiveMainTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
-        baseTitleLarge.copy(fontSize = textSize, lineHeight = lineHeight, fontWeight = FontWeight.SemiBold, lineHeightStyle = uniformLineHeightStyle)
+    val longTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
+        baseTitleLarge.copy(fontSize = textSize * 0.89f, lineHeight = lineHeight * 0.90f, fontWeight = FontWeight.Bold, lineHeightStyle = uniformLineHeightStyle)
     }
-    val activeLongTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
-        baseTitleLarge.copy(fontSize = textSize * 0.89f, lineHeight = lineHeight * 0.90f, fontWeight = FontWeight.ExtraBold, lineHeightStyle = uniformLineHeightStyle)
+    val extraLongTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
+        baseTitleLarge.copy(fontSize = textSize * 0.81f, lineHeight = lineHeight * 0.84f, fontWeight = FontWeight.Bold, lineHeightStyle = uniformLineHeightStyle)
     }
-    val inactiveLongTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
-        baseTitleLarge.copy(fontSize = textSize * 0.89f, lineHeight = lineHeight * 0.90f, fontWeight = FontWeight.SemiBold, lineHeightStyle = uniformLineHeightStyle)
-    }
-    val activeExtraLongTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
-        baseTitleLarge.copy(fontSize = textSize * 0.81f, lineHeight = lineHeight * 0.84f, fontWeight = FontWeight.ExtraBold, lineHeightStyle = uniformLineHeightStyle)
-    }
-    val inactiveExtraLongTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
-        baseTitleLarge.copy(fontSize = textSize * 0.81f, lineHeight = lineHeight * 0.84f, fontWeight = FontWeight.SemiBold, lineHeightStyle = uniformLineHeightStyle)
-    }
-    val activeBgTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
-        baseTitleLarge.copy(fontSize = textSize * 0.80f, lineHeight = lineHeight * 0.84f, fontWeight = FontWeight.ExtraBold, lineHeightStyle = uniformLineHeightStyle)
-    }
-    val inactiveBgTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
-        baseTitleLarge.copy(fontSize = textSize * 0.80f, lineHeight = lineHeight * 0.84f, fontWeight = FontWeight.SemiBold, lineHeightStyle = uniformLineHeightStyle)
+    val bgTextStyle = remember(baseTitleLarge, textSize, lineHeight) {
+        baseTitleLarge.copy(fontSize = textSize * 0.80f, lineHeight = lineHeight * 0.84f, fontWeight = FontWeight.Bold, lineHeightStyle = uniformLineHeightStyle)
     }
     val activeGlowShadow = remember(activeAccentColor, isLandscapeMode, isCinemaScale) {
         Shadow(
@@ -1119,15 +1110,17 @@ fun MupaSyncedLyricsList(
                 val isPast = !isPlain && activeIndex >= 0 && index < activeIndex
                 val lineDistance = if (!isPlain && activeIndex >= 0) kotlin.math.abs(index - activeIndex) else 0
 
-                val targetAlpha = when {
-                    isPlain -> 0.92f
-                    userScrolledAway -> if (isActive) 1.0f else 0.72f
-                    isActive -> 1.0f
-                    isNext -> if (isLandscapeMode && !isCinemaScale) 0.74f else 0.56f
-                    isPast -> 0.24f
-                    lineDistance == 2 -> if (isLandscapeMode && !isCinemaScale) 0.50f else 0.34f
-                    else -> if (isLandscapeMode && !isCinemaScale) 0.32f else 0.26f
-                }
+                val targetAlpha = resolveLyricLineBaseAlpha(
+                    isPlain = isPlain,
+                    isActive = isActive,
+                    isNext = isNext,
+                    isPast = isPast,
+                    lineDistance = lineDistance,
+                    userScrolledAway = userScrolledAway,
+                    isLandscapeMode = isLandscapeMode,
+                    isCinemaScale = isCinemaScale,
+                    isBackgroundVocal = line.isBackgroundVocal,
+                )
                 val targetScale = when {
                     isPlain -> 1.0f
                     isActive -> 1.0f
@@ -1211,17 +1204,11 @@ fun MupaSyncedLyricsList(
                         line.isSecondaryVoice -> TextAlign.End
                         else -> textAlign
                     }
-                    val rowActiveTextStyle = when {
-                        line.isBackgroundVocal -> activeBgTextStyle
-                        canonicalText.length > 110 -> activeExtraLongTextStyle
-                        canonicalText.length >= 68 -> activeLongTextStyle
-                        else -> activeMainTextStyle
-                    }
-                    val rowInactiveTextStyle = when {
-                        line.isBackgroundVocal -> inactiveBgTextStyle
-                        canonicalText.length > 110 -> inactiveExtraLongTextStyle
-                        canonicalText.length >= 68 -> inactiveLongTextStyle
-                        else -> inactiveMainTextStyle
+                    val rowTextStyle = when {
+                        line.isBackgroundVocal -> bgTextStyle
+                        canonicalText.length > 110 -> extraLongTextStyle
+                        canonicalText.length >= 68 -> longTextStyle
+                        else -> mainTextStyle
                     }
                     val hasSubLines = !romanizedLines.getOrNull(index).isNullOrBlank() ||
                         (showTranslation && !translatedLines.getOrNull(index).isNullOrBlank())
@@ -1305,7 +1292,7 @@ fun MupaSyncedLyricsList(
                             }
                             Text(
                                 text = ttyLine,
-                                style = (if (isActive) rowActiveTextStyle else rowInactiveTextStyle).copy(
+                                style = rowTextStyle.copy(
                                     fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                                     fontSize = (textSize * 0.78f),
                                     lineHeight = (lineHeight * 0.84f),
@@ -1317,9 +1304,13 @@ fun MupaSyncedLyricsList(
                                 },
                                 textAlign = TextAlign.Start,
                             )
-                        } else if (isActive) {
+                        } else {
+                            // Satu jalur composable & satu layout teks untuk semua status (upcoming/active/past/plain).
+                            // Highlight karaoke & glow hanya berjalan di tahap draw dengan fade-out halus.
                             MupaKaraokeSweepText(
                                 line = line,
+                                isActive = isActive,
+                                isPast = isPast,
                                 nextLineTimestampMs = nextLineTs,
                                 positionProvider = positionProvider,
                                 offsetMs = offsetMs,
@@ -1328,31 +1319,12 @@ fun MupaSyncedLyricsList(
                                 isAppForeground = isAppForeground,
                                 isThermalSaver = isThermalSaver,
                                 litColor = if (line.isBackgroundVocal) activeAccentColor.copy(alpha = 0.82f) else activeAccentColor,
-                                unlitColor = Color.White.copy(alpha = if (line.isBackgroundVocal) 0.30f else 0.40f),
-                                textStyle = rowActiveTextStyle,
+                                baseColor = baseInactiveColor,
+                                textStyle = rowTextStyle,
                                 glowShadow = activeGlowShadow,
                                 textAlign = effectiveLineAlign,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                        } else {
-                            // v5.5.0 Reflow-Free Bold Bounds (PixelPlayer pattern):
-                            // Cadangkan bounding box ExtraBold tak terlihat agar transisi ke aktif 0 layout reflow di 120 Hz!
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                Text(
-                                    text = canonicalText,
-                                    style = rowActiveTextStyle,
-                                    color = Color.Transparent,
-                                    textAlign = effectiveLineAlign,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                Text(
-                                    text = canonicalText,
-                                    style = rowInactiveTextStyle,
-                                    color = if (line.isBackgroundVocal) baseInactiveColor.copy(alpha = (animAlpha * 0.78f).coerceIn(0.14f, 0.72f)) else baseInactiveColor,
-                                    textAlign = effectiveLineAlign,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
                         }
                         val romajiText = romanizedLines.getOrNull(index)
                         if (!romajiText.isNullOrBlank()) {
@@ -1481,9 +1453,39 @@ internal fun estimateLineVocalSpanMs(text: String, rawSpanMs: Long): Long {
     return safeRaw.coerceAtMost(upperBound).coerceAtLeast(min(safeRaw, 700L))
 }
 
+internal fun resolveLyricLineBaseAlpha(
+    isPlain: Boolean,
+    isActive: Boolean,
+    isNext: Boolean,
+    isPast: Boolean,
+    lineDistance: Int,
+    userScrolledAway: Boolean,
+    isLandscapeMode: Boolean,
+    isCinemaScale: Boolean,
+    isBackgroundVocal: Boolean,
+): Float {
+    val landscape = isLandscapeMode && !isCinemaScale
+    val base = when {
+        isPlain -> 0.92f
+        isActive -> if (landscape) 0.66f else 0.62f
+        userScrolledAway -> if (landscape) 0.56f else 0.52f
+        isNext -> if (landscape) 0.44f else 0.38f
+        isPast -> if (landscape) 0.24f else 0.22f
+        lineDistance == 2 -> if (landscape) 0.32f else 0.26f
+        else -> if (landscape) 0.24f else 0.20f
+    }
+    return if (isBackgroundVocal && !isPlain) {
+        (base * 0.78f).coerceIn(0.14f, 0.50f)
+    } else {
+        base
+    }
+}
+
 @Composable
 private fun MupaKaraokeSweepText(
     line: LyricsLine,
+    isActive: Boolean,
+    isPast: Boolean,
     nextLineTimestampMs: Long?,
     positionProvider: () -> Long,
     offsetMs: Long,
@@ -1492,7 +1494,7 @@ private fun MupaKaraokeSweepText(
     isAppForeground: Boolean,
     isThermalSaver: Boolean,
     litColor: Color,
-    unlitColor: Color,
+    baseColor: Color,
     textStyle: TextStyle,
     glowShadow: Shadow,
     textAlign: TextAlign,
@@ -1504,6 +1506,20 @@ private fun MupaKaraokeSweepText(
     var textLayout by remember(displayText) { mutableStateOf<TextLayoutResult?>(null) }
     val hostView = LocalView.current
 
+    // Fade-in cepat saat baris aktif (200 ms) & fade-out halus saat baris selesai (420 ms), 100% draw-phase.
+    val glowAlphaState = animateFloatAsState(
+        targetValue = if (isActive) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (isActive) 200 else 420,
+            easing = FastOutSlowInEasing,
+        ),
+        label = "lyrGlowAlpha",
+    )
+    val isGlowVisible by remember {
+        derivedStateOf { glowAlphaState.value > 0.005f }
+    }
+    val showLitLayer = isActive || isGlowVisible
+
     val lineVocalSpanMs = remember(line, nextLineTimestampMs, displayText) {
         val explicitEnd = line.endTimestampMs?.takeIf { it > line.timestampMs + 250L }
         val fallbackEnd = explicitEnd ?: nextLineTimestampMs ?: (line.timestampMs + 3_500L)
@@ -1511,11 +1527,20 @@ private fun MupaKaraokeSweepText(
         if (explicitEnd != null) rawSpan else estimateLineVocalSpanMs(displayText, rawSpan)
     }
 
-    LaunchedEffect(line, nextLineTimestampMs, offsetMs, playbackSpeed, isPlaying, isAppForeground, isThermalSaver) {
+    LaunchedEffect(isActive, isPast, line, nextLineTimestampMs, offsetMs, playbackSpeed, isPlaying, isAppForeground, isThermalSaver) {
         val safeSpeed = playbackSpeed.coerceIn(0.50f, 2.0f).toDouble()
         val totalChars = displayText.length.toFloat()
         if (totalChars <= 0f) {
             litCharFloatState.floatValue = 0f
+            return@LaunchedEffect
+        }
+        if (!isActive) {
+            if (isPast && litCharFloatState.floatValue > 0f) {
+                // Selesaikan sapuan baris yang baru saja aktif agar seluruh baris memudar halus bersama glow
+                litCharFloatState.floatValue = totalChars
+            } else {
+                litCharFloatState.floatValue = 0f
+            }
             return@LaunchedEffect
         }
         val computeLitChars = { effMs: Double ->
@@ -1622,27 +1647,30 @@ private fun MupaKaraokeSweepText(
     }
 
     Box(modifier = modifier) {
-        // Lapisan dasar unlit
+        // Satu-satunya layout dasar (selalu aktif untuk semua status -> 0 reflow!)
         Text(
             text = displayText,
             style = textStyle,
-            color = unlitColor,
+            color = baseColor,
             textAlign = textAlign,
             onTextLayout = { textLayout = it },
             modifier = Modifier.fillMaxWidth(),
         )
-        // Lapisan lit bersinar dengan Luminous Bloom & feathered sweep (100% pixel-aligned tanpa double-vision!)
-        Text(
-            text = displayText,
-            style = textStyle.copy(shadow = glowShadow),
-            color = litColor,
-            textAlign = textAlign,
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer {
-                    compositingStrategy = CompositingStrategy.Offscreen
-                }
-                .drawWithContent {
+        // Lapisan lit + glow hanya aktif saat baris sedang menyala atau sedang memudar halus (draw-phase alpha!)
+        if (showLitLayer) {
+            Text(
+                text = displayText,
+                style = textStyle.copy(shadow = glowShadow),
+                color = litColor,
+                textAlign = textAlign,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("mupa_lyrics_glow_layer")
+                    .graphicsLayer {
+                        compositingStrategy = CompositingStrategy.Offscreen
+                        alpha = glowAlphaState.value
+                    }
+                    .drawWithContent {
                     val layout = textLayout
                     val litChars = litCharFloatState.floatValue
                     val totalLen = displayText.length
@@ -1743,7 +1771,8 @@ private fun MupaKaraokeSweepText(
                         }
                     }
                 },
-        )
+            )
+        }
     }
 }
 
