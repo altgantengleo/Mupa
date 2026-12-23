@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -111,6 +112,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -298,6 +301,27 @@ fun LibraryScreen(
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
+    val tabListStates = rememberSaveable(
+        saver = Saver<Map<LibraryFilterChip, LazyListState>, IntArray>(
+            save = { map ->
+                val entries = LibraryFilterChip.entries
+                IntArray(entries.size * 2) { i ->
+                    val state = map[entries[i / 2]]
+                    if (i % 2 == 0) state?.firstVisibleItemIndex ?: 0 else state?.firstVisibleItemScrollOffset ?: 0
+                }
+            },
+            restore = { saved ->
+                LibraryFilterChip.entries.mapIndexed { idx, chip ->
+                    val firstIdx = saved.getOrElse(idx * 2) { 0 }.coerceAtLeast(0)
+                    val offset = saved.getOrElse(idx * 2 + 1) { 0 }.coerceAtLeast(0)
+                    chip to LazyListState(firstVisibleItemIndex = firstIdx, firstVisibleItemScrollOffset = offset)
+                }.toMap()
+            },
+        ),
+    ) {
+        LibraryFilterChip.entries.associateWith { LazyListState() }
+    }
+    var lastHandledScrollToTopSignal by rememberSaveable { mutableIntStateOf(scrollToTopSignal) }
     var showFilterSheet by remember { mutableStateOf(false) }
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
     var showLinkImportDialog by remember { mutableStateOf(false) }
@@ -480,11 +504,26 @@ fun LibraryScreen(
     }
 
     LaunchedEffect(scrollToTopSignal) {
-        if (scrollToTopSignal > 0) {
+        if (scrollToTopSignal > lastHandledScrollToTopSignal) {
+            lastHandledScrollToTopSignal = scrollToTopSignal
             if (openPlaylistId != null) openPlaylistId = null
             if (uiState.openCategory != null) onCloseCategory()
             if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
                 listState.mupaSmoothScrollToTop()
+            }
+            val showFolders = uiState.activeSource == AudioSourceType.LOCAL ||
+                uiState.connectedFolders.isNotEmpty() ||
+                uiState.localTracksByFolder.isNotEmpty()
+            val targetFilter = if (uiState.activeFilter == LibraryFilterChip.FOLDERS && !showFolders) {
+                LibraryFilterChip.ALL
+            } else {
+                uiState.activeFilter
+            }
+            val activeTabState = tabListStates[targetFilter]
+            if (activeTabState != null &&
+                (activeTabState.firstVisibleItemIndex > 0 || activeTabState.firstVisibleItemScrollOffset > 0)
+            ) {
+                activeTabState.mupaSmoothScrollToTop()
             }
         }
     }
@@ -1528,14 +1567,7 @@ fun LibraryScreen(
                         label = "library_filter_crossfade",
                         modifier = Modifier.fillMaxSize(),
                     ) { tabFilter ->
-                        val tabListState = rememberLazyListState()
-                        LaunchedEffect(scrollToTopSignal) {
-                            if (scrollToTopSignal > 0 && tabFilter == effectiveActiveFilter &&
-                                (tabListState.firstVisibleItemIndex > 0 || tabListState.firstVisibleItemScrollOffset > 0)
-                            ) {
-                                tabListState.mupaSmoothScrollToTop()
-                            }
-                        }
+                        val tabListState = tabListStates.getValue(tabFilter)
 
                         val filteredTracks = remember(sortedTracks, inlineQ, stripArtistName) {
                             if (inlineQ.isEmpty()) {
