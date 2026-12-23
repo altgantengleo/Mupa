@@ -75,11 +75,11 @@ import javax.inject.Inject
  */
 @HiltViewModel
 class MupaPlayerViewModel @Inject constructor(
-    @ApplicationContext private val appContext: Context,
+    @ApplicationContext internal val appContext: Context,
     private val queueStore: QueuePersistenceStore,
-    private val equalizerProcessor: FiveBandEqualizerProcessor,
-    private val audioFxChainProcessor: MupaAudioFxChainProcessor,
-    private val lyricsRepository: LyricsRepository,
+    internal val equalizerProcessor: FiveBandEqualizerProcessor,
+    internal val audioFxChainProcessor: MupaAudioFxChainProcessor,
+    internal val lyricsRepository: LyricsRepository,
     private val localLibraryRepository: LocalLibraryRepository,
     private val favoritesRepository: FavoritesRepository,
     private val listeningStatsRepository: ListeningStatsRepository,
@@ -88,37 +88,37 @@ class MupaPlayerViewModel @Inject constructor(
     private val catalogAggregator: MultiProviderCatalogAggregator,
     private val providerRegistry: ProviderRegistry,
     private val innerTubeProvider: InnerTubeProvider,
-    private val trackBpmResolver: TrackBpmResolver,
-    private val preferencesRepository: PreferencesRepository,
+    internal val trackBpmResolver: TrackBpmResolver,
+    internal val preferencesRepository: PreferencesRepository,
     private val okHttpClient: okhttp3.OkHttpClient,
     private val audioCache: com.xeno.mupa.playback.MupaAudioCache,
     private val networkConnectivityMonitor: NetworkConnectivityMonitor,
-    private val autoEqRepository: com.xeno.mupa.data.audio.AutoEqRepository,
-    private val songTuningStore: com.xeno.mupa.data.audio.MupaSongTuningStore,
+    internal val autoEqRepository: com.xeno.mupa.data.audio.AutoEqRepository,
+    internal val songTuningStore: com.xeno.mupa.data.audio.MupaSongTuningStore,
     private val listenBrainzClient: com.xeno.mupa.data.streaming.ListenBrainzClient,
     private val sponsorBlockRepository: com.xeno.mupa.data.playback.MupaSponsorBlockRepository,
     private val animatedArtworkRepository: com.xeno.mupa.data.artwork.AppleMusicAnimatedArtworkRepository,
     private val brainEngine: com.xeno.mupa.data.brain.MupaBrainEngine,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(MupaPlayerUiState())
+    internal val _uiState = MutableStateFlow(MupaPlayerUiState())
     val uiState: StateFlow<MupaPlayerUiState> = _uiState.asStateFlow()
 
     /** Aliran progres 250ms terpisah (v2.8 Opt) agar MainActivity/MupaApp 0 rekomposisi saat memutar lagu! */
-    private val _playbackProgress = MutableStateFlow(PlaybackProgressState())
+    internal val _playbackProgress = MutableStateFlow(PlaybackProgressState())
     val playbackProgress: StateFlow<PlaybackProgressState> = _playbackProgress.asStateFlow()
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private val pendingCommands = ArrayDeque<(MediaController) -> Unit>()
     private var positionSyncJob: Job? = null
-    private var lyricsFetchJob: Job? = null
+    internal var lyricsFetchJob: Job? = null
     private var radioLoadJob: Job? = null
     private var smartPickerJob: Job? = null
-    private val dismissedSmartPickIds = LinkedHashSet<String>()
+    internal val dismissedSmartPickIds = LinkedHashSet<String>()
     private val quickSkippedTrackIds = LinkedHashSet<String>()
     private var preResolveJob: Job? = null
-    private var bpmAnalyzeJob: Job? = null
+    internal var bpmAnalyzeJob: Job? = null
     private var transportFadeJob: Job? = null
     private val sleepTimerCoordinator by lazy {
         MupaSleepTimerCoordinator(
@@ -135,7 +135,7 @@ class MupaPlayerViewModel @Inject constructor(
             awaitActiveTrackReady = ::awaitActiveTrackReady,
         )
     }
-    private var autoEqSearchJob: Job? = null
+    internal var autoEqSearchJob: Job? = null
     private var lastAutoRetriedTrackId: String? = null
     private var autoRetryCountForTrack: Int = 0
     private var awaitingNetworkResumeTrackId: String? = null
@@ -839,7 +839,7 @@ class MupaPlayerViewModel @Inject constructor(
         }
     }
 
-    private fun withController(action: (MediaController) -> Unit) {
+    internal fun withController(action: (MediaController) -> Unit) {
         val ctrl = mediaController
         if (ctrl != null) {
             action(ctrl)
@@ -849,7 +849,7 @@ class MupaPlayerViewModel @Inject constructor(
         }
     }
 
-    private fun applyDesiredPlaybackParameters(ctrl: MediaController) {
+    internal fun applyDesiredPlaybackParameters(ctrl: MediaController) {
         val st = _uiState.value
         val speed = st.playbackSpeed.coerceIn(0.50f, 2.0f)
         val pitch = st.playbackPitch.coerceIn(0.75f, 1.25f)
@@ -883,7 +883,7 @@ class MupaPlayerViewModel @Inject constructor(
     private var lastSavedPositionMs: Long = 0L
     private var persistQueueJob: Job? = null
 
-    private fun persistCurrentQueue(positionOverrideMs: Long? = null) {
+    internal fun persistCurrentQueue(positionOverrideMs: Long? = null) {
         val snapshot = _uiState.value
         if (snapshot.queue.isEmpty()) return
         val livePos = (positionOverrideMs ?: maxOf(
@@ -1098,7 +1098,7 @@ class MupaPlayerViewModel @Inject constructor(
      * pre-decode cover, radio, & BPM MediaCodec) sampai lagu aktif benar-benar mulai berbunyi dan punya
      * buffer aman — sehingga 100% bandwidth jaringan difokuskan ke lagu yang baru ditekan pengguna!
      */
-    private suspend fun awaitActiveTrackReady(
+    internal suspend fun awaitActiveTrackReady(
         expectedTrackId: String?,
         minBufferedMs: Long = 3_000L,
         maxWaitMs: Long = 6_000L,
@@ -1131,7 +1131,7 @@ class MupaPlayerViewModel @Inject constructor(
      * - Resolve URL lagu berikutnya 1-per-1 (hemat kuota & anti-throttle YouTube).
      * - Setelah buffer lagu aktif >= 9 detik, hangatkan 192 KB awal lagu berikutnya langsung ke SimpleCache disk!
      */
-    private fun preResolveNextTrack() {
+    internal fun preResolveNextTrack() {
         if (MupaHyperEngineConfig.effectiveDataSaverEnabled) {
             preResolveJob?.cancel()
             return
@@ -2035,7 +2035,7 @@ class MupaPlayerViewModel @Inject constructor(
     }
 
     /** Memperbarui item sesudah currentIndex di MediaController tanpa memotong lagu yang sedang diputar. */
-    private fun syncUpcomingControllerItems(
+    internal fun syncUpcomingControllerItems(
         ctrl: MediaController,
         newQueue: List<Track>,
         currentIndex: Int,
@@ -2149,516 +2149,35 @@ class MupaPlayerViewModel @Inject constructor(
         }
     }
 
-    private var activeDeviceProfileKey: String = "speaker"
-    private var activeDeviceProfileKind: String = "speaker"
+    internal var activeDeviceProfileKey: String = "speaker"
+    internal var activeDeviceProfileKind: String = "speaker"
     private var audioDeviceCallback: android.media.AudioDeviceCallback? = null
-    private var deviceRouteCheckJob: Job? = null
+    internal var deviceRouteCheckJob: Job? = null
 
-    private fun detectActiveAudioDevice(): MupaAudioDeviceProfileHelper.ResolvedAudioDevice =
-        MupaAudioDeviceProfileHelper.detectActiveDevice(appContext)
+    private fun detectActiveAudioDevice(): MupaAudioDeviceProfileHelper.ResolvedAudioDevice = detectActiveAudioDeviceImpl()
+    private fun scheduleAudioDeviceRouteCheck() = scheduleAudioDeviceRouteCheckImpl()
+    private fun refreshSavedAudioProfilesList(activeKey: String = activeDeviceProfileKey) = refreshSavedAudioProfilesListImpl(activeKey)
+    private fun loadAndApplyDeviceAudioProfile(device: MupaAudioDeviceProfileHelper.ResolvedAudioDevice) = loadAndApplyDeviceAudioProfileImpl(device)
+    fun copyAudioProfileFrom(sourceKey: String) = copyAudioProfileFromImpl(sourceKey)
+    fun resetAndDeleteActiveAudioProfile() = resetAndDeleteActiveAudioProfileImpl()
+    fun updateAudioFxConfig(newConfig: MupaAudioFxConfig) = updateAudioFxConfigImpl(newConfig)
+    fun applyFxScenePreset(scene: MupaFxScenePreset) = applyFxScenePresetImpl(scene)
+    fun resetAudioFx() = resetAudioFxImpl()
+    private fun persistCurrentDeviceAudioProfile() = persistCurrentDeviceAudioProfileImpl()
+    private fun applyPerSongOrDeviceTuning(trackId: String?) = applyPerSongOrDeviceTuningImpl(trackId)
+    fun togglePerSongTuning() = togglePerSongTuningImpl()
+    fun onAutoEqQueryChange(query: String) = onAutoEqQueryChangeImpl(query)
+    fun applyAutoEqEntry(entry: com.xeno.mupa.data.audio.AutoEqHeadphoneEntry) = applyAutoEqEntryImpl(entry)
+    fun refreshOutputAudioInfo() = refreshOutputAudioInfoImpl()
+    fun selectEqPreset(preset: EqPreset) = selectEqPresetImpl(preset)
+    fun updateEqBand(bandIndex: Int, gainDb: Float) = updateEqBandImpl(bandIndex, gainDb)
+    fun setSubBassPunchDb(gainDb: Float) = setSubBassPunchDbImpl(gainDb)
+    fun setVolumeBoostPercent(percent: Int) = setVolumeBoostPercentImpl(percent)
+    fun resetEq() = resetEqImpl()
 
-    private fun scheduleAudioDeviceRouteCheck() {
-        deviceRouteCheckJob?.cancel()
-        deviceRouteCheckJob = viewModelScope.launch {
-            val firstCheck = detectActiveAudioDevice()
-            if (firstCheck.isGenericTransientName) {
-                // Tunggu handshake Bluetooth stabil ~350 ms agar nama generik sementara tidak salah menulis/menimpa profil
-                delay(350L)
-                val stableCheck = detectActiveAudioDevice()
-                if (stableCheck.isGenericTransientName && activeDeviceProfileKind == "bluetooth" && activeDeviceProfileKey != "bt_generic") {
-                    return@launch
-                }
-                if (stableCheck.profileKey != activeDeviceProfileKey || stableCheck.displayLabel != _uiState.value.activeAudioProfileLabel) {
-                    loadAndApplyDeviceAudioProfile(stableCheck)
-                }
-            } else {
-                if (firstCheck.profileKey != activeDeviceProfileKey || firstCheck.displayLabel != _uiState.value.activeAudioProfileLabel) {
-                    loadAndApplyDeviceAudioProfile(firstCheck)
-                }
-            }
-        }
-    }
-
-    private fun refreshSavedAudioProfilesList(activeKey: String = activeDeviceProfileKey) {
-        val saved = MupaAudioDeviceProfileHelper.listSavedProfiles(appContext).map {
-            SavedAudioProfileOption(key = it.key, label = it.label, kind = it.kind)
-        }
-        val activeSaved = MupaAudioDeviceProfileHelper.hasSavedProfile(appContext, activeKey)
-        _uiState.update {
-            it.copy(
-                isActiveAudioProfileSaved = activeSaved,
-                savedAudioProfiles = saved,
-            )
-        }
-    }
-
-    private fun loadAndApplyDeviceAudioProfile(device: MupaAudioDeviceProfileHelper.ResolvedAudioDevice) {
-        if (!device.isGenericTransientName) {
-            MupaAudioDeviceProfileHelper.migrateLegacyBluetoothIfNeeded(appContext, device)
-        }
-        activeDeviceProfileKey = device.profileKey
-        activeDeviceProfileKind = device.kind
-        runCatching {
-            val loaded = MupaAudioDeviceProfileHelper.loadProfile(appContext, device.profileKey)
-            val loadedFx = com.xeno.mupa.data.audio.MupaAudioFxStore.load(appContext, device.profileKey)
-            val savedList = MupaAudioDeviceProfileHelper.listSavedProfiles(appContext).map {
-                SavedAudioProfileOption(key = it.key, label = it.label, kind = it.kind)
-            }
-            equalizerProcessor.setBandGains(loaded.gainsDb)
-            equalizerProcessor.setSubBassPunchDb(loaded.subBassDb)
-            equalizerProcessor.setVolumeBoostPercent(loaded.volumeBoostPercent)
-            audioFxChainProcessor.updateConfig(loadedFx)
-            MupaCrossfadeConfig.setUserPlaybackParameters(loaded.playbackSpeed, loaded.playbackPitch)
-            com.xeno.mupa.playback.MupaAudioEnergyBridge.markPlaybackSegmentBoundary()
-            _uiState.update {
-                it.copy(
-                    eqPreset = loaded.preset,
-                    eqGainsDb = loaded.gainsDb,
-                    eqSubBassDb = loaded.subBassDb,
-                    volumeBoostPercent = loaded.volumeBoostPercent,
-                    playbackSpeed = loaded.playbackSpeed,
-                    playbackPitch = loaded.playbackPitch,
-                    activeAutoEqName = loaded.activeAutoEqName,
-                    activeAudioProfileKey = device.profileKey,
-                    activeAudioProfileLabel = device.displayLabel,
-                    activeAudioProfileKind = device.kind,
-                    isActiveAudioProfileSaved = loaded.hasSavedData,
-                    savedAudioProfiles = savedList,
-                    audioFxConfig = loadedFx,
-                )
-            }
-            if (!MupaMediaSessionBridge.dispatchPlaybackParameters(loaded.playbackSpeed, loaded.playbackPitch)) {
-                withController { ctrl ->
-                    ctrl.playbackParameters = androidx.media3.common.PlaybackParameters(loaded.playbackSpeed, loaded.playbackPitch)
-                }
-            }
-            refreshOutputAudioInfo()
-        }
-    }
-
-    fun copyAudioProfileFrom(sourceKey: String) {
-        val st = _uiState.value
-        val ok = MupaAudioDeviceProfileHelper.copyProfile(
-            context = appContext,
-            fromKey = sourceKey,
-            toKey = activeDeviceProfileKey,
-            toLabel = st.activeAudioProfileLabel,
-            toKind = activeDeviceProfileKind,
-        )
-        if (ok) {
-            loadAndApplyDeviceAudioProfile(
-                MupaAudioDeviceProfileHelper.ResolvedAudioDevice(
-                    profileKey = activeDeviceProfileKey,
-                    displayLabel = st.activeAudioProfileLabel,
-                    kind = activeDeviceProfileKind,
-                ),
-            )
-        }
-    }
-
-    fun resetAndDeleteActiveAudioProfile() {
-        val st = _uiState.value
-        MupaAudioDeviceProfileHelper.deleteProfile(appContext, activeDeviceProfileKey)
-        loadAndApplyDeviceAudioProfile(
-            MupaAudioDeviceProfileHelper.ResolvedAudioDevice(
-                profileKey = activeDeviceProfileKey,
-                displayLabel = st.activeAudioProfileLabel,
-                kind = activeDeviceProfileKind,
-            ),
-        )
-    }
-
-    fun updateAudioFxConfig(newConfig: MupaAudioFxConfig) {
-        audioFxChainProcessor.updateConfig(newConfig)
-        _uiState.update { it.copy(audioFxConfig = newConfig) }
-        com.xeno.mupa.data.audio.MupaAudioFxStore.save(appContext, activeDeviceProfileKey, newConfig)
-        MupaAudioDeviceProfileHelper.markFxSavedMetadata(
-            context = appContext,
-            profileKey = activeDeviceProfileKey,
-            displayLabel = _uiState.value.activeAudioProfileLabel,
-            kind = activeDeviceProfileKind,
-        )
-        refreshSavedAudioProfilesList(activeDeviceProfileKey)
-    }
-
-    fun applyFxScenePreset(scene: MupaFxScenePreset) {
-        val next = scene.applyTo(_uiState.value.audioFxConfig)
-        updateAudioFxConfig(next)
-        scene.suggestedSpeed?.let { spd ->
-            setPlaybackSpeed(spd)
-        }
-    }
-
-    fun resetAudioFx() {
-        val wasSlowedScene = _uiState.value.audioFxConfig.activeSceneId == MupaFxScenePreset.SLOWED_REVERB.id
-        updateAudioFxConfig(MupaAudioFxConfig())
-        if (wasSlowedScene) {
-            setPlaybackSpeed(1.0f)
-        }
-    }
-
-    private fun persistCurrentDeviceAudioProfile() {
-        val st = _uiState.value
-        val trackId = st.currentTrack?.id
-        if (st.isPerSongTuningEnabled && !trackId.isNullOrBlank()) {
-            songTuningStore.save(
-                trackId,
-                com.xeno.mupa.data.audio.PerSongAudioTuning(
-                    speed = st.playbackSpeed,
-                    pitch = st.playbackPitch,
-                    bandGainsDb = st.eqGainsDb,
-                    subBassDb = st.eqSubBassDb,
-                ),
-            )
-            return
-        }
-        MupaAudioDeviceProfileHelper.saveProfile(
-            context = appContext,
-            profileKey = activeDeviceProfileKey,
-            displayLabel = st.activeAudioProfileLabel,
-            kind = activeDeviceProfileKind,
-            preset = st.eqPreset,
-            gainsDb = st.eqGainsDb,
-            subBassDb = st.eqSubBassDb,
-            volumeBoostPercent = st.volumeBoostPercent,
-            playbackSpeed = st.playbackSpeed,
-            playbackPitch = st.playbackPitch,
-            activeAutoEqName = st.activeAutoEqName,
-        )
-        refreshSavedAudioProfilesList(activeDeviceProfileKey)
-    }
-
-    private fun applyPerSongOrDeviceTuning(trackId: String?) {
-        val saved = songTuningStore.get(trackId)
-        if (saved != null) {
-            val bands = saved.bandGainsDb?.takeIf { it.size == 5 } ?: _uiState.value.eqGainsDb
-            val sub = saved.subBassDb ?: _uiState.value.eqSubBassDb
-            equalizerProcessor.setBandGains(bands)
-            equalizerProcessor.setSubBassPunchDb(sub)
-            MupaCrossfadeConfig.setUserPlaybackParameters(saved.speed, saved.pitch)
-            _uiState.update {
-                it.copy(
-                    isPerSongTuningEnabled = true,
-                    playbackSpeed = saved.speed,
-                    playbackPitch = saved.pitch,
-                    eqPreset = EqPreset.CUSTOM,
-                    eqGainsDb = bands,
-                    eqSubBassDb = sub,
-                )
-            }
-            withController { it.playbackParameters = androidx.media3.common.PlaybackParameters(saved.speed, saved.pitch) }
-        } else if (_uiState.value.isPerSongTuningEnabled) {
-            _uiState.update { it.copy(isPerSongTuningEnabled = false) }
-            loadAndApplyDeviceAudioProfile(
-                MupaAudioDeviceProfileHelper.ResolvedAudioDevice(
-                    profileKey = activeDeviceProfileKey,
-                    displayLabel = _uiState.value.activeAudioProfileLabel,
-                    kind = activeDeviceProfileKind,
-                ),
-            )
-        }
-    }
-
-    fun togglePerSongTuning() {
-        val st = _uiState.value
-        val trackId = st.currentTrack?.id ?: return
-        if (st.isPerSongTuningEnabled) {
-            songTuningStore.clear(trackId)
-            _uiState.update { it.copy(isPerSongTuningEnabled = false) }
-            loadAndApplyDeviceAudioProfile(
-                MupaAudioDeviceProfileHelper.ResolvedAudioDevice(
-                    profileKey = activeDeviceProfileKey,
-                    displayLabel = st.activeAudioProfileLabel,
-                    kind = activeDeviceProfileKind,
-                ),
-            )
-        } else {
-            _uiState.update { it.copy(isPerSongTuningEnabled = true) }
-            songTuningStore.save(
-                trackId,
-                com.xeno.mupa.data.audio.PerSongAudioTuning(
-                    speed = st.playbackSpeed,
-                    pitch = st.playbackPitch,
-                    bandGainsDb = st.eqGainsDb,
-                    subBassDb = st.eqSubBassDb,
-                ),
-            )
-        }
-    }
-
-    fun onAutoEqQueryChange(query: String) {
-        _uiState.update { it.copy(autoEqQuery = query) }
-        autoEqSearchJob?.cancel()
-        val trimmed = query.trim()
-        if (trimmed.length < 2) {
-            _uiState.update { it.copy(autoEqResults = emptyList(), isSearchingAutoEq = false) }
-            return
-        }
-        _uiState.update { it.copy(isSearchingAutoEq = true) }
-        autoEqSearchJob = viewModelScope.launch {
-            delay(250L)
-            val res = autoEqRepository.search(trimmed, limit = 15)
-            _uiState.update {
-                it.copy(
-                    autoEqResults = res.getOrDefault(emptyList()),
-                    isSearchingAutoEq = false,
-                )
-            }
-        }
-    }
-
-    fun applyAutoEqEntry(entry: com.xeno.mupa.data.audio.AutoEqHeadphoneEntry) {
-        _uiState.update { it.copy(isSearchingAutoEq = true) }
-        viewModelScope.launch {
-            autoEqRepository.fetchAndMapCurve(entry).onSuccess { curve ->
-                equalizerProcessor.setBandGains(curve.bandGainsDb)
-                equalizerProcessor.setSubBassPunchDb(curve.subBassDb)
-                _uiState.update {
-                    it.copy(
-                        eqPreset = EqPreset.CUSTOM,
-                        eqGainsDb = curve.bandGainsDb,
-                        eqSubBassDb = curve.subBassDb,
-                        activeAutoEqName = curve.headphoneName,
-                        autoEqQuery = "",
-                        autoEqResults = emptyList(),
-                        isSearchingAutoEq = false,
-                    )
-                }
-                persistCurrentDeviceAudioProfile()
-            }.onFailure {
-                _uiState.update { it.copy(isSearchingAutoEq = false) }
-            }
-        }
-    }
-
-    fun refreshOutputAudioInfo() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val info = com.xeno.mupa.data.audio.BluetoothCodecInspector.inspectActiveOutput(appContext)
-            _uiState.update {
-                it.copy(
-                    activeOutputRouteName = info.routeName,
-                    activeOutputCodecLabel = listOfNotNull(
-                        info.codecLabel.takeIf { s -> s.isNotBlank() },
-                        info.sampleRateLabel.takeIf { s -> s.isNotBlank() },
-                    ).joinToString(" · "),
-                )
-            }
-        }
-    }
-
-    fun selectEqPreset(preset: EqPreset) {
-        equalizerProcessor.setBandGains(preset.gainsDb)
-        _uiState.update { it.copy(eqPreset = preset, eqGainsDb = preset.gainsDb) }
-        persistCurrentDeviceAudioProfile()
-    }
-
-    fun updateEqBand(bandIndex: Int, gainDb: Float) {
-        val current = _uiState.value.eqGainsDb.toMutableList()
-        if (bandIndex !in current.indices) return
-        current[bandIndex] = gainDb.coerceIn(
-            FiveBandEqualizerProcessor.MIN_GAIN_DB,
-            FiveBandEqualizerProcessor.MAX_GAIN_DB,
-        )
-        equalizerProcessor.setBandGains(current)
-        _uiState.update { it.copy(eqPreset = EqPreset.CUSTOM, eqGainsDb = current) }
-        persistCurrentDeviceAudioProfile()
-    }
-
-    fun setSubBassPunchDb(gainDb: Float) {
-        val clamped = gainDb.coerceIn(0f, FiveBandEqualizerProcessor.MAX_GAIN_DB)
-        equalizerProcessor.setSubBassPunchDb(clamped)
-        _uiState.update { it.copy(eqSubBassDb = clamped) }
-        persistCurrentDeviceAudioProfile()
-    }
-
-    fun setVolumeBoostPercent(percent: Int) {
-        val clamped = percent.coerceIn(
-            FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT,
-            FiveBandEqualizerProcessor.MAX_VOLUME_BOOST_PERCENT,
-        )
-        equalizerProcessor.setVolumeBoostPercent(clamped)
-        _uiState.update { it.copy(volumeBoostPercent = clamped) }
-        persistCurrentDeviceAudioProfile()
-    }
-
-    fun resetEq() {
-        _uiState.update { it.copy(activeAutoEqName = null) }
-        selectEqPreset(EqPreset.FLAT)
-        setSubBassPunchDb(0f)
-        setVolumeBoostPercent(FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT)
-        setPlaybackSpeed(1.0f)
-    }
-
-    fun fetchLyricsForCurrentTrack(forceRefresh: Boolean = false) {
-        val track = _uiState.value.currentTrack ?: return
-        lyricsFetchJob?.cancel()
-        lyricsFetchJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    lyricsLoading = true,
-                    lyricsError = null,
-                    lyricsProviderAttempts = emptyList(),
-                )
-            }
-            if (forceRefresh) {
-                com.xeno.mupa.data.lyrics.MupaLyricsOffsetStore.save(appContext, track.id, 0L)
-                _uiState.update { it.copy(lyricsOffsetMs = 0L, lyricsAutoSyncNote = null) }
-            }
-            if (!forceRefresh && track.sourceType == AudioSourceType.STREAMING) {
-                // Beri jalur penuh ke audio lagu aktif dulu (~1-2 detik) sebelum memicu multi-provider lirik
-                awaitActiveTrackReady(track.id, minBufferedMs = 1_500L, maxWaitMs = 2_200L)
-                if (_uiState.value.currentTrack?.id != track.id) return@launch
-            }
-            val request = LyricsRequest(
-                trackId = track.id,
-                title = track.title,
-                artistName = track.artistName,
-                albumTitle = track.albumTitle,
-                durationMs = _uiState.value.durationMs.takeIf { it > 0L } ?: track.durationMs,
-                sourceType = track.sourceType,
-            )
-            var gotAnyDoc = false
-            var lastError: String? = null
-            lyricsRepository.observeLyricsResolution(request, forceRefresh = forceRefresh).collect { update ->
-                if (_uiState.value.currentTrack?.id != track.id) return@collect
-                val doc = update.bestDocument
-                if (doc != null) {
-                    gotAnyDoc = true
-                    val savedOffset = com.xeno.mupa.data.lyrics.MupaLyricsOffsetStore.load(appContext, track.id)
-                    com.xeno.mupa.playback.MupaAudioEnergyBridge.captureEnabled = doc.isSynced && _uiState.value.isPlaying
-                    if (doc.isSynced) {
-                        com.xeno.mupa.playback.MupaAudioEnergyBridge.markPlaybackSegmentBoundary()
-                    }
-                    _uiState.update {
-                        it.copy(
-                            lyrics = doc.lines,
-                            lyricsIsPlain = !doc.isSynced,
-                            lyricsProviderId = doc.providerId,
-                            lyricsProviderLabel = doc.providerLabel,
-                            lyricsSyncQuality = doc.syncQuality(),
-                            lyricsProviderAttempts = update.attempts,
-                            lyricsOffsetMs = if (it.lyricsOffsetMs != 0L) it.lyricsOffsetMs else savedOffset,
-                            lyricsAutoSyncNote = null,
-                            lyricsLoading = false,
-                            lyricsError = null,
-                        )
-                    }
-                } else if (!update.isSearching) {
-                    lastError = update.errorMessage
-                    _uiState.update {
-                        it.copy(
-                            lyrics = emptyList(),
-                            lyricsIsPlain = false,
-                            lyricsProviderId = null,
-                            lyricsProviderLabel = null,
-                            lyricsSyncQuality = null,
-                            lyricsProviderAttempts = update.attempts,
-                            lyricsLoading = false,
-                            lyricsError = lastError,
-                        )
-                    }
-                } else {
-                    _uiState.update {
-                        it.copy(
-                            lyricsProviderAttempts = update.attempts,
-                            lyricsLoading = !gotAnyDoc,
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    fun selectLyricsProvider(providerId: String) {
-        val track = _uiState.value.currentTrack ?: return
-        val chosen = _uiState.value.lyricsProviderAttempts
-            .firstOrNull { it.providerId == providerId && it.isFound && it.document != null }
-            ?.document ?: return
-        val providerChanged = _uiState.value.lyricsProviderId != chosen.providerId
-        com.xeno.mupa.playback.MupaAudioEnergyBridge.captureEnabled = chosen.isSynced && _uiState.value.isPlaying
-        if (chosen.isSynced) {
-            com.xeno.mupa.playback.MupaAudioEnergyBridge.markPlaybackSegmentBoundary()
-        }
-        if (providerChanged) {
-            com.xeno.mupa.data.lyrics.MupaLyricsOffsetStore.save(appContext, track.id, 0L)
-        }
-        _uiState.update {
-            it.copy(
-                lyrics = chosen.lines,
-                lyricsIsPlain = !chosen.isSynced,
-                lyricsProviderId = chosen.providerId,
-                lyricsProviderLabel = chosen.providerLabel,
-                lyricsSyncQuality = chosen.syncQuality(),
-                lyricsOffsetMs = if (providerChanged) 0L else it.lyricsOffsetMs,
-                lyricsAutoSyncNote = if (providerChanged) null else it.lyricsAutoSyncNote,
-                lyricsLoading = false,
-                lyricsError = null,
-            )
-        }
-        viewModelScope.launch {
-            val request = LyricsRequest(
-                trackId = track.id,
-                title = track.title,
-                artistName = track.artistName,
-                albumTitle = track.albumTitle,
-                durationMs = _uiState.value.durationMs.takeIf { it > 0L } ?: track.durationMs,
-                sourceType = track.sourceType,
-            )
-            lyricsRepository.pinSelectedDocument(request, chosen)
-        }
-    }
-
-    fun importLyricsFromUri(uri: Uri) {
-        val track = _uiState.value.currentTrack ?: return
-        viewModelScope.launch(Dispatchers.IO) {
-            val text = runCatching {
-                appContext.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull()?.takeIf { it.isNotBlank() }
-            if (text == null) {
-                if (_uiState.value.currentTrack?.id == track.id) {
-                    _uiState.update { it.copy(lyricsAutoSyncNote = "File lirik kosong atau gagal dibaca") }
-                }
-                return@launch
-            }
-            val displayName = uri.lastPathSegment?.substringAfterLast('/')
-            val request = LyricsRequest(
-                trackId = track.id,
-                title = track.title,
-                artistName = track.artistName,
-                albumTitle = track.albumTitle,
-                durationMs = _uiState.value.durationMs.takeIf { it > 0L } ?: track.durationMs,
-                sourceType = track.sourceType,
-            )
-            lyricsRepository.importManualLyrics(request, text, displayName).onSuccess { doc ->
-                if (_uiState.value.currentTrack?.id == track.id) {
-                    com.xeno.mupa.data.lyrics.MupaLyricsOffsetStore.save(appContext, track.id, 0L)
-                    com.xeno.mupa.playback.MupaAudioEnergyBridge.captureEnabled = doc.isSynced && _uiState.value.isPlaying
-                    if (doc.isSynced) {
-                        com.xeno.mupa.playback.MupaAudioEnergyBridge.markPlaybackSegmentBoundary()
-                    }
-                    _uiState.update {
-                        it.copy(
-                            lyrics = doc.lines,
-                            lyricsIsPlain = !doc.isSynced,
-                            lyricsProviderId = doc.providerId,
-                            lyricsProviderLabel = doc.providerLabel,
-                            lyricsSyncQuality = doc.syncQuality(),
-                            lyricsOffsetMs = 0L,
-                            lyricsAutoSyncNote = null,
-                            lyricsLoading = false,
-                            lyricsError = null,
-                        )
-                    }
-                }
-            }.onFailure { err ->
-                if (_uiState.value.currentTrack?.id == track.id) {
-                    _uiState.update {
-                        it.copy(lyricsAutoSyncNote = err.message ?: "Gagal mengimpor file lirik")
-                    }
-                }
-            }
-        }
-    }
+    fun fetchLyricsForCurrentTrack(forceRefresh: Boolean = false) = fetchLyricsForCurrentTrackImpl(forceRefresh)
+    fun selectLyricsProvider(providerId: String) = selectLyricsProviderImpl(providerId)
+    fun importLyricsFromUri(uri: Uri) = importLyricsFromUriImpl(uri)
 
     /**
      * v3.8.0 Sleep Timer Pro: preset menit, -1/+1m live, Pause/Resume, & "Berhenti di akhir lagu ini",
@@ -2728,194 +2247,12 @@ class MupaPlayerViewModel @Inject constructor(
         }
     }
 
-    fun optimizeQueueByBpm() {
-        analyzeQueueBpm(autoReorder = true)
-    }
+    fun optimizeQueueByBpm() = optimizeQueueByBpmImpl()
+    private fun analyzeQueueBpm(autoReorder: Boolean) = analyzeQueueBpmImpl(autoReorder)
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) = moveQueueItemImpl(fromIndex, toIndex)
+    fun removeQueueItem(index: Int) = removeQueueItemImpl(index)
+    fun clearUpcomingQueue() = clearUpcomingQueueImpl()
 
-    private fun analyzeQueueBpm(autoReorder: Boolean) {
-        val snapshot = _uiState.value
-        val startIdx = snapshot.currentIndex
-        val activeTrackId = snapshot.currentTrack?.id
-        if (snapshot.queue.isEmpty() || startIdx !in snapshot.queue.indices) return
-        // Analisis cukup 4 lagu terdekat (aktif + 3 berikutnya), BUKAN 14 lagu paralel yang bikin jaringan & MediaCodec lag!
-        val slice = snapshot.queue.drop(startIdx).take(4)
-        if (slice.isEmpty()) return
-
-        bpmAnalyzeJob?.cancel()
-        bpmAnalyzeJob = viewModelScope.launch {
-            // Tunggu lagu aktif benar-benar lancar & buffer >= 8 dtk sebelum mengunduh preview MP3 BPM!
-            if (!awaitActiveTrackReady(activeTrackId, minBufferedMs = 8_000L, maxWaitMs = 10_000L)) {
-                return@launch
-            }
-            delay(1_200L)
-            if (_uiState.value.currentTrack?.id != activeTrackId || _uiState.value.isBuffering) return@launch
-            _uiState.update { it.copy(isOptimizingQueueBpm = autoReorder) }
-            runCatching {
-                trackBpmResolver.resolveFeaturesBatch(
-                    tracks = slice,
-                    maxTracks = 4,
-                    shouldAbort = { _uiState.value.currentTrack?.id != activeTrackId || _uiState.value.isBuffering },
-                )
-            }
-            val allBpms = MupaCrossfadeConfig.snapshotTrackBpms()
-            val allFeatures = MupaCrossfadeConfig.snapshotTrackFeatures()
-            _uiState.update { it.copy(trackBpms = allBpms) }
-
-            if (autoReorder) {
-                val latest = _uiState.value
-                val curIdx = latest.currentIndex
-                val reordered = SmartTempoQueueOrderer.reorderUpcomingByTempo(
-                    queue = latest.queue,
-                    currentIndex = curIdx,
-                    featuresMap = allFeatures,
-                )
-                if (reordered != latest.queue) {
-                    _uiState.update { st ->
-                        if (st.currentIndex == curIdx && st.queue.size == reordered.size) {
-                            st.copy(queue = reordered, isOptimizingQueueBpm = false)
-                        } else {
-                            st.copy(isOptimizingQueueBpm = false)
-                        }
-                    }
-                    withController { ctrl ->
-                        syncUpcomingControllerItems(ctrl, reordered, curIdx)
-                    }
-                    persistCurrentQueue()
-                    preResolveNextTrack()
-                } else {
-                    _uiState.update { it.copy(isOptimizingQueueBpm = false) }
-                }
-            } else {
-                _uiState.update { it.copy(isOptimizingQueueBpm = false) }
-            }
-        }
-    }
-
-    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
-        var moved = false
-        var finalQueue: List<Track> = emptyList()
-        var finalCurrentIndex = 0
-        _uiState.update { state ->
-            if (fromIndex !in state.queue.indices || toIndex !in state.queue.indices || fromIndex == toIndex) {
-                return@update state
-            }
-            val mutable = state.queue.toMutableList()
-            val item = mutable.removeAt(fromIndex)
-            mutable.add(toIndex, item)
-            // Lacak posisi currentIndex secara presisi (aman meski lagu duplikat muncul lebih dari sekali di antrean)
-            val newCurrentIndex = when {
-                state.currentIndex == fromIndex -> toIndex
-                fromIndex < state.currentIndex && toIndex >= state.currentIndex -> state.currentIndex - 1
-                fromIndex > state.currentIndex && toIndex <= state.currentIndex -> state.currentIndex + 1
-                else -> state.currentIndex
-            }.coerceIn(0, mutable.lastIndex)
-            val updatedOrig = if (!state.isShuffleEnabled) mutable else state.originalQueueOrder
-            moved = true
-            finalQueue = mutable
-            finalCurrentIndex = newCurrentIndex
-            state.copy(
-                queue = mutable,
-                originalQueueOrder = updatedOrig,
-                currentIndex = newCurrentIndex,
-                currentTrack = mutable.getOrNull(newCurrentIndex) ?: state.currentTrack,
-            )
-        }
-        if (!moved) return
-        withController { ctrl ->
-            runCatching {
-                val count = ctrl.mediaItemCount
-                if (count == finalQueue.size &&
-                    fromIndex in 0 until count &&
-                    toIndex in 0 until count
-                ) {
-                    ctrl.moveMediaItem(fromIndex, toIndex)
-                } else {
-                    syncUpcomingControllerItems(ctrl, finalQueue, finalCurrentIndex)
-                }
-            }.onFailure {
-                runCatching { syncUpcomingControllerItems(ctrl, finalQueue, finalCurrentIndex) }
-            }
-        }
-        persistCurrentQueue()
-        preResolveNextTrack()
-    }
-
-    fun removeQueueItem(index: Int) {
-        var removedOk = false
-        var finalQueue: List<Track> = emptyList()
-        var finalCurrentIndex = 0
-        _uiState.update { state ->
-            if (index !in state.queue.indices || state.queue.size <= 1) return@update state
-            val mutable = state.queue.toMutableList()
-            val removed = mutable.removeAt(index)
-            val newIndex = when {
-                index < state.currentIndex -> state.currentIndex - 1
-                index == state.currentIndex -> index.coerceAtMost(mutable.lastIndex)
-                else -> state.currentIndex
-            }.coerceIn(0, mutable.lastIndex)
-            val nextTrack = mutable[newIndex]
-            val updatedOrig = state.originalQueueOrder.toMutableList().apply {
-                val rIdx = indexOfFirst { it.id == removed.id }
-                if (rIdx >= 0) removeAt(rIdx)
-            }
-            val wasManual = index in (state.currentIndex + 1)..(state.currentIndex + state.manualQueueCount)
-            val updatedManualCount = if (wasManual) (state.manualQueueCount - 1).coerceAtLeast(0) else state.manualQueueCount
-            if (removed.id in state.smartPickIds) {
-                dismissedSmartPickIds.add(removed.id)
-            }
-            removedOk = true
-            finalQueue = mutable
-            finalCurrentIndex = newIndex
-            state.copy(
-                queue = mutable,
-                originalQueueOrder = updatedOrig.ifEmpty { mutable },
-                currentIndex = newIndex,
-                currentTrack = nextTrack,
-                manualQueueCount = updatedManualCount,
-                smartPickIds = state.smartPickIds - removed.id,
-                durationMs = nextTrack.durationMs.coerceAtLeast(0L),
-            )
-        }
-        if (!removedOk) return
-        withController { ctrl ->
-            runCatching {
-                if (index in 0 until ctrl.mediaItemCount && ctrl.mediaItemCount > 1) {
-                    ctrl.removeMediaItem(index)
-                } else {
-                    syncUpcomingControllerItems(ctrl, finalQueue, finalCurrentIndex)
-                }
-            }.onFailure {
-                runCatching { syncUpcomingControllerItems(ctrl, finalQueue, finalCurrentIndex) }
-            }
-        }
-        persistCurrentQueue()
-        preResolveNextTrack()
-    }
-
-    fun clearUpcomingQueue() {
-        val state = _uiState.value
-        val current = state.currentTrack ?: return
-        val curIdx = state.currentIndex
-        val kept = state.queue.take((curIdx + 1).coerceIn(1, state.queue.size))
-        _uiState.update {
-            it.copy(
-                queue = kept,
-                originalQueueOrder = kept,
-                currentIndex = curIdx.coerceIn(0, kept.lastIndex),
-                manualQueueCount = 0,
-                smartPickIds = emptySet(),
-                isSmartPickerEnabled = false,
-                isSmartPickerLoading = false,
-            )
-        }
-        withController { ctrl ->
-            val removeStart = curIdx + 1
-            if (ctrl.mediaItemCount > removeStart) {
-                ctrl.removeMediaItems(removeStart, ctrl.mediaItemCount)
-            }
-        }
-        persistCurrentQueue()
-    }
 
     private fun startPositionSync() {
         if (positionSyncJob?.isActive == true) return

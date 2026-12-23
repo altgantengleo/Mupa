@@ -213,13 +213,6 @@ private fun LibraryFilterChip.localizedLabel(): String = when (this) {
 }
 
 @Composable
-private fun OfflineArtistOriginFilter.localizedLabel(): String = when (this) {
-    OfflineArtistOriginFilter.ALL -> mupaTr(id = "Semua", en = "All", zh = "全部")
-    OfflineArtistOriginFilter.DOWNLOADS -> mupaTr(id = "Unduhan", en = "Downloads", zh = "已下载")
-    OfflineArtistOriginFilter.FOLDERS -> mupaTr(id = "Folder", en = "Folders", zh = "文件夹")
-}
-
-@Composable
 private fun localizeOfflineSourceBadge(badge: String): String = when (badge) {
     "Unduhan · Folder" -> mupaTr(id = "Unduhan · Folder", en = "Downloads · Folders", zh = "下载 · 文件夹")
     "Unduhan" -> mupaTr(id = "Unduhan", en = "Downloads", zh = "已下载")
