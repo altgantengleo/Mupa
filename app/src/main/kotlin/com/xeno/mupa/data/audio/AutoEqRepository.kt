@@ -1,6 +1,8 @@
 package com.xeno.mupa.data.audio
 
 import android.content.Context
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -52,14 +54,14 @@ class AutoEqRepository @Inject constructor(
 
     suspend fun search(query: String, limit: Int = 25): Result<List<AutoEqHeadphoneEntry>> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            runSuspendCatching {
                 // Gabungkan katalog kurasi offline (TWS/IEM 2024-2026 seperti OPPO Enco Buds 3 Pro) + indeks GitHub AutoEQ.
                 // Jika offline/GitHub gagal, tetap kembalikan katalog kurasi secara instan (0ms)!
-                val remoteEntries = runCatching { loadIndex() }.getOrDefault(emptyList())
+                val remoteEntries = runSuspendCatching { loadIndex() }.getOrDefault(emptyList())
                 val curatedEntries = CURATED_PROFILES.map { it.entry }
                 val entries = curatedEntries + remoteEntries
                 val raw = query.trim().lowercase()
-                if (raw.isBlank()) return@runCatching entries.take(limit)
+                if (raw.isBlank()) return@runSuspendCatching entries.take(limit)
                 val compact = raw.replace(Regex("""[^a-z0-9]"""), "")
                 val tokens = raw.split(Regex("""\s+""")).filter { it.isNotBlank() }
 
@@ -87,11 +89,11 @@ class AutoEqRepository @Inject constructor(
 
     suspend fun fetchAndMapCurve(entry: AutoEqHeadphoneEntry): Result<AutoEqMappedCurve> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            runSuspendCatching {
                 if (entry.relativePath.startsWith(CURATED_PREFIX)) {
                     val curated = CURATED_PROFILES.firstOrNull { it.entry.relativePath == entry.relativePath }
                         ?: error("Profil AutoEQ kurasi tidak ditemukan.")
-                    return@runCatching AutoEqMappedCurve(
+                    return@runSuspendCatching AutoEqMappedCurve(
                         headphoneName = curated.entry.name,
                         bandGainsDb = curated.bandGainsDb,
                         subBassDb = curated.subBassDb,
@@ -141,7 +143,7 @@ class AutoEqRepository @Inject constructor(
         }
     }
 
-    private fun loadIndex(): List<AutoEqHeadphoneEntry> {
+    private suspend fun loadIndex(): List<AutoEqHeadphoneEntry> {
         if (memoryIndex.isNotEmpty()) return memoryIndex
         val stale = !indexFile.exists() ||
             indexFile.length() <= 32L ||
@@ -219,13 +221,13 @@ class AutoEqRepository @Inject constructor(
         return totalDb
     }
 
-    private fun downloadText(url: String): String {
+    private suspend fun downloadText(url: String): String {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", "Mupa/3.8.0 (Android)")
             .get()
             .build()
-        okHttpClient.newCall(req).execute().use { resp ->
+        okHttpClient.newCall(req).awaitResponse().use { resp ->
             if (!resp.isSuccessful) error("Gagal mengunduh AutoEQ (HTTP ${resp.code})")
             return resp.body?.string().orEmpty()
         }

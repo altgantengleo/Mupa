@@ -3,6 +3,8 @@ package com.xeno.mupa.data.lyrics
 import android.util.Base64
 import android.util.LruCache
 import com.xeno.mupa.streaming.api.StreamingError
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -99,7 +101,7 @@ class KugouAndJapanLyricsProvider @Inject constructor(
         Result.failure(StreamingError.Unavailable("Lirik KR/JP/Kugou tidak ditemukan"))
     }
 
-    private fun resolveRegionalNativeAlias(
+    private suspend fun resolveRegionalNativeAlias(
         title: String,
         artist: String,
         durationMs: Long,
@@ -111,14 +113,14 @@ class KugouAndJapanLyricsProvider @Inject constructor(
         val query = listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
         if (query.isBlank()) return null
 
-        return runCatching {
+        return runSuspendCatching {
             val encoded = URLEncoder.encode(query, "UTF-8")
             val req = Request.Builder()
                 .url("https://itunes.apple.com/search?term=$encoded&country=$country&media=music&entity=song&limit=5")
                 .header("User-Agent", USER_AGENT)
                 .get()
                 .build()
-            client.newCall(req).execute().use { resp ->
+            client.newCall(req).awaitResponse().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val body = resp.body?.string().orEmpty()
                 val results = json.parseToJsonElement(body).jsonObject["results"]?.jsonArray ?: return@use null
@@ -148,11 +150,11 @@ class KugouAndJapanLyricsProvider @Inject constructor(
         }.getOrNull()
     }
 
-    private fun fetchFromKugou(
+    private suspend fun fetchFromKugou(
         title: String,
         artist: String,
         durationMs: Long,
-    ): LyricsDocument? = runCatching {
+    ): LyricsDocument? = runSuspendCatching {
         val keyword = listOf(artist, title).filter { it.isNotBlank() }.joinToString(" - ")
         val encoded = URLEncoder.encode(keyword, "UTF-8")
         val durParam = if (durationMs > 0L) "&duration=$durationMs" else ""
@@ -162,7 +164,7 @@ class KugouAndJapanLyricsProvider @Inject constructor(
             .header("User-Agent", USER_AGENT)
             .get()
             .build()
-        val (candId, accessKey) = client.newCall(searchReq).execute().use { resp ->
+        val (candId, accessKey) = client.newCall(searchReq).awaitResponse().use { resp ->
             if (!resp.isSuccessful) return@use null
             val body = resp.body?.string().orEmpty()
             val candidates = json.parseToJsonElement(body).jsonObject["candidates"]?.jsonArray ?: return@use null
@@ -190,7 +192,7 @@ class KugouAndJapanLyricsProvider @Inject constructor(
             val id = picked["id"]?.jsonPrimitive?.contentOrNull ?: return@use null
             val key = picked["accesskey"]?.jsonPrimitive?.contentOrNull ?: return@use null
             id to key
-        } ?: return@runCatching null
+        } ?: return@runSuspendCatching null
 
         val dlUrl = "https://krcs.kugou.com/download?ver=1&man=yes&client=mobi&id=$candId&accesskey=$accessKey&fmt=lrc&charset=utf8"
         val dlReq = Request.Builder()
@@ -198,7 +200,7 @@ class KugouAndJapanLyricsProvider @Inject constructor(
             .header("User-Agent", USER_AGENT)
             .get()
             .build()
-        client.newCall(dlReq).execute().use { resp ->
+        client.newCall(dlReq).awaitResponse().use { resp ->
             if (!resp.isSuccessful) return@use null
             val body = resp.body?.string().orEmpty()
             val b64 = json.parseToJsonElement(body).jsonObject["content"]?.jsonPrimitive?.contentOrNull ?: return@use null
@@ -221,19 +223,19 @@ class KugouAndJapanLyricsProvider @Inject constructor(
         }
     }.getOrNull()
 
-    private fun fetchFromLrcLibWithAlias(
+    private suspend fun fetchFromLrcLibWithAlias(
         aliasTitle: String,
         aliasArtist: String,
         durationMs: Long,
         label: String = "Asia Alias · LRCLIB",
-    ): LyricsDocument? = runCatching {
+    ): LyricsDocument? = runSuspendCatching {
         val q = URLEncoder.encode("$aliasTitle $aliasArtist".trim(), "UTF-8")
         val req = Request.Builder()
             .url("https://lrclib.net/api/search?q=$q")
             .header("User-Agent", USER_AGENT)
             .get()
             .build()
-        client.newCall(req).execute().use { resp ->
+        client.newCall(req).awaitResponse().use { resp ->
             if (!resp.isSuccessful) return@use null
             val arr = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonArray
                 .mapNotNull { runCatching { it.jsonObject }.getOrNull() }

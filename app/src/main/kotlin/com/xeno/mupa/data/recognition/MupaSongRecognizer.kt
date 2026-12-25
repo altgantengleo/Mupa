@@ -9,6 +9,8 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
 import android.util.Base64
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -169,7 +171,7 @@ object MupaSongRecognizer {
                     triedWindow1 = true
                     val slice = prepareCleanSlice(collected16k, fromIndex = SKIP_INITIAL_SAMPLES)
                     if (slice.size >= TARGET_SAMPLE_RATE * 2) {
-                        val hit = runCatching { matchPcm16k(slice) }.getOrNull()
+                        val hit = runSuspendCatching { matchPcm16k(slice) }.getOrNull()
                         if (hit != null) {
                             onPhase(SongRecognitionPhase.Matched(hit))
                             return@withContext hit
@@ -182,7 +184,7 @@ object MupaSongRecognizer {
                     triedWindow2 = true
                     val startIdx = (collected16k.size - (TARGET_SAMPLE_RATE * 4.5).toInt()).coerceAtLeast(SKIP_INITIAL_SAMPLES)
                     val slice = prepareCleanSlice(collected16k, fromIndex = startIdx)
-                    val hit = runCatching { matchPcm16k(slice) }.getOrNull()
+                    val hit = runSuspendCatching { matchPcm16k(slice) }.getOrNull()
                     if (hit != null) {
                         onPhase(SongRecognitionPhase.Matched(hit))
                         return@withContext hit
@@ -194,7 +196,7 @@ object MupaSongRecognizer {
                     triedWindow3 = true
                     val startIdx = (collected16k.size - TARGET_SAMPLE_RATE * 5).coerceAtLeast(SKIP_INITIAL_SAMPLES)
                     val slice = prepareCleanSlice(collected16k, fromIndex = startIdx)
-                    val hit = runCatching { matchPcm16k(slice) }.getOrNull()
+                    val hit = runSuspendCatching { matchPcm16k(slice) }.getOrNull()
                     if (hit != null) {
                         onPhase(SongRecognitionPhase.Matched(hit))
                         return@withContext hit
@@ -220,7 +222,7 @@ object MupaSongRecognizer {
 
         onPhase(SongRecognitionPhase.Matching("Mencocokkan rekaman penuh..."))
         val fullClean = prepareCleanSlice(collected16k, fromIndex = SKIP_INITIAL_SAMPLES)
-        val finalMatch = runCatching { matchPcm16k(fullClean) }.getOrElse { err ->
+        val finalMatch = runSuspendCatching { matchPcm16k(fullClean) }.getOrElse { err ->
             onPhase(SongRecognitionPhase.Failed(err.message ?: "Gagal menghubungi layanan pengenal lagu."))
             return@withContext null
         }
@@ -323,7 +325,7 @@ object MupaSongRecognizer {
 
         val encoded = java.net.URLEncoder.encode(cleaned, "UTF-8")
         val url = "https://lrclib.net/api/search?q=$encoded"
-        val body = runCatching {
+        val body = runSuspendCatching {
             val client = sharedHttpClient
             if (client != null) {
                 val req = Request.Builder()
@@ -331,8 +333,8 @@ object MupaSongRecognizer {
                     .header("User-Agent", "Mupa/6.1.0 (Android)")
                     .get()
                     .build()
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@runCatching null
+                client.newCall(req).awaitResponse().use { resp ->
+                    if (!resp.isSuccessful) return@runSuspendCatching null
                     resp.body?.string()
                 }
             } else {
@@ -409,7 +411,7 @@ object MupaSongRecognizer {
     internal fun generateSignatureFromPcm16k(pcm: ShortArray): String =
         SignatureState().process(pcm)
 
-    private fun matchPcm16k(pcm: ShortArray): RecognizedSongMatch? {
+    private suspend fun matchPcm16k(pcm: ShortArray): RecognizedSongMatch? {
         val signatureUri = generateSignatureFromPcm16k(pcm)
         val sampleMs = ((pcm.size.toLong() * 1000L) / TARGET_SAMPLE_RATE).coerceAtLeast(1000L)
         val timestamp = System.currentTimeMillis() / 1000L
@@ -448,7 +450,7 @@ object MupaSongRecognizer {
                 .header("Content-Language", "en_US")
                 .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
-            client.newCall(req).execute().use { resp ->
+            client.newCall(req).awaitResponse().use { resp ->
                 if (resp.code == 429) error("Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.")
                 if (!resp.isSuccessful) return null
                 resp.body?.string().orEmpty()

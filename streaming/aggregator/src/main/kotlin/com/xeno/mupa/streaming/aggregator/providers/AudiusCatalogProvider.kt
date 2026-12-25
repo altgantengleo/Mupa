@@ -8,6 +8,7 @@ import com.xeno.mupa.streaming.api.ExtendedCollectionCatalogProvider
 import com.xeno.mupa.streaming.api.RemoteAlbumItem
 import com.xeno.mupa.streaming.api.RemotePublicPlaylistItem
 import com.xeno.mupa.streaming.api.StreamingError
+import com.xeno.mupa.streaming.api.awaitResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -109,14 +110,14 @@ class AudiusCatalogProvider(
             )
         }
 
-    private fun fetchJson(url: String): Result<String> {
+    private suspend fun fetchJson(url: String): Result<String> {
         val req = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
             .get()
             .build()
         return try {
-            httpClient.newCall(req).execute().use { resp ->
+            httpClient.newCall(req).awaitResponse().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 when (resp.code) {
                     in 200..299 -> Result.success(body)

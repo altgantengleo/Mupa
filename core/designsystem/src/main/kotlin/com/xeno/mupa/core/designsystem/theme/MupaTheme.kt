@@ -17,6 +17,9 @@ import com.xeno.mupa.core.model.MupaThemePreset
 @Immutable
 data class MupaAppearance(
     val glassStyle: GlassStyle = GlassStyle.SOLID,
+    val crystalFrostIntensity: Float = 0.50f,
+    val crystalTintIntensity: Float = 0.50f,
+    val crystalGlareProtection: Float = 0.50f,
     val themePreset: MupaThemePreset = MupaThemePreset.AMBER,
     val isOledMode: Boolean = false,
     val isUltraDynamicEnabled: Boolean = true,

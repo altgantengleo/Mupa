@@ -7,6 +7,9 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.xeno.mupa.BuildConfig
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -173,7 +176,7 @@ object MupaGitHubUpdater {
                         // v5.6.0 Fix: SELALU cek /releases/latest meskipun update.json ada di repo,
                         // agar rilis terbaru di GitHub Releases (mis. v3.2.0) tidak tertutup update.json lama (v2.6.0)!
                         // Jika GitHub API kena rate-limit 403, tetap aman fallback ke manifestRelease.
-                        val apiRes = runCatching {
+                        val apiRes = runSuspendCatching {
                             fetchJsonObject(LATEST_API_URL)?.let { parseGitHubRelease(it) }
                         }
                         if (apiRes.isFailure && manifestRelease == null) {
@@ -202,6 +205,8 @@ object MupaGitHubUpdater {
                     latestTag = candidate.tagName,
                 )
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (t: Throwable) {
             MupaUpdateCheckResult.Error(
                 t.message?.takeIf { it.isNotBlank() } ?: "Gagal memeriksa pembaruan",
@@ -237,13 +242,13 @@ object MupaGitHubUpdater {
         return manifestInfo ?: github
     }
 
-    private fun fetchStaticUpdateManifest(): ManifestFetchOutcome? {
+    private suspend fun fetchStaticUpdateManifest(): ManifestFetchOutcome? {
         // Prioritaskan raw.githubusercontent.com terlebih dahulu dengan cache-buster 5 menit agar
         // pembaruan rilis langsung terbaca (tidak tertahan cache CDN jsDelivr 12-24 jam).
         val bucket = System.currentTimeMillis() / (5L * 60L * 1000L)
         val urls = listOf("$UPDATE_JSON_RAW_URL?t=$bucket", UPDATE_JSON_CDN_URL)
         for (url in urls) {
-            val obj = runCatching { fetchJsonObject(url) }.getOrNull() ?: continue
+            val obj = runSuspendCatching { fetchJsonObject(url) }.getOrNull() ?: continue
             if (!obj.optBoolean("enabled", true)) {
                 return ManifestFetchOutcome.Disabled
             }
@@ -329,7 +334,7 @@ object MupaGitHubUpdater {
                     .header("User-Agent", "Mupa-Android/${BuildConfig.VERSION_NAME}")
                     .build()
 
-                activeHttpClient().newCall(request).execute().use { response ->
+                activeHttpClient().newCall(request).awaitResponse().use { response ->
                     if (!response.isSuccessful) {
                         throw IllegalStateException("Unduhan gagal (HTTP ${response.code})")
                     }
@@ -353,6 +358,8 @@ object MupaGitHubUpdater {
                     }
                 }
                 return@withContext Result.success(targetFile)
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (t: Throwable) {
                 lastError = t
             }
@@ -446,13 +453,13 @@ object MupaGitHubUpdater {
         return cleaned.split('.').mapNotNull { it.toIntOrNull() }
     }
 
-    private fun fetchJsonObject(url: String): JSONObject? {
+    private suspend fun fetchJsonObject(url: String): JSONObject? {
         val req = Request.Builder()
             .url(url)
             .header("Accept", "application/json, application/vnd.github+json")
             .header("User-Agent", "Mupa-Android/${BuildConfig.VERSION_NAME}")
             .build()
-        activeHttpClient().newCall(req).execute().use { res ->
+        activeHttpClient().newCall(req).awaitResponse().use { res ->
             if (res.code == 404) return null
             if (!res.isSuccessful) {
                 throw IllegalStateException("HTTP ${res.code}")
@@ -462,13 +469,13 @@ object MupaGitHubUpdater {
         }
     }
 
-    private fun fetchNewestFromReleasesList(): GitHubReleaseInfo? {
+    private suspend fun fetchNewestFromReleasesList(): GitHubReleaseInfo? {
         val req = Request.Builder()
             .url(ALL_RELEASES_API_URL)
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "Mupa-Android/${BuildConfig.VERSION_NAME}")
             .build()
-        activeHttpClient().newCall(req).execute().use { res ->
+        activeHttpClient().newCall(req).awaitResponse().use { res ->
             if (!res.isSuccessful) {
                 if (res.code == 404) return null
                 throw IllegalStateException("GitHub API HTTP ${res.code}")

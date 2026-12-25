@@ -43,7 +43,6 @@ include(":streaming:jiosaavn")
 include(":streaming:aggregator")
 include(":playback")
 include(":engine:local")
-include(":shared")
 if (file("admin").exists()) {
     include(":admin")
 }

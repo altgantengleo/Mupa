@@ -7,6 +7,8 @@ import com.xeno.mupa.streaming.aggregator.CrossProviderTrackMatcher
 import com.xeno.mupa.streaming.api.StreamLookupRequest
 import com.xeno.mupa.streaming.api.StreamingAudioProvider
 import com.xeno.mupa.streaming.api.StreamingError
+import com.xeno.mupa.streaming.api.awaitResponse
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -273,7 +275,7 @@ class MonochromeLosslessProvider(
             ?.takeIf { it.startsWith("http", ignoreCase = true) }
     }.getOrNull()
 
-    private fun executeGet(url: String, token: String): Result<String> {
+    private suspend fun executeGet(url: String, token: String): Result<String> {
         val reqBuilder = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
@@ -282,7 +284,7 @@ class MonochromeLosslessProvider(
             reqBuilder.header("Authorization", "Bearer $token")
         }
         return try {
-            fastClient.newCall(reqBuilder.build()).execute().use { resp ->
+            fastClient.newCall(reqBuilder.build()).awaitResponse().use { resp ->
                 if (resp.code == 429) {
                     return Result.failure(StreamingError.RateLimited())
                 }
@@ -296,12 +298,14 @@ class MonochromeLosslessProvider(
                 if (body.isBlank()) Result.failure(StreamingError.ParseError("Body kosong"))
                 else Result.success(body)
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (t: Throwable) {
             Result.failure(StreamingError.Network("Gagal menghubungi server Lossless: ${t.message}", t))
         }
     }
 
-    private fun probeStreamRange(url: String, token: String): Int {
+    private suspend fun probeStreamRange(url: String, token: String): Int {
         val reqBuilder = Request.Builder()
             .url(url)
             .header("Range", "bytes=0-31")
@@ -310,7 +314,7 @@ class MonochromeLosslessProvider(
             reqBuilder.header("Authorization", "Bearer $token")
         }
         return try {
-            fastClient.newCall(reqBuilder.build()).execute().use { resp ->
+            fastClient.newCall(reqBuilder.build()).awaitResponse().use { resp ->
                 if (!resp.isSuccessful) return resp.code
                 val ct = resp.header("Content-Type")?.lowercase().orEmpty()
                 if (ct.startsWith("text/") || ct.contains("json")) return 415
@@ -322,6 +326,8 @@ class MonochromeLosslessProvider(
                     bytes[3] == 'C'.code.toByte()
                 if (isFlacMagic || ct.contains("audio/") || ct.contains("octet-stream")) resp.code else 415
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Throwable) {
             0
         }

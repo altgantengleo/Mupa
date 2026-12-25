@@ -86,6 +86,10 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import androidx.compose.ui.text.drawText
@@ -282,16 +286,16 @@ fun MupaWrappedStoryDialog(
         label = "wrappedEditorialAccent",
     )
 
-    // v4.6.0 GPU Diet: throttle clock ke ~30 fps (hemat 4x GPU fill-rate di layar 120 Hz, vinyl & EQ tetap mulus!)
-    var clockNanos by remember { mutableLongStateOf(System.nanoTime()) }
+    // v4.6.0 GPU Diet + v8.1.1 Hardening: berhenti total saat paused (0 wakeup/CPU) & lanjut halus tanpa lompat
+    var clockNanos by remember { mutableLongStateOf(0L) }
     LaunchedEffect(isPaused) {
+        if (isPaused) return@LaunchedEffect
+        var lastNanos = System.nanoTime()
         while (true) {
-            if (!isPaused) {
-                clockNanos = System.nanoTime()
-                delay(33L)
-            } else {
-                delay(80L)
-            }
+            delay(33L)
+            val now = System.nanoTime()
+            clockNanos += (now - lastNanos).coerceIn(0L, 100_000_000L)
+            lastNanos = now
         }
     }
 
@@ -300,19 +304,26 @@ fun MupaWrappedStoryDialog(
         beatEnterAnim.animateTo(1f, tween(durationMillis = 820, easing = EditorialEase))
     }
 
+    var lastBeatForBar by remember { mutableIntStateOf(currentBeat) }
     LaunchedEffect(currentBeat, isPaused) {
+        if (lastBeatForBar != currentBeat) {
+            lastBeatForBar = currentBeat
+            beatBarProgress.snapTo(0f)
+        }
         if (currentBeat >= BEAT_COUNT - 1) {
             beatBarProgress.snapTo(1f)
             return@LaunchedEffect
         }
+        if (isPaused) return@LaunchedEffect
         if (beatBarProgress.value >= 0.99f) beatBarProgress.snapTo(0f)
-        while (!isPaused && beatBarProgress.value < 1f) {
+        while (beatBarProgress.value < 1f) {
             val stepMs = 40L
             delay(stepMs)
             val next = (beatBarProgress.value + stepMs.toFloat() / BEAT_DURATION_MS).coerceAtMost(1f)
             beatBarProgress.snapTo(next)
             if (next >= 1f) {
                 currentBeat = (currentBeat + 1).coerceAtMost(BEAT_COUNT - 1)
+                lastBeatForBar = currentBeat
                 beatBarProgress.snapTo(0f)
                 break
             }
@@ -362,6 +373,7 @@ fun MupaWrappedStoryDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .testTag("wrapped_story_root")
                 .background(ObsidianCanvas)
                 .mupaDotMatrix()
                 .drawBehind {
@@ -425,6 +437,9 @@ fun MupaWrappedStoryDialog(
                             tryAwaitRelease()
                             isPaused = false
                         },
+                        onLongPress = {
+                            // Tahan lama = jeda baca tanpa melompati beat saat jari dilepas
+                        },
                         onTap = { pos ->
                             if (pos.x < size.width * 0.30f) prevBeat() else nextBeat()
                         },
@@ -454,7 +469,11 @@ fun MupaWrappedStoryDialog(
                                 .weight(1f)
                                 .height(2.5.dp)
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.16f)),
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .testTag("wrapped_beat_progress_$i")
+                                .semantics {
+                                    progressBarRangeInfo = ProgressBarRangeInfo(fill.coerceIn(0f, 1f), 0f..1f)
+                                },
                         ) {
                             Box(
                                 modifier = Modifier

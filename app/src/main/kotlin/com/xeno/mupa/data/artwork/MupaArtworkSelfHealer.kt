@@ -7,6 +7,8 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import com.xeno.mupa.data.favorites.FavoritesRepository
 import com.xeno.mupa.data.local.LocalLibraryRepository
 import com.xeno.mupa.data.offline.OfflineDownloadRepository
@@ -331,14 +333,14 @@ class MupaArtworkSelfHealer @Inject constructor(
 
     private suspend fun fetchDeezerTrackCoverUrl(deezerNumericId: String): String? =
         withTimeoutOrNull(5_000L) {
-            runCatching {
+            runSuspendCatching {
                 val req = Request.Builder()
                     .url("https://api.deezer.com/track/$deezerNumericId")
                     .header("Accept", "application/json")
                     .get()
                     .build()
-                okHttpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@runCatching null
+                okHttpClient.newCall(req).awaitResponse().use { resp ->
+                    if (!resp.isSuccessful) return@runSuspendCatching null
                     val body = resp.body?.string().orEmpty()
                     parseDeezerCoverUrl(body)
                 }

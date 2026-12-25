@@ -181,4 +181,46 @@ class FiveBandEqualizerProcessorTest {
         eq.queueInput(tail)
         assertTrue("Should return cleanly to zero-copy bypass once settled", eq.isFlatOrDisabled())
     }
+
+    @Test
+    fun sampleRateHzFieldIsVolatileAndRecomputesCoeffsAcrossRates() {
+        val field = FiveBandEqualizerProcessor::class.java.getDeclaredField("sampleRateHz")
+        assertTrue(
+            "sampleRateHz must be @Volatile for safe audio-thread -> UI-thread visibility",
+            java.lang.reflect.Modifier.isVolatile(field.modifiers),
+        )
+
+        val eq = FiveBandEqualizerProcessor()
+        eq.configure(AudioProcessor.AudioFormat(44_100, 1, C.ENCODING_PCM_FLOAT))
+        eq.setBandGains(listOf(6f, 0f, 0f, 0f, 0f))
+        eq.setSubBassPunchDb(4f)
+        eq.flush()
+
+        val buf44 = ByteBuffer.allocateDirect(256 * 4).order(ByteOrder.nativeOrder())
+        for (i in 0 until 256) {
+            buf44.putFloat((sin(2.0 * PI * 60.0 * i / 44_100.0) * 0.2).toFloat())
+        }
+        buf44.flip()
+        eq.queueInput(buf44)
+        val out44 = eq.output.order(ByteOrder.nativeOrder())
+        while (out44.hasRemaining()) {
+            assertTrue(out44.float.isFinite())
+        }
+
+        eq.configure(AudioProcessor.AudioFormat(96_000, 1, C.ENCODING_PCM_FLOAT))
+        eq.setBandGains(listOf(6f, 0f, 0f, 0f, 0f))
+        eq.setSubBassPunchDb(4f)
+        eq.flush()
+
+        val buf96 = ByteBuffer.allocateDirect(256 * 4).order(ByteOrder.nativeOrder())
+        for (i in 0 until 256) {
+            buf96.putFloat((sin(2.0 * PI * 60.0 * i / 96_000.0) * 0.2).toFloat())
+        }
+        buf96.flip()
+        eq.queueInput(buf96)
+        val out96 = eq.output.order(ByteOrder.nativeOrder())
+        while (out96.hasRemaining()) {
+            assertTrue(out96.float.isFinite())
+        }
+    }
 }

@@ -6,6 +6,7 @@ import com.xeno.mupa.core.model.MupaSearchRegionConfig
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.api.CatalogProvider
 import com.xeno.mupa.streaming.api.StreamingError
+import com.xeno.mupa.streaming.api.awaitResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -147,7 +148,7 @@ class ItunesCatalogProvider(
             )
         }
 
-    private fun resolveOfficialArtistId(artistId: String, artistName: String): String? {
+    private suspend fun resolveOfficialArtistId(artistId: String, artistName: String): String? {
         val direct = artistId.removePrefix("it_artist_").takeIf { it.all(Char::isDigit) && it.isNotEmpty() }
         if (direct != null) return direct
         val trimmed = artistName.trim()
@@ -207,7 +208,7 @@ class ItunesCatalogProvider(
             )
         }
 
-    private fun fetchJson(url: String): Result<String> {
+    private suspend fun fetchJson(url: String): Result<String> {
         val hl = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion.hl
         val req = Request.Builder()
             .url(url)
@@ -216,7 +217,7 @@ class ItunesCatalogProvider(
             .get()
             .build()
         return try {
-            httpClient.newCall(req).execute().use { resp ->
+            httpClient.newCall(req).awaitResponse().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 when (resp.code) {
                     in 200..299 -> Result.success(body)

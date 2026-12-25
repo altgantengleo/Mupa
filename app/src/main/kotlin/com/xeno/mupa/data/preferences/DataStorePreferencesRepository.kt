@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -61,6 +62,9 @@ class DataStorePreferencesRepository @Inject constructor(
                 favoriteArtistIds = prefs[KEY_FAVORITE_ARTIST_IDS] ?: emptySet(),
                 followedArtistIds = prefs[KEY_FOLLOWED_ARTIST_IDS] ?: emptySet(),
                 glassStyle = glassStyle,
+                crystalFrostIntensity = (prefs[KEY_CRYSTAL_FROST] ?: 0.50f).let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0.50f },
+                crystalTintIntensity = (prefs[KEY_CRYSTAL_TINT] ?: 0.50f).let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0.50f },
+                crystalGlareProtection = (prefs[KEY_CRYSTAL_GLARE] ?: 0.50f).let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0.50f },
                 themePreset = themePreset,
                 fullPlayerStyle = fullPlayerStyle,
                 topSheetStyle = topSheetStyle,
@@ -121,6 +125,21 @@ class DataStorePreferencesRepository @Inject constructor(
     override suspend fun setGlassStyle(style: GlassStyle) {
         dataStore.edit { prefs ->
             prefs[KEY_GLASS_STYLE] = style.name
+        }
+    }
+
+    override suspend fun setCrystalGlassTuning(
+        frostIntensity: Float,
+        tintIntensity: Float,
+        glareProtection: Float,
+    ) {
+        val safeFrost = if (frostIntensity.isFinite()) frostIntensity.coerceIn(0f, 1f) else 0.50f
+        val safeTint = if (tintIntensity.isFinite()) tintIntensity.coerceIn(0f, 1f) else 0.50f
+        val safeGlare = if (glareProtection.isFinite()) glareProtection.coerceIn(0f, 1f) else 0.50f
+        dataStore.edit { prefs ->
+            prefs[KEY_CRYSTAL_FROST] = safeFrost
+            prefs[KEY_CRYSTAL_TINT] = safeTint
+            prefs[KEY_CRYSTAL_GLARE] = safeGlare
         }
     }
 
@@ -320,6 +339,9 @@ class DataStorePreferencesRepository @Inject constructor(
         val KEY_FAVORITE_ARTIST_IDS = stringSetPreferencesKey("favorite_artist_ids")
         val KEY_FOLLOWED_ARTIST_IDS = stringSetPreferencesKey("followed_artist_ids")
         val KEY_GLASS_STYLE = stringPreferencesKey("glass_style")
+        val KEY_CRYSTAL_FROST = floatPreferencesKey("crystal_frost_intensity")
+        val KEY_CRYSTAL_TINT = floatPreferencesKey("crystal_tint_intensity")
+        val KEY_CRYSTAL_GLARE = floatPreferencesKey("crystal_glare_protection")
         val KEY_THEME_PRESET = stringPreferencesKey("theme_preset")
         val KEY_FULL_PLAYER_STYLE = stringPreferencesKey("full_player_style")
         val KEY_TOP_SHEET_STYLE = stringPreferencesKey("top_sheet_style")

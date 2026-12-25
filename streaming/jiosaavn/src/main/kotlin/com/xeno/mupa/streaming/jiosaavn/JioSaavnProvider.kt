@@ -5,6 +5,7 @@ import com.xeno.mupa.streaming.api.AudioQualityPreference
 import com.xeno.mupa.streaming.api.StreamLookupRequest
 import com.xeno.mupa.streaming.api.StreamingAudioProvider
 import com.xeno.mupa.streaming.api.StreamingError
+import com.xeno.mupa.streaming.api.awaitResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -60,7 +61,7 @@ class JioSaavnProvider(
                 .build()
 
             val raw = try {
-                httpClient.newCall(httpReq).execute().use { resp ->
+                httpClient.newCall(httpReq).awaitResponse().use { resp ->
                     val text = resp.body?.string().orEmpty()
                     when (resp.code) {
                         in 200..299 -> Result.success(text)

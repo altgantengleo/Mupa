@@ -8,6 +8,7 @@ import com.xeno.mupa.streaming.api.CatalogProvider
 import com.xeno.mupa.streaming.api.ExtendedCollectionCatalogProvider
 import com.xeno.mupa.streaming.api.RemotePublicPlaylistItem
 import com.xeno.mupa.streaming.api.StreamingError
+import com.xeno.mupa.streaming.api.awaitResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -154,7 +155,7 @@ class DeezerCatalogProvider(
      * Memastikan ID artis Deezer benar-benar milik artis asli (cocok nama + nb_fan tertinggi),
      * bukan klon/uploader kecil dengan nama mirip.
      */
-    private fun resolveVerifiedArtistId(artistId: String, artistName: String): String? {
+    private suspend fun resolveVerifiedArtistId(artistId: String, artistName: String): String? {
         val direct = artistId.removePrefix("dz_artist_").takeIf { it.all(Char::isDigit) && it.isNotEmpty() }
         if (direct != null) return direct
         val trimmed = artistName.trim()
@@ -242,14 +243,14 @@ class DeezerCatalogProvider(
             )
         }
 
-    private fun fetchJson(url: String): Result<String> {
+    private suspend fun fetchJson(url: String): Result<String> {
         val req = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
             .get()
             .build()
         return try {
-            httpClient.newCall(req).execute().use { resp ->
+            httpClient.newCall(req).awaitResponse().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 when (resp.code) {
                     in 200..299 -> Result.success(body)

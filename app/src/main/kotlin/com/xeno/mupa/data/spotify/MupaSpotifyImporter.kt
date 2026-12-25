@@ -6,6 +6,8 @@ import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.data.favorites.FavoritesRepository
 import com.xeno.mupa.data.playlists.MupaUserPlaylist
 import com.xeno.mupa.data.playlists.UserPlaylistStore
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -276,7 +278,7 @@ class MupaSpotifyImporter @Inject constructor(
                 val guessTag = if (libraryQ.guessed) "g" else "r"
                 val triedKey = "pf|$token|$ctTag|${libraryQ.hash}|$guessTag"
                 if (session.isTried(triedKey)) continue
-                val firstPage = runCatching {
+                val firstPage = runSuspendCatching {
                     runPathfinderQuery(token, headers, libraryQ, buildLibraryVariables(libraryQ, offset = 0))
                 }.getOrNull()
                 if (firstPage == null) {
@@ -361,7 +363,7 @@ class MupaSpotifyImporter @Inject constructor(
                 .header("Accept-Language", "en-US,en;q=0.9,id;q=0.8")
                 .header("Referer", "https://open.spotify.com/")
                 .build()
-            val html = okHttpClient.newCall(req).execute().use { resp ->
+            val html = okHttpClient.newCall(req).awaitResponse().use { resp ->
                 if (!resp.isSuccessful) {
                     throw IllegalStateException("Gagal membaca tautan Spotify (HTTP ${resp.code}). Pastikan playlist bersifat publik.")
                 }
@@ -695,7 +697,7 @@ class MupaSpotifyImporter @Inject constructor(
             var offset = 0
             val pageSize = 50
             for (page in 0 until 20) {
-                val res = runCatching {
+                val res = runSuspendCatching {
                     runPathfinderQuery(token, headers, libraryQ, buildLibraryVariables(libraryQ, offset))
                 }.getOrNull() ?: break
                 val beforeSize = collected.size
@@ -734,7 +736,7 @@ class MupaSpotifyImporter @Inject constructor(
                 val uri = if (playlist.isLiked) null else "spotify:playlist:${playlist.id}"
                 for (page in 0 until 40) {
                     val vars = buildTrackVariables(query, uri, offset, pageSize)
-                    val res = runCatching {
+                    val res = runSuspendCatching {
                         runPathfinderQuery(token, headers, query, vars)
                     }.getOrNull() ?: break
                     val pageTracks = mutableListOf<SpotifyRemoteTrack>()
@@ -748,7 +750,7 @@ class MupaSpotifyImporter @Inject constructor(
             }
     }
 
-    private fun runPathfinderQuery(
+    private suspend fun runPathfinderQuery(
         token: String,
         sessionHeaders: Map<String, String>,
         query: SpotifyWebQuery,
@@ -790,20 +792,20 @@ class MupaSpotifyImporter @Inject constructor(
                 .get()
         }
 
-        return okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+        return okHttpClient.newCall(reqBuilder.build()).awaitResponse().use { resp ->
             if (!resp.isSuccessful) return null
             val body = resp.body?.string().orEmpty()
             runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
         }
     }
 
-    private fun getSpotifyResponse(url: String, headers: Map<String, String>): Pair<Int, JsonObject?> {
+    private suspend fun getSpotifyResponse(url: String, headers: Map<String, String>): Pair<Int, JsonObject?> {
         val reqBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", DESKTOP_UA)
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
-        return runCatching {
-            okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+        return runSuspendCatching {
+            okHttpClient.newCall(reqBuilder.build()).awaitResponse().use { resp ->
                 if (!resp.isSuccessful) return@use resp.code to null
                 val parsed = runCatching { json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject }.getOrNull()
                 resp.code to parsed
@@ -811,16 +813,16 @@ class MupaSpotifyImporter @Inject constructor(
         }.getOrDefault(0 to null)
     }
 
-    private fun getSpotifyJson(url: String, headers: Map<String, String>): JsonObject? =
+    private suspend fun getSpotifyJson(url: String, headers: Map<String, String>): JsonObject? =
         getSpotifyResponse(url, headers).second
 
-    private fun resolveShortLink(url: String): String? = runCatching {
+    private suspend fun resolveShortLink(url: String): String? = runSuspendCatching {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", DESKTOP_UA)
             .header("Accept", "text/html,application/xhtml+xml")
             .build()
-        okHttpClient.newCall(req).execute().use { resp ->
+        okHttpClient.newCall(req).awaitResponse().use { resp ->
             val finalUrl = resp.request.url.toString()
             if (SPOTIFY_LINK_REGEX.containsMatchIn(finalUrl)) return finalUrl
             val body = resp.body?.string().orEmpty()

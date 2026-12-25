@@ -11,6 +11,8 @@ import com.xeno.mupa.streaming.api.CatalogProvider
 import com.xeno.mupa.streaming.api.ExtendedCollectionCatalogProvider
 import com.xeno.mupa.streaming.api.MupaStreamingDiagnostics
 import com.xeno.mupa.streaming.api.RemotePublicPlaylistItem
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -134,9 +136,9 @@ object ProviderPrewarmer {
             warmUrls.map { url ->
                 launch {
                     withTimeoutOrNull(3_000L) {
-                        runCatching {
+                        runSuspendCatching {
                             val req = Request.Builder().url(url).head().build()
-                            client.newCall(req).execute().close()
+                            client.newCall(req).awaitResponse().close()
                         }
                     }
                 }
@@ -511,7 +513,7 @@ class MultiProviderCatalogAggregator(
         // 1. YouTube Music Native Search Suggestions (paling akurat & paling sering dicari di YTM)
         val extProvider = orderedProviders.filterIsInstance<ExtendedCollectionCatalogProvider>().firstOrNull()
         if (extProvider != null) {
-            val ytmNative = runCatching {
+            val ytmNative = runSuspendCatching {
                 withTimeoutOrNull(1_400L) { extProvider.fetchSearchSuggestions(trimmed, limit = limit + 3) }.orEmpty()
             }.getOrDefault(emptyList())
             val cleanedYtm = cleanAndRank(ytmNative)
@@ -520,7 +522,7 @@ class MultiProviderCatalogAggregator(
 
         // 2. Fallback Google Suggest jika YTM native tidak tersedia
         val client = suggestHttpClient ?: return@withContext emptyList()
-        runCatching {
+        runSuspendCatching {
             val region = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion
             val encoded = java.net.URLEncoder.encode(trimmed, "UTF-8")
             val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=${region.hl}&gl=${region.gl}&q=$encoded"
@@ -529,8 +531,8 @@ class MultiProviderCatalogAggregator(
                 .header("Accept", "application/json")
                 .get()
                 .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching emptyList()
+            client.newCall(req).awaitResponse().use { resp ->
+                if (!resp.isSuccessful) return@runSuspendCatching emptyList()
                 val raw = resp.body?.string().orEmpty()
                 val parsed = parseGoogleSuggestArray(raw)
                 cleanAndRank(parsed)
@@ -553,13 +555,13 @@ class MultiProviderCatalogAggregator(
         val compactOrig = cleanOrig.replace(" ", "")
         if (compactOrig.length < 4) return@withContext null
 
-        runCatching {
+        runSuspendCatching {
             val region = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion
             val encoded = java.net.URLEncoder.encode(trimmed, "UTF-8")
             val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=${region.hl}&gl=${region.gl}&q=$encoded"
             val req = Request.Builder().url(url).header("Accept", "application/json").get().build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching null
+            client.newCall(req).awaitResponse().use { resp ->
+                if (!resp.isSuccessful) return@runSuspendCatching null
                 val raw = resp.body?.string().orEmpty()
                 val suggestions = parseGoogleSuggestArray(raw)
                 val noiseSuffix = Regex(
@@ -578,7 +580,7 @@ class MultiProviderCatalogAggregator(
                     if (compactCand == compactOrig ||
                         (compactOrig.length >= 6 && editDistanceBounded(compactCand, compactOrig, 2) <= 2)
                     ) {
-                        return@runCatching stripped
+                        return@runSuspendCatching stripped
                     }
                 }
                 null
@@ -1457,19 +1459,19 @@ class MultiProviderCatalogAggregator(
 
         coroutineScope {
             val geniusDeferred = async {
-                runCatching {
+                runSuspendCatching {
                     val req = Request.Builder()
                         .url("https://genius.com/api/search/multi?per_page=5&q=$encoded")
                         .header("Accept", "application/json")
                         .header("User-Agent", "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36")
                         .get()
                         .build()
-                    client.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) return@runCatching emptyList()
+                    client.newCall(req).awaitResponse().use { resp ->
+                        if (!resp.isSuccessful) return@runSuspendCatching emptyList()
                         val body = resp.body?.string().orEmpty()
                         val root = lyricJson.parseToJsonElement(body).jsonObject
                         val sections = root["response"]?.jsonObject?.get("sections")?.jsonArray
-                            ?: return@runCatching emptyList()
+                            ?: return@runSuspendCatching emptyList()
                         val lyricHits = ArrayList<String>()
                         val songHits = ArrayList<String>()
                         for (secEl in sections) {
@@ -1495,15 +1497,15 @@ class MultiProviderCatalogAggregator(
             }
 
             val lrclibDeferred = async {
-                runCatching {
+                runSuspendCatching {
                     val req = Request.Builder()
                         .url("https://lrclib.net/api/search?q=$encoded")
                         .header("Accept", "application/json")
                         .header("User-Agent", "Mupa/3.8 (Android)")
                         .get()
                         .build()
-                    client.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) return@runCatching emptyList()
+                    client.newCall(req).awaitResponse().use { resp ->
+                        if (!resp.isSuccessful) return@runSuspendCatching emptyList()
                         val body = resp.body?.string().orEmpty()
                         val arr = lyricJson.parseToJsonElement(body).jsonArray
                         val snippetWords = cleanSnippet.lowercase().split(' ').filter { it.length >= 3 }.toSet()

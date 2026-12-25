@@ -138,6 +138,12 @@ class MupaV59SpotifyProTest {
             val recent = repo.parseRecentlyPlayed(recentRoot)
             assertEquals(1, recent.size) // Deduplikasi otomatis
             assertEquals("sp_r1", recent[0].id)
+            assertTrue(
+                "Dedicated refreshHttpClient must use longer timeouts than 2.5s Home card client",
+                repo.refreshHttpClient.callTimeoutMillis >= 10_000 &&
+                    repo.refreshHttpClient.connectTimeoutMillis >= 8_000 &&
+                    repo.httpClient.callTimeoutMillis == 2_500,
+            )
         } finally {
             dir.deleteRecursively()
         }

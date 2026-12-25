@@ -3,6 +3,8 @@ package com.xeno.mupa.data.offline
 import android.content.Context
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import com.xeno.mupa.data.local.LocalLibraryRepository
 import com.xeno.mupa.data.lyrics.LyricsRepository
 import com.xeno.mupa.data.lyrics.OfflineLyricsStore
@@ -448,7 +450,7 @@ class OfflineDownloadRepository @Inject constructor(
                     val coverDeferred = async(Dispatchers.IO) { downloadCoverQuietly(track.artworkUrl, safeName) }
                     val eagerLyricsJob = if (isSingleMode) {
                         ioScope.launch {
-                            runCatching {
+                            runSuspendCatching {
                                 lyricsRepository.fetchBestLyricsForOffline(track, timeoutMs = 6_500L)
                             }
                         }
@@ -483,7 +485,7 @@ class OfflineDownloadRepository @Inject constructor(
                                 if (peekNext != null && preResolvedTrackId != peekNext.id) {
                                     preResolvedTrackId = peekNext.id
                                     preResolvedDeferred = ioScope.async {
-                                        runCatching {
+                                        runSuspendCatching {
                                             resolveTrackStreamPaced(peekNext, forceRefresh = false)
                                         }.getOrNull()
                                     }
@@ -552,11 +554,11 @@ class OfflineDownloadRepository @Inject constructor(
                             trackOk = true
                             if (nextItem.showFeedback) showToast("Tersimpan offline: ${track.title}")
                             if (eagerLyricsJob != null) {
-                                runCatching { withTimeoutOrNull(750L) { eagerLyricsJob.join() } }
+                                runSuspendCatching { withTimeoutOrNull(750L) { eagerLyricsJob.join() } }
                             } else {
                                 ioScope.launch {
                                     lyricsBackfillSemaphore.withPermit {
-                                        runCatching {
+                                        runSuspendCatching {
                                             lyricsRepository.fetchBestLyricsForOffline(track, timeoutMs = 6_500L)
                                         }
                                     }
@@ -724,7 +726,7 @@ class OfflineDownloadRepository @Inject constructor(
                 .apply { headers.forEach { (k, v) -> header(k, v) } }
                 .build()
 
-            downloadHttpClient.newCall(probeReq).execute().use { resp ->
+            downloadHttpClient.newCall(probeReq).awaitResponse().use { resp ->
                 if (!resp.isSuccessful) error("HTTP ${resp.code}")
                 if (resp.code == 206) {
                     supportsRange = true
@@ -769,14 +771,14 @@ class OfflineDownloadRepository @Inject constructor(
                             var lastErr: Throwable? = null
                             while (chunkAttempt < 2 && !chunkOk) {
                                 var chunkWrittenThisAttempt = 0L
-                                val res = runCatching {
+                                val res = runSuspendCatching {
                                     val segReq = Request.Builder()
                                         .url(url)
                                         .header("Range", "bytes=$start-$end")
                                         .get()
                                         .apply { headers.forEach { (k, v) -> header(k, v) } }
                                         .build()
-                                    downloadHttpClient.newCall(segReq).execute().use { resp ->
+                                    downloadHttpClient.newCall(segReq).awaitResponse().use { resp ->
                                         if (resp.code != 206) error("Chunk $idx expected HTTP 206, got ${resp.code}")
                                         val cr = resp.header("Content-Range")
                                         if (cr != null && !cr.startsWith("bytes $start-", ignoreCase = true)) {
@@ -828,7 +830,7 @@ class OfflineDownloadRepository @Inject constructor(
         // Fallback streaming 1-koneksi dengan buffer 64 KB
         val reqBuilder = Request.Builder().url(url).get()
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
-        downloadHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+        downloadHttpClient.newCall(reqBuilder.build()).awaitResponse().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
             val body = resp.body ?: error("Body kosong")
             val total = body.contentLength()
@@ -890,7 +892,7 @@ class OfflineDownloadRepository @Inject constructor(
                     missing.map { tr ->
                         async(Dispatchers.IO) {
                             lyricsBackfillSemaphore.withPermit {
-                                runCatching {
+                                runSuspendCatching {
                                     lyricsRepository.fetchBestLyricsForOffline(tr, timeoutMs = 6_500L)
                                 }
                                 val done = doneCount.incrementAndGet()
@@ -940,18 +942,18 @@ class OfflineDownloadRepository @Inject constructor(
         offlineLyricsStore.clearAll()
     }
 
-    private fun downloadCoverQuietly(url: String?, safeName: String): String? {
+    private suspend fun downloadCoverQuietly(url: String?, safeName: String): String? {
         if (url.isNullOrBlank() || !url.startsWith("http")) return null
-        return runCatching {
+        return runSuspendCatching {
             val coverFile = File(coverDir, "$safeName.jpg")
-            if (coverFile.exists() && coverFile.length() > 256L) return@runCatching coverFile.absolutePath
+            if (coverFile.exists() && coverFile.length() > 256L) return@runSuspendCatching coverFile.absolutePath
             val req = Request.Builder().url(url).get().build()
-            okHttpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching null
-                val body = resp.body ?: return@runCatching null
+            okHttpClient.newCall(req).awaitResponse().use { resp ->
+                if (!resp.isSuccessful) return@runSuspendCatching null
+                val body = resp.body ?: return@runSuspendCatching null
                 val maxCoverBytes = 5 * 1024 * 1024
                 val contentLen = body.contentLength()
-                if (contentLen > maxCoverBytes) return@runCatching null
+                if (contentLen > maxCoverBytes) return@runSuspendCatching null
                 val out = java.io.ByteArrayOutputStream(minOf(contentLen.takeIf { it > 0 }?.toInt() ?: 65_536, maxCoverBytes))
                 val buf = ByteArray(8_192)
                 var total = 0
@@ -960,12 +962,12 @@ class OfflineDownloadRepository @Inject constructor(
                         val read = input.read(buf)
                         if (read <= 0) break
                         total += read
-                        if (total > maxCoverBytes) return@runCatching null
+                        if (total > maxCoverBytes) return@runSuspendCatching null
                         out.write(buf, 0, read)
                     }
                 }
                 val bytes = out.toByteArray()
-                if (bytes.size < 256) return@runCatching null
+                if (bytes.size < 256) return@runSuspendCatching null
                 coverFile.writeBytes(bytes)
                 coverFile.absolutePath
             }

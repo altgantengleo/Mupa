@@ -9,6 +9,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import android.os.Build
 import android.os.SystemClock
 import android.util.Base64
@@ -173,7 +175,7 @@ object MupaPulseReporter {
     ) {
         val role = if (MupaAdminBridge.isAdminInstalled(appContext)) "admin" else "user"
         withContext(Dispatchers.IO) {
-            runCatching {
+            runSuspendCatching {
                 val avatarKey = avatarPath?.let { p ->
                     val f = File(p)
                     if (f.exists()) "$p:${f.lastModified()}" else null
@@ -199,7 +201,7 @@ object MupaPulseReporter {
                     .header("Cache-Control", "no-cache")
                     .build()
 
-                client.newCall(req).execute().use { res ->
+                client.newCall(req).awaitResponse().use { res ->
                     if (res.isSuccessful) {
                         val ts = SystemClock.elapsedRealtime()
                         lastPingWriteElapsedMs = ts
@@ -218,7 +220,7 @@ object MupaPulseReporter {
 
     private suspend fun pollInboxRead(appContext: Context, base: String) {
         withContext(Dispatchers.IO) {
-            runCatching {
+            runSuspendCatching {
                 val id = URLEncoder.encode(getOrCreateAnonId(appContext), "UTF-8")
                 val req = Request.Builder()
                     .url("$base/inbox?id=$id")
@@ -226,7 +228,7 @@ object MupaPulseReporter {
                     .header("User-Agent", "Mupa-Android/${BuildConfig.VERSION_NAME}")
                     .header("Cache-Control", "no-cache")
                     .build()
-                client.newCall(req).execute().use { res ->
+                client.newCall(req).awaitResponse().use { res ->
                     if (res.isSuccessful) {
                         lastInboxReadElapsedMs = SystemClock.elapsedRealtime()
                         val bodyText = res.body?.string().orEmpty()

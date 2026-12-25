@@ -8,6 +8,7 @@ import com.xeno.mupa.data.local.LocalLibraryRepository
 import com.xeno.mupa.data.local.db.LyricsCacheDao
 import com.xeno.mupa.data.local.db.LyricsCacheEntity
 import com.xeno.mupa.streaming.api.StreamingError
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -460,7 +461,7 @@ class LyricsRepository internal constructor(
         coroutineScope {
             activeProviders.forEach { provider ->
                 launch(Dispatchers.IO) {
-                    val result = runCatching { provider.fetch(request) }.getOrElse { Result.failure(it) }
+                    val result = runSuspendCatching { provider.fetch(request) }.getOrElse { Result.failure(it) }
                     val doc = result.getOrNull()
                     val err = result.exceptionOrNull()
 

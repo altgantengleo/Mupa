@@ -1,6 +1,8 @@
 package com.xeno.mupa.data.streaming
 
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -59,14 +61,14 @@ class ListenBrainzClient @Inject constructor(
         if (token.length < 12) {
             return@withContext Result.failure(IllegalArgumentException("Token ListenBrainz terlalu pendek"))
         }
-        runCatching {
+        runSuspendCatching {
             val req = Request.Builder()
                 .url("$BASE_URL/1/validate-token")
                 .header("Authorization", "Token $token")
                 .header("User-Agent", USER_AGENT)
                 .get()
                 .build()
-            client.newCall(req).execute().use { resp ->
+            client.newCall(req).awaitResponse().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) error("HTTP ${resp.code}")
                 val obj = json.parseToJsonElement(body).jsonObject
@@ -151,13 +153,13 @@ class ListenBrainzClient @Inject constructor(
         if (cachedFreshReleases.isNotEmpty() && (now - freshReleasesFetchedAtMs) < FRESH_CACHE_TTL_MS) {
             return@withContext cachedFreshReleases.take(limit)
         }
-        val fetched = runCatching {
+        val fetched = runSuspendCatching {
             val req = Request.Builder()
                 .url("$BASE_URL/1/explore/fresh-releases/?days=$days&sort=release_date&past=true&future=false")
                 .header("User-Agent", USER_AGENT)
                 .get()
                 .build()
-            client.newCall(req).execute().use { resp ->
+            client.newCall(req).awaitResponse().use { resp ->
                 if (!resp.isSuccessful) return@use emptyList()
                 val body = resp.body?.string().orEmpty()
                 val releases = json.parseToJsonElement(body).jsonObject["payload"]
@@ -201,7 +203,7 @@ class ListenBrainzClient @Inject constructor(
     ): Pair<String, List<TrackSeedQuery>>? = withContext(Dispatchers.IO) {
         val cleanUser = username.trim()
         if (cleanUser.isBlank()) return@withContext null
-        runCatching {
+        runSuspendCatching {
             val encodedUser = URLEncoder.encode(cleanUser, "UTF-8")
             val listReq = Request.Builder()
                 .url("$BASE_URL/1/user/$encodedUser/playlists/createdfor?count=10")
@@ -211,7 +213,7 @@ class ListenBrainzClient @Inject constructor(
                 }
                 .get()
                 .build()
-            val pickedPlaylist = client.newCall(listReq).execute().use { resp ->
+            val pickedPlaylist = client.newCall(listReq).awaitResponse().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val body = resp.body?.string().orEmpty()
                 val playlists = json.parseToJsonElement(body).jsonObject["playlists"]?.jsonArray.orEmpty()
@@ -225,7 +227,7 @@ class ListenBrainzClient @Inject constructor(
                 candidates.firstOrNull { it.first.contains("Weekly Exploration", ignoreCase = true) }
                     ?: candidates.firstOrNull { it.first.contains("Daily Jams", ignoreCase = true) }
                     ?: candidates.firstOrNull()
-            } ?: return@runCatching null
+            } ?: return@runSuspendCatching null
 
             val (plTitle, mbid) = pickedPlaylist
             val detailReq = Request.Builder()
@@ -236,7 +238,7 @@ class ListenBrainzClient @Inject constructor(
                 }
                 .get()
                 .build()
-            val seeds = client.newCall(detailReq).execute().use { resp ->
+            val seeds = client.newCall(detailReq).awaitResponse().use { resp ->
                 if (!resp.isSuccessful) return@use emptyList()
                 val body = resp.body?.string().orEmpty()
                 val tracks = json.parseToJsonElement(body).jsonObject["playlist"]
@@ -253,14 +255,14 @@ class ListenBrainzClient @Inject constructor(
         }.getOrNull()
     }
 
-    private fun postListenPayload(token: String, bodyJson: String): Result<Unit> = runCatching {
+    private suspend fun postListenPayload(token: String, bodyJson: String): Result<Unit> = runSuspendCatching {
         val req = Request.Builder()
             .url("$BASE_URL/1/submit-listens")
             .header("Authorization", "Token $token")
             .header("User-Agent", USER_AGENT)
             .post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
             .build()
-        client.newCall(req).execute().use { resp ->
+        client.newCall(req).awaitResponse().use { resp ->
             if (!resp.isSuccessful) error("ListenBrainz submit HTTP ${resp.code}")
         }
     }

@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
@@ -662,7 +664,7 @@ object MupaWidgetUpdater {
         }?.let { return it.art }
 
         // Prioritas #1: Coil SingletonImageLoader (hit RAM cache 0ms + 384MB Disk cache offline + semua format WebP/AVIF/content/file/http!)
-        val fromCoil = runCatching {
+        val fromCoil = runSuspendCatching {
             val loader = SingletonImageLoader.get(context)
             val request = ImageRequest.Builder(context)
                 .data(artworkUrl)
@@ -673,7 +675,7 @@ object MupaWidgetUpdater {
             (result as? SuccessResult)?.image?.toBitmap()
         }.getOrNull()
 
-        val raw = fromCoil ?: runCatching {
+        val raw = fromCoil ?: runSuspendCatching {
             when {
                 artworkUrl.startsWith("content://") -> {
                     val uri = Uri.parse(artworkUrl)
@@ -699,13 +701,13 @@ object MupaWidgetUpdater {
                 artworkUrl.startsWith("http") -> {
                     val client = sharedHttpClient
                     val fromOkHttp = if (client != null) {
-                        runCatching {
+                        runSuspendCatching {
                             val req = Request.Builder()
                                 .url(artworkUrl)
                                 .header("User-Agent", "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36")
                                 .get()
                                 .build()
-                            client.newCall(req).execute().use { resp ->
+                            client.newCall(req).awaitResponse().use { resp ->
                                 if (!resp.isSuccessful) null
                                 else resp.body?.byteStream()?.use { BitmapFactory.decodeStream(it) }
                             }

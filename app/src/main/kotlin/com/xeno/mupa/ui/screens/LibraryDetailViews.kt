@@ -185,14 +185,6 @@ private fun LibraryTileCategory.localizedLabel(): String = when (this) {
 }
 
 @Composable
-private fun LibrarySort.localizedLabel(): String = when (this) {
-    LibrarySort.RECENT -> mupaTr(id = "Terbaru", en = "Recent", zh = "最近")
-    LibrarySort.TITLE_ASC -> mupaTr(id = "A–Z", en = "A–Z", zh = "A–Z")
-    LibrarySort.ARTIST -> mupaTr(id = "Artis", en = "Artist", zh = "艺人")
-    LibrarySort.MOST_PLAYED -> mupaTr(id = "Sering diputar", en = "Most Played", zh = "最多播放")
-}
-
-@Composable
 internal fun LibraryOverviewTile(
     title: String,
     count: Int,

@@ -1,6 +1,6 @@
 # Mupa
 
-**Mupa** adalah pemutar musik modern *open-source* untuk **Android (100% Pure Kotlin + Jetpack Compose + Media3)** dan **iOS (SwiftUI + AVPlayer)** dengan fokus pada pengalaman visual Ultra Dynamic 120Hz, hemat baterai nyata, serta sistem pembaruan otomatis tanpa server 24/7.
+**Mupa** adalah pemutar musik modern *open-source* untuk **Android (100% Pure Kotlin + Jetpack Compose + Native AGSL + Media3)** dengan fokus pada pengalaman visual Ultra Dynamic 120Hz, hemat baterai nyata, serta sistem pembaruan otomatis tanpa server 24/7.
 
 [![Release](https://img.shields.io/github/v/release/altgantengleo/Mupa?include_prereleases&style=flat-square&color=FF5A3C)](https://github.com/altgantengleo/Mupa/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/altgantengleo/Mupa/android-ci.yml?branch=main&style=flat-square&label=Multi-Platform%20CI)](https://github.com/altgantengleo/Mupa/actions)
@@ -9,7 +9,6 @@
 > [!WARNING]
 > **Peringatan & Catatan Penting Sebelum Menggunakan Mupa:**
 > - **Android (`.apk` di luar Play Store):** Pemasangan pertama kali maupun pembaruan langsung lewat *In-App Updater* memerlukan izin **"Pasang aplikasi tidak dikenal"** (*Install unknown apps*) di pengaturan Android. Selalu unduh hanya dari [GitHub Releases resmi](https://github.com/altgantengleo/Mupa/releases).
-> - **iOS (`.ipa` Unsigned / Sideload):** Build iOS dari GitHub Actions bersifat **unsigned** (tidak tersedia di Apple App Store) dan memerlukan **AltStore**, **SideStore**, **Sideloadly**, atau **TrollStore**. Pada sideload gratis tanpa akun Apple Developer, Push Notification iOS dibatasi oleh Apple sehingga pembaruan iOS dicek otomatis saat aplikasi dibuka.
 > - **Fitur Eksperimental & Pihak Ketiga:** **LARP Mode** bersifat eksperimental (mengubah pitch/speed & menampilkan gelombang visual). Fitur **Spotify Connect / Impor** serta pencarian katalog streaming bergantung pada ketersediaan layanan pihak ketiga. Mupa adalah proyek independen berlisensi **GNU GPL-3.0** dan tidak berafiliasi dengan Spotify, YouTube, Google, maupun Apple.
 
 ---
@@ -42,14 +41,6 @@
 2. Unduh **`Mupa-arm64-v2.5.0.apk`** (disarankan untuk hampir semua HP Android modern 64-bit) atau **`Mupa-universal-v2.5.0.apk`**.
 3. Pasang APK. Selanjutnya, Mupa dapat memperbarui dirinya sendiri langsung dari **Pengaturan → Tentang → Pembaruan GitHub** atau melalui popup saat rilis baru tersedia.
 
-### iOS (iOS 16.0+ — Sideload)
-1. **Lewat AltStore / SideStore (Disarankan):** Tambahkan sumber resmi berikut di tab *Sources*:
-   ```text
-   https://raw.githubusercontent.com/altgantengleo/Mupa/main/altstore-source.json
-   ```
-2. **Lewat Sideloadly / TrollStore:** Unduh **`Mupa-iOS-v2.5.0.ipa`** dari [GitHub Releases](https://github.com/altgantengleo/Mupa/releases) dan pasang ke iPhone.
-3. **Preview UI iOS dari Windows/Linux:** Setiap build di tab [**Actions**](https://github.com/altgantengleo/Mupa/actions) menghasilkan artifact **`mupa-ios-screenshots-*`** berisi tangkapan layar asli dari iPhone Simulator.
-
 ---
 
 ## Build dari Source (100% Pure Kotlin, Tanpa Rust)
@@ -60,18 +51,10 @@
 ### Android
 ```bash
 # Jalankan seluruh unit test multi-modul
-./gradlew :streaming:innertube:test :streaming:jiosaavn:test :streaming:aggregator:test :playback:testDebugUnitTest :engine:local:testDebugUnitTest :app:testDebugUnitTest
+./gradlew :streaming:api:test :streaming:innertube:test :streaming:jiosaavn:test :streaming:aggregator:test :playback:testDebugUnitTest :engine:local:testDebugUnitTest :app:testDebugUnitTest
 
 # Bangun APK Release (arm64-v8a & universal)
 ./gradlew :app:assembleRelease
-```
-
-### iOS (macOS / GitHub Actions `macos-latest`)
-```bash
-brew install xcodegen
-cd iosApp
-xcodegen generate
-xcodebuild -project Mupa.xcodeproj -scheme Mupa -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO build
 ```
 
 ---
@@ -82,7 +65,6 @@ xcodebuild -project Mupa.xcodeproj -scheme Mupa -configuration Release -sdk ipho
 - `playback/` — `MupaPlaybackService`, `MupaCrossfadeEngine`, `MupaMixDspProcessor`, `MupaLarpConfig`, Equalizer 5-Band
 - `streaming/` — Penyedia katalog & streaming (`api`, `innertube`, `jiosaavn`, `aggregator`)
 - `engine/local/` — Pemindai & rekomendasi pustaka lokal murni Kotlin
-- `iosApp/` — Proyek SwiftUI native iOS (`AVPlayer`, Lirik Sinkron, Auto-Update `update.json`, `XcodeGen`)
 
 ---
 

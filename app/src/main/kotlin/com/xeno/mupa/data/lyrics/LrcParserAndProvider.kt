@@ -6,6 +6,7 @@ import com.xeno.mupa.core.model.LyricsWord
 import com.xeno.mupa.core.model.TrackDisplayRules
 import com.xeno.mupa.streaming.api.StreamingError
 import com.xeno.mupa.streaming.api.StreamingLyricsProvider
+import com.xeno.mupa.streaming.api.awaitResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -374,7 +375,7 @@ class LrcLibLyricsProvider(
         ),
     ).map { it.lines }
 
-    private fun fetchExact(
+    private suspend fun fetchExact(
         cleanTitle: String,
         cleanArtist: String,
         albumTitle: String?,
@@ -396,14 +397,14 @@ class LrcLibLyricsProvider(
         return Result.success(candidateToDocument(obj))
     }
 
-    private fun executeGet(url: String): Result<String> {
+    private suspend fun executeGet(url: String): Result<String> {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", "MupaAndroid/4.0.0 (GPL-3.0; https://github.com/altgantengleo/Mupa)")
             .get()
             .build()
         return try {
-            boundedClient.newCall(req).execute().use { resp ->
+            boundedClient.newCall(req).awaitResponse().use { resp ->
                 if (resp.code in listOf(400, 404)) {
                     return Result.failure(StreamingError.Unavailable("LRCLIB HTTP ${resp.code}"))
                 }

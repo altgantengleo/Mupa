@@ -6,8 +6,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -64,6 +67,7 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -84,6 +88,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.xeno.mupa.data.pulse.MupaAdminBridge
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -166,6 +171,7 @@ internal fun LazyListScope.settingsAppearanceItems(
     themePrimary: Color,
     themePrimaryTint: Color,
     onGlassStyleChange: (GlassStyle) -> Unit,
+    onCrystalGlassTuningChange: (Float, Float, Float, Boolean) -> Unit = { _, _, _, _ -> },
     onThemePresetChange: (MupaThemePreset) -> Unit,
     onMascotEnabledChange: (Boolean) -> Unit,
     onAppIconStyleChange: (com.xeno.mupa.core.model.MupaAppIconStyle) -> Unit,
@@ -549,6 +555,9 @@ internal fun LazyListScope.settingsAppearanceItems(
                         selectedStyle = preferences.glassStyle,
                         selectedTheme = preferences.themePreset,
                         isOled = preferences.isOledMode,
+                        crystalFrostIntensity = preferences.crystalFrostIntensity,
+                        crystalTintIntensity = preferences.crystalTintIntensity,
+                        crystalGlareProtection = preferences.crystalGlareProtection,
                     )
 
                     MupaSegmentedTabs(
@@ -558,6 +567,21 @@ internal fun LazyListScope.settingsAppearanceItems(
                             GlassStyle.entries.getOrNull(idx)?.let(onGlassStyleChange)
                         },
                     )
+
+                    AnimatedVisibility(
+                        visible = preferences.glassStyle == GlassStyle.CRYSTAL,
+                        enter = expandVertically(animationSpec = MupaMotion.standardTween(260)) + fadeIn(MupaMotion.standardTween(220)),
+                        exit = shrinkVertically(animationSpec = MupaMotion.standardTween(220)) + fadeOut(MupaMotion.standardTween(160)),
+                    ) {
+                        CrystalGlassFineTunerPanel(
+                            frostIntensity = preferences.crystalFrostIntensity,
+                            tintIntensity = preferences.crystalTintIntensity,
+                            glareProtection = preferences.crystalGlareProtection,
+                            themePrimary = themePrimary,
+                            themePrimaryTint = themePrimaryTint,
+                            onTuningChange = onCrystalGlassTuningChange,
+                        )
+                    }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -773,3 +797,214 @@ internal fun LazyListScope.settingsAppearanceItems(
             }
         }
     }
+
+@Composable
+private fun CrystalGlassFineTunerPanel(
+    frostIntensity: Float,
+    tintIntensity: Float,
+    glareProtection: Float,
+    themePrimary: Color,
+    themePrimaryTint: Color,
+    onTuningChange: (Float, Float, Float, Boolean) -> Unit,
+) {
+    val haptics = LocalMupaHaptics.current
+    var draftFrost by remember(frostIntensity) { mutableFloatStateOf(frostIntensity.coerceIn(0f, 1f)) }
+    var draftTint by remember(tintIntensity) { mutableFloatStateOf(tintIntensity.coerceIn(0f, 1f)) }
+    var draftGlare by remember(glareProtection) { mutableFloatStateOf(glareProtection.coerceIn(0f, 1f)) }
+
+    val isModified = kotlin.math.abs(draftFrost - 0.50f) > 0.01f ||
+        kotlin.math.abs(draftTint - 0.50f) > 0.01f ||
+        kotlin.math.abs(draftGlare - 0.50f) > 0.01f
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f))
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(14.dp),
+            )
+            .padding(horizontal = 12.dp, vertical = 12.dp)
+            .testTag("crystal_glass_fine_tuner_panel"),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(themePrimaryTint),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        tint = themePrimary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = mupaTr("Penyetel Crystal Glass", "Crystal Glass Fine-Tuner", "晶莹磨砂微调"),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = mupaTr(
+                            "Atur frost, tint, & proteksi silau putih secara instan",
+                            "Tune frost blur, tint density & white-glare protection live",
+                            "实时调节磨砂模糊、染色浓度与高亮防眩光",
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .clip(MupaRadii.Pill)
+                    .background(if (isModified) themePrimaryTint else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+                    .border(
+                        width = 1.dp,
+                        color = if (isModified) themePrimary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                        shape = MupaRadii.Pill,
+                    )
+                    .clickable(enabled = isModified) {
+                        haptics.tick()
+                        draftFrost = 0.50f
+                        draftTint = 0.50f
+                        draftGlare = 0.50f
+                        onTuningChange(0.50f, 0.50f, 0.50f, true)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .testTag("crystal_glass_reset_button"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = mupaTr("Reset", "Reset", "重置"),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (isModified) themePrimary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                )
+            }
+        }
+
+        val frostBlurDp = com.xeno.mupa.core.designsystem.component.MupaCrystalGlassTuningMath.blurRadiusDp(draftFrost).roundToInt()
+        CrystalGlassSliderRow(
+            title = mupaTr("Intensitas Frost", "Frost Intensity", "磨砂强度"),
+            valueBadge = "${(draftFrost * 100f).roundToInt()}% · ${frostBlurDp}dp",
+            value = draftFrost,
+            themePrimary = themePrimary,
+            sliderTestTag = "crystal_frost_slider",
+            onValueChange = { next ->
+                val prevNotch = (draftFrost * 10f).roundToInt()
+                val nextNotch = (next * 10f).roundToInt()
+                if (prevNotch != nextNotch) haptics.tick()
+                draftFrost = next
+                onTuningChange(draftFrost, draftTint, draftGlare, false)
+            },
+            onValueChangeFinished = {
+                onTuningChange(draftFrost, draftTint, draftGlare, true)
+            },
+        )
+
+        CrystalGlassSliderRow(
+            title = mupaTr("Intensitas Tint", "Tint Intensity", "染色浓度"),
+            valueBadge = "${(draftTint * 100f).roundToInt()}%",
+            value = draftTint,
+            themePrimary = themePrimary,
+            sliderTestTag = "crystal_tint_slider",
+            onValueChange = { next ->
+                val prevNotch = (draftTint * 10f).roundToInt()
+                val nextNotch = (next * 10f).roundToInt()
+                if (prevNotch != nextNotch) haptics.tick()
+                draftTint = next
+                onTuningChange(draftFrost, draftTint, draftGlare, false)
+            },
+            onValueChangeFinished = {
+                onTuningChange(draftFrost, draftTint, draftGlare, true)
+            },
+        )
+
+        CrystalGlassSliderRow(
+            title = mupaTr("Proteksi Silau", "Glare Protection", "防眩光保护"),
+            valueBadge = "${(draftGlare * 100f).roundToInt()}%",
+            value = draftGlare,
+            themePrimary = themePrimary,
+            sliderTestTag = "crystal_glare_slider",
+            onValueChange = { next ->
+                val prevNotch = (draftGlare * 10f).roundToInt()
+                val nextNotch = (next * 10f).roundToInt()
+                if (prevNotch != nextNotch) haptics.tick()
+                draftGlare = next
+                onTuningChange(draftFrost, draftTint, draftGlare, false)
+            },
+            onValueChangeFinished = {
+                onTuningChange(draftFrost, draftTint, draftGlare, true)
+            },
+        )
+    }
+}
+
+@Composable
+private fun CrystalGlassSliderRow(
+    title: String,
+    valueBadge: String,
+    value: Float,
+    themePrimary: Color,
+    sliderTestTag: String,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = valueBadge,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                ),
+                color = themePrimary,
+            )
+        }
+        Slider(
+            value = value.coerceIn(0f, 1f),
+            onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = 0f..1f,
+            colors = SliderDefaults.colors(
+                thumbColor = themePrimary,
+                activeTrackColor = themePrimary,
+                inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(32.dp)
+                .testTag(sliderTestTag),
+        )
+    }
+}

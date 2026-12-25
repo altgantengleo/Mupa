@@ -8,6 +8,8 @@ import com.xeno.mupa.streaming.api.RemoteAlbumItem
 import com.xeno.mupa.streaming.api.RemotePublicPlaylistItem
 import com.xeno.mupa.streaming.api.SpotifyAuthConfig
 import com.xeno.mupa.streaming.api.StreamingCatalogProvider
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -168,7 +170,7 @@ class SpotifyCatalogProvider(
         Result.success(parseTracksFromObjects(trackObjs))
     }
 
-    private fun executeGetJson(url: String): JsonObject? {
+    private suspend fun executeGetJson(url: String): JsonObject? {
         val bearer = SpotifyAuthConfig.activeBearerToken() ?: return null
         val reqBuilder = Request.Builder()
             .url(url)
@@ -178,8 +180,8 @@ class SpotifyCatalogProvider(
             .get()
         SpotifyAuthConfig.activeClientToken()?.let { reqBuilder.header("client-token", it) }
         SpotifyAuthConfig.activeAppVersion()?.let { reqBuilder.header("spotify-app-version", it) }
-        return runCatching {
-            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+        return runSuspendCatching {
+            httpClient.newCall(reqBuilder.build()).awaitResponse().use { resp ->
                 if (resp.code == 401) {
                     SpotifyAuthConfig.markTokenExpired()
                     return null

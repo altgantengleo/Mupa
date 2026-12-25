@@ -5,6 +5,8 @@ import com.xeno.mupa.streaming.api.AudioQualityPreference
 import com.xeno.mupa.streaming.api.StreamLookupRequest
 import com.xeno.mupa.streaming.api.StreamingAudioProvider
 import com.xeno.mupa.streaming.api.StreamingError
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
@@ -73,9 +75,9 @@ class PipedInvidiousStreamProvider(
             val healthyPiped = PIPED_INSTANCES.filter(::isHostHealthy).ifEmpty { PIPED_INSTANCES.take(2) }
             val healthyInvidious = INVIDIOUS_INSTANCES.filter(::isHostHealthy).ifEmpty { INVIDIOUS_INSTANCES.take(1) }
 
-            val tasks: List<Pair<String, () -> ResolvedStream?>> =
-                healthyPiped.take(2).map { host -> host to { fetchFromPiped(host, videoId, request.quality) } } +
-                    healthyInvidious.take(2).map { host -> host to { fetchFromInvidious(host, videoId, request.quality) } }
+            val tasks: List<Pair<String, suspend () -> ResolvedStream?>> =
+                healthyPiped.take(2).map { host -> host to suspend { fetchFromPiped(host, videoId, request.quality) } } +
+                    healthyInvidious.take(2).map { host -> host to suspend { fetchFromInvidious(host, videoId, request.quality) } }
 
             val winner = withTimeoutOrNull(3_800L) {
                 coroutineScope {
@@ -116,7 +118,7 @@ class PipedInvidiousStreamProvider(
         return if (YT_ID_REGEX.matches(cleaned)) cleaned else null
     }
 
-    private fun searchVideoIdViaPiped(request: StreamLookupRequest): String? {
+    private suspend fun searchVideoIdViaPiped(request: StreamLookupRequest): String? {
         val q = listOf(request.artistName.trim(), request.title.trim()).filter { it.isNotBlank() }.joinToString(" ")
         if (q.isBlank()) return null
         val normTitle = normalizeTokens(request.title)
@@ -125,13 +127,13 @@ class PipedInvidiousStreamProvider(
         val encoded = URLEncoder.encode(q, "UTF-8")
         val healthySearchHosts = PIPED_INSTANCES.filter(::isHostHealthy).ifEmpty { PIPED_INSTANCES.take(2) }
         for (host in healthySearchHosts) {
-            val hit = runCatching {
+            val hit = runSuspendCatching {
                 val req = Request.Builder()
                     .url("$host/search?q=$encoded&filter=music_songs")
                     .header("User-Agent", USER_AGENT)
                     .get()
                     .build()
-                client.newCall(req).execute().use { resp ->
+                client.newCall(req).awaitResponse().use { resp ->
                     if (!resp.isSuccessful) return@use null
                     val body = resp.body?.string().orEmpty()
                     val root = json.parseToJsonElement(body).jsonObject
@@ -195,17 +197,17 @@ class PipedInvidiousStreamProvider(
 
     private fun isAlternateTitle(title: String): Boolean = ALT_VERSION_REGEX.containsMatchIn(title)
 
-    private fun fetchFromPiped(
+    private suspend fun fetchFromPiped(
         host: String,
         videoId: String,
         quality: AudioQualityPreference,
-    ): ResolvedStream? = runCatching {
+    ): ResolvedStream? = runSuspendCatching {
         val req = Request.Builder()
             .url("$host/streams/$videoId")
             .header("User-Agent", USER_AGENT)
             .get()
             .build()
-        client.newCall(req).execute().use { resp ->
+        client.newCall(req).awaitResponse().use { resp ->
             if (!resp.isSuccessful) return@use null
             val body = resp.body?.string().orEmpty()
             val root = json.parseToJsonElement(body).jsonObject
@@ -217,17 +219,17 @@ class PipedInvidiousStreamProvider(
         }
     }.getOrNull()
 
-    private fun fetchFromInvidious(
+    private suspend fun fetchFromInvidious(
         host: String,
         videoId: String,
         quality: AudioQualityPreference,
-    ): ResolvedStream? = runCatching {
+    ): ResolvedStream? = runSuspendCatching {
         val req = Request.Builder()
             .url("$host/api/v1/videos/$videoId?fields=adaptiveFormats")
             .header("User-Agent", USER_AGENT)
             .get()
             .build()
-        client.newCall(req).execute().use { resp ->
+        client.newCall(req).awaitResponse().use { resp ->
             if (!resp.isSuccessful) return@use null
             val body = resp.body?.string().orEmpty()
             val root = json.parseToJsonElement(body).jsonObject

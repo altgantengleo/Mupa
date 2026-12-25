@@ -6,6 +6,8 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.webkit.CookieManager
 import com.xeno.mupa.streaming.api.SpotifyAuthConfig
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -252,13 +254,13 @@ object MupaSpotifyAuthStore {
             var freshClientId: String? = SpotifyAuthConfig.activeClientId()
             var freshVersion: String? = SpotifyAuthConfig.activeAppVersion()
 
-            runCatching {
+            runSuspendCatching {
                 val req = Request.Builder()
                     .url("https://open.spotify.com/get_access_token?reason=transport&productType=web-player")
                     .header("Accept", "application/json")
                     .apply { baseHeaders.forEach { (k, v) -> header(k, v) } }
                     .build()
-                okHttpClient.newCall(req).execute().use { resp ->
+                okHttpClient.newCall(req).awaitResponse().use { resp ->
                     if (resp.isSuccessful) {
                         val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
                         val tok = (obj["accessToken"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.length > 20 }
@@ -273,13 +275,13 @@ object MupaSpotifyAuthStore {
 
             // 2. Cadangan: parsing inline <script id="session"> & <script id="appServerConfig"> di open.spotify.com
             if (freshToken == null) {
-                runCatching {
+                runSuspendCatching {
                     val req = Request.Builder()
                         .url("${MupaSpotifyImporter.SPOTIFY_PLAYER_ORIGIN}/")
                         .header("Accept", "text/html,application/xhtml+xml")
                         .apply { baseHeaders.forEach { (k, v) -> header(k, v) } }
                         .build()
-                    okHttpClient.newCall(req).execute().use { resp ->
+                    okHttpClient.newCall(req).awaitResponse().use { resp ->
                         if (resp.isSuccessful) {
                             val html = resp.body?.string().orEmpty()
                             val sessionRaw = SESSION_SCRIPT_REGEX.find(html)?.groupValues?.get(1)
@@ -349,14 +351,14 @@ object MupaSpotifyAuthStore {
                 }
             }
         }.toString()
-        runCatching {
+        runSuspendCatching {
             val req = Request.Builder()
                 .url(CLIENT_TOKEN_URL)
                 .header("Accept", "application/json")
                 .header("User-Agent", MupaSpotifyImporter.DESKTOP_UA)
                 .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
-            okHttpClient.newCall(req).execute().use { resp ->
+            okHttpClient.newCall(req).awaitResponse().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val parsed = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
                 val granted = (parsed["granted_token"] as? JsonObject)
@@ -368,12 +370,12 @@ object MupaSpotifyAuthStore {
         }.getOrNull()
     }
 
-    private fun fetchClientVersion(okHttpClient: OkHttpClient): String? = runCatching {
+    private suspend fun fetchClientVersion(okHttpClient: OkHttpClient): String? = runSuspendCatching {
         val req = Request.Builder()
             .url("${MupaSpotifyImporter.SPOTIFY_PLAYER_ORIGIN}/")
             .header("User-Agent", MupaSpotifyImporter.DESKTOP_UA)
             .build()
-        okHttpClient.newCall(req).execute().use { resp ->
+        okHttpClient.newCall(req).awaitResponse().use { resp ->
             if (!resp.isSuccessful) return@use null
             val raw = APP_SERVER_CONFIG_REGEX.find(resp.body?.string().orEmpty())?.groupValues?.get(1)?.trim()
                 ?: return@use null

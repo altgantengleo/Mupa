@@ -55,6 +55,11 @@ interface PreferencesRepository {
     suspend fun updateFavoriteArtists(artistIds: Set<String>)
     suspend fun updateFollowedArtists(artistIds: Set<String>) = Unit
     suspend fun setGlassStyle(style: GlassStyle)
+    suspend fun setCrystalGlassTuning(
+        frostIntensity: Float,
+        tintIntensity: Float,
+        glareProtection: Float,
+    ) = Unit
     suspend fun setThemePreset(preset: MupaThemePreset) = Unit
     suspend fun setMascotEnabled(enabled: Boolean) = Unit
     suspend fun setAppIconStyle(style: com.xeno.mupa.core.model.MupaAppIconStyle) = Unit

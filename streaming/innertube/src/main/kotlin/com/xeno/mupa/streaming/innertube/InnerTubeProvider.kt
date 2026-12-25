@@ -12,6 +12,8 @@ import com.xeno.mupa.streaming.api.RemotePublicPlaylistItem
 import com.xeno.mupa.streaming.api.StreamLookupRequest
 import com.xeno.mupa.streaming.api.StreamingAudioProvider
 import com.xeno.mupa.streaming.api.StreamingCatalogProvider
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import com.xeno.mupa.streaming.api.StreamingError
 import com.xeno.mupa.streaming.api.StreamingRadioProvider
 import kotlinx.coroutines.Dispatchers
@@ -417,7 +419,7 @@ class InnerTubeProvider(
         )
     }
 
-    private fun callNextEndpoint(
+    private suspend fun callNextEndpoint(
         videoId: String?,
         playlistId: String?,
         continuation: String?,
@@ -547,12 +549,12 @@ class InnerTubeProvider(
     }
 
     /** Pra-hangatkan visitorData VISIONOS di latar belakang saat aplikasi dibuka agar lagu pertama 0ms delay & bebas 403 mid-song. */
-    fun warmVisitorData() {
-        runCatching { getOrFetchVisitorData(InnerTubeProfiles.VISIONOS) }
+    suspend fun warmVisitorData() {
+        runSuspendCatching { getOrFetchVisitorData(InnerTubeProfiles.VISIONOS) }
     }
 
     /** Pencarian cepat 1-request khusus shelf Lagu resmi untuk pemetaan cepat audio (hemat 50% traffic InnerTube). */
-    private fun searchSongsFast(query: String, limit: Int): List<Track> {
+    private suspend fun searchSongsFast(query: String, limit: Int): List<Track> {
         val cleanedQuery = query.replace(Regex("""\s*[-–—|/]+\s*"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
@@ -725,7 +727,7 @@ class InnerTubeProvider(
             Result.failure(lastError)
         }
 
-    private fun resolveSingleVideoId(
+    private suspend fun resolveSingleVideoId(
         videoId: String,
         request: StreamLookupRequest,
         verifyVideoMeta: Boolean = false,
@@ -848,20 +850,20 @@ class InnerTubeProvider(
      * Validasi cepat (Range: bytes=0-1023) sebelum menyerahkan URL audio ke ExoPlayer.
      * Menangkap HTTP 403 / URL kadaluwarsa dalam ~80ms sehingga ExoPlayer tidak pernah gagal 403 di layar!
      */
-    private fun verifyStreamPlayable(stream: ResolvedStream): Boolean {
-        return runCatching {
+    private suspend fun verifyStreamPlayable(stream: ResolvedStream): Boolean {
+        return runSuspendCatching {
             val builder = Request.Builder()
                 .url(stream.url)
                 .header("Range", "bytes=0-1023")
                 .get()
             stream.headers.forEach { (k, v) -> builder.header(k, v) }
-            probeFastClient.newCall(builder.build()).execute().use { resp ->
+            probeFastClient.newCall(builder.build()).awaitResponse().use { resp ->
                 resp.code == 200 || resp.code == 206
             }
         }.getOrDefault(false)
     }
 
-    private fun getOrFetchVisitorData(profile: InnerTubeClientProfile): String? {
+    private suspend fun getOrFetchVisitorData(profile: InnerTubeClientProfile): String? {
         val now = System.currentTimeMillis()
         val key = visitorCacheKey(profile)
         val cached = visitorCache[key]
@@ -907,7 +909,7 @@ class InnerTubeProvider(
         throw StreamingError.Network("Fallback NewPipe gagal: ${err.message}", err)
     }
 
-    private fun postInnerTube(
+    private suspend fun postInnerTube(
         profile: InnerTubeClientProfile,
         endpoint: String,
         jsonBody: String,
@@ -955,7 +957,7 @@ class InnerTubeProvider(
 
         return try {
             val activeClient = if (endpoint == "player" || endpoint == "visitor_id") playerFastClient else httpClient
-            activeClient.newCall(reqBuilder.build()).execute().use { response ->
+            activeClient.newCall(reqBuilder.build()).awaitResponse().use { response ->
                 val text = response.body?.string().orEmpty()
                 when (response.code) {
                     in 200..299 -> Result.success(text)

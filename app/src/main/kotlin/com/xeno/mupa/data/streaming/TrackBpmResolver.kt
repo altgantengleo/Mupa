@@ -8,6 +8,8 @@ import android.net.Uri
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.playback.MupaCrossfadeConfig
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import com.xeno.mupa.playback.TrackAudioFeatures
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -75,7 +77,7 @@ class TrackBpmResolver @Inject constructor(
             // 2. Bila Deezer bpm == 0, ukur BPM nyata dari potongan 140KB preview MP3 via MediaCodec!
             if (bpm == null && !meta?.previewUrl.isNullOrBlank()) {
                 val pcmFeat = decodeSemaphore.withPermit {
-                    runCatching { analyzePreviewUrlPcm(meta!!.previewUrl!!) }.getOrNull()
+                    runSuspendCatching { analyzePreviewUrlPcm(meta!!.previewUrl!!) }.getOrNull()
                 }
                 if (pcmFeat != null) {
                     bpm = pcmFeat.bpm
@@ -117,7 +119,7 @@ class TrackBpmResolver @Inject constructor(
         val targets = tracks.take(maxTracks)
         for ((idx, track) in targets.withIndex()) {
             if (shouldAbort()) break
-            val feat = runCatching { resolveFeaturesForTrack(track) }.getOrNull()
+            val feat = runSuspendCatching { resolveFeaturesForTrack(track) }.getOrNull()
             if (feat != null) out[track.id] = feat
             if (idx < targets.lastIndex) {
                 delay(350L)
@@ -132,7 +134,7 @@ class TrackBpmResolver @Inject constructor(
         val previewUrl: String?,
     )
 
-    private fun fetchDeezerMetadata(track: Track): DeezerMeta? {
+    private suspend fun fetchDeezerMetadata(track: Track): DeezerMeta? {
         val numericId = if (track.id.startsWith("dz_")) {
             track.id.removePrefix("dz_").takeIf { it.all(Char::isDigit) }
         } else {
@@ -143,14 +145,14 @@ class TrackBpmResolver @Inject constructor(
             if (q.isBlank()) null else lookupDeezerTrackId(q)
         } ?: return null
 
-        return runCatching {
+        return runSuspendCatching {
             val req = Request.Builder()
                 .url("https://api.deezer.com/track/$resolvedId")
                 .header("Accept", "application/json")
                 .get()
                 .build()
-            okHttpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching null
+            okHttpClient.newCall(req).awaitResponse().use { resp ->
+                if (!resp.isSuccessful) return@runSuspendCatching null
                 val body = resp.body?.string().orEmpty()
                 val obj = json.parseToJsonElement(body).jsonObject
                 val bpm = obj["bpm"]?.jsonPrimitive?.doubleOrNull?.toFloat()?.takeIf { it in 45f..220f }
@@ -161,22 +163,22 @@ class TrackBpmResolver @Inject constructor(
         }.getOrNull()
     }
 
-    private fun lookupDeezerTrackId(query: String): String? = runCatching {
+    private suspend fun lookupDeezerTrackId(query: String): String? = runSuspendCatching {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val req = Request.Builder()
             .url("https://api.deezer.com/search/track?q=$encoded&limit=2")
             .header("Accept", "application/json")
             .get()
             .build()
-        okHttpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@runCatching null
+        okHttpClient.newCall(req).awaitResponse().use { resp ->
+            if (!resp.isSuccessful) return@runSuspendCatching null
             val body = resp.body?.string().orEmpty()
-            val data = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray ?: return@runCatching null
+            val data = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray ?: return@runSuspendCatching null
             data.firstOrNull()?.jsonObject?.get("id")?.jsonPrimitive?.content
         }
     }.getOrNull()
 
-    private fun analyzePreviewUrlPcm(previewUrl: String): TrackAudioFeatures? {
+    private suspend fun analyzePreviewUrlPcm(previewUrl: String): TrackAudioFeatures? {
         val tempFile = File.createTempFile("mupa_bpm_", ".mp3", appContext.cacheDir)
         return try {
             val req = Request.Builder()
@@ -184,7 +186,7 @@ class TrackBpmResolver @Inject constructor(
                 .header("Range", "bytes=0-140000")
                 .get()
                 .build()
-            val downloaded = okHttpClient.newCall(req).execute().use { resp ->
+            val downloaded = okHttpClient.newCall(req).awaitResponse().use { resp ->
                 if (!resp.isSuccessful) return null
                 val bytes = resp.body?.bytes() ?: return null
                 if (bytes.size < 16_000) return null

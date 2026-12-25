@@ -139,8 +139,13 @@ fun MupaGlassSurface(
         )
     }
 
-    val lumFactor = ((adaptiveLuminance - 0.15f) / 0.65f).coerceIn(0f, 1f)
-    val crystalVeilAlpha = 0.34f + lumFactor * 0.22f
+    val crystalFrost = MupaCrystalGlassTuningMath.sanitize(appearance.crystalFrostIntensity)
+    val crystalTint = MupaCrystalGlassTuningMath.sanitize(appearance.crystalTintIntensity)
+    val crystalGlare = MupaCrystalGlassTuningMath.sanitize(appearance.crystalGlareProtection)
+    val crystalBlurDp = MupaCrystalGlassTuningMath.blurRadiusDp(crystalFrost).dp
+    val crystalVeilAlpha = MupaCrystalGlassTuningMath.baseVeilAlpha(crystalTint, adaptiveLuminance)
+    val crystalFallbackVeil = MupaCrystalGlassTuningMath.fallbackVeilAlpha(crystalTint, crystalGlare, adaptiveLuminance)
+    val crystalSheenScale = MupaCrystalGlassTuningMath.sheenMultiplier(crystalFrost)
     val crystalTintBase = if (isOled) Color(0xFF0A0C12) else themeSpec.crystalGlassTint
     val baseSurfaceModifier = when {
         useOpticalAgslGlass -> {
@@ -164,8 +169,8 @@ fun MupaGlassSurface(
             )
         }
         canUseBackdropBlur && style == GlassStyle.CRYSTAL -> {
-            // Crystal Glass v2.1: blur 18dp (lebih responsif & 2x lebih ringan) + AGSL glare-knee real-time API 33+
-            val blurPx = with(density) { 18.dp.toPx() }
+            // Crystal Glass v2.1 + Fine-Tuner: blur adaptif (8–28dp, default 18dp) + tint + AGSL glare-knee real-time
+            val blurPx = with(density) { crystalBlurDp.toPx() }
             val hasAgslFrost = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
             Modifier
                 .mupaCrystalFrostedGlass(
@@ -173,12 +178,13 @@ fun MupaGlassSurface(
                     blurRadiusPx = blurPx,
                     tintColor = crystalTintBase,
                     baseVeilAlpha = crystalVeilAlpha,
+                    glareProtection = crystalGlare,
                     isOled = isOled,
                     interaction = glassInteraction,
                     pressedScale = pressedScale,
                 )
                 .then(
-                    if (hasAgslFrost) Modifier else Modifier.background(crystalTintBase.copy(alpha = crystalVeilAlpha)),
+                    if (hasAgslFrost) Modifier else Modifier.background(crystalTintBase.copy(alpha = crystalFallbackVeil)),
                 )
         }
         canUseBackdropBlur && style == GlassStyle.LIQUID_PLUS -> {
@@ -206,11 +212,13 @@ fun MupaGlassSurface(
             )
         }
         style == GlassStyle.CRYSTAL -> {
+            val topAlpha = (0.72f + crystalTint * 0.22f + crystalGlare * 0.06f).coerceIn(0.68f, 0.96f)
+            val bottomAlpha = (0.78f + crystalTint * 0.18f + crystalGlare * 0.04f).coerceIn(0.74f, 0.98f)
             Modifier.background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        (if (isOled) Color(0xFF0E1118) else themeSpec.crystalGlassTint).copy(alpha = 0.86f),
-                        (if (isOled) MupaPalette.OledCard else themeSpec.surface1).copy(alpha = 0.90f),
+                        (if (isOled) Color(0xFF0E1118) else themeSpec.crystalGlassTint).copy(alpha = topAlpha),
+                        (if (isOled) MupaPalette.OledCard else themeSpec.surface1).copy(alpha = bottomAlpha),
                     ),
                 ),
             )
@@ -263,20 +271,22 @@ fun MupaGlassSurface(
                     )
                 }
                 GlassStyle.CRYSTAL -> {
-                    // Crystal Glass v2: satin sheen atas + inner bevel tipis + accent tint halus + FrostGrain anti-banding
+                    // Crystal Glass v2 + Fine-Tuner: satin sheen atas + inner bevel + accent tint + FrostGrain
+                    val sheenTop = (0.22f * crystalSheenScale).coerceIn(0.10f, 0.32f)
+                    val hairlinePeak = (0.52f * crystalSheenScale).coerceIn(0.32f, 0.72f)
                     drawRect(
                         brush = Brush.verticalGradient(
-                            0.0f to Color.White.copy(alpha = 0.22f),
+                            0.0f to Color.White.copy(alpha = sheenTop),
                             0.18f to (if (isAccentTintedTheme) themeSpec.liquidRimAccent.copy(alpha = 0.08f) else accentRim.copy(alpha = 0.06f)),
                             0.62f to Color.Transparent,
-                            1.0f to Color.Black.copy(alpha = 0.14f),
+                            1.0f to Color.Black.copy(alpha = (0.14f + crystalGlare * 0.08f).coerceAtMost(0.24f)),
                         ),
                     )
                     drawLine(
                         brush = Brush.horizontalGradient(
                             0.0f to Color.Transparent,
-                            0.16f to Color.White.copy(alpha = 0.52f),
-                            0.50f to Color.White.copy(alpha = 0.20f),
+                            0.16f to Color.White.copy(alpha = hairlinePeak),
+                            0.50f to Color.White.copy(alpha = (0.20f * crystalSheenScale).coerceAtMost(0.30f)),
                             0.84f to accentRim.copy(alpha = 0.26f),
                             1.0f to Color.Transparent,
                         ),

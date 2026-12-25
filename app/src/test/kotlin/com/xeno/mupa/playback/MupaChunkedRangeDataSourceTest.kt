@@ -175,4 +175,72 @@ class MupaChunkedRangeDataSourceTest {
             ds.close()
         }
     }
+
+    @Test
+    fun closesPrimaryUpstreamWhenOpenThrowsBeforeSwitchingToFallback() {
+        var primaryOpenCalls = 0
+        var primaryCloseCalls = 0
+        val failingPrimary = object : BaseDataSource(/* isNetwork = */ true) {
+            override fun open(dataSpec: DataSpec): Long {
+                primaryOpenCalls++
+                throw IOException("QUIC handshake failed")
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = C.RESULT_END_OF_INPUT
+            override fun getUri(): Uri? = null
+            override fun close() {
+                primaryCloseCalls++
+            }
+        }
+        val payload = ByteArray(16_384) { 9 }
+        val fallback = FakeRangeUpstream(payload)
+        val ds = MupaChunkedRangeDataSource(
+            upstream = failingPrimary,
+            chunkSizeBytes = 8_192L,
+            fallbackUpstreamFactory = { fallback },
+        )
+
+        val spec = DataSpec.Builder()
+            .setUri("https://rr1---sn-test.googlevideo.com/videoplayback?id=fallback")
+            .setPosition(0L)
+            .setLength(C.LENGTH_UNSET.toLong())
+            .build()
+
+        val total = ds.open(spec)
+        assertEquals(payload.size.toLong(), total)
+        assertEquals(1, primaryOpenCalls)
+        assertTrue("Primary upstream must be closed after failed open()", primaryCloseCalls >= 1)
+        ds.close()
+    }
+
+    @Test
+    fun closesUpstreamWhenOpenFailsPermanentlyWithoutFallback() {
+        var closeCount = 0
+        val alwaysFailing = object : BaseDataSource(/* isNetwork = */ true) {
+            override fun open(dataSpec: DataSpec): Long {
+                throw IOException("Permanent socket failure")
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = C.RESULT_END_OF_INPUT
+            override fun getUri(): Uri? = null
+            override fun close() {
+                closeCount++
+            }
+        }
+        val ds = MupaChunkedRangeDataSource(upstream = alwaysFailing, chunkSizeBytes = 8_192L)
+        val spec = DataSpec.Builder()
+            .setUri("https://aac.saavncdn.com/fail.m4a")
+            .setPosition(0L)
+            .setLength(C.LENGTH_UNSET.toLong())
+            .build()
+
+        var failed = false
+        try {
+            ds.open(spec)
+        } catch (_: IOException) {
+            failed = true
+        }
+        assertTrue(failed)
+        assertTrue("Upstream must be closed even when open() throws", closeCount >= 1)
+    }
 }

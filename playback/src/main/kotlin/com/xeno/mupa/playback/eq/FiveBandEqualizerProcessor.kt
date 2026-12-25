@@ -63,6 +63,7 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
     @Volatile
     private var coeffs: Array<BiquadCoeffs> = computeAllCoeffs(48_000, floatArrayOf(0f, 0f, 0f, 0f, 0f))
 
+    @Volatile
     private var sampleRateHz: Int = 48_000
     private var channelCount: Int = 2
     private var inputEncoding: Int = C.ENCODING_PCM_16BIT
@@ -118,16 +119,18 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
         val clamped = FloatArray(BAND_COUNT) { idx ->
             newGainsDb.getOrElse(idx) { 0f }.coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
         }
+        val sr = sampleRateHz
         gainsDb = clamped
-        coeffs = computeAllCoeffs(sampleRateHz, clamped)
+        coeffs = computeAllCoeffs(sr, clamped)
         val snapshot = clamped.toList()
         syncedClones.forEach { it.setBandGains(snapshot) }
     }
 
     fun setSubBassPunchDb(gainDb: Float) {
         val clamped = gainDb.coerceIn(0f, MAX_GAIN_DB)
+        val sr = sampleRateHz
         subBassPunchDb = clamped
-        subBassCoeff = lowShelf(sampleRateHz.toDouble(), SUB_BASS_FREQ_HZ, clamped.toDouble())
+        subBassCoeff = lowShelf(sr.toDouble(), SUB_BASS_FREQ_HZ, clamped.toDouble())
         syncedClones.forEach { it.setSubBassPunchDb(clamped) }
     }
 

@@ -2,6 +2,8 @@ package com.xeno.mupa.data.playlist
 
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import com.xeno.mupa.streaming.innertube.InnerTubeProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -58,7 +60,7 @@ class PublicPlaylistLinkImporter @Inject constructor(
         maxTracks: Int = 80,
         onProgress: (done: Int, total: Int, status: String) -> Unit = { _, _, _ -> },
     ): Result<ImportedPlaylistResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        runSuspendCatching {
             val extractedUrl = extractFirstUrl(rawText)
                 ?: error("Link tidak ditemukan. Tempel link Spotify, YouTube Music, Deezer, Apple Music, atau SoundCloud.")
             onProgress(0, 0, "Membuka link playlist publik...")
@@ -68,7 +70,7 @@ class PublicPlaylistLinkImporter @Inject constructor(
             // Jalur langsung YouTube / YouTube Music via InnerTubeProvider (tanpa scraping HTML rapuh!)
             if (lower.contains("youtube.com/") || lower.contains("youtu.be/")) {
                 val ytResult = importYouTubeDirect(finalUrl, maxTracks, onProgress)
-                if (ytResult != null) return@runCatching ytResult
+                if (ytResult != null) return@runSuspendCatching ytResult
             }
 
             val (platform, playlistName, seeds) = parseSeedsFromUrl(finalUrl)
@@ -121,11 +123,11 @@ class PublicPlaylistLinkImporter @Inject constructor(
             error("Link ini adalah Mix dinamis YouTube. Simpan dulu sebagai Playlist publik agar bisa diimpor.")
         }
         onProgress(0, 0, "Mengambil lagu dari YouTube Music...")
-        val directTracks: List<Track> = runCatching {
+        val directTracks: List<Track> = runSuspendCatching {
             innerTubeProvider.getPublicPlaylistTracks(listId).getOrDefault(emptyList()).take(maxTracks)
         }.getOrDefault(emptyList())
         if (directTracks.isNotEmpty()) {
-            val pageTitle = runCatching {
+            val pageTitle = runSuspendCatching {
                 val html = fetchString("https://www.youtube.com/playlist?list=$listId")
                 Regex("""<meta property="og:title" content="([^"]+)"""").find(html)?.groupValues?.get(1)
                     ?.unescapeHtml()?.trim()
@@ -147,18 +149,18 @@ class PublicPlaylistLinkImporter @Inject constructor(
         return m?.value?.trimEnd('.', ',', ')', ']', '!', '"', '\'')
     }
 
-    private fun resolveShortLink(url: String): String {
+    private suspend fun resolveShortLink(url: String): String {
         val lower = url.lowercase()
         val isShort = SHORT_LINK_HOSTS.any { lower.contains(it) }
         if (!isShort) return url
-        return runCatching {
+        return runSuspendCatching {
             val req = Request.Builder()
                 .url(url)
                 .header("User-Agent", MOBILE_UA)
                 .header("Accept-Language", "en-US,en;q=0.9")
                 .get()
                 .build()
-            webClient.newCall(req).execute().use { resp ->
+            webClient.newCall(req).awaitResponse().use { resp ->
                 val finalUrl = resp.request.url.toString()
                 if (listOf(SPOTIFY_REGEX, DEEZER_REGEX, YT_LIST_REGEX).any { it.containsMatchIn(finalUrl) }) {
                     return@use finalUrl
@@ -171,14 +173,14 @@ class PublicPlaylistLinkImporter @Inject constructor(
         }.getOrDefault(url)
     }
 
-    private fun fetchString(url: String, mobileUa: Boolean = true): String {
+    private suspend fun fetchString(url: String, mobileUa: Boolean = true): String {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", if (mobileUa) MOBILE_UA else DESKTOP_UA)
             .header("Accept-Language", "en-US,en;q=0.9,id;q=0.8")
             .get()
             .build()
-        webClient.newCall(req).execute().use { resp ->
+        webClient.newCall(req).awaitResponse().use { resp ->
             when (resp.code) {
                 in 200..299 -> return resp.body?.string().orEmpty()
                 404 -> error("Playlist tidak ditemukan (404). Pastikan link benar & bersifat Publik.")
@@ -188,7 +190,7 @@ class PublicPlaylistLinkImporter @Inject constructor(
         }
     }
 
-    private fun parseSeedsFromUrl(url: String): Triple<String, String, List<PublicPlaylistSeed>> {
+    private suspend fun parseSeedsFromUrl(url: String): Triple<String, String, List<PublicPlaylistSeed>> {
         val lower = url.lowercase()
         return when {
             lower.contains("spotify") -> parseSpotify(url)
@@ -200,7 +202,7 @@ class PublicPlaylistLinkImporter @Inject constructor(
         }
     }
 
-    private fun parseSpotify(url: String): Triple<String, String, List<PublicPlaylistSeed>> {
+    private suspend fun parseSpotify(url: String): Triple<String, String, List<PublicPlaylistSeed>> {
         val m = SPOTIFY_REGEX.find(url)
             ?: error("Format link Spotify tidak dikenali. Gunakan link Playlist atau Album Spotify.")
         val kind = m.groupValues[1]
@@ -229,7 +231,7 @@ class PublicPlaylistLinkImporter @Inject constructor(
         return Triple("Spotify", title, seeds)
     }
 
-    private fun parseDeezer(url: String): Triple<String, String, List<PublicPlaylistSeed>> {
+    private suspend fun parseDeezer(url: String): Triple<String, String, List<PublicPlaylistSeed>> {
         val m = DEEZER_REGEX.find(url)
             ?: error("Format link Deezer tidak dikenali.")
         val kind = m.groupValues[1]
@@ -252,7 +254,7 @@ class PublicPlaylistLinkImporter @Inject constructor(
         return Triple("Deezer", title, seeds)
     }
 
-    private fun parseAppleMusic(url: String): Triple<String, String, List<PublicPlaylistSeed>> {
+    private suspend fun parseAppleMusic(url: String): Triple<String, String, List<PublicPlaylistSeed>> {
         val html = fetchString(url.substringBefore('#'), mobileUa = true)
         var title = Regex("""<meta property="og:title" content="([^"]+)"""")
             .find(html)?.groupValues?.get(1)?.substringBefore(" on Apple Music")?.substringBefore(" - ")
@@ -323,7 +325,7 @@ class PublicPlaylistLinkImporter @Inject constructor(
         return Triple("Apple Music", title, seeds.distinctBy { "${it.title.lowercase()}|${it.artist.lowercase()}" })
     }
 
-    private fun parseYouTubeFallbackHtml(url: String): Triple<String, String, List<PublicPlaylistSeed>> {
+    private suspend fun parseYouTubeFallbackHtml(url: String): Triple<String, String, List<PublicPlaylistSeed>> {
         val listId = YT_LIST_REGEX.find(url)?.groupValues?.get(1)
             ?: YT_BROWSE_REGEX.find(url)?.groupValues?.get(1)?.removePrefix("VL")
             ?: error("ID playlist YouTube tidak ditemukan pada link tersebut.")
@@ -367,7 +369,7 @@ class PublicPlaylistLinkImporter @Inject constructor(
         }
     }
 
-    private fun parseSoundCloud(url: String): Triple<String, String, List<PublicPlaylistSeed>> {
+    private suspend fun parseSoundCloud(url: String): Triple<String, String, List<PublicPlaylistSeed>> {
         val html = fetchString(url, mobileUa = false)
         val title = Regex("""<meta property="og:title" content="([^"]+)"""")
             .find(html)?.groupValues?.get(1).orEmpty().unescapeHtml()

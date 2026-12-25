@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.LruCache
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.TrackDisplayRules
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -104,7 +106,7 @@ class AppleMusicAnimatedArtworkRepository @Inject constructor(
         resolved.takeUnless { it.isEmpty }
     }
 
-    private fun findAppleAlbumUrl(title: String, artist: String, albumTitle: String?): String? {
+    private suspend fun findAppleAlbumUrl(title: String, artist: String, albumTitle: String?): String? {
         val term = listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
         val encoded = URLEncoder.encode(term, "UTF-8")
         val req = Request.Builder()
@@ -113,8 +115,8 @@ class AppleMusicAnimatedArtworkRepository @Inject constructor(
             .get()
             .build()
 
-        return runCatching {
-            client.newCall(req).execute().use { resp ->
+        return runSuspendCatching {
+            client.newCall(req).awaitResponse().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val body = resp.body?.string().orEmpty()
                 val results = json.parseToJsonElement(body).jsonObject["results"]?.jsonArray ?: return@use null
@@ -149,7 +151,7 @@ class AppleMusicAnimatedArtworkRepository @Inject constructor(
         }.getOrNull()
     }
 
-    private fun fetchMotionUrlsFromAlbumPage(albumUrl: String): AnimatedArtworkUrls? {
+    private suspend fun fetchMotionUrlsFromAlbumPage(albumUrl: String): AnimatedArtworkUrls? {
         val req = Request.Builder()
             .url(albumUrl)
             .header("User-Agent", WEB_UA)
@@ -158,8 +160,8 @@ class AppleMusicAnimatedArtworkRepository @Inject constructor(
             .get()
             .build()
 
-        return runCatching {
-            client.newCall(req).execute().use { resp ->
+        return runSuspendCatching {
+            client.newCall(req).awaitResponse().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val html = resp.body?.string().orEmpty()
                 extractMotionUrlsFromHtml(html)

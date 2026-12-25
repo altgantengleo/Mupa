@@ -7,6 +7,8 @@ import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.api.RemoteAlbumItem
 import com.xeno.mupa.streaming.api.SpotifyAuthConfig
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -90,10 +92,17 @@ class MupaSpotifyPersonalRepository internal constructor(
     )
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-    private val httpClient: OkHttpClient = baseHttpClient.newBuilder()
+    internal val httpClient: OkHttpClient = baseHttpClient.newBuilder()
         .connectTimeout(1_500, TimeUnit.MILLISECONDS)
         .readTimeout(2_000, TimeUnit.MILLISECONDS)
         .callTimeout(2_500, TimeUnit.MILLISECONDS)
+        .build()
+
+    // Dedicated refresh client with realistic timeouts for multi-hop sp_dc + client-token refresh
+    internal val refreshHttpClient: OkHttpClient = baseHttpClient.newBuilder()
+        .connectTimeout(8_000, TimeUnit.MILLISECONDS)
+        .readTimeout(10_000, TimeUnit.MILLISECONDS)
+        .callTimeout(12_000, TimeUnit.MILLISECONDS)
         .build()
 
     @Volatile
@@ -114,7 +123,7 @@ class MupaSpotifyPersonalRepository internal constructor(
         if (!SpotifyAuthConfig.hasActiveToken()) {
             val ctx = appContext
             if (ctx != null && SpotifyAuthConfig.hasRefreshableCookie()) {
-                val refreshed = MupaSpotifyAuthStore.refreshFromCookie(ctx, httpClient)
+                val refreshed = MupaSpotifyAuthStore.refreshFromCookie(ctx, refreshHttpClient)
                 if (refreshed) resetBlockCooldown()
             }
             if (!SpotifyAuthConfig.hasActiveToken()) {
@@ -272,8 +281,8 @@ class MupaSpotifyPersonalRepository internal constructor(
             .get()
         SpotifyAuthConfig.activeClientToken()?.let { reqBuilder.header("client-token", it) }
         SpotifyAuthConfig.activeAppVersion()?.let { reqBuilder.header("spotify-app-version", it) }
-        val result = runCatching {
-            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+        val result = runSuspendCatching {
+            httpClient.newCall(reqBuilder.build()).awaitResponse().use { resp ->
                 if (resp.code == 401) {
                     return@use 401 to null
                 }
@@ -292,7 +301,7 @@ class MupaSpotifyPersonalRepository internal constructor(
         if (result.first == 401) {
             val ctx = appContext
             if (allowRetryRefresh && ctx != null && SpotifyAuthConfig.hasRefreshableCookie()) {
-                val refreshed = MupaSpotifyAuthStore.refreshFromCookie(ctx, httpClient)
+                val refreshed = MupaSpotifyAuthStore.refreshFromCookie(ctx, refreshHttpClient)
                 if (refreshed) {
                     resetBlockCooldown()
                     return executeGetJson(url, allowRetryRefresh = false)

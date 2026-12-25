@@ -2,6 +2,7 @@ package com.xeno.mupa.data.lyrics
 
 import com.xeno.mupa.core.model.TrackDisplayRules
 import com.xeno.mupa.streaming.api.StreamingError
+import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.innertube.InnerTubeProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -82,7 +83,7 @@ class LyricsPlusLyricsProvider @Inject constructor(
                 .build()
 
             val attempt = try {
-                client.newCall(req).execute().use { resp ->
+                client.newCall(req).awaitResponse().use { resp ->
                     when {
                         resp.code in listOf(400, 401, 402, 403, 404) -> {
                             gotDefinitiveNotFound = true
@@ -215,7 +216,7 @@ class LrcRedBetterLyricsProvider @Inject constructor(
             .build()
 
         val body = try {
-            client.newCall(req).execute().use { resp ->
+            client.newCall(req).awaitResponse().use { resp ->
                 when {
                     // boidu.dev sering membalas 401/403/404 ketika upstream katalog miss — bukan putus jaringan!
                     resp.code in listOf(400, 401, 403, 404) ->
@@ -426,7 +427,7 @@ class NetEaseLyricsProvider @Inject constructor(
         Result.failure(StreamingError.Unavailable("Lirik tidak ditemukan di NetEase"))
     }
 
-    private fun executeGet(url: String): Result<String> {
+    private suspend fun executeGet(url: String): Result<String> {
         val req = Request.Builder()
             .url(url)
             .header("Referer", "https://music.163.com/")
@@ -434,7 +435,7 @@ class NetEaseLyricsProvider @Inject constructor(
             .get()
             .build()
         return try {
-            client.newCall(req).execute().use { resp ->
+            client.newCall(req).awaitResponse().use { resp ->
                 when {
                     resp.code in listOf(400, 401, 403, 404) ->
                         Result.failure(StreamingError.Unavailable("NetEase HTTP ${resp.code}"))

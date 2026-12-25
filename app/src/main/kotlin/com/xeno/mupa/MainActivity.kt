@@ -313,6 +313,7 @@ class MainActivity : ComponentActivity() {
                     onImportLocalFiles = appViewModel::importLocalFiles,
                     onImportLocalFolder = appViewModel::importLocalFolder,
                     onGlassStyleChange = appViewModel::setGlassStyle,
+                    onCrystalGlassTuningChange = appViewModel::setCrystalGlassTuning,
                     onThemePresetChange = appViewModel::setThemePreset,
                     onMascotEnabledChange = appViewModel::setMascotEnabled,
                     onAppIconStyleChange = { style ->

@@ -1,6 +1,8 @@
 package com.xeno.mupa.data.lyrics
 
 import com.xeno.mupa.core.model.LyricsLine
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -53,12 +55,12 @@ object MupaLyricsTranslator {
             return@withContext Result.success(offlineHit)
         }
 
-        runCatching {
+        runSuspendCatching {
             val out = MutableList(lines.size) { "" }
             val nonBlankIndices = lines.indices.filter { lines[it].text.isNotBlank() }
             if (nonBlankIndices.isEmpty()) {
                 cache[cacheKey] = out
-                return@runCatching out
+                return@runSuspendCatching out
             }
 
             // Kelompokkan indeks non-kosong ke dalam batch <= MAX_BATCH_CHARS
@@ -81,7 +83,7 @@ object MupaLyricsTranslator {
             var hadAnyNetworkFailure = false
             for (batch in batches) {
                 val joined = batch.joinToString(DELIMITER) { lines[it].text.trim() }
-                val batchTranslated = runCatching { translateRawText(joined, targetLang) }.getOrNull()
+                val batchTranslated = runSuspendCatching { translateRawText(joined, targetLang) }.getOrNull()
                 val split = batchTranslated
                     ?.split(Regex("""\s*@@@\s*"""))
                     ?.map { it.trim() }
@@ -99,7 +101,7 @@ object MupaLyricsTranslator {
                             async {
                                 sem.withPermit {
                                     val orig = lines[origIdx].text.trim()
-                                    val trRes = runCatching { translateRawText(orig, targetLang) }
+                                    val trRes = runSuspendCatching { translateRawText(orig, targetLang) }
                                     if (trRes.isFailure) {
                                         hadAnyNetworkFailure = true
                                     }
@@ -122,7 +124,7 @@ object MupaLyricsTranslator {
         }
     }
 
-    private fun translateRawText(text: String, targetLang: String): String {
+    private suspend fun translateRawText(text: String, targetLang: String): String {
         val encoded = URLEncoder.encode(text, "UTF-8")
         val endpoint = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=$targetLang&dt=t&q=$encoded"
         val raw = sharedClient?.let { client ->
@@ -131,7 +133,7 @@ object MupaLyricsTranslator {
                 .header("User-Agent", "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36")
                 .get()
                 .build()
-            client.newCall(req).execute().use { resp ->
+            client.newCall(req).awaitResponse().use { resp ->
                 if (resp.code !in 200..299) error("HTTP ${resp.code}")
                 resp.body?.string().orEmpty()
             }

@@ -2,6 +2,8 @@ package com.xeno.mupa.data.playback
 
 import android.content.Context
 import android.util.LruCache
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -129,8 +131,8 @@ class MupaSponsorBlockRepository @Inject constructor(
             .get()
             .build()
 
-        val parsed = runCatching {
-            client.newCall(req).execute().use { resp ->
+        val parsed = runSuspendCatching {
+            client.newCall(req).awaitResponse().use { resp ->
                 if (resp.code == 404) return@use emptyList()
                 if (resp.code !in 200..299) return@use null
                 parseSegmentsJson(resp.body?.string().orEmpty(), videoId)

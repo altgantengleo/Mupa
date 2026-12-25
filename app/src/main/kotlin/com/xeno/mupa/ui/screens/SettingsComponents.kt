@@ -92,6 +92,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -291,12 +292,62 @@ internal fun SurfaceStylePreviewStrip(
     selectedStyle: GlassStyle,
     selectedTheme: MupaThemePreset,
     isOled: Boolean,
+    crystalFrostIntensity: Float = com.xeno.mupa.core.designsystem.component.MupaCrystalGlassTuningMath.DEFAULT_FROST,
+    crystalTintIntensity: Float = com.xeno.mupa.core.designsystem.component.MupaCrystalGlassTuningMath.DEFAULT_TINT,
+    crystalGlareProtection: Float = com.xeno.mupa.core.designsystem.component.MupaCrystalGlassTuningMath.DEFAULT_GLARE_PROTECTION,
 ) {
     val spec = selectedTheme.paletteSpec()
     val styleLabel = when (selectedStyle) {
         GlassStyle.SOLID -> "Solid"
         GlassStyle.CRYSTAL -> "Frosted"
         GlassStyle.LIQUID_PLUS -> "Liquid Glass"
+    }
+    val safeFrost = com.xeno.mupa.core.designsystem.component.MupaCrystalGlassTuningMath.sanitize(crystalFrostIntensity)
+    val safeTint = com.xeno.mupa.core.designsystem.component.MupaCrystalGlassTuningMath.sanitize(crystalTintIntensity)
+    val safeGlare = com.xeno.mupa.core.designsystem.component.MupaCrystalGlassTuningMath.sanitize(crystalGlareProtection)
+    val crystalPreviewBlurDp = (com.xeno.mupa.core.designsystem.component.MupaCrystalGlassTuningMath.blurRadiusDp(safeFrost) * 0.45f).dp
+    val crystalBaseVeil = com.xeno.mupa.core.designsystem.component.MupaCrystalGlassTuningMath.baseVeilAlpha(
+        tintIntensity = safeTint,
+        adaptiveLuminance = if (isOled) 0.28f else 0.62f,
+    )
+    val crystalProtectedWhiteLuma = com.xeno.mupa.core.designsystem.component.MupaCrystalGlassTuningMath.simulateGlareProtectedLuma(
+        backdropLuma = 1.0f,
+        tintLuma = 0.02f,
+        baseVeil = crystalBaseVeil,
+        glareProtection = safeGlare,
+        isOled = isOled,
+    )
+    // Semakin tinggi proteksi silau & tint -> semakin rendah silau putih yang tembus ke teks putih di dalam pil
+    val crystalPreviewVeil = (1f - crystalProtectedWhiteLuma).coerceIn(0.20f, 0.94f)
+    val crystalSheen = com.xeno.mupa.core.designsystem.component.MupaCrystalGlassTuningMath.sheenMultiplier(safeFrost)
+
+    val stripBackdropBrush = if (isOled) {
+        Brush.horizontalGradient(
+            if (selectedStyle == GlassStyle.CRYSTAL) {
+                listOf(Color.Black, Color(0xFF282E3D), Color(0xFFDDE4F2).copy(alpha = 0.65f), Color(0xFF101010))
+            } else {
+                listOf(Color.Black, Color(0xFF101010))
+            },
+        )
+    } else {
+        Brush.horizontalGradient(
+            if (selectedStyle == GlassStyle.CRYSTAL) {
+                listOf(
+                    spec.previewBgStart,
+                    spec.primary.copy(alpha = 0.72f),
+                    Color.White.copy(alpha = 0.92f),
+                    spec.secondary.copy(alpha = 0.68f),
+                    spec.previewBgEnd,
+                )
+            } else {
+                listOf(
+                    spec.previewBgStart,
+                    spec.primary.copy(alpha = 0.55f),
+                    spec.secondary.copy(alpha = 0.50f),
+                    spec.previewBgEnd,
+                )
+            },
+        )
     }
 
     val pillBrush = when {
@@ -306,8 +357,8 @@ internal fun SurfaceStylePreviewStrip(
         )
         selectedStyle == GlassStyle.CRYSTAL -> Brush.verticalGradient(
             listOf(
-                (if (isOled) Color(0xFF0E1118) else spec.crystalGlassTint).copy(alpha = 0.72f),
-                (if (isOled) Color(0xFF080A0E) else spec.surface1).copy(alpha = 0.80f),
+                (if (isOled) Color(0xFF0E1118) else spec.crystalGlassTint).copy(alpha = (crystalPreviewVeil * 0.92f).coerceIn(0.18f, 0.90f)),
+                (if (isOled) Color(0xFF080A0E) else spec.surface1).copy(alpha = (crystalPreviewVeil * 0.98f).coerceIn(0.24f, 0.94f)),
             ),
         )
         else -> Brush.verticalGradient(
@@ -331,8 +382,8 @@ internal fun SurfaceStylePreviewStrip(
         )
         selectedStyle == GlassStyle.CRYSTAL -> Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = 0.38f),
-                Color.White.copy(alpha = 0.10f),
+                Color.White.copy(alpha = (0.44f * crystalSheen).coerceIn(0.24f, 0.68f)),
+                Color.White.copy(alpha = (0.12f * crystalSheen).coerceIn(0.06f, 0.24f)),
             ),
         )
         else -> Brush.verticalGradient(
@@ -348,62 +399,138 @@ internal fun SurfaceStylePreviewStrip(
             .fillMaxWidth()
             .height(68.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(
-                if (isOled) {
-                    Brush.horizontalGradient(listOf(Color.Black, Color(0xFF101010)))
-                } else {
-                    Brush.horizontalGradient(
-                        listOf(
-                            spec.previewBgStart,
-                            spec.primary.copy(alpha = 0.55f),
-                            spec.secondary.copy(alpha = 0.50f),
-                            spec.previewBgEnd,
-                        ),
-                    )
-                },
-            )
+            .background(stripBackdropBrush)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center,
     ) {
-        Row(
+        if (selectedStyle == GlassStyle.CRYSTAL) {
+            // Pola garis tajam di belakang kaca agar slider Intensitas Frost (blur 8–28dp) langsung terasa secara visual!
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 24.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(12.dp)
+                        .fillMaxHeight()
+                        .background(spec.primary.copy(alpha = 0.65f)),
+                )
+                Box(
+                    modifier = Modifier
+                        .width(22.dp)
+                        .fillMaxHeight()
+                        .background(Color.White.copy(alpha = if (isOled) 0.58f else 0.90f)),
+                )
+                Box(
+                    modifier = Modifier
+                        .width(12.dp)
+                        .fillMaxHeight()
+                        .background(spec.secondary.copy(alpha = 0.65f)),
+                )
+            }
+        }
+        Box(
             modifier = Modifier
                 .fillMaxWidth(0.90f)
                 .height(40.dp)
                 .clip(MupaRadii.Pill)
-                .background(pillBrush)
-                .border(if (selectedStyle == GlassStyle.LIQUID_PLUS) 1.35.dp else 1.dp, pillBorderBrush, MupaRadii.Pill)
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .border(if (selectedStyle == GlassStyle.LIQUID_PLUS) 1.35.dp else 1.dp, pillBorderBrush, MupaRadii.Pill),
+            contentAlignment = Alignment.Center,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            if (selectedStyle == GlassStyle.CRYSTAL && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // Pratinjau blur frost nyata di dalam pil (API 31+)
                 Box(
                     modifier = Modifier
-                        .size(16.dp)
-                        .clip(CircleShape)
-                        .background(spec.primary),
-                )
-                Text(
-                    text = com.xeno.mupa.core.designsystem.theme.mupaTr(
-                        "Mini Player · $styleLabel",
-                        "Mini Player · $styleLabel",
-                        "迷你播放器 · $styleLabel",
-                    ),
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = Color.White,
-                )
+                        .matchParentSize()
+                        .blur(crystalPreviewBlurDp)
+                        .background(stripBackdropBrush),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(12.dp)
+                                .fillMaxHeight()
+                                .background(spec.primary.copy(alpha = 0.72f)),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(22.dp)
+                                .fillMaxHeight()
+                                .background(Color.White.copy(alpha = (crystalProtectedWhiteLuma * 1.15f).coerceIn(0.10f, 0.95f))),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(12.dp)
+                                .fillMaxHeight()
+                                .background(spec.secondary.copy(alpha = 0.72f)),
+                        )
+                    }
+                }
             }
-            Spacer(modifier = Modifier.width(8.dp))
             Box(
                 modifier = Modifier
-                    .width(24.dp)
-                    .height(6.dp)
-                    .clip(CircleShape)
-                    .background(spec.secondary.copy(alpha = 0.85f)),
+                    .matchParentSize()
+                    .background(pillBrush),
             )
+            if (selectedStyle == GlassStyle.CRYSTAL) {
+                // Satin sheen atas proporsional terhadap slider Frost
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.White.copy(alpha = (0.20f * crystalSheen).coerceIn(0.08f, 0.30f)),
+                                0.45f to Color.Transparent,
+                                1.0f to Color.Black.copy(alpha = (0.12f + safeGlare * 0.10f).coerceAtMost(0.24f)),
+                            ),
+                        ),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(spec.primary),
+                    )
+                    Text(
+                        text = com.xeno.mupa.core.designsystem.theme.mupaTr(
+                            "Mini Player · $styleLabel",
+                            "Mini Player · $styleLabel",
+                            "迷你播放器 · $styleLabel",
+                        ),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .width(24.dp)
+                        .height(6.dp)
+                        .clip(CircleShape)
+                        .background(spec.secondary.copy(alpha = 0.85f)),
+                )
+            }
         }
     }
 }

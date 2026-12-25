@@ -517,8 +517,91 @@ fun Modifier.mupaOpticalLiquidGlass(
 }
 
 /**
+ * Parameter optik terukur untuk Crystal Glass Fine-Tuner (`frost`, `tint`, `glareProtection` dalam `0f..1f`).
+ * Nilai default `0.50f` cocok 1:1 dengan kalibrasi standar Crystal Glass v2.1 (0 regresi visual).
+ */
+object MupaCrystalGlassTuningMath {
+    const val DEFAULT_FROST: Float = 0.50f
+    const val DEFAULT_TINT: Float = 0.50f
+    const val DEFAULT_GLARE_PROTECTION: Float = 0.50f
+
+    fun sanitize(value: Float, defaultValue: Float = 0.50f): Float =
+        if (value.isFinite()) value.coerceIn(0f, 1f) else defaultValue
+
+    /** Radius blur frost dalam dp: 0% -> 8 dp, 50% (default v2.1) -> 18 dp, 100% -> 28 dp. */
+    fun blurRadiusDp(frostIntensity: Float): Float {
+        val f = sanitize(frostIntensity, DEFAULT_FROST)
+        return 8f + f * 20f
+    }
+
+    /** Opasitas veil dasar sebelum kompresi silau per-piksel (50% = identik v2.1: 0.34 + 0.22 * lumFactor). */
+    fun baseVeilAlpha(
+        tintIntensity: Float,
+        adaptiveLuminance: Float,
+    ): Float {
+        val t = sanitize(tintIntensity, DEFAULT_TINT)
+        val lumFactor = ((sanitize(adaptiveLuminance, 0.25f) - 0.15f) / 0.65f).coerceIn(0f, 1f)
+        return (0.14f + t * 0.40f + lumFactor * (0.16f + t * 0.12f)).coerceIn(0.14f, 0.78f)
+    }
+
+    /** Opasitas efektif untuk fallback API < 33 & pratinjau Pengaturan (menggabungkan tint + glare protection). */
+    fun fallbackVeilAlpha(
+        tintIntensity: Float,
+        glareProtection: Float,
+        adaptiveLuminance: Float,
+    ): Float {
+        val base = baseVeilAlpha(tintIntensity, adaptiveLuminance)
+        val g = sanitize(glareProtection, DEFAULT_GLARE_PROTECTION)
+        val lum = sanitize(adaptiveLuminance, 0.25f)
+        val glareBoost = ((lum - 0.30f) / 0.55f).coerceIn(0f, 1f) * (0.28f * g)
+        return (base + glareBoost).coerceIn(0.16f, 0.86f)
+    }
+
+    /** Pengali satin sheen & tepian frost: 0% -> 0.65x, 50% -> 1.0x, 100% -> 1.35x. */
+    fun sheenMultiplier(frostIntensity: Float): Float {
+        val f = sanitize(frostIntensity, DEFAULT_FROST)
+        return 0.65f + f * 0.70f
+    }
+
+    /**
+     * Cermin deterministik Pure Kotlin dari transfer luminansi AGSL `CRYSTAL_FROSTED_AGSL`
+     * untuk pengujian unit WCAG & batas ekstrem tanpa membutuhkan GPU.
+     */
+    fun simulateGlareProtectedLuma(
+        backdropLuma: Float,
+        tintLuma: Float,
+        baseVeil: Float,
+        glareProtection: Float,
+        isOled: Boolean = false,
+    ): Float {
+        val luma = sanitize(backdropLuma, 0f)
+        val tint = sanitize(tintLuma, 0.02f)
+        val bv = baseVeil.coerceIn(0.14f, 0.78f)
+        val g = sanitize(glareProtection, DEFAULT_GLARE_PROTECTION)
+
+        val glareStart = 0.50f + (0.14f - 0.50f) * g
+        val tGlare = ((luma - glareStart) / (0.88f - glareStart)).coerceIn(0f, 1f)
+        val glare = tGlare * tGlare * (3f - 2f * tGlare)
+
+        val glareStrength = g * 1.84f
+        val compressedLuma = luma / (1f + glare * glareStrength)
+
+        val tGate = (g / 0.35f).coerceIn(0f, 1f)
+        val gate = tGate * tGate * (3f - 2f * tGate)
+        val targetWhenProtected = maxOf(bv + 0.68f * g, 0.66f + (g - 0.5f) * 0.32f)
+        val glareVeilTarget = bv + (targetWhenProtected - bv) * gate
+        val veil = (bv + (glareVeilTarget - bv) * glare).coerceIn(0.14f, 0.86f)
+
+        val frostedLuma = compressedLuma * (1f - veil) + tint * veil
+        val darkLift = (if (isOled) 0.015f else 0.035f) * (1f - glare)
+        return (frostedLuma + darkLift).coerceIn(0f, 1f)
+    }
+}
+
+/**
  * v8.1.0 Crystal Glass v2.1 — AGSL Creamy Frosted Glare-Protection Shader (API 33+):
  * - Kompresi silau putih real-time per-piksel (`smoothstep` knee) -> 0 delay saat area putih terang lewat di belakang kaca!
+ * - Mendukung Crystal Glass Fine-Tuner (`uBaseVeil`, `uGlareProtection`, dan radius blur frost dinamis).
  * - Vibrancy optik halus (+14% saturasi) menjaga warna cover tetap hidup di area gelap/OLED.
  * - Interleaved Gradient Noise (IGN) 1.8/255 anti-banding OLED.
  */
@@ -528,6 +611,7 @@ internal object MupaCrystalGlassShaderApi33 {
         uniform shader uBackdrop;
         uniform float3 uTintRgb;
         uniform float uBaseVeil;
+        uniform float uGlareProtection;
         uniform float uIsOled;
 
         float ign(float2 p) {
@@ -543,12 +627,18 @@ internal object MupaCrystalGlassShaderApi33 {
             col = half3(mix(float3(luma), float3(col), 1.14));
 
             // Instant per-pixel highlight knee (anti-silau putih langsung di frame GPU yang sama, 0 delay!)
-            float glare = smoothstep(0.32, 0.88, luma);
-            float compressedLuma = luma / (1.0 + glare * 0.92);
+            float g = clamp(uGlareProtection, 0.0, 1.0);
+            float glareStart = mix(0.50, 0.14, g);
+            float glare = smoothstep(glareStart, 0.88, luma);
+            float glareStrength = g * 1.84;
+            float compressedLuma = luma / (1.0 + glare * glareStrength);
             float3 glareSafe = float3(col) * (compressedLuma / max(luma, 0.001));
 
             // Veil satin adaptif: bening di area gelap/OLED, lebih creamy-matte tepat di piksel putih terang
-            float veil = clamp(mix(uBaseVeil, max(uBaseVeil + 0.34, 0.66), glare), 0.18, 0.78);
+            float glareGate = smoothstep(0.0, 0.35, g);
+            float targetWhenProtected = max(uBaseVeil + 0.68 * g, 0.66 + (g - 0.5) * 0.32);
+            float glareVeilTarget = mix(uBaseVeil, targetWhenProtected, glareGate);
+            float veil = clamp(mix(uBaseVeil, glareVeilTarget, glare), 0.14, 0.86);
             float3 frosted = mix(glareSafe, uTintRgb, veil);
 
             // Sedikit angkat micro-sheen gelap supaya kontras teks tetap tajam >= 4.5:1
@@ -570,11 +660,13 @@ internal object MupaCrystalGlassShaderApi33 {
         blurRadiusPx: Float,
         tintColor: Color,
         baseVeilAlpha: Float,
+        glareProtection: Float = MupaCrystalGlassTuningMath.DEFAULT_GLARE_PROTECTION,
         isOled: Boolean,
     ): RenderEffect? {
         val shader = shaderHolder as? RuntimeShader ?: return null
         shader.setFloatUniform("uTintRgb", tintColor.red, tintColor.green, tintColor.blue)
-        shader.setFloatUniform("uBaseVeil", baseVeilAlpha.coerceIn(0.18f, 0.68f))
+        shader.setFloatUniform("uBaseVeil", baseVeilAlpha.coerceIn(0.14f, 0.78f))
+        shader.setFloatUniform("uGlareProtection", MupaCrystalGlassTuningMath.sanitize(glareProtection))
         shader.setFloatUniform("uIsOled", if (isOled) 1f else 0f)
 
         val frostEffect = RenderEffect.createRuntimeShaderEffect(shader, "uBackdrop")
@@ -599,6 +691,7 @@ fun Modifier.mupaCrystalFrostedGlass(
     blurRadiusPx: Float,
     tintColor: Color = Color(0xFF0A0C12),
     baseVeilAlpha: Float = 0.34f,
+    glareProtection: Float = MupaCrystalGlassTuningMath.DEFAULT_GLARE_PROTECTION,
     isOled: Boolean = false,
     interaction: MupaGlassInteraction? = null,
     pressedScale: Float = 1.0f,
@@ -619,7 +712,11 @@ fun Modifier.mupaCrystalFrostedGlass(
     var surfaceOffsetInRoot by remember { mutableStateOf(Offset.Zero) }
     val effectCache = remember {
         object {
-            var lastKey: Int = 0
+            var lastBlurDeciPx: Int = Int.MIN_VALUE
+            var lastTintArgb: Long = Long.MIN_VALUE
+            var lastVeilCent: Int = Int.MIN_VALUE
+            var lastGlareCent: Int = Int.MIN_VALUE
+            var lastIsOled: Boolean = false
             var cached: androidx.compose.ui.graphics.RenderEffect? = null
         }
     }
@@ -668,10 +765,23 @@ fun Modifier.mupaCrystalFrostedGlass(
             }
 
             val compBlurPx = MupaBlurEffectCache.compensatedDownsampledRadiusPx(blurRadiusPx, downscale = ds)
-            val effectKey = ((compBlurPx * 10f).roundToInt() * 31 + tintColor.hashCode()) * 31 +
-                (baseVeilAlpha * 100f).roundToInt() * 2 + (if (isOled) 1 else 0)
-            if (effectKey != effectCache.lastKey || effectCache.cached == null) {
-                effectCache.lastKey = effectKey
+            val sanitizedGlare = MupaCrystalGlassTuningMath.sanitize(glareProtection)
+            val blurDeciPx = (compBlurPx * 10f).roundToInt()
+            val tintArgb = tintColor.value.toLong()
+            val veilCent = (baseVeilAlpha * 100f).roundToInt()
+            val glareCent = (sanitizedGlare * 100f).roundToInt()
+            val cacheHit = effectCache.cached != null &&
+                effectCache.lastBlurDeciPx == blurDeciPx &&
+                effectCache.lastTintArgb == tintArgb &&
+                effectCache.lastVeilCent == veilCent &&
+                effectCache.lastGlareCent == glareCent &&
+                effectCache.lastIsOled == isOled
+            if (!cacheHit) {
+                effectCache.lastBlurDeciPx = blurDeciPx
+                effectCache.lastTintArgb = tintArgb
+                effectCache.lastVeilCent = veilCent
+                effectCache.lastGlareCent = glareCent
+                effectCache.lastIsOled = isOled
                 effectCache.cached = if (useAgsl &&
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     shaderHolder != null
@@ -681,6 +791,7 @@ fun Modifier.mupaCrystalFrostedGlass(
                         blurRadiusPx = compBlurPx,
                         tintColor = tintColor,
                         baseVeilAlpha = baseVeilAlpha,
+                        glareProtection = sanitizedGlare,
                         isOled = isOled,
                     )?.asComposeRenderEffect()
                 } else {

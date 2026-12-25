@@ -3,6 +3,8 @@ package com.xeno.mupa.data.lyrics
 import android.content.Context
 import com.xeno.mupa.core.model.TrackDisplayRules
 import com.xeno.mupa.streaming.api.StreamingError
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -142,7 +144,7 @@ class SimpMusicLyricsProvider @Inject constructor(
         fetchByVideoId(normalizedBase, candVid, request.durationMs, resolvedProviderId, resolvedProviderLabel)
     }
 
-    private fun fetchByVideoId(
+    private suspend fun fetchByVideoId(
         normalizedBase: String,
         videoId: String,
         expectedDurationMs: Long,
@@ -250,14 +252,14 @@ class SimpMusicLyricsProvider @Inject constructor(
         return null
     }
 
-    private fun executeGet(url: String): Result<String> {
+    private suspend fun executeGet(url: String): Result<String> {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", SIMP_MUSIC_UA)
             .header("Accept", "application/json")
             .build()
         return try {
-            client.newCall(req).execute().use { resp ->
+            client.newCall(req).awaitResponse().use { resp ->
                 when {
                     resp.code in 400..404 -> Result.failure(StreamingError.Unavailable("SimpMusic HTTP ${resp.code}"))
                     resp.code !in 200..299 -> Result.failure(StreamingError.Network("SimpMusic HTTP ${resp.code}"))
@@ -312,7 +314,7 @@ class LyricsOvhProvider @Inject constructor(
             .build()
 
         val body = try {
-            client.newCall(req).execute().use { resp ->
+            client.newCall(req).awaitResponse().use { resp ->
                 when {
                     resp.code in 400..404 -> return@withContext Result.failure(StreamingError.Unavailable("Lirik tidak ditemukan di Lyrics.ovh"))
                     resp.code !in 200..299 -> return@withContext Result.failure(StreamingError.Network("Lyrics.ovh HTTP ${resp.code}"))
@@ -527,7 +529,7 @@ class MupaLyricsResourceStore @Inject constructor(
         }
     }
 
-    private fun probeEntryAlive(client: OkHttpClient, entry: MupaLyricsResourceEntry): Boolean {
+    private suspend fun probeEntryAlive(client: OkHttpClient, entry: MupaLyricsResourceEntry): Boolean {
         val probeUrl = when (entry.protocol) {
             LyricsResourceProtocol.SIMPMUSIC_API -> "${entry.baseUrl}/v1/MURua52_YPg"
             LyricsResourceProtocol.BETTERLYRICS_TTML -> "${entry.baseUrl}/getLyrics?s=My+Ordinary+Life&a=The+Living+Tombstone&d=231"
@@ -539,8 +541,8 @@ class MupaLyricsResourceStore @Inject constructor(
             .header("User-Agent", if (entry.protocol == LyricsResourceProtocol.SIMPMUSIC_API) SIMP_MUSIC_UA else MUPA_EXT_LYRICS_UA)
             .header("Accept", "application/json")
             .build()
-        return runCatching {
-            client.newCall(req).execute().use { it.code in 200..299 }
+        return runSuspendCatching {
+            client.newCall(req).awaitResponse().use { it.code in 200..299 }
         }.getOrDefault(false)
     }
 
@@ -648,8 +650,8 @@ internal class CustomResourceLyricsProvider(
                     .apply { if (durationSec > 0) addQueryParameter("duration", durationSec.toString()) }
                     .build()
                 val req = Request.Builder().url(url).header("User-Agent", MUPA_EXT_LYRICS_UA).build()
-                val body = runCatching {
-                    client.newCall(req).execute().use { r ->
+                val body = runSuspendCatching {
+                    client.newCall(req).awaitResponse().use { r ->
                         if (r.code !in 200..299) throw IOException("HTTP ${r.code}")
                         r.body?.string().orEmpty()
                     }
@@ -701,8 +703,8 @@ internal class CustomResourceLyricsProvider(
                     .header("Origin", "https://music.youtube.com")
                     .header("Referer", "https://music.youtube.com/")
                     .build()
-                val body = runCatching {
-                    client.newCall(req).execute().use { r ->
+                val body = runSuspendCatching {
+                    client.newCall(req).awaitResponse().use { r ->
                         if (r.code !in 200..299) throw IOException("HTTP ${r.code}")
                         r.body?.string().orEmpty()
                     }
@@ -741,8 +743,8 @@ internal class CustomResourceLyricsProvider(
                     .apply { if (cleanArtist.isNotBlank()) addQueryParameter("artist_name", cleanArtist) }
                     .build()
                 val req = Request.Builder().url(url).header("User-Agent", MUPA_EXT_LYRICS_UA).build()
-                val body = runCatching {
-                    client.newCall(req).execute().use { r ->
+                val body = runSuspendCatching {
+                    client.newCall(req).awaitResponse().use { r ->
                         if (r.code !in 200..299) throw IOException("HTTP ${r.code}")
                         r.body?.string().orEmpty()
                     }

@@ -1,6 +1,8 @@
 package com.xeno.mupa.data.lyrics
 
 import com.xeno.mupa.core.model.LyricsLine
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -146,12 +148,12 @@ object MupaLyricsRomanizer {
             return@withContext Result.success(offlineHit)
         }
 
-        runCatching {
+        runSuspendCatching {
             val out = MutableList<String?>(lines.size) { null }
             val targetIndices = lines.indices.filter { containsJapaneseOrKorean(lines[it].text) }
             if (targetIndices.isEmpty()) {
                 onlineCache[cacheKey] = out
-                return@runCatching out
+                return@runSuspendCatching out
             }
 
             val batches = ArrayList<List<Int>>()
@@ -174,7 +176,7 @@ object MupaLyricsRomanizer {
             var usedOfflineFallback = false
             for (batch in batches) {
                 val joined = batch.joinToString(DELIMITER) { lines[it].text.trim() }
-                val raw = runCatching { fetchTransliterationRaw(joined, dominantLang) }.getOrNull()
+                val raw = runSuspendCatching { fetchTransliterationRaw(joined, dominantLang) }.getOrNull()
                 val split = raw
                     ?.split(Regex("""\s*@@@\s*"""))
                     ?.map { it.trim() }
@@ -192,7 +194,7 @@ object MupaLyricsRomanizer {
                                 sem.withPermit {
                                     val orig = lines[origIdx].text.trim()
                                     val lineLang = detectDominantScriptLang(listOf(lines[origIdx]))
-                                    val rmRes = runCatching { fetchTransliterationRaw(orig, lineLang) }
+                                    val rmRes = runSuspendCatching { fetchTransliterationRaw(orig, lineLang) }
                                     val rm = rmRes
                                         .getOrNull()
                                         ?.trim()
@@ -238,7 +240,7 @@ object MupaLyricsRomanizer {
         }
     }
 
-    private fun fetchTransliterationRaw(text: String, sourceLang: String = "auto"): String {
+    private suspend fun fetchTransliterationRaw(text: String, sourceLang: String = "auto"): String {
         val encoded = URLEncoder.encode(text, "UTF-8")
         val endpoint = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=$sourceLang&tl=en&dt=rm&q=$encoded"
         val body = sharedClient?.let { client ->
@@ -247,7 +249,7 @@ object MupaLyricsRomanizer {
                 .header("User-Agent", "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36")
                 .get()
                 .build()
-            client.newCall(req).execute().use { resp ->
+            client.newCall(req).awaitResponse().use { resp ->
                 if (resp.code !in 200..299) error("HTTP ${resp.code}")
                 resp.body?.string().orEmpty()
             }

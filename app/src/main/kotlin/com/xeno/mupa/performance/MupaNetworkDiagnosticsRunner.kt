@@ -3,6 +3,8 @@ package com.xeno.mupa.performance
 import com.xeno.mupa.streaming.aggregator.ProviderRegistry
 import com.xeno.mupa.streaming.api.AudioQualityPreference
 import com.xeno.mupa.streaming.api.StreamLookupRequest
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import com.xeno.mupa.streaming.innertube.InnerTubeProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -85,8 +87,8 @@ object MupaNetworkDiagnosticsRunner {
         stream.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
 
         val tChunk = System.nanoTime()
-        val downloadedBytes = runCatching {
-            chunkClient.newCall(reqBuilder.build()).execute().use { resp ->
+        val downloadedBytes = runSuspendCatching {
+            chunkClient.newCall(reqBuilder.build()).awaitResponse().use { resp ->
                 if (!resp.isSuccessful) -resp.code.toLong()
                 else resp.body?.bytes()?.size?.toLong() ?: 0L
             }

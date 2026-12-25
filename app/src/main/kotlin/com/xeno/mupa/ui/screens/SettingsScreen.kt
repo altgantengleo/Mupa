@@ -191,6 +191,7 @@ fun SettingsScreen(
     statusMessage: String?,
     onBack: () -> Unit,
     onGlassStyleChange: (GlassStyle) -> Unit,
+    onCrystalGlassTuningChange: (Float, Float, Float, Boolean) -> Unit = { _, _, _, _ -> },
     onThemePresetChange: (MupaThemePreset) -> Unit = {},
     onMascotEnabledChange: (Boolean) -> Unit = {},
     onAppIconStyleChange: (com.xeno.mupa.core.model.MupaAppIconStyle) -> Unit = {},
@@ -546,7 +547,9 @@ fun SettingsScreen(
             modifier = Modifier.weight(1f),
         ) { currentCategory ->
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("settings_lazy_list"),
                 contentPadding = PaddingValues(
                     start = MupaSpacing.ScreenHorizontal,
                     end = MupaSpacing.ScreenHorizontal,
@@ -705,6 +708,7 @@ fun SettingsScreen(
                         themePrimary = themePrimary,
                         themePrimaryTint = themePrimaryTint,
                         onGlassStyleChange = onGlassStyleChange,
+                        onCrystalGlassTuningChange = onCrystalGlassTuningChange,
                         onThemePresetChange = onThemePresetChange,
                         onMascotEnabledChange = onMascotEnabledChange,
                         onAppIconStyleChange = onAppIconStyleChange,

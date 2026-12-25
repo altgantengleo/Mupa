@@ -77,6 +77,9 @@ data class MupaAppUiState(
     val appearance: MupaAppearance
         get() = MupaAppearance(
             glassStyle = preferences.glassStyle,
+            crystalFrostIntensity = preferences.crystalFrostIntensity,
+            crystalTintIntensity = preferences.crystalTintIntensity,
+            crystalGlareProtection = preferences.crystalGlareProtection,
             themePreset = preferences.themePreset,
             isOledMode = preferences.isOledMode,
             isUltraDynamicEnabled = preferences.isAuroraEnabled,
@@ -110,6 +113,9 @@ class MupaAppViewModel @Inject constructor(
     private var statusAutoClearJob: Job? = null
     private var connectivityNoticeJob: Job? = null
     private var offlineSwitchDebounceJob: Job? = null
+    private var crystalTuningPersistJob: Job? = null
+    @Volatile
+    private var pendingCrystalTuning: Triple<Float, Float, Float>? = null
     @Volatile
     private var autoSwitchedToLocalByOffline: Boolean = false
     private var lastCacheBytesComputedMs: Long = 0L
@@ -220,12 +226,23 @@ class MupaAppViewModel @Inject constructor(
                 MupaCrossfadeConfig.setDurationSeconds(prefs.crossfadeSeconds)
                 MupaCrossfadeConfig.setSuperCrossfadeEnabled(prefs.superCrossfadeEnabled)
                 // Segera pancarkan preferensi terbaru tanpa tertahan I/O disk agar tombol Hapus/Sembunyikan/Toggle instan 0ms!
+                // Lindungi drag slider Crystal Glass yang sedang berjalan dari timpaan DataStore stale.
+                val pendingTuning = pendingCrystalTuning
+                val effectivePrefs = if (pendingTuning != null) {
+                    prefs.copy(
+                        crystalFrostIntensity = pendingTuning.first,
+                        crystalTintIntensity = pendingTuning.second,
+                        crystalGlareProtection = pendingTuning.third,
+                    )
+                } else {
+                    prefs
+                }
                 val prevUi = _uiState.value
-                if (!prevUi.isReady || prevUi.preferences != prefs || prevUi.connectedFoldersCount != folders.size) {
+                if (!prevUi.isReady || prevUi.preferences != effectivePrefs || prevUi.connectedFoldersCount != folders.size) {
                     _uiState.update {
                         it.copy(
                             isReady = true,
-                            preferences = prefs,
+                            preferences = effectivePrefs,
                             connectedFoldersCount = folders.size,
                             hardwareProfile = FlagshipHyperEngine.currentProfile(),
                         )
@@ -299,6 +316,38 @@ class MupaAppViewModel @Inject constructor(
             )
         }
         viewModelScope.launch { preferencesRepository.setGlassStyle(style) }
+    }
+
+    fun setCrystalGlassTuning(
+        frostIntensity: Float,
+        tintIntensity: Float,
+        glareProtection: Float,
+        persist: Boolean = true,
+    ) {
+        val safeFrost = if (frostIntensity.isFinite()) frostIntensity.coerceIn(0f, 1f) else 0.50f
+        val safeTint = if (tintIntensity.isFinite()) tintIntensity.coerceIn(0f, 1f) else 0.50f
+        val safeGlare = if (glareProtection.isFinite()) glareProtection.coerceIn(0f, 1f) else 0.50f
+        val target = Triple(safeFrost, safeTint, safeGlare)
+        pendingCrystalTuning = target
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(
+                    crystalFrostIntensity = safeFrost,
+                    crystalTintIntensity = safeTint,
+                    crystalGlareProtection = safeGlare,
+                ),
+            )
+        }
+        crystalTuningPersistJob?.cancel()
+        crystalTuningPersistJob = viewModelScope.launch {
+            if (!persist) {
+                delay(350L)
+            }
+            preferencesRepository.setCrystalGlassTuning(safeFrost, safeTint, safeGlare)
+            if (pendingCrystalTuning == target) {
+                pendingCrystalTuning = null
+            }
+        }
     }
 
     fun setThemePreset(preset: MupaThemePreset) {
@@ -1033,9 +1082,16 @@ class MupaAppViewModel @Inject constructor(
     fun applyRestoredBackup(
         restored: MupaBackupCodec.RestoredBackup,
     ) {
+        crystalTuningPersistJob?.cancel()
+        pendingCrystalTuning = null
         viewModelScope.launch {
             val p = restored.preferences
             preferencesRepository.setGlassStyle(p.glassStyle)
+            preferencesRepository.setCrystalGlassTuning(
+                frostIntensity = p.crystalFrostIntensity,
+                tintIntensity = p.crystalTintIntensity,
+                glareProtection = p.crystalGlareProtection,
+            )
             preferencesRepository.setThemePreset(p.themePreset)
             preferencesRepository.setFullPlayerStyle(p.fullPlayerStyle)
             preferencesRepository.setTopSheetStyle(p.topSheetStyle)

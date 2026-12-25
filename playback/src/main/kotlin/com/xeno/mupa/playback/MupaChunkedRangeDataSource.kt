@@ -80,50 +80,61 @@ class MupaChunkedRangeDataSource(
         return true
     }
 
+    private fun openUpstreamTracked(spec: DataSpec): Long {
+        upstreamOpened = true
+        return try {
+            activeUpstream.open(spec)
+        } catch (t: Throwable) {
+            closeUpstreamOnly()
+            throw t
+        }
+    }
+
     override fun open(dataSpec: DataSpec): Long {
         closeInternal()
-        activeBaseSpec = dataSpec
-        val host = dataSpec.uri.host?.lowercase().orEmpty()
-        val shouldChunk = isGoogleVideoHost(host) &&
-            (dataSpec.length == C.LENGTH_UNSET.toLong() || dataSpec.length > chunkSizeBytes)
+        try {
+            activeBaseSpec = dataSpec
+            val host = dataSpec.uri.host?.lowercase().orEmpty()
+            val shouldChunk = isGoogleVideoHost(host) &&
+                (dataSpec.length == C.LENGTH_UNSET.toLong() || dataSpec.length > chunkSizeBytes)
 
-        if (!shouldChunk) {
-            isChunkingActive = false
-            val res = try {
-                activeUpstream.open(dataSpec)
-            } catch (io: IOException) {
-                if (!isNonRetryableHttp(io) && switchToFallbackUpstreamIfAvailable(io)) {
-                    activeUpstream.open(dataSpec)
-                } else {
-                    throw io
+            if (!shouldChunk) {
+                isChunkingActive = false
+                return try {
+                    openUpstreamTracked(dataSpec)
+                } catch (io: IOException) {
+                    if (!isNonRetryableHttp(io) && switchToFallbackUpstreamIfAvailable(io)) {
+                        openUpstreamTracked(dataSpec)
+                    } else {
+                        throw io
+                    }
                 }
             }
-            upstreamOpened = true
-            return res
-        }
 
-        isChunkingActive = true
-        nextPosition = dataSpec.position.coerceAtLeast(0L)
-        requestedRemaining = dataSpec.length
-        // v5.4.0: Baca `clen` langsung dari URL googlevideo.com (seperti Mochy) agar SimpleCache
-        // langsung mengetahui ukuran total berkas sebelum membaca potongan #1!
-        totalContentLength = parseTotalLengthFromUri(dataSpec.uri) ?: C.LENGTH_UNSET.toLong()
-        if (totalContentLength != C.LENGTH_UNSET.toLong() && nextPosition >= totalContentLength) {
-            isChunkingActive = false
-            val res = activeUpstream.open(dataSpec)
-            upstreamOpened = true
-            return res
-        }
+            isChunkingActive = true
+            nextPosition = dataSpec.position.coerceAtLeast(0L)
+            requestedRemaining = dataSpec.length
+            // v5.4.0: Baca `clen` langsung dari URL googlevideo.com (seperti Mochy) agar SimpleCache
+            // langsung mengetahui ukuran total berkas sebelum membaca potongan #1!
+            totalContentLength = parseTotalLengthFromUri(dataSpec.uri) ?: C.LENGTH_UNSET.toLong()
+            if (totalContentLength != C.LENGTH_UNSET.toLong() && nextPosition >= totalContentLength) {
+                isChunkingActive = false
+                return openUpstreamTracked(dataSpec)
+            }
 
-        openNextChunk(retryTransient = true)
+            openNextChunk(retryTransient = true)
 
-        return when {
-            requestedRemaining != C.LENGTH_UNSET.toLong() && totalContentLength != C.LENGTH_UNSET.toLong() ->
-                minOf(requestedRemaining, (totalContentLength - dataSpec.position).coerceAtLeast(0L))
-            requestedRemaining != C.LENGTH_UNSET.toLong() -> requestedRemaining
-            totalContentLength != C.LENGTH_UNSET.toLong() ->
-                (totalContentLength - dataSpec.position).coerceAtLeast(0L)
-            else -> C.LENGTH_UNSET.toLong()
+            return when {
+                requestedRemaining != C.LENGTH_UNSET.toLong() && totalContentLength != C.LENGTH_UNSET.toLong() ->
+                    minOf(requestedRemaining, (totalContentLength - dataSpec.position).coerceAtLeast(0L))
+                requestedRemaining != C.LENGTH_UNSET.toLong() -> requestedRemaining
+                totalContentLength != C.LENGTH_UNSET.toLong() ->
+                    (totalContentLength - dataSpec.position).coerceAtLeast(0L)
+                else -> C.LENGTH_UNSET.toLong()
+            }
+        } catch (t: Throwable) {
+            closeInternal()
+            throw t
         }
     }
 
@@ -242,7 +253,7 @@ class MupaChunkedRangeDataSource(
             .build()
 
         val openedLen = try {
-            activeUpstream.open(chunkSpec)
+            openUpstreamTracked(chunkSpec)
         } catch (io: IOException) {
             // v5.5.0 + v6.2.0 Hot Mid-Stream 403/410 URL Renewal (hingga 2x per sesi) TANPA restart decoder ExoPlayer!
             if (isExpiredHttp403Or410(io) && urlRefreshCountForOpen < MAX_HOT_URL_REFRESHES && onRefreshExpiredUrl != null) {
@@ -255,7 +266,7 @@ class MupaChunkedRangeDataSource(
                         .setPosition(nextPosition)
                         .setLength(chunkLen)
                         .build()
-                    activeUpstream.open(refreshedChunkSpec)
+                    openUpstreamTracked(refreshedChunkSpec)
                 } else {
                     throw io
                 }
@@ -270,11 +281,10 @@ class MupaChunkedRangeDataSource(
                         Thread.currentThread().interrupt()
                     }
                 }
-                activeUpstream.open(chunkSpec)
+                openUpstreamTracked(chunkSpec)
             }
         }
 
-        upstreamOpened = true
         currentChunkRequested = chunkLen
         currentChunkRead = 0L
         parseTotalLengthFromHeaders(activeUpstream.responseHeaders)?.let { parsedTotal ->
