@@ -184,7 +184,8 @@ fun MupaArtworkBox(
 ) {
     val context = LocalContext.current
     val maxCap = com.xeno.mupa.core.model.MupaHyperEngineConfig.artworkMaxDecodePx
-    val decodePx = (decodeSizePxOverride ?: with(LocalDensity.current) { size.roundToPx().coerceIn(96, 768) })
+    val defaultUpperBound = if (size <= 160.dp) 384 else 768
+    val decodePx = (decodeSizePxOverride ?: with(LocalDensity.current) { size.roundToPx().coerceIn(96, defaultUpperBound) })
         .coerceAtMost(maxCap)
     val crossfadeDuration = com.xeno.mupa.core.model.MupaHyperEngineConfig.imageCrossfadeMs
 

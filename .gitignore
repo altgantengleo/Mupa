@@ -16,10 +16,10 @@ captures/
 
 # Secrets & signing keystores (never commit private keys)
 *.keystore
-!app/mupa-community.keystore
 *.jks
 *.p12
 *.pem
+*.lineage
 secrets.properties
 keystore.properties
 

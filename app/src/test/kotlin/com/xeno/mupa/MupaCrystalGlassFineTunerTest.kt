@@ -298,17 +298,34 @@ class MupaCrystalGlassFineTunerTest {
         composeRule.onNodeWithTag("settings_lazy_list")
             .performScrollToNode(hasTestTag("crystal_frost_slider"))
         composeRule.waitForIdle()
-        // Bring crystal_frost_slider clearly into the visible viewport inside the tall group_appearance card
-        repeat(3) {
+        // Bring crystal_frost_slider into the visible viewport inside the tall group_appearance card without overshooting
+        var attempts = 0
+        while (attempts < 8) {
+            val visible = runCatching {
+                composeRule.onNodeWithTag("crystal_frost_slider").assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+            if (visible) break
             composeRule.onNodeWithTag("settings_lazy_list").performTouchInput {
-                swipeUp(startY = bottom * 0.75f, endY = top + (bottom - top) * 0.35f)
+                swipeUp(startY = bottom * 0.70f, endY = bottom * 0.45f)
             }
             composeRule.waitForIdle()
+            attempts++
         }
         composeRule.onNodeWithTag("crystal_frost_slider").assertIsDisplayed()
 
+        // Deterministic horizontal press-and-drag (no fling variance across Windows/Linux Robolectric viewports)
         composeRule.onNodeWithTag("crystal_frost_slider").performTouchInput {
-            swipeRight(startX = centerX, endX = right - 8f)
+            val start = androidx.compose.ui.geometry.Offset(width * 0.50f, height * 0.50f)
+            val mid = androidx.compose.ui.geometry.Offset(width * 0.72f, height * 0.50f)
+            val end = androidx.compose.ui.geometry.Offset(width * 0.86f, height * 0.50f)
+            down(start)
+            advanceEventTime(64L)
+            moveTo(mid)
+            advanceEventTime(64L)
+            moveTo(end)
+            advanceEventTime(64L)
+            up()
         }
         composeRule.waitForIdle()
 

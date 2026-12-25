@@ -19,6 +19,8 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.CachePolicy
 import coil3.request.ErrorResult
 import coil3.request.ImageResult
+import coil3.request.allowHardware
+import coil3.request.allowRgb565
 import coil3.request.crossfade
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.performance.FlagshipHyperEngine
@@ -39,16 +41,16 @@ import javax.inject.Inject
 class MupaApplication : Application(), SingletonImageLoader.Factory {
 
     @Inject
-    lateinit var okHttpClient: OkHttpClient
+    lateinit var okHttpClient: dagger.Lazy<OkHttpClient>
 
     @Inject
     lateinit var catalogAggregator: dagger.Lazy<MultiProviderCatalogAggregator>
 
     @Inject
-    lateinit var providerRegistry: com.xeno.mupa.streaming.aggregator.ProviderRegistry
+    lateinit var providerRegistry: dagger.Lazy<com.xeno.mupa.streaming.aggregator.ProviderRegistry>
 
     @Inject
-    lateinit var innerTubeProvider: com.xeno.mupa.streaming.innertube.InnerTubeProvider
+    lateinit var innerTubeProvider: dagger.Lazy<com.xeno.mupa.streaming.innertube.InnerTubeProvider>
 
     @Inject
     lateinit var youTubeSyncRepository: dagger.Lazy<com.xeno.mupa.data.auth.MupaYouTubeSyncRepository>
@@ -93,15 +95,15 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
         }
         if (::providerRegistry.isInitialized) {
             com.xeno.mupa.playback.MupaMediaSessionBridge.onInvalidateStreamUrlCache = {
-                providerRegistry.clearCachedStreams()
+                providerRegistry.get().clearCachedStreams()
             }
         }
         if (::innerTubeProvider.isInitialized) {
             com.xeno.mupa.playback.MupaMediaSessionBridge.onStreamForbidden = {
-                innerTubeProvider.clearPreferredProfile()
+                innerTubeProvider.get().clearPreferredProfile()
             }
             com.xeno.mupa.playback.MupaMediaSessionBridge.onRotateStreamProfile = {
-                innerTubeProvider.rotateStreamProfile()
+                innerTubeProvider.get().rotateStreamProfile()
             }
         }
         MupaStreamingDiagnostics.isDebugLoggingEnabled = BuildConfig.DEBUG
@@ -109,31 +111,33 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
             MupaStreamingDiagnostics.logger = { msg -> Log.d("MupaPerf", msg) }
             enableDebugStrictMode()
         }
-        // Post-Frame-1 Lazy Staging: seluruh registrasi OS, attachHttpClient, & prewarm berjalan off-main-thread
+        // Post-Frame-1 Lazy Staging: seluruh registrasi OS, OkHttp/TLS init, attachHttpClient, & prewarm berjalan off-main-thread
         appScope.launch {
             runCatching { com.xeno.mupa.performance.MupaThermalGovernor.initialize(this@MupaApplication) }
             runCatching { com.xeno.mupa.performance.MupaDualNetworkEngine.initialize(this@MupaApplication) }
             if (::okHttpClient.isInitialized) {
+                val client = okHttpClient.get()
+                sharedOkHttpClient = client
+                val registry = if (::providerRegistry.isInitialized) providerRegistry.get() else null
+                val innerTube = if (::innerTubeProvider.isInitialized) innerTubeProvider.get() else null
                 com.xeno.mupa.performance.MupaNetworkDiagnosticsRunner.attach(
-                    client = okHttpClient,
-                    registry = if (::providerRegistry.isInitialized) providerRegistry else null,
-                    innerTube = if (::innerTubeProvider.isInitialized) innerTubeProvider else null,
+                    client = client,
+                    registry = registry,
+                    innerTube = innerTube,
                 )
-                com.xeno.mupa.data.pulse.MupaPulseReporter.attachHttpClient(okHttpClient)
-                com.xeno.mupa.data.lyrics.MupaLyricsRomanizer.attachHttpClient(okHttpClient)
-                com.xeno.mupa.data.lyrics.MupaLyricsTranslator.attachHttpClient(okHttpClient)
-                com.xeno.mupa.data.recognition.MupaSongRecognizer.attachHttpClient(okHttpClient)
-                com.xeno.mupa.widget.MupaWidgetUpdater.attachHttpClient(okHttpClient)
-                com.xeno.mupa.data.update.MupaGitHubUpdater.attachHttpClient(okHttpClient)
+                com.xeno.mupa.data.pulse.MupaPulseReporter.attachHttpClient(client)
+                com.xeno.mupa.data.lyrics.MupaLyricsRomanizer.attachHttpClient(client)
+                com.xeno.mupa.data.lyrics.MupaLyricsTranslator.attachHttpClient(client)
+                com.xeno.mupa.data.recognition.MupaSongRecognizer.attachHttpClient(client)
+                com.xeno.mupa.widget.MupaWidgetUpdater.attachHttpClient(client)
+                com.xeno.mupa.data.update.MupaGitHubUpdater.attachHttpClient(client)
                 updateMeteredCellularState()
                 registerNetworkRecoveryCallback()
                 // Hangatkan visitorData VISIONOS segera di IO (1 POST ~150ms) agar lagu pertama langsung 0ms tunggu!
-                if (::innerTubeProvider.isInitialized) {
-                    innerTubeProvider.warmVisitorData()
-                }
+                innerTube?.warmVisitorData()
                 kotlinx.coroutines.delay(450L)
                 val t0 = android.os.SystemClock.elapsedRealtime()
-                ProviderPrewarmer.prewarm(okHttpClient)
+                ProviderPrewarmer.prewarm(client)
                 MupaHyperEngineConfig.lastWarmupMs = (android.os.SystemClock.elapsedRealtime() - t0).coerceAtLeast(1L)
             }
         }
@@ -169,15 +173,17 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                             wasOffline = false
                             com.xeno.mupa.performance.SmartCachedIpv4Dns.clearAll()
                             appScope.launch {
-                                runCatching { okHttpClient.connectionPool.evictAll() }
+                                val client = okHttpClient.get()
+                                runCatching { client.connectionPool.evictAll() }
                                 if (::catalogAggregator.isInitialized) {
                                     catalogAggregator.get().resetCircuitBreakers()
                                 }
                                 if (::providerRegistry.isInitialized) {
-                                    providerRegistry.resetCircuitBreakers()
-                                    if (switched) providerRegistry.clearCachedStreams()
+                                    val reg = providerRegistry.get()
+                                    reg.resetCircuitBreakers()
+                                    if (switched) reg.clearCachedStreams()
                                 }
-                                ProviderPrewarmer.prewarm(okHttpClient)
+                                ProviderPrewarmer.prewarm(client)
                             }
                         }
                         lastNetHandle = handle
@@ -188,7 +194,7 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                         com.xeno.mupa.performance.SmartCachedIpv4Dns.clearAll()
                         com.xeno.mupa.performance.MupaDualNetworkEngine.triggerTemporaryCellularFailover(6_000L)
                         appScope.launch {
-                            runCatching { okHttpClient.connectionPool.evictAll() }
+                            runCatching { okHttpClient.get().connectionPool.evictAll() }
                         }
                     }
 
@@ -201,7 +207,7 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                                 catalogAggregator.get().resetCircuitBreakers()
                             }
                             if (::providerRegistry.isInitialized) {
-                                providerRegistry.resetCircuitBreakers()
+                                providerRegistry.get().resetCircuitBreakers()
                             }
                         }
                     }
@@ -222,15 +228,17 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
             .components {
                 add(MupaOfflineSafeImageInterceptor())
                 if (::okHttpClient.isInitialized) {
-                    // v5.2.1 Fast-Lane Coil Pool: terisolasi penuh dari antrean InnerTube/Lirik/Apple/SponsorBlock
-                    // agar sampul album & antrian (Queue) langsung tampil instan!
+                    // Fast-Lane Coil Pool: terisolasi dari InnerTube/Lirik, dibatasi agar tidak meledakkan
+                    // arena native ImageDecoder saat fling scroll, dan referensi pool disimpan agar bisa di-evict saat BG.
                     val imageDispatcher = okhttp3.Dispatcher().apply {
-                        maxRequests = if (MupaHyperEngineConfig.isOverdriveRenderOn) 64 else 48
-                        maxRequestsPerHost = if (MupaHyperEngineConfig.isOverdriveRenderOn) 24 else 18
+                        maxRequests = if (MupaHyperEngineConfig.isOverdriveRenderOn) 24 else 16
+                        maxRequestsPerHost = if (MupaHyperEngineConfig.isOverdriveRenderOn) 10 else 8
                     }
-                    val coilHttpClient = okHttpClient.newBuilder()
+                    val imgPool = okhttp3.ConnectionPool(10, 30, java.util.concurrent.TimeUnit.SECONDS)
+                    coilConnectionPool = imgPool
+                    val coilHttpClient = okHttpClient.get().newBuilder()
                         .dispatcher(imageDispatcher)
-                        .connectionPool(okhttp3.ConnectionPool(20, 60, java.util.concurrent.TimeUnit.SECONDS))
+                        .connectionPool(imgPool)
                         .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
                         .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
                         .callTimeout(9, java.util.concurrent.TimeUnit.SECONDS)
@@ -238,6 +246,8 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                     add(OkHttpNetworkFetcherFactory(callFactory = { coilHttpClient }))
                 }
             }
+            .allowHardware(android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P)
+            .allowRgb565(true)
             .memoryCache {
                 MemoryCache.Builder()
                     .maxSizeBytes(maxMemBytes)
@@ -259,7 +269,8 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
             if (::okHttpClient.isInitialized) {
                 appScope.launch {
-                    runCatching { okHttpClient.connectionPool.evictAll() }
+                    runCatching { okHttpClient.get().connectionPool.evictAll() }
+                    runCatching { coilConnectionPool?.evictAll() }
                 }
             }
         }
@@ -272,6 +283,12 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
 
     companion object {
         private val trimScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        @Volatile
+        private var coilConnectionPool: okhttp3.ConnectionPool? = null
+
+        @Volatile
+        private var sharedOkHttpClient: OkHttpClient? = null
 
         @Volatile
         private var pendingHideTrimJob: kotlinx.coroutines.Job? = null
@@ -290,12 +307,12 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
             val appCtx = context.applicationContext ?: context
             pendingHideTrimJob?.cancel()
             pendingHideTrimJob = trimScope.launch {
-                kotlinx.coroutines.delay(1_200L)
+                kotlinx.coroutines.delay(600L)
                 trimHiddenUiMemory(appCtx, aggressive = true)
             }
         }
 
-        /** Lepas RAM & VRAM UI tersembunyi (Coil Bitmaps, BlurEffectCache, SQLite pagecache, PoToken). */
+        /** Lepas RAM & VRAM UI tersembunyi (Coil Bitmaps, BlurEffectCache, Glass Layers, TLS pools, SQLite, PoToken). */
         fun trimHiddenUiMemory(context: Context, aggressive: Boolean) {
             val appCtx = context.applicationContext ?: context
             runCatching {
@@ -312,9 +329,16 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                 com.xeno.mupa.core.designsystem.component.MupaBlurEffectCache.clear()
             }
             runCatching {
+                com.xeno.mupa.core.designsystem.component.MupaGlassLayerRegistry.discardAll()
+            }
+            runCatching {
                 com.xeno.mupa.data.auth.MupaPoTokenManager.onAppBackgrounded()
             }
             trimScope.launch {
+                runCatching { coilConnectionPool?.evictAll() }
+                if (aggressive) {
+                    runCatching { sharedOkHttpClient?.connectionPool?.evictAll() }
+                }
                 runCatching { android.database.sqlite.SQLiteDatabase.releaseMemory() }
             }
         }

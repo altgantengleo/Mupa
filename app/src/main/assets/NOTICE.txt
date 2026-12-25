@@ -10,8 +10,8 @@ version. See LICENSE for the full text.
 THIRD-PARTY DEPENDENCIES & ATTRIBUTION NOTICES
 ================================================================================
 
-Mupa is an original clean-room implementation. It depends on the following
-open-source libraries, fonts, and tools:
+Mupa is an open-source Pure Kotlin Android music player (GNU GPL-3.0). It uses
+the following open-source libraries, datasets, fonts, and references:
 
 1. AndroidX (Core, Activity, Lifecycle, Navigation, DataStore, Room, DocumentFile,
    Compose, Material3, SplashScreen, Media3 ExoPlayer/Session/DataSource, ProfileInstaller)
@@ -26,11 +26,10 @@ open-source libraries, fonts, and tools:
    License: Apache License 2.0
    https://dagger.dev/hilt/
 
-4. OkHttp, Coil 3, LeakCanary (debug only)
+4. OkHttp & Coil 3
    License: Apache License 2.0
    https://square.github.io/okhttp/
    https://coil-kt.github.io/coil/
-   https://square.github.io/leakcanary/
 
 5. Plus Jakarta Sans Font (weights 400, 500, 600, 700)
    Copyright 2020 The Plus Jakarta Sans Project Authors (Tokotype)
@@ -41,7 +40,18 @@ open-source libraries, fonts, and tools:
    License: GNU General Public License v3.0 or later (GPL-3.0-or-later)
    https://github.com/TeamNewPipe/NewPipeExtractor
 
-7. JUnit 4 (test-only) & Robolectric (test-only)
+7. IRCAM Listen HRTF Database (Subject IRC_1002_C — quantized to mupa_hrtf_128.mhrir)
+   Copyright IRCAM & AKG (LISTEN HRTF Database)
+   http://recherche.ircam.fr/equipes/salles/listen/
+   Algorithmic reference for Overlap-Save FFT & FaceBsp lookup:
+   mrdimas/hrtf (MIT License) — https://github.com/mrdimas/hrtf
+
+8. Open-Source UI/UX & Engineering Inspirations
+   Mupa's Android client design and several progressive blur, marquee, and
+   memory-lifecycle patterns draw inspiration from open-source community music
+   players including Mochy Music and YouLyPlus lyrics standards.
+
+9. JUnit 4 (test-only) & Robolectric (test-only)
    License: Eclipse Public License 1.0 (EPL-1.0) & MIT License
    https://junit.org/junit4/
    https://robolectric.org/

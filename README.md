@@ -1,36 +1,34 @@
 # Mupa
 
-**Mupa** adalah pemutar musik modern *open-source* untuk **Android (100% Pure Kotlin + Jetpack Compose + Native AGSL + Media3)** dengan fokus pada pengalaman visual Ultra Dynamic 120Hz, hemat baterai nyata, serta sistem pembaruan otomatis tanpa server 24/7.
+**Mupa by KOVA** adalah pemutar musik modern *open-source* untuk **Android (100% Pure Kotlin + Jetpack Compose + Native AGSL + Media3)** dengan fokus pada pengalaman visual **Crystal Glass** 120 Hz, DSP Audio Lab Pro 32-bit Float + HRTF 3D murni Kotlin, ukuran APK ultra-ringan (**~4,75 MB** arm64, **0 custom `.so`**), serta pembaruan otomatis tanpa server 24/7.
 
-[![Release](https://img.shields.io/github/v/release/altgantengleo/Mupa?include_prereleases&style=flat-square&color=FF5A3C)](https://github.com/altgantengleo/Mupa/releases)
-[![CI](https://img.shields.io/github/actions/workflow/status/altgantengleo/Mupa/android-ci.yml?branch=main&style=flat-square&label=Multi-Platform%20CI)](https://github.com/altgantengleo/Mupa/actions)
+[![Release](https://img.shields.io/github/v/release/altgantengleo/Mupa?style=flat-square&color=FF5A3C)](https://github.com/altgantengleo/Mupa/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/altgantengleo/Mupa/android-ci.yml?branch=main&style=flat-square&label=Android%20CI)](https://github.com/altgantengleo/Mupa/actions)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg?style=flat-square)](LICENSE)
 
 > [!WARNING]
-> **Peringatan & Catatan Penting Sebelum Menggunakan Mupa:**
-> - **Android (`.apk` di luar Play Store):** Pemasangan pertama kali maupun pembaruan langsung lewat *In-App Updater* memerlukan izin **"Pasang aplikasi tidak dikenal"** (*Install unknown apps*) di pengaturan Android. Selalu unduh hanya dari [GitHub Releases resmi](https://github.com/altgantengleo/Mupa/releases).
-> - **Fitur Eksperimental & Pihak Ketiga:** **LARP Mode** bersifat eksperimental (mengubah pitch/speed & menampilkan gelombang visual). Fitur **Spotify Connect / Impor** serta pencarian katalog streaming bergantung pada ketersediaan layanan pihak ketiga. Mupa adalah proyek independen berlisensi **GNU GPL-3.0** dan tidak berafiliasi dengan Spotify, YouTube, Google, maupun Apple.
+> **Catatan Penting Sebelum Menggunakan Mupa:**
+> - **Android (`.apk` di luar Play Store):** Pemasangan pertama kali maupun pembaruan lewat *In-App Updater* memerlukan izin **"Pasang aplikasi tidak dikenal"** (*Install unknown apps*). Selalu unduh hanya dari [GitHub Releases resmi](https://github.com/altgantengleo/Mupa/releases).
+> - **Pihak Ketiga:** Fitur **Spotify Connect / Impor** serta katalog streaming bergantung pada ketersediaan layanan pihak ketiga. Mupa adalah proyek independen berlisensi **GNU GPL-3.0** dan tidak berafiliasi dengan Spotify, YouTube, Google, maupun Apple.
 
 ---
 
-## Fitur Utama (v2.5.0)
+## Fitur Utama (v8.1.1)
 
-### Pemutaran & Audio
-- **Media3 ExoPlayer (Android) & AVPlayer (iOS):** Pemutaran lokal/offline dan streaming dengan kontrol Lock Screen, HyperIsland / Control Center, dan pemulihan jaringan otomatis.
-- **Super Crossfade:** Perpaduan equal-power mulus antar lagu dengan mode **Smooth** & **Club DJ** (bass-swap DSP, tempo-glide halus, dan auto-trim outro silence).
-- **LARP Mode *(Eksperimental)*:** Preset real-time **Snowman Wave** (`0.92×` + gelombang hijau emerald), **Slowed + Warm**, **Nightcore**, dan **Warm Tape**.
-- **Equalizer 5-Band & Lirik Sinkron:** Mendukung lirik word-synced / LRC (LrcLib, YouLyPlus, impor `.lrc`/`.ttml`/`.txt`) dengan penyesuaian offset.
+### Visual & Crystal Glass (Native AGSL, Zero-Haze)
+- **Crystal Glass v2.1 + Fine-Tuner:** Mesin *optical refraction* & *frosted glass* AGSL murni dengan *per-pixel glare-protection knee*, IGN dithering, 3 slider manual (**Frost**, **Tint**, **Proteksi Silau**) + tombol Reset, serta pil *optical loupe* tahan-geser pada floating bottom navigation bar.
+- **Ultra Dynamic & OLED Mode:** Palet warna adaptif OKLab dengan *WCAG contrast guard* dan gaya pemutar penuh **Mupa Aura**, **Full Bleed**, & **Vinyl Turntable** (smart LTPO 60/120 Hz).
+- **Trilingual Instan (0-Restart):** Ganti bahasa seketika antara **Bahasa Indonesia**, **English**, dan **简体中文** tanpa restart aplikasi.
 
-### Antarmuka, Pustaka & Data
-- **3 Tema Kurasi:** **Frosted**, **Liquid**, dan **Amber** + latar **Ultra Dynamic** & gaya Full Player **Mupa Aura / Full Bleed** (transisi cover tunggal tanpa kedip di 120Hz).
-- **Widget Layar Utama Dinamis:** Widget Android `2×2`, `4×1`, dan `4×2` dengan latar gradien ambient dari sampul album + tombol pin 1-ketuk di Pengaturan.
-- **Pencarian Multi-Wilayah (9 Negara) & Spotify Connect:** Impor playlist publik/akun (pilihan masuk Favorit atau Playlist terpisah) serta pemisahan **Artis Disukai** (maks 8) dan **Artis Diikuti** (tanpa batas).
-- **Grafik Pemakaian Data & Hemat Kuota:** Pemantauan real-time (Hari Ini, Kemarin, 1 Minggu, 1 Bulan) dengan tumpukan Normal vs Hemat Kuota (biru) + estimasi kuota dihemat.
-- **Cadangan & Pulihkan (Schema v2):** Ekspor/impor seluruh playlist, favorit, artis, tema, EQ, dan pengaturan dalam satu file JSON.
+### Audio Lab Pro & Pure Kotlin HRTF 3D
+- **32-bit Float FX Chain (`0` custom `.so`):** Equalizer 5-Band RBJ, AutoEQ unik per-perangkat TWS (disambiguasi MAC), Freeverb+ (8 preset), BS2B Crossfeed, 8D Orbit, RMS Compressor, O(1) Lookahead Peak Limiter, TPDF 16-bit dither, & Penguat Volume perseptual anti-retak.
+- **HRTF 3D Binaural (Pure Kotlin FFT):** Konvolusi Overlap-Save Radix-2 FFT + `FaceBsp` berbasis `mupa_hrtf_128.mhrir` (`98,6 KB`, IRCAM Listen) dengan *lazy loading* (0 ms cold start & 0 KB RAM saat nonaktif).
+- **Super Crossfade & Speed/Pitch Studio:** Perpaduan equal-power mulus, preset *Slowed + Reverb* tersinkron lirik, & Timer Tidur Pro dengan fade-out halus.
 
-### Baterai & Auto-Update Zero-Server
-- **Optimasi Baterai Nyata:** Adaptive `WakeMode` (`NETWORK` saat streaming, `LOCAL` saat offline, `NONE` saat jeda), auto-sleep standby crossfade deck, 0 wakeup ticker UI saat layar mati, dan penghapusan ping radio agresif.
-- **Auto-Update Tanpa Server 24/7:** Menggunakan [`update.json`](update.json) via CDN gratis (`jsDelivr` + fallback `raw.githubusercontent.com` & GitHub Releases API), Bottom Sheet pembaruan otomatis saat buka app, kanal **Stabil / Beta**, serta pengingat notifikasi pintar maksimal 3× per rilis.
+### Lirik, Pustaka & Offline Pro
+- **Lirik Apple-First & Reflow-Free Karaoke:** Prioritas Apple Music (`TTML` & `YouLyPlus`) + 8 provider bawaan & sumber lirik tambahan, layout tunggal bebas loncatan baris saat aktif/pause, serta fade-out glow halus.
+- **Pustaka & Offline Pro:** Unduhan paralel dengan *self-healing artwork*, playlist otomatis **Favorit Offline** & **Unduhan Terbaru** (bisa ON/OFF), cadangan/pulihkan JSON lintas perangkat, dan *Mupa Wrapped*.
+- **Auto-Update Zero-Server:** Menggunakan [`update.json`](update.json) via CDN + fallback GitHub Releases API langsung dari **Pengaturan → Tentang → Pembaruan GitHub**.
 
 ---
 
@@ -38,35 +36,35 @@
 
 ### Android (Android 8.0+ / API 26+)
 1. Buka halaman [**GitHub Releases**](https://github.com/altgantengleo/Mupa/releases).
-2. Unduh **`Mupa-arm64-v2.5.0.apk`** (disarankan untuk hampir semua HP Android modern 64-bit) atau **`Mupa-universal-v2.5.0.apk`**.
-3. Pasang APK. Selanjutnya, Mupa dapat memperbarui dirinya sendiri langsung dari **Pengaturan → Tentang → Pembaruan GitHub** atau melalui popup saat rilis baru tersedia.
+2. Unduh **`Mupa-arm64-v8.1.1.apk`** (disarankan untuk hampir semua HP Android modern 64-bit) atau **`Mupa-universal-v8.1.1.apk`**.
+3. Pasang APK. Selanjutnya, Mupa dapat memperbarui dirinya langsung dari **Pengaturan → Tentang → Pembaruan GitHub**.
 
 ---
 
-## Build dari Source (100% Pure Kotlin, Tanpa Rust)
+## Build dari Source (100% Pure Kotlin Android)
 
-> [!NOTE]
-> Mulai v2.4+, Mupa Android **tidak lagi membutuhkan toolchain Rust / `cargo-ndk`**. Cukup JDK 21 dan Android SDK.
+Cukup **JDK 21** dan **Android SDK** (tanpa Rust / NDK / KMP):
 
-### Android
 ```bash
 # Jalankan seluruh unit test multi-modul
 ./gradlew :streaming:api:test :streaming:innertube:test :streaming:jiosaavn:test :streaming:aggregator:test :playback:testDebugUnitTest :engine:local:testDebugUnitTest :app:testDebugUnitTest
 
-# Bangun APK Release (arm64-v8a & universal)
-./gradlew :app:assembleRelease
+# Bangun APK Debug (tanpa perlu keystore rilis)
+./gradlew :app:assembleDebug
 ```
+
+Untuk build Release (`./gradlew :app:assembleRelease`), sediakan keystore privat melalui file lokal `keystore.properties` (diabaikan `.gitignore`) atau environment variables `MUPA_KEYSTORE_PATH`, `MUPA_KEYSTORE_PASSWORD`, `MUPA_KEY_ALIAS`, dan `MUPA_KEY_PASSWORD`.
 
 ---
 
 ## Struktur Modul
 - `app/` — Aplikasi Android utama (Jetpack Compose, Hilt, Navigation, Updater, Widget, Spotify Connect)
-- `core/model`, `core/domain`, `core/designsystem` — Model inti, kontrak domain, & sistem desain Ultra Dynamic
-- `playback/` — `MupaPlaybackService`, `MupaCrossfadeEngine`, `MupaMixDspProcessor`, `MupaLarpConfig`, Equalizer 5-Band
+- `core/model`, `core/domain`, `core/designsystem` — Model inti, kontrak domain, & mesin Crystal Glass / Ultra Dynamic AGSL
+- `playback/` — `MupaPlaybackService`, `MupaCrossfadeEngine`, `MupaAudioFxChainProcessor`, Pure Kotlin HRTF 3D, Equalizer 5-Band
 - `streaming/` — Penyedia katalog & streaming (`api`, `innertube`, `jiosaavn`, `aggregator`)
 - `engine/local/` — Pemindai & rekomendasi pustaka lokal murni Kotlin
 
 ---
 
 ## Lisensi
-Didistribusikan di bawah lisensi **GNU General Public License v3.0 (GPL-3.0)**. Lihat [LICENSE](LICENSE) dan [NOTICE](app/src/main/assets/NOTICE.txt) untuk rincian atribusi pustaka sumber terbuka.
+Didistribusikan di bawah lisensi **GNU General Public License v3.0 (GPL-3.0)**. Lihat [LICENSE](LICENSE) dan [NOTICE](NOTICE) / [NOTICE.txt](app/src/main/assets/NOTICE.txt) untuk rincian atribusi pustaka dan dataset sumber terbuka.

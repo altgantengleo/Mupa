@@ -64,12 +64,15 @@ android {
                 keyPassword = System.getenv("MUPA_KEY_PASSWORD")
                     ?: localKeystoreProps.getProperty("keyPassword")
             } else {
-                // Kunci rilis terpadu Mupa agar build lokal & setiap rilis GitHub Actions
-                // selalu memiliki tanda tangan SHA-256 yang identik (bebas konflik paket saat OTA).
-                storeFile = file("mupa-community.keystore")
-                storePassword = "mupa-community-key"
-                keyAlias = "mupa-release"
-                keyPassword = "mupa-community-key"
+                val wantsRelease = gradle.startParameter.taskNames.any {
+                    it.contains("Release", ignoreCase = true)
+                }
+                if (wantsRelease) {
+                    throw GradleException(
+                        "Release signing keystore not configured. Provide local gitignored keystore.properties " +
+                            "or MUPA_KEYSTORE_PATH / MUPA_KEYSTORE_PASSWORD / MUPA_KEY_ALIAS / MUPA_KEY_PASSWORD env vars.",
+                    )
+                }
             }
         }
     }

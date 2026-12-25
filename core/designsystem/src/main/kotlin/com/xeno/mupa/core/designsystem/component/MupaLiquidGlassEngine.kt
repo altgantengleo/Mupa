@@ -6,12 +6,17 @@ import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
+import java.lang.ref.WeakReference
+import java.util.Collections
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,10 +70,80 @@ class MupaBackdropState(
     var hasCapturedFrame by mutableStateOf(false)
 }
 
+/**
+ * Weak registry for active Crystal/Liquid Glass [GraphicsLayer] & [MupaBackdropState] instances so
+ * backgrounding can release held Skia RenderEffect & Shader references cleanly on the Main Thread.
+ */
+object MupaGlassLayerRegistry {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val states = Collections.synchronizedList(mutableListOf<WeakReference<MupaBackdropState>>())
+    private val layers = Collections.synchronizedList(mutableListOf<WeakReference<GraphicsLayer>>())
+
+    fun register(state: MupaBackdropState) {
+        synchronized(states) {
+            states.removeAll { it.get() == null || it.get() === state }
+            states.add(WeakReference(state))
+        }
+    }
+
+    fun unregister(state: MupaBackdropState) {
+        synchronized(states) {
+            states.removeAll { it.get() == null || it.get() === state }
+        }
+    }
+
+    fun register(layer: GraphicsLayer) {
+        synchronized(layers) {
+            layers.removeAll { it.get() == null || it.get() === layer }
+            layers.add(WeakReference(layer))
+        }
+    }
+
+    fun unregister(layer: GraphicsLayer) {
+        synchronized(layers) {
+            layers.removeAll { it.get() == null || it.get() === layer }
+        }
+    }
+
+    fun discardAll() {
+        val action = {
+            val stateSnap = synchronized(states) {
+                states.removeAll { it.get() == null }
+                states.mapNotNull { it.get() }
+            }
+            stateSnap.forEach { st ->
+                runCatching {
+                    st.hasCapturedFrame = false
+                    st.layer.renderEffect = null
+                }
+            }
+            val layerSnap = synchronized(layers) {
+                layers.removeAll { it.get() == null }
+                layers.mapNotNull { it.get() }
+            }
+            layerSnap.forEach { gl ->
+                runCatching {
+                    gl.renderEffect = null
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action()
+        } else {
+            mainHandler.post(action)
+        }
+    }
+}
+
 @Composable
 fun rememberMupaBackdropState(): MupaBackdropState {
     val layer = rememberGraphicsLayer()
-    return remember(layer) { MupaBackdropState(layer) }
+    val state = remember(layer) { MupaBackdropState(layer) }
+    DisposableEffect(state) {
+        MupaGlassLayerRegistry.register(state)
+        onDispose { MupaGlassLayerRegistry.unregister(state) }
+    }
+    return state
 }
 
 /**
@@ -429,6 +504,10 @@ fun Modifier.mupaOpticalLiquidGlass(
     }
 
     val surfaceLayer = rememberGraphicsLayer()
+    DisposableEffect(surfaceLayer) {
+        MupaGlassLayerRegistry.register(surfaceLayer)
+        onDispose { MupaGlassLayerRegistry.unregister(surfaceLayer) }
+    }
     val shaderHolder = remember { MupaOpticalGlassShaderApi33.createShaderHolder() }
     var surfaceOffsetInRoot by remember { mutableStateOf(Offset.Zero) }
 
@@ -701,6 +780,10 @@ fun Modifier.mupaCrystalFrostedGlass(
     }
 
     val surfaceLayer = rememberGraphicsLayer()
+    DisposableEffect(surfaceLayer) {
+        MupaGlassLayerRegistry.register(surfaceLayer)
+        onDispose { MupaGlassLayerRegistry.unregister(surfaceLayer) }
+    }
     val useAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val shaderHolder = remember(useAgsl) {
         if (useAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -927,6 +1010,10 @@ fun Modifier.mupaProgressiveTopBlur(
     }
 
     val layer = rememberGraphicsLayer()
+    DisposableEffect(layer) {
+        MupaGlassLayerRegistry.register(layer)
+        onDispose { MupaGlassLayerRegistry.unregister(layer) }
+    }
     val shaderHolder = remember { MupaMochyProgressiveBlurApi33.createShaderHolder() }
     var surfaceOffsetInRoot by remember { mutableStateOf(Offset.Zero) }
 

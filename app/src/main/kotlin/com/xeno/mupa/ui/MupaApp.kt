@@ -281,6 +281,7 @@ fun MupaApp(
     val backdropState = rememberMupaBackdropState()
     val homeTopBlurAlpha = remember { mutableFloatStateOf(0f) }
     val isThermalSaver by com.xeno.mupa.performance.MupaThermalGovernor.isThermalSaverActive.collectAsStateWithLifecycle()
+    val isAppForeground by com.xeno.mupa.performance.MupaAppLifecycle.isForeground.collectAsStateWithLifecycle()
     val bgColor = MaterialTheme.colorScheme.background
     val mupaHaptics = rememberMupaHaptics(
         enabled = uiState.preferences.hapticEnabled,
@@ -316,6 +317,7 @@ fun MupaApp(
                 !appearance.isPerformanceMode &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
             val activeBackdropCapture = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                isAppForeground &&
                 (useHazeSource || needsTopBlurBackdrop) &&
                 !isPlayerSheetFullyExpanded &&
                 !isThermalSaver

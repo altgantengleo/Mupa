@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -212,6 +213,24 @@ class MupaAppViewModel @Inject constructor(
                     allowNetworkLookup = networkMonitor.checkCurrentlyOnline(),
                     pinOfflinePlaylistCovers = true,
                 )
+            }
+        }
+        // Fast-path Splash release: segera tampilkan frame 1 segera setelah preferensi DataStore terbaca
+        // tanpa menunggu pembukaan Room DB (`localTracksFlow` / `localFoldersFlow`).
+        viewModelScope.launch {
+            val firstPrefs = preferencesRepository.userPreferences.first()
+            MupaCrossfadeConfig.setDurationSeconds(firstPrefs.crossfadeSeconds)
+            MupaCrossfadeConfig.setSuperCrossfadeEnabled(firstPrefs.superCrossfadeEnabled)
+            _uiState.update { current ->
+                if (current.isReady) {
+                    current
+                } else {
+                    current.copy(
+                        isReady = true,
+                        preferences = firstPrefs,
+                        hardwareProfile = FlagshipHyperEngine.currentProfile(),
+                    )
+                }
             }
         }
         viewModelScope.launch {
