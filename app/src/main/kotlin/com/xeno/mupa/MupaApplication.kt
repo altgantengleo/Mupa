@@ -4,9 +4,6 @@ import android.app.ActivityManager
 import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
 import android.os.StrictMode
 import android.util.Log
 import coil3.ImageLoader
@@ -23,10 +20,17 @@ import coil3.request.allowHardware
 import coil3.request.allowRgb565
 import coil3.request.crossfade
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
+import com.xeno.mupa.data.local.db.RoomVerifiedStreamIdPersistence
 import com.xeno.mupa.performance.FlagshipHyperEngine
+import com.xeno.mupa.playback.MupaAudioCache
+import com.xeno.mupa.playback.MupaNetworkStateCoordinator
+import com.xeno.mupa.playback.MupaPlaybackService
+import com.xeno.mupa.playback.TransitionKind
+import com.xeno.mupa.playback.TransportKind
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
 import com.xeno.mupa.streaming.aggregator.ProviderPrewarmer
 import com.xeno.mupa.streaming.api.MupaStreamingDiagnostics
+import com.xeno.mupa.streaming.api.VerifiedStreamIdStore
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +58,15 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
 
     @Inject
     lateinit var youTubeSyncRepository: dagger.Lazy<com.xeno.mupa.data.auth.MupaYouTubeSyncRepository>
+
+    @Inject
+    lateinit var networkCoordinator: dagger.Lazy<MupaNetworkStateCoordinator>
+
+    @Inject
+    lateinit var verifiedStreamIdPersistence: dagger.Lazy<RoomVerifiedStreamIdPersistence>
+
+    @Inject
+    lateinit var audioCache: dagger.Lazy<MupaAudioCache>
 
     val isLowRamDevice: Boolean
         get() {
@@ -115,11 +128,36 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
         appScope.launch {
             runCatching { com.xeno.mupa.performance.MupaThermalGovernor.initialize(this@MupaApplication) }
             runCatching { com.xeno.mupa.performance.MupaDualNetworkEngine.initialize(this@MupaApplication) }
+            if (::verifiedStreamIdPersistence.isInitialized) {
+                runCatching {
+                    VerifiedStreamIdStore.attachPersistence(verifiedStreamIdPersistence.get())
+                }
+            }
+            if (::audioCache.isInitialized) {
+                com.xeno.mupa.performance.MupaNetworkDiagnosticsRunner.attachAudioCacheEvictor { id ->
+                    audioCache.get().evictTrack(id)
+                }
+            }
+            val netCoordinator = if (::networkCoordinator.isInitialized) {
+                networkCoordinator.get().also { it.start() }
+            } else {
+                null
+            }
             if (::okHttpClient.isInitialized) {
                 val client = okHttpClient.get()
                 sharedOkHttpClient = client
                 val registry = if (::providerRegistry.isInitialized) providerRegistry.get() else null
                 val innerTube = if (::innerTubeProvider.isInitialized) innerTubeProvider.get() else null
+                if (netCoordinator != null) {
+                    registry?.networkEpochProvider = { netCoordinator.currentEpoch }
+                    innerTube?.networkEpochProvider = { netCoordinator.currentEpoch }
+                    registry?.qualityTierProvider = {
+                        val qualityTag = if (MupaHyperEngineConfig.effectiveDataSaverEnabled) "low" else "high"
+                        val meteredTag = if (MupaHyperEngineConfig.isEffectivelyMetered) "metered" else "unmetered"
+                        "$qualityTag:$meteredTag"
+                    }
+                    observeNetworkCoordinator(netCoordinator, client, registry)
+                }
                 com.xeno.mupa.performance.MupaNetworkDiagnosticsRunner.attach(
                     client = client,
                     registry = registry,
@@ -131,88 +169,71 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                 com.xeno.mupa.data.recognition.MupaSongRecognizer.attachHttpClient(client)
                 com.xeno.mupa.widget.MupaWidgetUpdater.attachHttpClient(client)
                 com.xeno.mupa.data.update.MupaGitHubUpdater.attachHttpClient(client)
-                updateMeteredCellularState()
-                registerNetworkRecoveryCallback()
                 // Hangatkan visitorData VISIONOS segera di IO (1 POST ~150ms) agar lagu pertama langsung 0ms tunggu!
-                innerTube?.warmVisitorData()
-                kotlinx.coroutines.delay(450L)
-                val t0 = android.os.SystemClock.elapsedRealtime()
-                ProviderPrewarmer.prewarm(client)
-                MupaHyperEngineConfig.lastWarmupMs = (android.os.SystemClock.elapsedRealtime() - t0).coerceAtLeast(1L)
+                val isOnlineNow = netCoordinator?.isOnline?.value ?: true
+                if (isOnlineNow && !MupaHyperEngineConfig.effectiveDataSaverEnabled) {
+                    innerTube?.warmVisitorData()
+                    kotlinx.coroutines.delay(450L)
+                    if ((netCoordinator?.isOnline?.value ?: true) && !MupaHyperEngineConfig.effectiveDataSaverEnabled) {
+                        val t0 = android.os.SystemClock.elapsedRealtime()
+                        ProviderPrewarmer.prewarm(client)
+                        MupaHyperEngineConfig.lastWarmupMs = (android.os.SystemClock.elapsedRealtime() - t0).coerceAtLeast(1L)
+                    }
+                }
             }
         }
     }
 
-    private fun updateMeteredCellularState() {
-        runCatching {
-            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
-            val isMeteredCell = caps != null &&
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
-                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-            MupaHyperEngineConfig.isCurrentlyOnMeteredCellular = isMeteredCell
-        }
-    }
-
     /**
-     * Pemulihan otomatis saat perpindahan Wi-Fi <-> 4G/5G atau sinyal kembali:
-     * buang socket mati, reset circuit breaker, dan hangatkan ulang koneksi provider.
+     * Single Network State Coordinator observer (V8.2):
+     * - Syncs metered / OS Data Saver flags into [MupaHyperEngineConfig].
+     * - Reacts ONCE per real HANDOVER / RESTORED transition (zero RSSI tick storms).
      */
-    private fun registerNetworkRecoveryCallback() {
-        runCatching {
-            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-            cm.registerDefaultNetworkCallback(
-                object : ConnectivityManager.NetworkCallback() {
-                    private var lastNetHandle: Long = -1L
-                    private var wasOffline: Boolean = cm.activeNetwork == null
-
-                    override fun onAvailable(network: Network) {
-                        val handle = network.networkHandle
-                        val switched = lastNetHandle != -1L && lastNetHandle != handle
-                        if (switched || wasOffline) {
-                            wasOffline = false
-                            com.xeno.mupa.performance.SmartCachedIpv4Dns.clearAll()
-                            appScope.launch {
-                                val client = okHttpClient.get()
-                                runCatching { client.connectionPool.evictAll() }
-                                if (::catalogAggregator.isInitialized) {
-                                    catalogAggregator.get().resetCircuitBreakers()
-                                }
-                                if (::providerRegistry.isInitialized) {
-                                    val reg = providerRegistry.get()
-                                    reg.resetCircuitBreakers()
-                                    if (switched) reg.clearCachedStreams()
-                                }
-                                ProviderPrewarmer.prewarm(client)
-                            }
+    private fun observeNetworkCoordinator(
+        coordinator: MupaNetworkStateCoordinator,
+        client: OkHttpClient,
+        registry: com.xeno.mupa.streaming.aggregator.ProviderRegistry?,
+    ) {
+        appScope.launch {
+            coordinator.snapshot.collect { snap ->
+                MupaHyperEngineConfig.isActiveNetworkMetered = snap.isMetered
+                MupaHyperEngineConfig.isOsDataSaverActive = snap.isOsDataSaverOn
+                MupaHyperEngineConfig.isCurrentlyOnMeteredCellular =
+                    snap.transport == TransportKind.CELLULAR && snap.isMetered
+            }
+        }
+        appScope.launch {
+            coordinator.transitions.collect { ev ->
+                when (ev.kind) {
+                    TransitionKind.HANDOVER -> {
+                        com.xeno.mupa.performance.SmartCachedIpv4Dns.clearAll()
+                        runCatching { client.connectionPool.evictAll() }
+                        registry?.clearCachedStreamsForOldEpoch(ev.epoch)
+                        if (::catalogAggregator.isInitialized) {
+                            catalogAggregator.get().resetCircuitBreakers()
                         }
-                        lastNetHandle = handle
+                        registry?.resetCircuitBreakers()
+                        if (!MupaHyperEngineConfig.effectiveDataSaverEnabled) {
+                            ProviderPrewarmer.prewarm(client)
+                        }
                     }
-
-                    override fun onLost(network: Network) {
-                        wasOffline = true
+                    TransitionKind.RESTORED -> {
+                        com.xeno.mupa.performance.SmartCachedIpv4Dns.clearAll()
+                        runCatching { client.connectionPool.evictAll() }
+                        if (::catalogAggregator.isInitialized) {
+                            catalogAggregator.get().resetCircuitBreakers()
+                        }
+                        registry?.resetCircuitBreakers()
+                        if (!MupaHyperEngineConfig.effectiveDataSaverEnabled) {
+                            ProviderPrewarmer.prewarm(client)
+                        }
+                    }
+                    TransitionKind.LOST -> {
                         com.xeno.mupa.performance.SmartCachedIpv4Dns.clearAll()
                         com.xeno.mupa.performance.MupaDualNetworkEngine.triggerTemporaryCellularFailover(6_000L)
-                        appScope.launch {
-                            runCatching { okHttpClient.get().connectionPool.evictAll() }
-                        }
                     }
-
-                    override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                        val isMeteredCell = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
-                            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-                        MupaHyperEngineConfig.isCurrentlyOnMeteredCellular = isMeteredCell
-                        if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
-                            if (::catalogAggregator.isInitialized) {
-                                catalogAggregator.get().resetCircuitBreakers()
-                            }
-                            if (::providerRegistry.isInitialized) {
-                                providerRegistry.get().resetCircuitBreakers()
-                            }
-                        }
-                    }
-                },
-            )
+                }
+            }
         }
     }
 
@@ -269,8 +290,10 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
             if (::okHttpClient.isInitialized) {
                 appScope.launch {
-                    runCatching { okHttpClient.get().connectionPool.evictAll() }
                     runCatching { coilConnectionPool?.evictAll() }
+                    if (!MupaPlaybackService.isPlaybackActive) {
+                        runCatching { okHttpClient.get().connectionPool.evictAll() }
+                    }
                 }
             }
         }
@@ -336,7 +359,8 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
             }
             trimScope.launch {
                 runCatching { coilConnectionPool?.evictAll() }
-                if (aggressive) {
+                // V8.2 Fix: DO NOT evict sharedOkHttpClient while MupaPlaybackService is actively playing!
+                if (aggressive && !MupaPlaybackService.isPlaybackActive) {
                     runCatching { sharedOkHttpClient?.connectionPool?.evictAll() }
                 }
                 runCatching { android.database.sqlite.SQLiteDatabase.releaseMemory() }

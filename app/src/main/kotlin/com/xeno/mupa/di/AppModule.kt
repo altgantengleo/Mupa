@@ -18,7 +18,9 @@ import com.xeno.mupa.data.local.db.LocalFolderDao
 import com.xeno.mupa.data.local.db.LocalTrackDao
 import com.xeno.mupa.data.local.db.LyricsCacheDao
 import com.xeno.mupa.data.local.db.MupaDatabase
+import com.xeno.mupa.data.local.db.RoomVerifiedStreamIdPersistence
 import com.xeno.mupa.data.local.db.UserPlaylistDao
+import com.xeno.mupa.data.local.db.VerifiedStreamIdDao
 import com.xeno.mupa.data.lyrics.LrcLibLyricsProvider
 import com.xeno.mupa.data.preferences.DataStorePreferencesRepository
 import com.xeno.mupa.data.streaming.StreamingArtistRepository
@@ -82,7 +84,7 @@ object AppInfrastructureModule {
         context,
         MupaDatabase::class.java,
         "mupa_local.db",
-    ).fallbackToDestructiveMigration(dropAllTables = true).build()
+    ).addMigrations(MupaDatabase.MIGRATION_1_2).build()
 
     @Provides
     fun provideLocalTrackDao(db: MupaDatabase): LocalTrackDao = db.localTrackDao()
@@ -95,6 +97,15 @@ object AppInfrastructureModule {
 
     @Provides
     fun provideLyricsCacheDao(db: MupaDatabase): LyricsCacheDao = db.lyricsCacheDao()
+
+    @Provides
+    fun provideVerifiedStreamIdDao(db: MupaDatabase): VerifiedStreamIdDao = db.verifiedStreamIdDao()
+
+    @Provides
+    @Singleton
+    fun provideRoomVerifiedStreamIdPersistence(
+        dao: VerifiedStreamIdDao,
+    ): RoomVerifiedStreamIdPersistence = RoomVerifiedStreamIdPersistence(dao)
 
     @Provides
     @Singleton

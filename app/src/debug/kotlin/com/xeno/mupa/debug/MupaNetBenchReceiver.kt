@@ -332,8 +332,8 @@ class MupaNetBenchReceiver : BroadcastReceiver() {
             else -> "other"
         }
 
-        private fun readBooleanExtra(extras: Bundle, key: String): Boolean? {
-            if (!extras.containsKey(key)) return null
+        private fun readBooleanExtra(extras: Bundle?, key: String): Boolean? {
+            if (extras == null || !extras.containsKey(key)) return null
             return when (val v = extras.get(key)) {
                 is Boolean -> v
                 is String -> when {

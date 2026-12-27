@@ -8,22 +8,22 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
 import android.util.LruCache
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
@@ -33,11 +33,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
@@ -51,9 +47,14 @@ import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
+import com.xeno.mupa.core.model.MupaNetworkAbConfig
+import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.aggregator.ProviderRegistry
+import com.xeno.mupa.streaming.api.MupaStreamingDiagnostics
 import com.xeno.mupa.streaming.api.StreamLookupRequest
+import com.xeno.mupa.streaming.api.VerifiedStreamIdStore
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
 import dagger.hilt.android.AndroidEntryPoint
@@ -63,40 +64,34 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.OkHttpClient
-import java.io.FileNotFoundException
+import okhttp3.Response
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 /**
- * Kebijakan retry ExoPlayer cerdas:
- * - HTTP 401/403/404/410 (URL kadaluwarsa / ganti IP): LANGSUNG berhenti (0 ms!) agar onPlayerError
- *   segera mengambil URL stream baru — BUKAN membeku 18 detik mengulang URL 403 yang sama!
- * - Gangguan jaringan singkat: serap 3x retry cepat (~2.1 detik) sebelum rescue URL baru.
+ * V8.2 Single-Owner LoadErrorPolicy:
+ * Returns [C.TIME_UNSET] (0 retries) for all classified streaming errors so ExoPlayer hands
+ * control straight to [MupaPlaybackRecoveryPolicy] (eliminates L6 double-retry).
  */
 @OptIn(UnstableApi::class)
-internal class MupaResilientLoadErrorPolicy : DefaultLoadErrorHandlingPolicy(MIN_RETRY_COUNT) {
+internal class MupaResilientLoadErrorPolicy(
+    private val recoveryPolicy: MupaPlaybackRecoveryPolicy,
+) : DefaultLoadErrorHandlingPolicy(0) {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
-        val ex = loadErrorInfo.exception
-        if (ex is ParserException || ex is FileNotFoundException) {
+        if (!recoveryPolicy.shouldLoadErrorPolicyRetry(loadErrorInfo.exception)) {
             return C.TIME_UNSET
         }
-        val httpErr = generateSequence<Throwable>(ex) { it.cause }
-            .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
-            .firstOrNull()
-        if (httpErr != null && httpErr.responseCode in NON_RETRYABLE_HTTP_CODES) {
-            return C.TIME_UNSET
-        }
-        val attempt = loadErrorInfo.errorCount.coerceAtLeast(1)
-        return (attempt * 350L).coerceAtMost(1_500L)
+        return C.TIME_UNSET
     }
 
-    companion object {
-        private const val MIN_RETRY_COUNT = 3
-        private val NON_RETRYABLE_HTTP_CODES = setOf(401, 403, 404, 410, 416)
-    }
+    override fun getMinimumLoadableRetryCount(dataType: Int): Int = 0
 }
 
 /**
@@ -357,37 +352,37 @@ class MupaPlaybackService : MediaLibraryService() {
     @Inject
     lateinit var customAudioProcessors: List<@JvmSuppressWildcards AudioProcessor>
 
+    @Inject
+    lateinit var networkCoordinator: MupaNetworkStateCoordinator
+
     private var player: ExoPlayer? = null
     private var streamingHttpClient: OkHttpClient? = null
+    private var sharedCacheDataSourceFactory: CacheDataSource.Factory? = null
+    private var streamPreloader: MupaStreamPreloader? = null
     private var resilientBitmapLoader: MupaResilientBitmapLoader? = null
     private var crossfadeEngine: MupaCrossfadeEngine? = null
     private var mediaLibrarySession: MediaLibrarySession? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // State pemulihan koneksi & penjaga HyperIsland / Island saat jaringan putus sebentar
-    @Volatile
-    private var awaitingNetworkRecovery: Boolean = false
+    // V8.2 Single Recovery Policy & Coordinated Stall Watchdog
+    private val recoveryPolicy = MupaPlaybackRecoveryPolicy()
     private var recoveryMediaIndex: Int = C.INDEX_UNSET
     private var recoveryMediaId: String? = null
     private var recoveryPositionMs: Long = 0L
     private var lastKnownPositionMs: Long = 0L
-    private var serviceRetryAttempts: Int = 0
-    private var registeredNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var pendingRetryAction: RecoveryAction.RetryTrack? = null
+    private var lastPlaybackState: Int = Player.STATE_IDLE
+    private var lastPlaybackStateTrackId: String? = null
+    private var readyPlayingSinceElapsedMs: Long = 0L
 
-    // Anti-Hang Stall Watchdog v2 (v4.8.0):
-    // 1. Mendeteksi STATE_BUFFERING macet >= 4.5 dtk tanpa progres buffer.
-    // 2. Mendeteksi STATE_READY && playWhenReady dengan currentPosition beku >= 5.5 dtk.
-    // 3. Wajib memanggil p.stop() sebelum seekTo/prepare/play (karena prepare() di Media3 NO-OP saat buffering!)
-    //    + evict cache parsial korup + rotasi profil InnerTube + evict pool soket mati!
-    private val forceRefreshTrackIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    private val evictCacheBeforeResumeTrackIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    private val activeStreamRequestsByCacheKey = java.util.concurrent.ConcurrentHashMap<String, StreamLookupRequest>()
+    private val forceRefreshTrackIds = ConcurrentHashMap.newKeySet<String>()
+    private val evictCacheBeforeResumeTrackIds = ConcurrentHashMap.newKeySet<String>()
+    private val preloadResolvedHeadersByUrl = ConcurrentHashMap<String, Map<String, String>>()
     private var stallTrackId: String? = null
     private var stallLastBufferedMs: Long = -1L
     private var stallLastPositionMs: Long = -1L
     private var stallSinceElapsedMs: Long = 0L
-    private var stallRescuesForCurrentTrack: Int = 0
     @Volatile
     private var stallRescueInFlight: Boolean = false
 
@@ -395,14 +390,13 @@ class MupaPlaybackService : MediaLibraryService() {
         override fun run() {
             val active = mediaLibrarySession?.player ?: player ?: return
             val state = active.playbackState
-            // v6.3.1 Hotfix Audio Focus: JANGAN pernah menganggap pause sementara dari TikTok/IG/YouTube
-            // (TRANSIENT_AUDIO_FOCUS_LOSS) sebagai stall — mencegah watchdog merebut balik AudioFocus!
             val isAudioFocusSuppressed = active.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
             val isMonitoredState = active.playWhenReady &&
                 !isAudioFocusSuppressed &&
                 (state == Player.STATE_BUFFERING || state == Player.STATE_READY)
             if (!isMonitoredState) {
                 stallSinceElapsedMs = 0L
+                readyPlayingSinceElapsedMs = 0L
                 return
             }
             val currentItem = active.currentMediaItem
@@ -413,17 +407,11 @@ class MupaPlaybackService : MediaLibraryService() {
                 return
             }
 
-            val mediaId = currentItem?.mediaId
+            val mediaId = currentItem?.mediaId.orEmpty()
             val now = android.os.SystemClock.elapsedRealtime()
             val curPos = active.currentPosition.coerceAtLeast(0L)
             val bufPos = active.bufferedPosition.coerceAtLeast(0L)
             if (curPos > 0L) lastKnownPositionMs = curPos
-
-            val thresholdMs = if (state == Player.STATE_BUFFERING) {
-                if (MupaMediaSessionBridge.isAppForeground) STALL_RESCUE_THRESHOLD_MS else BACKGROUND_STALL_RESCUE_THRESHOLD_MS
-            } else {
-                READY_FREEZE_THRESHOLD_MS
-            }
 
             val madeProgress = when {
                 mediaId != stallTrackId -> {
@@ -431,91 +419,68 @@ class MupaPlaybackService : MediaLibraryService() {
                     stallLastBufferedMs = bufPos
                     stallLastPositionMs = curPos
                     stallSinceElapsedMs = now
-                    stallRescuesForCurrentTrack = 0
+                    readyPlayingSinceElapsedMs = if (state == Player.STATE_READY) now else 0L
                     true
                 }
                 state == Player.STATE_READY && curPos > stallLastPositionMs + 150L -> {
                     stallLastPositionMs = curPos
                     stallLastBufferedMs = bufPos
                     stallSinceElapsedMs = now
+                    if (readyPlayingSinceElapsedMs == 0L) {
+                        readyPlayingSinceElapsedMs = now
+                    }
+                    if (mediaId.isNotBlank()) {
+                        recoveryPolicy.onTrackPlayingSmoothly(mediaId, now - readyPlayingSinceElapsedMs)
+                    }
                     true
                 }
                 state == Player.STATE_BUFFERING && bufPos > stallLastBufferedMs + 400L -> {
                     stallLastBufferedMs = bufPos
                     stallLastPositionMs = curPos
                     stallSinceElapsedMs = now
+                    readyPlayingSinceElapsedMs = 0L
                     true
                 }
-                else -> false
+                else -> {
+                    if (state != Player.STATE_READY) {
+                        readyPlayingSinceElapsedMs = 0L
+                    }
+                    false
+                }
             }
 
-            if (!madeProgress &&
-                !stallRescueInFlight &&
-                stallSinceElapsedMs > 0L &&
-                now - stallSinceElapsedMs >= thresholdMs &&
-                isDeviceNetworkAvailable() &&
-                stallRescuesForCurrentTrack < MAX_STALL_RESCUES_PER_TRACK
-            ) {
-                // v5.4.0 + v6.2.0 Smart Stall Recovery:
-                // - Bila Cronet QUIC aktif saat macet, langsung aktifkan QUIC Guard (pindah ke OkHttp TCP 5 mnt)!
-                // - Bila buffer 0 (edge CDN diam/blackhole), langsung invalidasi URL stream lama di percobaan #1 agar tidak mengulang edge mati!
-                stallRescueInFlight = true
-                stallRescuesForCurrentTrack += 1
-                val isHardRescue = stallRescuesForCurrentTrack >= 2
-                val isZeroBufferStall = bufPos <= curPos + 250L
-                stallSinceElapsedMs = now
-                MupaHyperEngineConfig.recordStallRescue()
-                if (MupaCronetEngineHolder.isQuicReady) {
-                    MupaCronetEngineHolder.recordCronetFailure("stall_watchdog")
-                }
-                val idx = active.currentMediaItemIndex.takeIf { it >= 0 } ?: 0
-                val resumePos = maxOf(curPos, lastKnownPositionMs)
-                if ((isHardRescue || isZeroBufferStall) && !mediaId.isNullOrBlank()) {
-                    forceRefreshTrackIds.add(mediaId)
-                }
-                serviceScope.launch {
-                    try {
-                        if (isZeroBufferStall && !isHardRescue && !mediaId.isNullOrBlank()) {
-                            runCatching { providerRegistry.invalidateCachedStream(mediaId) }
-                            runCatching { MupaMediaSessionBridge.onRotateStreamProfile?.invoke() }
-                        }
-                        if (isHardRescue) {
-                            runCatching { MupaMediaSessionBridge.onClearDnsCache?.invoke() }
-                            runCatching { MupaMediaSessionBridge.onRotateStreamProfile?.invoke() }
-                            runCatching { streamingHttpClient?.connectionPool?.evictAll() }
-                            runCatching { okHttpClient.connectionPool.evictAll() }
-                            if (!mediaId.isNullOrBlank()) {
-                                runCatching { audioCache.evictTrack(mediaId) }
-                                runCatching { providerRegistry.invalidateCachedStream(mediaId) }
-                            }
-                        }
-                    } finally {
-                        mainHandler.post {
-                            stallRescueInFlight = false
-                            val p = mediaLibrarySession?.player ?: player ?: return@post
-                            // v6.3.1 Hotfix Audio Focus: batalkan rescue jika user/app lain (TikTok/YouTube) sudah menjeda atau mengambil AudioFocus
-                            if (!p.playWhenReady || p.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
-                                stallSinceElapsedMs = 0L
-                                return@post
-                            }
-                            if (p.currentMediaItem?.mediaId != mediaId) return@post
-                            if (p.playbackState == Player.STATE_READY && p.isPlaying && p.currentPosition > curPos + 200L) {
-                                return@post
-                            }
-                            val resolvedIdx = if (!mediaId.isNullOrBlank()) {
-                                (0 until p.mediaItemCount).firstOrNull { p.getMediaItemAt(it).mediaId == mediaId } ?: -1
-                            } else {
-                                idx
-                            }
-                            if (resolvedIdx in 0 until p.mediaItemCount) {
-                                // WAJIB p.stop() dulu! Tanpa stop(), prepare() di Media3 adalah NO-OP saat buffering!
-                                p.stop()
-                                p.seekTo(resolvedIdx, resumePos)
-                                p.prepare()
-                                p.play()
-                            }
-                        }
+            if (!madeProgress && !stallRescueInFlight && stallSinceElapsedMs > 0L && mediaId.isNotBlank()) {
+                val stalledMs = now - stallSinceElapsedMs
+                val stallAction = recoveryPolicy.onStallDetected(
+                    trackId = mediaId,
+                    isBuffering = state == Player.STATE_BUFFERING,
+                    stalledMs = stalledMs,
+                    networkHealth = networkCoordinator.snapshot.value.health,
+                    playWhenReady = active.playWhenReady,
+                    isSuppressed = isAudioFocusSuppressed,
+                ) as? RecoveryAction.RetryTrack
+
+                if (stallAction != null) {
+                    stallRescueInFlight = true
+                    stallSinceElapsedMs = now
+                    MupaHyperEngineConfig.recordStallRescue()
+                    MupaStreamingDiagnostics.emitNetBench(
+                        "STALL_RESCUE",
+                        "trackId=$mediaId isBuffering=${state == Player.STATE_BUFFERING} stalledMs=$stalledMs",
+                    )
+                    if (MupaCronetEngineHolder.isQuicReady) {
+                        MupaCronetEngineHolder.recordCronetFailure("stall_watchdog")
                     }
+                    val idx = active.currentMediaItemIndex.takeIf { it >= 0 } ?: 0
+                    val resumePos = maxOf(curPos, lastKnownPositionMs)
+                    executeRecoveryAction(
+                        action = stallAction,
+                        targetMediaId = mediaId,
+                        fallbackIdx = idx,
+                        basePositionMs = resumePos,
+                        isStallRescue = true,
+                        stallStartPosMs = curPos,
+                    )
                 }
             }
             mainHandler.postDelayed(this, STALL_POLL_INTERVAL_MS)
@@ -533,26 +498,63 @@ class MupaPlaybackService : MediaLibraryService() {
     }
 
     private val pendingRecoveryRunnable = Runnable {
-        performServiceNetworkResume()
+        val action = pendingRetryAction
+        pendingRetryAction = null
+        if (action != null) {
+            performScheduledRetry(action)
+        }
     }
 
     private val serviceRecoveryListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
             val active = mediaLibrarySession?.player ?: player ?: return
+            val currentMediaId = active.currentMediaItem?.mediaId.orEmpty()
             (active as? ExoPlayer)?.let { updateAdaptiveWakeMode(it) }
+            updateGlobalPlaybackActive(active)
+
+            MupaStreamingDiagnostics.emitNetBench(
+                "PLAYER_STATE",
+                "trackId=$currentMediaId state=$playbackState playWhenReady=${active.playWhenReady}",
+            )
+            if (
+                lastPlaybackState == Player.STATE_READY &&
+                playbackState == Player.STATE_BUFFERING &&
+                active.playWhenReady &&
+                currentMediaId.isNotBlank() &&
+                currentMediaId == lastPlaybackStateTrackId
+            ) {
+                MupaStreamingDiagnostics.emitNetBench(
+                    "REBUFFER",
+                    "trackId=$currentMediaId posMs=${active.currentPosition.coerceAtLeast(0L)}",
+                )
+            }
+            lastPlaybackState = playbackState
+            lastPlaybackStateTrackId = currentMediaId
+
             if (playbackState == Player.STATE_READY) {
-                awaitingNetworkRecovery = false
-                serviceRetryAttempts = 0
-                stallRescuesForCurrentTrack = 0
+                networkCoordinator.reportTransportSuccess()
+                pendingRetryAction = null
                 mainHandler.removeCallbacks(pendingRecoveryRunnable)
                 val pos = active.currentPosition
                 if (pos > 0L) lastKnownPositionMs = pos
-                if (active.playWhenReady) startStallWatchdog() else stopStallWatchdog()
+                val isSuppressed = active.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                if (active.playWhenReady && !isSuppressed) {
+                    if (readyPlayingSinceElapsedMs == 0L) {
+                        readyPlayingSinceElapsedMs = android.os.SystemClock.elapsedRealtime()
+                    }
+                    startStallWatchdog()
+                    schedulePreloaderForCurrentQueue(active)
+                } else {
+                    readyPlayingSinceElapsedMs = 0L
+                    stopStallWatchdog()
+                }
             } else if (playbackState == Player.STATE_BUFFERING) {
+                readyPlayingSinceElapsedMs = 0L
                 val pos = active.currentPosition
                 if (pos > 0L) lastKnownPositionMs = pos
                 if (active.playWhenReady) startStallWatchdog()
             } else {
+                readyPlayingSinceElapsedMs = 0L
                 stopStallWatchdog()
             }
         }
@@ -560,48 +562,77 @@ class MupaPlaybackService : MediaLibraryService() {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             val active = mediaLibrarySession?.player ?: player
             (active as? ExoPlayer)?.let { updateAdaptiveWakeMode(it) }
-            // v6.3.1 Hotfix Audio Focus: saat dijeda oleh user, AUDIO_FOCUS_LOSS (TikTok/YouTube/IG),
-            // atau AUDIO_BECOMING_NOISY (headset dicabut), segera hentikan auto-resume & stall watchdog!
+            updateGlobalPlaybackActive(active)
             if (!playWhenReady) {
-                awaitingNetworkRecovery = false
-                serviceRetryAttempts = 0
+                pendingRetryAction = null
+                readyPlayingSinceElapsedMs = 0L
                 stopStallWatchdog()
                 mainHandler.removeCallbacks(pendingRecoveryRunnable)
+                streamPreloader?.cancel()
             } else {
                 val suppressed = active?.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                    active?.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }?.let {
+                        recoveryPolicy.onUserManualPlayOrSkip(it)
+                    }
+                }
                 if (!suppressed && (active?.playbackState == Player.STATE_BUFFERING || active?.playbackState == Player.STATE_READY)) {
+                    if (active.playbackState == Player.STATE_READY) {
+                        readyPlayingSinceElapsedMs = android.os.SystemClock.elapsedRealtime()
+                    }
                     startStallWatchdog()
+                    schedulePreloaderForCurrentQueue(active)
                 }
             }
         }
 
         override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
             val active = mediaLibrarySession?.player ?: player
+            updateGlobalPlaybackActive(active)
             if (playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
-                // App lain memegang AudioFocus sementara (mis. TikTok/Reels/Telepon): hentikan watchdog & auto-resume!
-                awaitingNetworkRecovery = false
-                serviceRetryAttempts = 0
+                pendingRetryAction = null
+                readyPlayingSinceElapsedMs = 0L
                 stopStallWatchdog()
                 mainHandler.removeCallbacks(pendingRecoveryRunnable)
+                streamPreloader?.cancel()
             } else if (active?.playWhenReady == true &&
                 (active.playbackState == Player.STATE_BUFFERING || active.playbackState == Player.STATE_READY)
             ) {
                 startStallWatchdog()
+                schedulePreloaderForCurrentQueue(active)
+            }
+        }
+
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            val active = mediaLibrarySession?.player ?: player ?: return
+            if (active.playWhenReady && active.playbackState == Player.STATE_READY) {
+                schedulePreloaderForCurrentQueue(active)
             }
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val active = mediaLibrarySession?.player ?: player
             (active as? ExoPlayer)?.let { updateAdaptiveWakeMode(it) }
+            updateGlobalPlaybackActive(active)
             lastKnownPositionMs = 0L
             stallTrackId = mediaItem?.mediaId
             stallLastBufferedMs = -1L
+            stallLastPositionMs = -1L
             stallSinceElapsedMs = 0L
-            stallRescuesForCurrentTrack = 0
-            if (mediaItem?.mediaId != recoveryMediaId) {
-                awaitingNetworkRecovery = false
-                serviceRetryAttempts = 0
-                mainHandler.removeCallbacks(pendingRecoveryRunnable)
+            readyPlayingSinceElapsedMs = 0L
+            pendingRetryAction = null
+            mainHandler.removeCallbacks(pendingRecoveryRunnable)
+            streamPreloader?.cancel()
+
+            val newMediaId = mediaItem?.mediaId.orEmpty()
+            if (
+                newMediaId.isNotBlank() &&
+                (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK || reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
+            ) {
+                recoveryPolicy.onUserManualPlayOrSkip(newMediaId)
+            }
+            if (active != null && active.playWhenReady) {
+                schedulePreloaderForCurrentQueue(active)
             }
         }
 
@@ -610,247 +641,360 @@ class MupaPlaybackService : MediaLibraryService() {
             val currentItem = active.currentMediaItem ?: return
             val scheme = currentItem.localConfiguration?.uri?.scheme?.lowercase()
             val isStreamingItem = scheme == STREAM_SCHEME || scheme == "http" || scheme == "https"
-            if (!isStreamingItem || !isRecoverableNetworkError(error)) {
+            if (!isStreamingItem) {
                 return
             }
 
+            val trackId = currentItem.mediaId
             recoveryMediaIndex = active.currentMediaItemIndex.takeIf { it >= 0 } ?: 0
-            recoveryMediaId = currentItem.mediaId
+            recoveryMediaId = trackId
             val currentPos = active.currentPosition.coerceAtLeast(0L)
             recoveryPositionMs = maxOf(currentPos, lastKnownPositionMs)
-            // v8.1.1: hanya aktifkan auto-resume jaringan bila pengguna memang ingin memutar (playWhenReady)
-            awaitingNetworkRecovery = active.playWhenReady
 
-            // Bila server CDN menolak HTTP 403/410 atau chunk MP4/M4A di cache korup (Skipping atom > 2GB),
-            // bersihkan cache audio lagu ini & paksa InnerTube ambil URL stream segar!
-            val httpErr = generateSequence(error.cause) { it.cause }
-                .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
-                .firstOrNull()
-            val isForbiddenOrExpired = httpErr != null && (httpErr.responseCode == 403 || httpErr.responseCode == 410 || httpErr.responseCode == 416)
-            val isContainerParseError = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
-                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
-            val shouldEvictCache = isContainerParseError || isForbiddenOrExpired || serviceRetryAttempts >= 1
-            if (isForbiddenOrExpired) {
-                runCatching { MupaMediaSessionBridge.onStreamForbidden?.invoke() }
-            } else {
-                if (MupaCronetEngineHolder.isQuicReady) {
-                    MupaCronetEngineHolder.recordCronetFailure("player_error_${error.errorCode}")
-                }
-                if (serviceRetryAttempts >= 1) {
-                    runCatching { MupaMediaSessionBridge.onRotateStreamProfile?.invoke() }
-                }
-            }
-            if (shouldEvictCache) {
-                evictCacheBeforeResumeTrackIds.add(currentItem.mediaId)
-                forceRefreshTrackIds.add(currentItem.mediaId)
-                runCatching { providerRegistry.invalidateCachedStream(currentItem.mediaId) }
+            val failureClass = recoveryPolicy.classify(error)
+            val isNetworkFailure = failureClass == FailureClass.DNS ||
+                failureClass == FailureClass.CONNECT ||
+                failureClass == FailureClass.READ_TIMEOUT ||
+                failureClass == FailureClass.HTTP_5XX
+            networkCoordinator.reportTransportError(isNetworkError = isNetworkFailure)
+            if (isNetworkFailure && MupaCronetEngineHolder.isQuicReady) {
+                MupaCronetEngineHolder.recordCronetFailure("player_error_${error.errorCode}")
             }
 
-            // Pertahankan foreground service & HyperIsland hanya saat diizinkan (anti ForegroundServiceStartNotAllowedException)
+            val isSuppressed = active.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+            val action = recoveryPolicy.onPlayerError(
+                trackId = trackId,
+                error = error,
+                networkHealth = networkCoordinator.snapshot.value.health,
+                playWhenReady = active.playWhenReady,
+                isSuppressed = isSuppressed,
+                isCatalogTrack = !isDirectYouTubeVideoId(trackId),
+                bytesPlayed = recoveryPositionMs,
+            )
+
             mediaLibrarySession?.let { session ->
                 val allowFg = MupaMediaSessionBridge.isAppForeground || active.isPlaying
                 runCatching { onUpdateNotification(session, /* startInForegroundRequired = */ allowFg) }
             }
 
-            if (isDeviceNetworkAvailable()) {
-                scheduleServiceRetryIfEligible(fastFirstRetry = isForbiddenOrExpired || isContainerParseError)
+            when (action) {
+                is RecoveryAction.WaitForNetwork -> {
+                    pendingRetryAction = null
+                    mainHandler.removeCallbacks(pendingRecoveryRunnable)
+                }
+                is RecoveryAction.RetryTrack -> {
+                    pendingRetryAction = action
+                    mainHandler.removeCallbacks(pendingRecoveryRunnable)
+                    mainHandler.postDelayed(pendingRecoveryRunnable, action.delayMs.coerceAtLeast(0L))
+                }
+                is RecoveryAction.FailoverRateLimited -> {
+                    // ProviderRegistry already cooled down the rate-limited provider; try secondary once cleanly.
+                    val failoverAction = RecoveryAction.RetryTrack(
+                        delayMs = 250L,
+                        evictUrlCache = true,
+                        evictAudioDiskCache = false,
+                    )
+                    pendingRetryAction = failoverAction
+                    mainHandler.removeCallbacks(pendingRecoveryRunnable)
+                    mainHandler.postDelayed(pendingRecoveryRunnable, failoverAction.delayMs)
+                }
+                is RecoveryAction.TerminalFailure -> {
+                    pendingRetryAction = null
+                    mainHandler.removeCallbacks(pendingRecoveryRunnable)
+                }
             }
         }
     }
 
-    private fun isRecoverableNetworkError(error: PlaybackException): Boolean {
-        return when (error.errorCode) {
-            PlaybackException.ERROR_CODE_DECODING_FAILED,
-            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
-            PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
-            PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
-            PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
-            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> false
-            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
-            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED -> serviceRetryAttempts < 2
-            else -> true
-        }
-    }
-
-    private fun isDeviceNetworkAvailable(): Boolean {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
-        val net = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(net) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
-
-    private fun scheduleServiceRetryIfEligible(fastFirstRetry: Boolean = false) {
-        if (!awaitingNetworkRecovery) return
-        if (serviceRetryAttempts >= MAX_SERVICE_RETRY_ATTEMPTS) return
-        serviceRetryAttempts += 1
-        val delayMs = when (serviceRetryAttempts) {
-            1 -> if (fastFirstRetry) 300L else 800L
-            2 -> 1_600L
-            3 -> 3_200L
-            4 -> 5_500L
-            else -> 8_500L
-        }
-        mainHandler.removeCallbacks(pendingRecoveryRunnable)
-        mainHandler.postDelayed(pendingRecoveryRunnable, delayMs)
-    }
-
-    private fun performServiceNetworkResume() {
-        if (!awaitingNetworkRecovery) return
-        if (!isDeviceNetworkAvailable()) return
+    private fun performScheduledRetry(action: RecoveryAction.RetryTrack) {
         val active = mediaLibrarySession?.player ?: player ?: return
-        val targetMediaId = recoveryMediaId ?: active.currentMediaItem?.mediaId
+        if (!active.playWhenReady || active.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+            return
+        }
+        val targetMediaId = recoveryMediaId ?: active.currentMediaItem?.mediaId ?: return
         val targetIdx = recoveryMediaIndex.takeIf { it in 0 until active.mediaItemCount }
             ?: active.currentMediaItemIndex.takeIf { it in 0 until active.mediaItemCount }
             ?: return
         val targetPos = recoveryPositionMs.coerceAtLeast(0L)
+        executeRecoveryAction(
+            action = action,
+            targetMediaId = targetMediaId,
+            fallbackIdx = targetIdx,
+            basePositionMs = targetPos,
+            isStallRescue = false,
+            stallStartPosMs = 0L,
+        )
+    }
 
-        // Invalidate URL stream lama + bersihkan pool soket streaming sebelum prepare ulang
+    private fun executeRecoveryAction(
+        action: RecoveryAction.RetryTrack,
+        targetMediaId: String,
+        fallbackIdx: Int,
+        basePositionMs: Long,
+        isStallRescue: Boolean,
+        stallStartPosMs: Long,
+    ) {
         serviceScope.launch {
-            runCatching { streamingHttpClient?.connectionPool?.evictAll() }
-            if (!targetMediaId.isNullOrBlank()) {
-                if (evictCacheBeforeResumeTrackIds.remove(targetMediaId)) {
+            try {
+                if (action.demoteProfileAndClearVisitor) {
+                    runCatching { MupaMediaSessionBridge.onStreamForbidden?.invoke() }
+                } else if (action.rotateProfile) {
+                    runCatching { MupaMediaSessionBridge.onRotateStreamProfile?.invoke() }
+                }
+                if (action.evictVerifiedId && targetMediaId.isNotBlank()) {
+                    runCatching { VerifiedStreamIdStore.invalidate(targetMediaId) }
+                }
+                if (action.evictHttpPool) {
+                    runCatching { streamingHttpClient?.connectionPool?.evictAll() }
+                }
+                if (action.evictAudioDiskCache && targetMediaId.isNotBlank()) {
+                    evictCacheBeforeResumeTrackIds.add(targetMediaId)
                     runCatching { audioCache.evictTrack(targetMediaId) }
                 }
-                runCatching { providerRegistry.invalidateCachedStream(targetMediaId) }
-            }
-            mainHandler.post {
-                val p = mediaLibrarySession?.player ?: player ?: return@post
-                if (!awaitingNetworkRecovery) return@post
-                if (p.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
-                    awaitingNetworkRecovery = false
-                    return@post
+                if (action.evictUrlCache && targetMediaId.isNotBlank()) {
+                    forceRefreshTrackIds.add(targetMediaId)
+                    runCatching { providerRegistry.invalidateCachedStream(targetMediaId) }
                 }
-                val resolvedIdx = if (!targetMediaId.isNullOrBlank()) {
-                    (0 until p.mediaItemCount).firstOrNull { p.getMediaItemAt(it).mediaId == targetMediaId } ?: -1
-                } else {
-                    targetIdx
-                }
-                if (resolvedIdx !in 0 until p.mediaItemCount) {
-                    awaitingNetworkRecovery = false
-                    return@post
-                }
-                if (p.playbackState == Player.STATE_READY && p.isPlaying) {
-                    awaitingNetworkRecovery = false
-                    serviceRetryAttempts = 0
-                    return@post
-                }
-                p.stop()
-                p.seekTo(resolvedIdx, targetPos)
-                p.prepare()
-                if (p.playWhenReady) p.play()
-                mediaLibrarySession?.let { session ->
-                    val allowFg = MupaMediaSessionBridge.isAppForeground || p.isPlaying
-                    runCatching { onUpdateNotification(session, /* startInForegroundRequired = */ allowFg) }
-                }
-            }
-        }
-    }
-
-    private fun registerServiceNetworkCallback() {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            private var lastNetHandle: Long = -1L
-            private var wasValidated: Boolean = true
-
-            override fun onAvailable(network: Network) {
-                val handle = network.networkHandle
-                if (lastNetHandle != -1L && lastNetHandle != handle) {
-                    MupaCronetEngineHolder.resetCronetCircuitBreaker()
-                    evictSocketsAndResetStreams(clearStreamUrls = true)
-                } else {
-                    runCatching { providerRegistry.resetCircuitBreakers() }
-                }
-                lastNetHandle = handle
-                notifyNetworkRestored()
-            }
-
-            override fun onLost(network: Network) {
-                wasValidated = false
-                MupaMediaSessionBridge.onServiceNetworkLost?.invoke()
-                evictSocketsAndResetStreams(clearStreamUrls = false)
-            }
-
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                val isValidated = hasInternet && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                if (isValidated && !wasValidated) {
-                    // Wi-Fi/seluler baru saja pulih dari kedip/blackhole tanpa ganti SSID -> buang semua soket zombie!
-                    evictSocketsAndResetStreams(clearStreamUrls = false)
-                    mainHandler.post { stallRescuesForCurrentTrack = 0 }
-                }
-                wasValidated = isValidated
-                if (hasInternet) {
-                    runCatching { providerRegistry.resetCircuitBreakers() }
-                    notifyNetworkRestored()
-                }
-            }
-
-            override fun onLinkPropertiesChanged(network: Network, linkProperties: android.net.LinkProperties) {
-                val handle = network.networkHandle
-                if (lastNetHandle != -1L && lastNetHandle != handle) {
-                    lastNetHandle = handle
-                    evictSocketsAndResetStreams(clearStreamUrls = true)
-                    notifyNetworkRestored()
-                }
-            }
-
-            private fun evictSocketsAndResetStreams(clearStreamUrls: Boolean) {
-                serviceScope.launch {
-                    runCatching { MupaMediaSessionBridge.onClearDnsCache?.invoke() }
-                    if (clearStreamUrls) runCatching { providerRegistry.clearCachedStreams() }
-                    runCatching { providerRegistry.resetCircuitBreakers() }
-                    runCatching { streamingHttpClient?.connectionPool?.evictAll() }
-                    runCatching { okHttpClient.connectionPool.evictAll() }
-                }
-            }
-        }
-        runCatching {
-            cm.registerDefaultNetworkCallback(callback)
-            registeredNetworkCallback = callback
-        }
-    }
-
-    private fun unregisterServiceNetworkCallback() {
-        val cb = registeredNetworkCallback ?: return
-        registeredNetworkCallback = null
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        runCatching { cm.unregisterNetworkCallback(cb) }
-    }
-
-    private fun notifyNetworkRestored() {
-        mainHandler.post {
-            val active = mediaLibrarySession?.player ?: player
-            val stuckWithError = active != null &&
-                active.playerError != null &&
-                active.currentMediaItem != null &&
-                active.playWhenReady
-            if (awaitingNetworkRecovery || stuckWithError) {
-                if (!awaitingNetworkRecovery && active != null) {
-                    awaitingNetworkRecovery = true
-                    recoveryMediaIndex = active.currentMediaItemIndex.takeIf { it >= 0 } ?: 0
-                    recoveryMediaId = active.currentMediaItem?.mediaId
-                    recoveryPositionMs = maxOf(active.currentPosition.coerceAtLeast(0L), lastKnownPositionMs)
-                }
-                serviceRetryAttempts = 0
-                mainHandler.removeCallbacks(pendingRecoveryRunnable)
-                // Tunggu 450ms agar DNS & rute Wi-Fi/5G stabil sebelum menyambung ulang
-                mainHandler.postDelayed(pendingRecoveryRunnable, 450L)
-            }
-            // v2.8 HyperIsland Artwork Fix: bila sampul sempat gagal saat internet mati (jadi logo "M"),
-            // paksa refresh notifikasi/HyperIsland otomatis begitu internet pulih!
-            if (resilientBitmapLoader?.hadRecentFailure == true) {
-                resilientBitmapLoader?.clearFailureFlag()
-                mainHandler.postDelayed({
-                    mediaLibrarySession?.let { session ->
-                        runCatching {
-                            refreshSessionCustomLayout()
-                            onUpdateNotification(session, /* startInForegroundRequired = */ false)
-                        }
+            } finally {
+                mainHandler.post {
+                    if (isStallRescue) {
+                        stallRescueInFlight = false
                     }
-                }, 650L)
+                    val p = mediaLibrarySession?.player ?: player ?: return@post
+                    if (!p.playWhenReady || p.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                        return@post
+                    }
+                    if (isStallRescue) {
+                        if (p.currentMediaItem?.mediaId != targetMediaId) return@post
+                        if (p.playbackState == Player.STATE_READY && p.isPlaying && p.currentPosition > stallStartPosMs + 200L) {
+                            return@post
+                        }
+                    } else if (p.playbackState == Player.STATE_READY && p.isPlaying) {
+                        return@post
+                    }
+                    val resolvedIdx = if (targetMediaId.isNotBlank()) {
+                        (0 until p.mediaItemCount).firstOrNull { p.getMediaItemAt(it).mediaId == targetMediaId } ?: -1
+                    } else {
+                        fallbackIdx
+                    }
+                    if (resolvedIdx !in 0 until p.mediaItemCount) return@post
+                    val seekPos = if (action.restartFromZero) 0L else basePositionMs.coerceAtLeast(0L)
+                    p.stop()
+                    p.seekTo(resolvedIdx, seekPos)
+                    p.prepare()
+                    if (p.playWhenReady) p.play()
+                    mediaLibrarySession?.let { session ->
+                        val allowFg = MupaMediaSessionBridge.isAppForeground || p.isPlaying
+                        runCatching { onUpdateNotification(session, /* startInForegroundRequired = */ allowFg) }
+                    }
+                }
             }
         }
     }
+
+    private fun observeNetworkCoordinatorTransitions() {
+        networkCoordinator.start()
+        serviceScope.launch {
+            networkCoordinator.transitions.collect { ev ->
+                when (ev.kind) {
+                    TransitionKind.HANDOVER -> {
+                        runCatching { streamingHttpClient?.connectionPool?.evictAll() }
+                        runCatching { providerRegistry.clearCachedStreamsForOldEpoch(ev.epoch) }
+                        if (MupaNetworkAbConfig.cronetEnabled) {
+                            MupaCronetEngineHolder.resetCronetCircuitBreaker()
+                        }
+                        refreshArtworkIfNeededAfterNetwork()
+                    }
+                    TransitionKind.RESTORED -> {
+                        runCatching { streamingHttpClient?.connectionPool?.evictAll() }
+                        mainHandler.post {
+                            val active = mediaLibrarySession?.player ?: player
+                            if (active != null) {
+                                val isSuppressed =
+                                    active.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                                val shouldResume = recoveryPolicy.onNetworkRestored(
+                                    playWhenReady = active.playWhenReady,
+                                    isSuppressed = isSuppressed,
+                                )
+                                if (shouldResume) {
+                                    val targetId = recoveryMediaId ?: active.currentMediaItem?.mediaId.orEmpty()
+                                    val idx = recoveryMediaIndex.takeIf { it in 0 until active.mediaItemCount }
+                                        ?: active.currentMediaItemIndex.takeIf { it in 0 until active.mediaItemCount }
+                                        ?: 0
+                                    val pos = maxOf(active.currentPosition.coerceAtLeast(0L), recoveryPositionMs)
+                                    executeRecoveryAction(
+                                        action = RecoveryAction.RetryTrack(
+                                            delayMs = 0L,
+                                            evictUrlCache = true,
+                                            evictAudioDiskCache = false,
+                                        ),
+                                        targetMediaId = targetId,
+                                        fallbackIdx = idx,
+                                        basePositionMs = pos,
+                                        isStallRescue = false,
+                                        stallStartPosMs = 0L,
+                                    )
+                                }
+                            }
+                        }
+                        refreshArtworkIfNeededAfterNetwork()
+                    }
+                    TransitionKind.LOST -> {
+                        streamPreloader?.cancel()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun refreshArtworkIfNeededAfterNetwork() {
+        if (resilientBitmapLoader?.hadRecentFailure == true) {
+            resilientBitmapLoader?.clearFailureFlag()
+            mainHandler.postDelayed({
+                mediaLibrarySession?.let { session ->
+                    runCatching {
+                        refreshSessionCustomLayout()
+                        onUpdateNotification(session, /* startInForegroundRequired = */ false)
+                    }
+                }
+            }, 650L)
+        }
+    }
+
+    private fun isDevicePowerRestricted(): Boolean {
+        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (powerManager?.isPowerSaveMode == true) return true
+        val xiaomiSaveMode = runCatching {
+            Settings.System.getInt(contentResolver, "POWER_SAVE_MODE_OPEN", 0) == 1
+        }.getOrDefault(false)
+        if (xiaomiSaveMode) return true
+        val batteryManager = getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        if (batteryManager != null) {
+            val pct = runCatching {
+                batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            }.getOrDefault(100)
+            val charging = runCatching { batteryManager.isCharging }.getOrDefault(false)
+            if (pct in 1..15 && !charging) return true
+        }
+        return false
+    }
+
+    private fun initStreamPreloader(cacheFactory: CacheDataSource.Factory) {
+        streamPreloader?.cancel()
+        streamPreloader = MupaStreamPreloader(
+            scope = serviceScope,
+            isNetworkOnline = { networkCoordinator.isOnline.value },
+            isMetered = { networkCoordinator.isMetered.value || MupaHyperEngineConfig.isEffectivelyMetered },
+            isDataSaverActive = {
+                MupaHyperEngineConfig.effectiveDataSaverEnabled ||
+                    networkCoordinator.snapshot.value.isOsDataSaverOn
+            },
+            isPowerRestricted = { isDevicePowerRestricted() },
+            isPlayerStableAndIdle = {
+                withContext(Dispatchers.Main.immediate) {
+                    val p = mediaLibrarySession?.player ?: player ?: return@withContext false
+                    if (
+                        p.playbackState != Player.STATE_READY ||
+                        p.isLoading ||
+                        !p.playWhenReady ||
+                        p.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                    ) {
+                        return@withContext false
+                    }
+                    val minBufMs = if (MupaMediaSessionBridge.isAppForeground) 6_000L else 15_000L
+                    val bufferedAheadMs = (p.bufferedPosition - p.currentPosition).coerceAtLeast(0L)
+                    bufferedAheadMs >= minBufMs
+                }
+            },
+            resolveStreamUrl = { track, budgetMs ->
+                val quality = if (MupaHyperEngineConfig.effectiveDataSaverEnabled) {
+                    com.xeno.mupa.streaming.api.AudioQualityPreference.LOW
+                } else {
+                    com.xeno.mupa.streaming.api.AudioQualityPreference.HIGH
+                }
+                val resolved = providerRegistry.resolve(
+                    StreamLookupRequest(
+                        trackId = track.id,
+                        title = track.title,
+                        artistName = track.artistName,
+                        durationMs = track.durationMs,
+                        quality = quality,
+                    ),
+                    forceRefresh = false,
+                    totalBudgetMs = budgetMs,
+                    isPreload = true,
+                ).getOrNull()?.stream
+                if (resolved != null && resolved.url.isNotBlank()) {
+                    if (preloadResolvedHeadersByUrl.size > 32) {
+                        preloadResolvedHeadersByUrl.clear()
+                    }
+                    preloadResolvedHeadersByUrl[resolved.url] = resolved.headers
+                }
+                resolved
+            },
+            warmStreamHead = { cacheKey, url, maxBytes, shouldYield ->
+                val headers = preloadResolvedHeadersByUrl.remove(url).orEmpty()
+                val bytes = audioCache.warmAudioHeadWithDataSource(
+                    cacheKey = cacheKey,
+                    uri = Uri.parse(url),
+                    dataSourceFactory = cacheFactory,
+                    maxBytes = maxBytes,
+                    shouldYield = shouldYield,
+                    headers = headers,
+                )
+                if (bytes > 0L) {
+                    MupaHyperEngineConfig.audioHeadPrefetchHits += 1L
+                }
+                bytes
+            },
+        )
+    }
+
+    private fun schedulePreloaderForCurrentQueue(active: Player) {
+        val preloader = streamPreloader ?: return
+        val currentIdx = active.currentMediaItemIndex
+        val count = active.mediaItemCount
+        if (currentIdx !in 0 until count) {
+            preloader.cancel()
+            return
+        }
+        val currentId = active.getMediaItemAt(currentIdx).mediaId
+        val upcoming = ArrayList<Track>(MupaStreamPreloader.WIFI_MAX_TRACKS_CAP)
+        var idx = currentIdx + 1
+        while (idx < count && upcoming.size < MupaStreamPreloader.WIFI_MAX_TRACKS_CAP) {
+            val item = active.getMediaItemAt(idx)
+            val uri = item.localConfiguration?.uri
+            if (uri?.scheme?.lowercase() == STREAM_SCHEME) {
+                val trackId = item.mediaId.ifBlank { uri.host.orEmpty() }
+                if (trackId.isNotBlank()) {
+                    upcoming.add(
+                        Track(
+                            id = trackId,
+                            title = uri.getQueryParameter("title")
+                                ?: item.mediaMetadata.title?.toString().orEmpty(),
+                            artistName = uri.getQueryParameter("artist")
+                                ?: item.mediaMetadata.artist?.toString().orEmpty(),
+                            albumTitle = item.mediaMetadata.albumTitle?.toString().orEmpty(),
+                            durationMs = uri.getQueryParameter("dur")?.toLongOrNull() ?: 0L,
+                            sourceType = AudioSourceType.STREAMING,
+                        ),
+                    )
+                }
+            }
+            idx += 1
+        }
+        preloader.scheduleNext(currentTrackId = currentId, upcomingTracks = upcoming)
+    }
+
+    private fun updateGlobalPlaybackActive(active: Player?) {
+        val state = active?.playbackState ?: Player.STATE_IDLE
+        isPlaybackActive = active != null &&
+            active.playWhenReady &&
+            (state == Player.STATE_READY || state == Player.STATE_BUFFERING)
+    }
+
+    private fun isDirectYouTubeVideoId(trackId: String): Boolean =
+        trackId.length == 11 && trackId.all { it.isLetterOrDigit() || it == '_' || it == '-' }
 
     private fun ensureMediaNotificationChannel() {
         val nm = getSystemService(NotificationManager::class.java) ?: return
@@ -954,7 +1098,7 @@ class MupaPlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         ensureMediaNotificationChannel()
-        registerServiceNetworkCallback()
+        observeNetworkCoordinatorTransitions()
         // Android 12-16 (HyperOS OS3): tangkap penolakan startForegroundService() dari latar belakang agar tidak pernah crash!
         setListener(
             object : Listener {
@@ -979,23 +1123,23 @@ class MupaPlaybackService : MediaLibraryService() {
         setMediaNotificationProvider(
             MupaIslandMediaNotificationProvider(
                 delegate = baseNotificationProvider,
-                shouldKeepIslandAlive = { awaitingNetworkRecovery },
+                shouldKeepIslandAlive = { recoveryPolicy.isAwaitingNetworkRecovery },
             ),
         )
 
-        // v5.4.0: Inisialisasi async Google Play Services Cronet (HTTP/3 QUIC) tanpa block cold-start
+        // V8.2: Cronet QUIC is A/B-gated (OFF by default -> pure OkHttp HTTP/2)
         MupaCronetEngineHolder.ensureInitializedAsync(this)
 
         val loadControl = MupaAdaptiveLoadControl()
 
-        // v4.0.0 + v5.4.0 NetFix: Dispatcher & pool terisolasi khusus streaming audio (HTTP/2 + HTTP/1.1;
-        // Cronet HTTP/3 QUIC otomatis mengambil alih begitu GMS Cronet siap!)
+        // V8.2 Isolated Streaming OkHttp: zero inherited DualNetworkSocketFactory/FailoverInterceptor
+        // unless A/B dualNetworkFailoverEnabled is explicitly ON, retryOnConnectionFailure(false),
+        // stateless IPv4-first DNS (or SmartCachedIpv4Dns when customDnsCacheEnabled A/B flag is ON).
         val streamingDispatcher = okhttp3.Dispatcher().apply {
             maxRequests = 16
             maxRequestsPerHost = 8
         }
-        // v6.2.0 IPv4-First Smart DNS (anti-hang IPv6 broken pada ISP/seluler dual-stack, tetap simpan IPv6 sebagai fallback!)
-        val ipv4PreferredDns = object : okhttp3.Dns {
+        val statelessIpv4Dns = object : okhttp3.Dns {
             override fun lookup(hostname: String): List<java.net.InetAddress> {
                 val all = okhttp3.Dns.SYSTEM.lookup(hostname)
                 val v4 = all.filterIsInstance<java.net.Inet4Address>()
@@ -1003,16 +1147,55 @@ class MupaPlaybackService : MediaLibraryService() {
                 return if (v4.isNotEmpty() && v6.isNotEmpty()) v4 + v6 else all
             }
         }
-        val streamingOkHttp = okHttpClient.newBuilder()
+        val streamingDns = object : okhttp3.Dns {
+            override fun lookup(hostname: String): List<java.net.InetAddress> =
+                if (MupaNetworkAbConfig.customDnsCacheEnabled) {
+                    okHttpClient.dns.lookup(hostname)
+                } else {
+                    statelessIpv4Dns.lookup(hostname)
+                }
+        }
+        val streamingBuilder = if (MupaNetworkAbConfig.dualNetworkFailoverEnabled) {
+            okHttpClient.newBuilder()
+        } else {
+            OkHttpClient.Builder()
+        }
+        val streamingOkHttp = streamingBuilder
             .dispatcher(streamingDispatcher)
-            .dns(ipv4PreferredDns)
+            .dns(streamingDns)
             .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
             .connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .writeTimeout(8, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS)
             .connectionPool(okhttp3.ConnectionPool(10, 45, TimeUnit.SECONDS))
-            .retryOnConnectionFailure(true)
+            .retryOnConnectionFailure(false)
+            .eventListenerFactory { _ ->
+                if (MupaStreamingDiagnostics.onNetBenchEvent == null) {
+                    EventListener.NONE
+                } else {
+                    object : EventListener() {
+                        private var startNs: Long = 0L
+                        override fun callStart(call: Call) {
+                            startNs = System.nanoTime()
+                        }
+                        override fun responseHeadersEnd(call: Call, response: Response) {
+                            val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+                            MupaStreamingDiagnostics.emitNetBench(
+                                "HTTP_CALL",
+                                "host=${call.request().url.host} code=${response.code} elapsedMs=$elapsedMs",
+                            )
+                        }
+                        override fun callFailed(call: Call, ioe: IOException) {
+                            val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+                            MupaStreamingDiagnostics.emitNetBench(
+                                "HTTP_CALL",
+                                "host=${call.request().url.host} err=${ioe.javaClass.simpleName} elapsedMs=$elapsedMs",
+                            )
+                        }
+                    }
+                }
+            }
             .addInterceptor { chain ->
                 val resp = chain.proceed(chain.request())
                 if (resp.isSuccessful) {
@@ -1031,50 +1214,22 @@ class MupaPlaybackService : MediaLibraryService() {
             okHttpFallbackFactory = okHttpUpstreamFactory,
             shouldBypassCronet = { MupaMediaSessionBridge.isCellularFailoverActiveProvider?.invoke() == true },
         )
-        // v4.8.0 + v5.5.0 + v6.2.0 Anti-Throttle + Hot 403 Renewal + Seamless Cronet->OkHttp Mid-Stream Fallback:
-        // pecah stream googlevideo.com per 1 MB Range chunk, baca `clen`, perbarui URL 403/410 di tempat,
-        // dan jika Cronet QUIC gagal di tengah lagu langsung alihkan ke OkHttp TCP di byte yang sama!
+        // V8.2 Pure Chunked Range DataSource: zero hot 403 runBlocking / zero sleep; 403/410 bubbles cleanly to Recovery.
         val upstreamFactory = MupaChunkedRangeDataSource.Factory(
             upstreamFactory = hybridHttpFactory,
-            fallbackUpstreamFactory = okHttpUpstreamFactory,
-            onTransientUpstreamError = { io ->
-                if (MupaCronetEngineHolder.isQuicReady) {
-                    MupaCronetEngineHolder.recordCronetFailure(io.javaClass.simpleName)
-                }
-            },
-            onRefreshExpiredUrl = { expiredSpec ->
-                val key = expiredSpec.key
-                val lookupReq = if (!key.isNullOrBlank()) activeStreamRequestsByCacheKey[key] else null
-                if (lookupReq == null) {
-                    null
-                } else {
-                    MupaMediaSessionBridge.onStreamForbidden?.invoke()
-                    val refreshed = runCatching {
-                        runBlocking(Dispatchers.IO) {
-                            withTimeout(10_000L) {
-                                providerRegistry.resolve(lookupReq, forceRefresh = true)
-                            }
-                        }.getOrNull()
-                    }.getOrNull()
-                    refreshed?.let { out ->
-                        expiredSpec.buildUpon()
-                            .setUri(Uri.parse(out.stream.url))
-                            .setHttpRequestHeaders(out.stream.headers)
-                            .build()
-                    }
-                }
-            },
         )
         val cacheFactory = CacheDataSource.Factory()
             .setCache(audioCache.simpleCache)
             .setUpstreamDataSourceFactory(upstreamFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        sharedCacheDataSourceFactory = cacheFactory
+        initStreamPreloader(cacheFactory)
 
         val defaultFactory = DefaultDataSource.Factory(this, cacheFactory)
         val resolvingFactory = ResolvingDataSource.Factory(defaultFactory) { dataSpec ->
             resolveDataSpec(dataSpec)
         }
-        val resilientErrorPolicy = MupaResilientLoadErrorPolicy()
+        val resilientErrorPolicy = MupaResilientLoadErrorPolicy(recoveryPolicy)
 
         val renderersFactory = MupaAudioRenderersFactory(
             context = this,
@@ -1269,7 +1424,7 @@ class MupaPlaybackService : MediaLibraryService() {
      */
     private fun updateAdaptiveWakeMode(active: ExoPlayer) {
         val state = active.playbackState
-        val isActivePlayback = (active.playWhenReady || awaitingNetworkRecovery) &&
+        val isActivePlayback = (active.playWhenReady || recoveryPolicy.isAwaitingNetworkRecovery) &&
             state != Player.STATE_IDLE &&
             state != Player.STATE_ENDED
         val targetMode = if (!isActivePlayback) {
@@ -1293,7 +1448,7 @@ class MupaPlaybackService : MediaLibraryService() {
         val keepForeground = when {
             startInForegroundRequired && (isAllowedInBg || (p.playWhenReady && p.playbackState == Player.STATE_READY)) -> true
             !isAllowedInBg -> false
-            else -> awaitingNetworkRecovery || p.isPlaying || (p.playWhenReady && p.playbackState == Player.STATE_BUFFERING)
+            else -> recoveryPolicy.isAwaitingNetworkRecovery || p.isPlaying || (p.playWhenReady && p.playbackState == Player.STATE_BUFFERING)
         }
         runCatching {
             super.onUpdateNotification(session, keepForeground)
@@ -1307,9 +1462,11 @@ class MupaPlaybackService : MediaLibraryService() {
                     val p = mediaLibrarySession?.player ?: player
                     if (p != null) {
                         if (p.isPlaying) {
-                            awaitingNetworkRecovery = false
                             p.pause()
                         } else {
+                            p.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }?.let {
+                                recoveryPolicy.onUserManualPlayOrSkip(it)
+                            }
                             p.play()
                         }
                     }
@@ -1346,7 +1503,7 @@ class MupaPlaybackService : MediaLibraryService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val currentPlayer = mediaLibrarySession?.player
-        if (!awaitingNetworkRecovery && (
+        if (!recoveryPolicy.isAwaitingNetworkRecovery && (
                 currentPlayer == null ||
                     !currentPlayer.playWhenReady ||
                     currentPlayer.mediaItemCount == 0 ||
@@ -1359,8 +1516,11 @@ class MupaPlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        isPlaybackActive = false
         mainHandler.removeCallbacksAndMessages(null)
-        unregisterServiceNetworkCallback()
+        streamPreloader?.cancel()
+        streamPreloader = null
+        sharedCacheDataSourceFactory = null
         serviceScope.cancel()
         runCatching { player?.removeListener(serviceRecoveryListener) }
         MupaMediaSessionBridge.onApplyPlaybackParameters = null
@@ -1422,9 +1582,10 @@ class MupaPlaybackService : MediaLibraryService() {
         }
 
         val shouldForceRefresh = forceRefreshTrackIds.remove(trackId)
-        if (shouldForceRefresh) {
+        val shouldEvictDiskCache = evictCacheBeforeResumeTrackIds.remove(trackId)
+        if (shouldEvictDiskCache) {
             runCatching { audioCache.evictTrack(trackId) }
-        } else {
+        } else if (!shouldForceRefresh) {
             // v5.4.0 Cache-First 0ms (setara Mochy): bila seluruh lagu sudah tersimpan utuh di SimpleCache disk,
             // langsung putar dari disk dalam 0ms TANPA memanggil InnerTube / jaringan sama sekali!
             val cachedKey = audioCache.findWholeCachedKey(trackId, dataSpec.position)
@@ -1447,10 +1608,12 @@ class MupaPlaybackService : MediaLibraryService() {
             },
         )
         val outcome = runBlocking(Dispatchers.IO) {
-            withTimeout(16_000L) {
+            withTimeout(12_500L) {
                 providerRegistry.resolve(
                     lookupRequest,
                     forceRefresh = shouldForceRefresh,
+                    totalBudgetMs = 12_000L,
+                    isPreload = false,
                 )
             }
         }.getOrElse { err ->
@@ -1468,19 +1631,27 @@ class MupaPlaybackService : MediaLibraryService() {
             else ->
                 "mupa_tmp_${outcome.providerId}_${trackId}_${System.currentTimeMillis() / 60_000L}"
         }
-        if (activeStreamRequestsByCacheKey.size > 32) {
-            activeStreamRequestsByCacheKey.clear()
-        }
-        activeStreamRequestsByCacheKey[cacheKey] = lookupRequest
 
-        return dataSpec.buildUpon()
-            .setUri(Uri.parse(outcome.stream.url))
+        val resolvedUri = Uri.parse(outcome.stream.url)
+        val resolvedLength = resolvedUri.getQueryParameter("clen")?.toLongOrNull()
+            ?: outcome.stream.headers.entries
+                .firstOrNull { it.key.equals("Content-Length", ignoreCase = true) }
+                ?.value?.toLongOrNull()
+        val specBuilder = dataSpec.buildUpon()
+            .setUri(resolvedUri)
             .setKey(cacheKey)
             .setHttpRequestHeaders(outcome.stream.headers)
-            .build()
+        if (resolvedLength != null && resolvedLength > 0L) {
+            specBuilder.setCustomData(ResolvedContentLength(resolvedLength))
+        }
+        return specBuilder.build()
     }
 
     companion object {
+        @Volatile
+        var isPlaybackActive: Boolean = false
+            internal set
+
         const val NOTIFICATION_CHANNEL_ID = "mupa_playback_channel"
         const val STREAM_SCHEME = "mupa-stream"
         const val EXTRA_OPEN_NOW_PLAYING = "com.xeno.mupa.extra.OPEN_NOW_PLAYING"
@@ -1492,12 +1663,7 @@ class MupaPlaybackService : MediaLibraryService() {
         const val ACTION_WIDGET_FAVORITE = "com.xeno.mupa.action.WIDGET_FAVORITE"
         const val ACTION_WIDGET_REPEAT = "com.xeno.mupa.action.WIDGET_REPEAT"
         private const val SESSION_ACTIVITY_REQUEST_CODE = 1001
-        private const val MAX_SERVICE_RETRY_ATTEMPTS = 6
         private const val STALL_POLL_INTERVAL_MS = 1_500L
-        private const val STALL_RESCUE_THRESHOLD_MS = 4_500L
-        private const val BACKGROUND_STALL_RESCUE_THRESHOLD_MS = 6_500L
-        private const val READY_FREEZE_THRESHOLD_MS = 5_500L
-        private const val MAX_STALL_RESCUES_PER_TRACK = 5
 
         private val COMMAND_TOGGLE_FAVORITE = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
         private val COMMAND_TOGGLE_SHUFFLE = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
