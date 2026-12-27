@@ -210,7 +210,6 @@ data class UserPreferences(
     val overdriveAudioPrefetch: Boolean = true,
     val overdriveZeroCrossfade: Boolean = true,
     val overdriveSearchBoost: Boolean = true,
-    val overdriveNetworkLock: Boolean = true,
     val profileDisplayName: String = "Pendengar Mupa",
     val profileAccentIndex: Int = 0,
     val profileAvatarPath: String? = null,

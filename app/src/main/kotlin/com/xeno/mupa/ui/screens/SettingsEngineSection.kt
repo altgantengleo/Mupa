@@ -305,42 +305,84 @@ internal fun LazyListScope.settingsEngineItems(
                     MupaSettingRow(
                         title = "MupaEngine",
                         subtitle = mupaTr(
-                            "Kunci ${hardwareProfile.peakRefreshRateHz} Hz, DNS 0ms, RAM Art 38%, Cache Audio 1.5 GB, 5× Prefetch & 256 KB Pre-Buffer",
-                            "Lock ${hardwareProfile.peakRefreshRateHz} Hz, 0ms DNS, 38% Art RAM, 1.5 GB Audio Cache, 5× Prefetch & 256 KB Pre-Buffer",
-                            "锁定 ${hardwareProfile.peakRefreshRateHz} Hz、0ms DNS、38% 封面内存、1.5 GB 音频缓存、5× 预取与 256 KB 预缓冲",
+                            "Smart LTPO ${hardwareProfile.peakRefreshRateHz} Hz, RAM Art 22%, Cache Audio 1.5 GB, 2× Prefetch & 256 KB Pre-Buffer",
+                            "Smart LTPO ${hardwareProfile.peakRefreshRateHz} Hz, 22% Art RAM, 1.5 GB Audio Cache, 2× Prefetch & 256 KB Pre-Buffer",
+                            "Smart LTPO ${hardwareProfile.peakRefreshRateHz} Hz、22% 封面内存、1.5 GB 音频缓存、2× 预取与 256 KB 预缓冲",
                         ),
                         checked = isEngineOn,
                         onCheckedChange = onFlagshipHyperEngineChange,
                     )
 
                     if (isEngineOn) {
+                        val engineCfg = com.xeno.mupa.core.model.MupaHyperEngineConfig
+                        val artRamPct = (engineCfg.artworkMemoryPercent(isLowRamDevice = false) * 100).toInt()
+                        val crossfadeMs = engineCfg.imageCrossfadeMs
+                        val prefetchCount = engineCfg.queuePrefetchCount
+                        val warmKb = (engineCfg.audioHeadWarmBytes / 1024L).toInt()
+                        val maxBufSec = engineCfg.exoMaxBufferMs / 1000
+                        val targetBufMb = engineCfg.exoTargetBufferBytes / (1024 * 1024)
+                        val startBufMs = engineCfg.exoPlaybackBufferMs
+                        val audioCacheLabel = when {
+                            engineCfg.isUnliActive -> "${engineCfg.unliAudioCacheGb} GB"
+                            isOverdriveOn && preferences.overdriveAudioPrefetch -> "2 GB"
+                            else -> "1.5 GB"
+                        }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             val chips = buildList {
-                                add("${hardwareProfile.peakRefreshRateHz} Hz Lock")
-                                if (preferences.dataSaverEnabled) {
-                                    add(mupaText("Hemat Kuota · 64-80kbps", "Data Saver · 64-80kbps", "省流 · 64-80kbps"))
-                                    add(mupaText("0 Prefetch · Buffer 22s", "0 Prefetch · 22s Buffer", "0 预取 · 22秒缓冲"))
-                                } else {
-                                    add(
-                                        if (isOverdriveOn && preferences.overdriveAudioPrefetch) {
-                                            mupaText("Cache 2 GB · 6× Stream", "2 GB Cache · 6× Stream", "2 GB 缓存 · 6× 流")
-                                        } else {
-                                            mupaText("Cache 1.5 GB · 5× Stream", "1.5 GB Cache · 5× Stream", "1.5 GB 缓存 · 5× 流")
-                                        },
-                                    )
-                                }
-                                add(if (isOverdriveOn && preferences.overdriveZeroCrossfade) "RAM 45% · 0ms Snap" else "RAM 38% · 60ms")
                                 add(
-                                    if (hardwareProfile.dnsCacheHits > 0L) {
-                                        "DNS ${hardwareProfile.dnsCacheHits} hit"
+                                    if (isOverdriveOn && preferences.overdriveZeroCrossfade) {
+                                        "${hardwareProfile.peakRefreshRateHz} Hz Lock"
                                     } else {
-                                        "DNS Cache 0ms"
+                                        "Smart LTPO ${hardwareProfile.peakRefreshRateHz} Hz"
                                     },
                                 )
-                                if (!preferences.dataSaverEnabled && hardwareProfile.audioHeadPrefetchHits > 0L) {
+                                if (engineCfg.effectiveDataSaverEnabled) {
+                                    add(mupaText("Hemat Kuota · 64-80kbps", "Data Saver · 64-80kbps", "省流 · 64-80kbps"))
+                                    add(
+                                        mupaText(
+                                            "0 Prefetch · Buffer ${maxBufSec}s (${targetBufMb} MB)",
+                                            "0 Prefetch · ${maxBufSec}s Buffer (${targetBufMb} MB)",
+                                            "0 预取 · ${maxBufSec}秒缓冲 (${targetBufMb} MB)",
+                                        ),
+                                    )
+                                } else {
+                                    add(
+                                        mupaText(
+                                            "Cache $audioCacheLabel · ${prefetchCount}× Prefetch · ${warmKb} KB",
+                                            "$audioCacheLabel Cache · ${prefetchCount}× Prefetch · ${warmKb} KB",
+                                            "$audioCacheLabel 缓存 · ${prefetchCount}× 预取 · ${warmKb} KB",
+                                        ),
+                                    )
+                                    add(
+                                        mupaText(
+                                            "Start ${startBufMs}ms · Buffer ${maxBufSec}s (${targetBufMb} MB)",
+                                            "${startBufMs}ms Start · ${maxBufSec}s Buffer (${targetBufMb} MB)",
+                                            "${startBufMs}ms 起播 · ${maxBufSec}秒缓冲 (${targetBufMb} MB)",
+                                        ),
+                                    )
+                                }
+                                add(
+                                    if (crossfadeMs == 0) {
+                                        "RAM ${artRamPct}% · 0ms Snap"
+                                    } else {
+                                        "RAM ${artRamPct}% · ${crossfadeMs}ms"
+                                    },
+                                )
+                                add(
+                                    if (com.xeno.mupa.core.model.MupaNetworkAbConfig.customDnsCacheEnabled) {
+                                        if (hardwareProfile.dnsCacheHits > 0L) {
+                                            "DNS ${hardwareProfile.dnsCacheHits} hit"
+                                        } else {
+                                            "DNS Cache"
+                                        }
+                                    } else {
+                                        "IPv4-First DNS"
+                                    },
+                                )
+                                if (!engineCfg.effectiveDataSaverEnabled && hardwareProfile.audioHeadPrefetchHits > 0L) {
                                     add("Pre-Buffer ${hardwareProfile.audioHeadPrefetchHits}×")
                                 }
                                 if (hardwareProfile.lastWarmupMs > 0L) {
@@ -353,7 +395,6 @@ internal fun LazyListScope.settingsEngineItems(
                                         mupaText("Anti-Hang Watchdog", "Anti-Hang Watchdog", "防卡顿守护")
                                     },
                                 )
-                                add("HTTP/2 Ping 15s")
                             }
                             chips.forEach { badge ->
                                 Text(
@@ -456,11 +497,11 @@ internal fun LazyListScope.settingsEngineItems(
                             if (preferences.secretFlagshipActive && isEngineOn) {
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 MupaSettingRow(
-                                    title = mupaTr("Pre-Buffer 256 KB & 6× Stream", "256 KB Pre-Buffer & 6× Stream", "256 KB 预缓冲与 6× 并发流"),
+                                    title = mupaTr("Pre-Buffer 384 KB & 3× Prefetch", "384 KB Pre-Buffer & 3× Prefetch", "384 KB 预缓冲与 3× 预取"),
                                     subtitle = mupaTr(
-                                        "Start 180ms, buffer 180 dtk (64 MB), 2× pre-warm audio & Cache 2 GB",
-                                        "180ms start, 180s buffer (64 MB), 2× audio pre-warm & 2 GB cache",
-                                        "180ms 起播、180秒缓冲（64 MB）、2× 音频预热与 2 GB 缓存",
+                                        "Start 1000ms, buffer 90 dtk (16 MB), 3× pre-warm audio Wi-Fi & Cache 2 GB",
+                                        "1000ms start, 90s buffer (16 MB), 3× Wi-Fi audio pre-warm & 2 GB cache",
+                                        "1000ms 起播、90秒缓冲（16 MB）、3× Wi-Fi 音频预热与 2 GB 缓存",
                                     ),
                                     checked = preferences.overdriveAudioPrefetch,
                                     onCheckedChange = { checked ->
@@ -468,17 +509,17 @@ internal fun LazyListScope.settingsEngineItems(
                                             checked,
                                             preferences.overdriveZeroCrossfade,
                                             preferences.overdriveSearchBoost,
-                                            preferences.overdriveNetworkLock,
+                                            false,
                                         )
                                     },
                                 )
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 MupaSettingRow(
-                                    title = mupaTr("Zero-Crossfade 0ms & RAM 45%", "Zero-Crossfade 0ms & 45% RAM", "零淡入 0ms 与 45% 内存"),
+                                    title = mupaTr("Zero-Crossfade 0ms & RAM 26%", "Zero-Crossfade 0ms & 26% RAM", "零淡入 0ms 与 26% 内存"),
                                     subtitle = mupaTr(
-                                        "Gambar langsung tajam 0ms, 512 MB disk art & 8× pra-dekode sampul HD",
-                                        "Instant 0ms crisp covers, 512 MB art disk cache & 8× HD pre-decode",
-                                        "0ms 瞬间清晰封面、512 MB 磁盘封面缓存与 8× 高清预解码",
+                                        "Gambar langsung tajam 0ms, 512 MB disk art & 4× pra-dekode sampul HD",
+                                        "Instant 0ms crisp covers, 512 MB art disk cache & 4× HD pre-decode",
+                                        "0ms 瞬间清晰封面、512 MB 磁盘封面缓存与 4× 高清预解码",
                                     ),
                                     checked = preferences.overdriveZeroCrossfade,
                                     onCheckedChange = { checked ->
@@ -486,17 +527,17 @@ internal fun LazyListScope.settingsEngineItems(
                                             preferences.overdriveAudioPrefetch,
                                             checked,
                                             preferences.overdriveSearchBoost,
-                                            preferences.overdriveNetworkLock,
+                                            false,
                                         )
                                     },
                                 )
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 MupaSettingRow(
-                                    title = mupaTr("Ultra Search 20× & Hedge 450ms", "Ultra Search 20× & 450ms Hedge", "极速搜索 20× 与 450ms 竞速"),
+                                    title = mupaTr("Ultra Search 16× & 128 Koneksi", "Ultra Search 16× & 128 Conns", "极速搜索 16× 与 128 连接"),
                                     subtitle = mupaTr(
-                                        "200 koneksi OkHttp, 20 jalur pencarian paralel & failover super cepat",
-                                        "200 OkHttp connections, 20 parallel search lanes & ultra-fast failover",
-                                        "200 条 OkHttp 连接、20 路并行搜索与极速故障切换",
+                                        "128 koneksi OkHttp, 16 jalur pencarian paralel & resolusi deadline terpadu",
+                                        "128 OkHttp connections, 16 parallel search lanes & single-deadline resolve",
+                                        "128 条 OkHttp 连接、16 路并行搜索与统一截止解析",
                                     ),
                                     checked = preferences.overdriveSearchBoost,
                                     onCheckedChange = { checked ->
@@ -504,25 +545,7 @@ internal fun LazyListScope.settingsEngineItems(
                                             preferences.overdriveAudioPrefetch,
                                             preferences.overdriveZeroCrossfade,
                                             checked,
-                                            preferences.overdriveNetworkLock,
-                                        )
-                                    },
-                                )
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                MupaSettingRow(
-                                    title = mupaTr("Kunci Wi-Fi/5G High-Performance", "Lock Wi-Fi/5G High-Performance", "锁定 Wi-Fi/5G 高性能"),
-                                    subtitle = mupaTr(
-                                        "Network WakeLock agar kecepatan streaming tidak dicekik saat layar mati",
-                                        "Network WakeLock prevents throttling while streaming with screen off",
-                                        "使用网络唤醒锁，防止息屏时限速断流",
-                                    ),
-                                    checked = preferences.overdriveNetworkLock,
-                                    onCheckedChange = { checked ->
-                                        onOverdriveFlagsChange(
-                                            preferences.overdriveAudioPrefetch,
-                                            preferences.overdriveZeroCrossfade,
-                                            preferences.overdriveSearchBoost,
-                                            checked,
+                                            false,
                                         )
                                     },
                                 )
@@ -676,9 +699,9 @@ internal fun LazyListScope.settingsEngineItems(
                             MupaSettingRow(
                                 title = mupaTr("Aktifkan Mode UNLI", "Enable UNLI Mode", "开启 UNLI 模式"),
                                 subtitle = mupaTr(
-                                    "Jaringan ultra-agresif: 5× prefetch, 512 KB×2 disk pre-warm, buffer 4 mnt (96 MB), start 250ms & hedge 850ms",
-                                    "Ultra-aggressive networking: 5× prefetch, 512 KB×2 disk pre-warm, 4m buffer (96 MB), 250ms start & 850ms hedge",
-                                    "超激进网络策略：5× 预取、512 KB×2 磁盘预热、4分钟缓冲（96 MB）、250ms 起播与 850ms 竞速",
+                                    "Jaringan ultra-agresif Wi-Fi: 3× prefetch, 384 KB×3 disk pre-warm, buffer 120 dtk (24 MB) & start 1000ms",
+                                    "Ultra-aggressive Wi-Fi networking: 3× prefetch, 384 KB×3 disk pre-warm, 120s buffer (24 MB) & 1000ms start",
+                                    "超激进 Wi-Fi 网络策略：3× 预取、384 KB×3 磁盘预热、120秒缓冲（24 MB）与 1000ms 起播",
                                 ),
                                 checked = unliActive,
                                 onCheckedChange = { checked ->

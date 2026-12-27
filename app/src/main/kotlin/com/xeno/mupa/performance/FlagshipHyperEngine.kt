@@ -53,7 +53,7 @@ data class FlagshipHardwareProfile(
             totalRamGb >= 12 && peakRefreshRateHz >= 115 ->
                 "RAM $totalRamGb GB & layar $peakRefreshRateHz Hz sanggup jalankan Overdrive penuh dengan mulus. Pakai Hemat Kuota saat data terbatas."
             totalRamGb >= 8 || (totalRamGb >= 6 && peakRefreshRateHz >= 115) ->
-                "MupaEngine memberi 120 Hz, DNS 0ms & prefetch instan dengan suhu tetap adem. Overdrive opsional saat Wi-Fi."
+                "MupaEngine memberi Smart LTPO ${peakRefreshRateHz} Hz & prefetch kooperatif dengan suhu tetap adem. Overdrive opsional saat Wi-Fi."
             else ->
                 "Hemat RAM & baterai lebih optimal di profil standar atau aktifkan Mode Hemat Kuota."
         }
@@ -77,7 +77,6 @@ object FlagshipHyperEngine {
     private const val KEY_OVERDRIVE_AUDIO = "mupa_engine_od_audio"
     private const val KEY_OVERDRIVE_RENDER = "mupa_engine_od_render"
     private const val KEY_OVERDRIVE_SEARCH = "mupa_engine_od_search"
-    private const val KEY_OVERDRIVE_NETLOCK = "mupa_engine_od_netlock"
     private const val KEY_UNLI_UNLOCKED = "mupa_engine_unli_unlocked"
     private const val KEY_UNLI_ACTIVE = "mupa_engine_unli_active"
     private const val KEY_UNLI_CACHE_GB = "mupa_engine_unli_cache_gb"
@@ -143,7 +142,6 @@ object FlagshipHyperEngine {
             MupaHyperEngineConfig.overdriveAudioPrefetch = sp.getBoolean(KEY_OVERDRIVE_AUDIO, true)
             MupaHyperEngineConfig.overdriveZeroCrossfade = sp.getBoolean(KEY_OVERDRIVE_RENDER, true)
             MupaHyperEngineConfig.overdriveSearchBoost = sp.getBoolean(KEY_OVERDRIVE_SEARCH, true)
-            MupaHyperEngineConfig.overdriveNetworkLock = sp.getBoolean(KEY_OVERDRIVE_NETLOCK, true)
             MupaHyperEngineConfig.unliModeUnlocked = sp.getBoolean(KEY_UNLI_UNLOCKED, false)
             MupaHyperEngineConfig.unliModeActive = sp.getBoolean(KEY_UNLI_ACTIVE, false)
             MupaHyperEngineConfig.unliAudioCacheGb = sp.getInt(KEY_UNLI_CACHE_GB, 5).coerceIn(1, 5)
@@ -273,19 +271,16 @@ object FlagshipHyperEngine {
         audioPrefetch: Boolean = MupaHyperEngineConfig.overdriveAudioPrefetch,
         zeroCrossfade: Boolean = MupaHyperEngineConfig.overdriveZeroCrossfade,
         searchBoost: Boolean = MupaHyperEngineConfig.overdriveSearchBoost,
-        networkLock: Boolean = MupaHyperEngineConfig.overdriveNetworkLock,
     ) {
         val appCtx = context.applicationContext ?: context
         if (!initialized) initialize(appCtx)
         MupaHyperEngineConfig.overdriveAudioPrefetch = audioPrefetch
         MupaHyperEngineConfig.overdriveZeroCrossfade = zeroCrossfade
         MupaHyperEngineConfig.overdriveSearchBoost = searchBoost
-        MupaHyperEngineConfig.overdriveNetworkLock = networkLock
         persist(appCtx) {
             putBoolean(KEY_OVERDRIVE_AUDIO, audioPrefetch)
             putBoolean(KEY_OVERDRIVE_RENDER, zeroCrossfade)
             putBoolean(KEY_OVERDRIVE_SEARCH, searchBoost)
-            putBoolean(KEY_OVERDRIVE_NETLOCK, networkLock)
         }
     }
 

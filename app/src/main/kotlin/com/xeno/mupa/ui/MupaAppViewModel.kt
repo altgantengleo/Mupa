@@ -148,13 +148,8 @@ class MupaAppViewModel @Inject constructor(
     }
 
     init {
-        // Pra-panas DNS + TLS + HTTP/2 pool semua provider di latar belakang saat aplikasi dibuka
-        viewModelScope.launch(Dispatchers.IO) {
-            if (networkMonitor.checkCurrentlyOnline()) {
-                ProviderPrewarmer.prewarm(okHttpClient)
-            }
-        }
         // Deteksi otomatis koneksi mati -> alihkan nyaman ke Lokal (dan kembali ke Streaming saat sinyal pulih)
+        // (Cold-start & reconnect ProviderPrewarmer dimiliki tunggal oleh MupaApplication + MupaNetworkStateCoordinator)
         viewModelScope.launch {
             networkMonitor.isOnline.collect { online ->
                 _uiState.update { it.copy(isDeviceOffline = !online) }
@@ -177,7 +172,6 @@ class MupaAppViewModel @Inject constructor(
                     autoSwitchedToLocalByOffline = false
                     preferencesRepository.setActiveSource(AudioSourceType.STREAMING)
                     postConnectivityNotice("Koneksi kembali · Beralih ke Streaming", durationMs = 3_000L)
-                    launch(Dispatchers.IO) { ProviderPrewarmer.prewarm(okHttpClient) }
                 }
             }
         }
@@ -742,14 +736,13 @@ class MupaAppViewModel @Inject constructor(
         audioPrefetch: Boolean,
         zeroCrossfade: Boolean,
         searchBoost: Boolean,
-        networkLock: Boolean,
+        @Suppress("UNUSED_PARAMETER") networkLock: Boolean = false,
     ) {
         FlagshipHyperEngine.setOverdriveFlags(
             context = appContext,
             audioPrefetch = audioPrefetch,
             zeroCrossfade = zeroCrossfade,
             searchBoost = searchBoost,
-            networkLock = networkLock,
         )
         syncOkHttpDispatcherLimits()
         _uiState.update {
@@ -758,22 +751,28 @@ class MupaAppViewModel @Inject constructor(
                     overdriveAudioPrefetch = audioPrefetch,
                     overdriveZeroCrossfade = zeroCrossfade,
                     overdriveSearchBoost = searchBoost,
-                    overdriveNetworkLock = networkLock,
                 ),
                 hardwareProfile = FlagshipHyperEngine.currentProfile(),
             )
         }
         viewModelScope.launch {
-            preferencesRepository.setOverdriveFlags(audioPrefetch, zeroCrossfade, searchBoost, networkLock)
+            preferencesRepository.setOverdriveFlags(audioPrefetch, zeroCrossfade, searchBoost, false)
         }
     }
 
     fun optimizeHyperEngineNow() {
         viewModelScope.launch {
-            _uiState.update { it.copy(settingsStatusMessage = "MupaEngine sedang menghangatkan DNS, HTTP/2 pool & jalur stream...") }
+            if (!networkMonitor.checkCurrentlyOnline()) {
+                postTransientSettingsStatus("Sedang offline · Sambungkan internet untuk menghangatkan koneksi.")
+                return@launch
+            }
+            if (com.xeno.mupa.core.model.MupaHyperEngineConfig.effectiveDataSaverEnabled) {
+                postTransientSettingsStatus("Mode Hemat Kuota aktif · Prewarm jaringan dilewati agar hemat data.")
+                return@launch
+            }
+            _uiState.update { it.copy(settingsStatusMessage = "MupaEngine sedang mereset circuit breaker & menghangatkan jalur stream...") }
             val elapsedMs = withContext(Dispatchers.IO) {
                 val t0 = android.os.SystemClock.elapsedRealtime()
-                runCatching { okHttpClient.connectionPool.evictAll() }
                 catalogAggregator.resetCircuitBreakers()
                 ProviderPrewarmer.prewarm(okHttpClient)
                 (android.os.SystemClock.elapsedRealtime() - t0).coerceAtLeast(1L)
@@ -781,8 +780,9 @@ class MupaAppViewModel @Inject constructor(
             com.xeno.mupa.core.model.MupaHyperEngineConfig.lastWarmupMs = elapsedMs
             val profile = FlagshipHyperEngine.currentProfile()
             _uiState.update { it.copy(hardwareProfile = profile) }
+            val dnsPart = if (profile.dnsCacheHits > 0L) " · ${profile.dnsCacheHits} DNS hit" else ""
             postTransientSettingsStatus(
-                "MupaEngine optimal · 5 host hangat ${elapsedMs} ms · ${profile.peakRefreshRateHz} Hz · ${profile.dnsCacheHits} DNS hit.",
+                "MupaEngine optimal · ${ProviderPrewarmer.hostCount} host hangat ${elapsedMs} ms · ${profile.peakRefreshRateHz} Hz$dnsPart.",
             )
         }
     }

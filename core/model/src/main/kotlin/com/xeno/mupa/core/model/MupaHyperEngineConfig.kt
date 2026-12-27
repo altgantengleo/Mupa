@@ -126,14 +126,9 @@ object MupaHyperEngineConfig {
     @Volatile
     var overdriveZeroCrossfade: Boolean = true
 
-    /** Overdrive 3: Pencarian paralel 20 thread + hedging 450ms super sigap. */
+    /** Overdrive 3: Pencarian paralel 16 jalur & 128 koneksi OkHttp. */
     @Volatile
     var overdriveSearchBoost: Boolean = true
-
-    /** Overdrive 4 (Deprecated in V8.2): unused wake-lock toggle kept temporarily for Stage 2A compile safety. */
-    @Deprecated("Removed in V8.2; unused wake-lock toggle")
-    @Volatile
-    var overdriveNetworkLock: Boolean = true
 
     val isOverdriveAudioOn: Boolean
         get() = !effectiveDataSaverEnabled && isEnabled && (isUnliActive || (secretFlagshipUnlocked && secretFlagshipActive && overdriveAudioPrefetch))
@@ -143,10 +138,6 @@ object MupaHyperEngineConfig {
 
     val isOverdriveSearchOn: Boolean
         get() = isEnabled && (isUnliActive || (secretFlagshipUnlocked && secretFlagshipActive && overdriveSearchBoost))
-
-    @Deprecated("Removed in V8.2; unused wake-lock toggle")
-    val isOverdriveNetworkLockOn: Boolean
-        get() = !effectiveDataSaverEnabled && isEnabled && (isUnliActive || (secretFlagshipUnlocked && secretFlagshipActive && overdriveNetworkLock))
 
     /** Jumlah lagu berikutnya yang di-preresolusi stream URL-nya (0 saat Hemat Kuota, maks 1 saat seluler, maks 3 saat Wi-Fi). */
     val queuePrefetchCount: Int

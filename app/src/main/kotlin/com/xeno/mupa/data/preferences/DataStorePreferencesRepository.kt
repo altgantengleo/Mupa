@@ -90,7 +90,6 @@ class DataStorePreferencesRepository @Inject constructor(
                 overdriveAudioPrefetch = prefs[KEY_OD_AUDIO_PREFETCH] ?: MupaHyperEngineConfig.overdriveAudioPrefetch,
                 overdriveZeroCrossfade = prefs[KEY_OD_ZERO_CROSSFADE] ?: MupaHyperEngineConfig.overdriveZeroCrossfade,
                 overdriveSearchBoost = prefs[KEY_OD_SEARCH_BOOST] ?: MupaHyperEngineConfig.overdriveSearchBoost,
-                overdriveNetworkLock = prefs[KEY_OD_NETWORK_LOCK] ?: MupaHyperEngineConfig.overdriveNetworkLock,
                 profileDisplayName = prefs[KEY_PROFILE_DISPLAY_NAME]?.takeIf { it.isNotBlank() } ?: "Pendengar Mupa",
                 profileAccentIndex = (prefs[KEY_PROFILE_ACCENT_INDEX] ?: 0).coerceIn(0, 4),
                 profileAvatarPath = prefs[KEY_PROFILE_AVATAR_PATH]?.takeIf { it.isNotBlank() },
@@ -291,13 +290,12 @@ class DataStorePreferencesRepository @Inject constructor(
         audioPrefetch: Boolean,
         zeroCrossfade: Boolean,
         searchBoost: Boolean,
-        networkLock: Boolean,
+        @Suppress("UNUSED_PARAMETER") networkLock: Boolean,
     ) {
         dataStore.edit { prefs ->
             prefs[KEY_OD_AUDIO_PREFETCH] = audioPrefetch
             prefs[KEY_OD_ZERO_CROSSFADE] = zeroCrossfade
             prefs[KEY_OD_SEARCH_BOOST] = searchBoost
-            prefs[KEY_OD_NETWORK_LOCK] = networkLock
         }
     }
 
@@ -366,7 +364,6 @@ class DataStorePreferencesRepository @Inject constructor(
         val KEY_OD_AUDIO_PREFETCH = booleanPreferencesKey("mupa_od_audio_prefetch")
         val KEY_OD_ZERO_CROSSFADE = booleanPreferencesKey("mupa_od_zero_crossfade")
         val KEY_OD_SEARCH_BOOST = booleanPreferencesKey("mupa_od_search_boost")
-        val KEY_OD_NETWORK_LOCK = booleanPreferencesKey("mupa_od_network_lock")
         val KEY_PROFILE_DISPLAY_NAME = stringPreferencesKey("profile_display_name")
         val KEY_PROFILE_ACCENT_INDEX = intPreferencesKey("profile_accent_index")
         val KEY_PROFILE_AVATAR_PATH = stringPreferencesKey("profile_avatar_path")
