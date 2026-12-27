@@ -1,0 +1,82 @@
+﻿[
+    {
+        "Scenario":  "Slow cellular (umts 384kbps)",
+        "Status":  "PASS",
+        "Evidence":  "EVENT=FIRST_AUDIO trackId=it_1440857781 cat=it ttfaMs=2481 posMs=12 bufMs=1774 transport=\"OkHttp HTTP/2\" tMs=1373479; state=PLAYING bufMs=1774"
+    },
+    {
+        "Scenario":  "High latency (600-800ms)",
+        "Status":  "PASS",
+        "Evidence":  "EVENT=FIRST_AUDIO trackId=dz_114811546 cat=dz ttfaMs=2803 posMs=3 bufMs=5861 transport=\"OkHttp HTTP/2\" tMs=1379710; state=PLAYING bufMs=5861"
+    },
+    {
+        "Scenario":  "Packet loss / degraded link (emulator)",
+        "Status":  "BELUM DIUJI",
+        "Evidence":  "Emulator console \u0027network\u0027 only supports speed/delay/capture (no packet-loss knob)"
+    },
+    {
+        "Scenario":  "Network cut 2s (PLAYING)",
+        "Status":  "FAIL",
+        "Evidence":  "firstAudio=False before=ERROR after=ERROR crash=False"
+    },
+    {
+        "Scenario":  "Network cut 2s (PAUSED - no auto-resume)",
+        "Status":  "PASS",
+        "Evidence":  "stayed PAUSED at exact posMs=586ms"
+    },
+    {
+        "Scenario":  "Network cut 10s (PLAYING)",
+        "Status":  "FAIL",
+        "Evidence":  "firstAudio=False before=ERROR after=ERROR crash=False"
+    },
+    {
+        "Scenario":  "Network cut 10s (PAUSED - no auto-resume)",
+        "Status":  "FAIL",
+        "Evidence":  "wp=False before=ERROR/0 after=ERROR/0"
+    },
+    {
+        "Scenario":  "Network cut 60s (PLAYING)",
+        "Status":  "FAIL",
+        "Evidence":  "firstAudio=False before=ERROR after=ERROR crash=False"
+    },
+    {
+        "Scenario":  "Wi-Fi \u003c-\u003e Cellular handover (during playback)",
+        "Status":  "FAIL",
+        "Evidence":  "ok=False before=ERROR cell=ERROR backWifi=ERROR"
+    },
+    {
+        "Scenario":  "Wi-Fi \u003c-\u003e Cellular handover (during resolve)",
+        "Status":  "PASS",
+        "Evidence":  "EVENT=FIRST_AUDIO trackId=dz_114811546 cat=dz ttfaMs=2003 posMs=5 bufMs=37278 transport=\"OkHttp HTTP/2\" tMs=1673611"
+    },
+    {
+        "Scenario":  "Captive portal (unvalidated Wi-Fi, live emulator)",
+        "Status":  "BELUM DIUJI",
+        "Evidence":  "Stock emulator lacks captive-portal redirect injection without MITM proxy; verified deterministically in MupaV82ChaosMatrixTest"
+    },
+    {
+        "Scenario":  "DNS failure (live emulator)",
+        "Status":  "BELUM DIUJI",
+        "Evidence":  "No per-app DNS blackhole knob on stock emulator without root/iptables; verified deterministically in MupaV82ChaosMatrixTest"
+    },
+    {
+        "Scenario":  "Expired URL 403/410 (live emulator)",
+        "Status":  "BELUM DIUJI",
+        "Evidence":  "Live CDN signed URLs cannot be force-expired mid-stream without MITM proxy; verified deterministically in MupaV82ChaosMatrixTest"
+    },
+    {
+        "Scenario":  "Rapid 20x skip",
+        "Status":  "PASS",
+        "Evidence":  "final=it_159260351 EVENT=FIRST_AUDIO trackId=it_159260351 cat=it ttfaMs=1400 posMs=13 bufMs=26109 transport=\"OkHttp HTTP/2\" tMs=1683645 state=PLAYING crash=false anr=false"
+    },
+    {
+        "Scenario":  "Screen off 30 minutes",
+        "Status":  "BELUM DIUJI",
+        "Evidence":  "30-min wall-clock soak exceeds session; short force-idle sanity check: state=PLAYING bufMs=0 crash=False"
+    },
+    {
+        "Scenario":  "Process kill (am force-stop -\u003e Room persistence \u0026 cold play)",
+        "Status":  "FAIL",
+        "Evidence":  "seed=False cold=False crash=False EVENT=RESOLVE_MATCH trackId=dz_114811546 videoId=none reqCount=11 durDeltaMs=-1 matchResult=failed elapsedMs=2682 tMs=1726175"
+    }
+]

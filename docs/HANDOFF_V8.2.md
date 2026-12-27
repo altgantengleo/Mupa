@@ -30,15 +30,26 @@
 | Agen | Status | Kepemilikan |
 |---|---|---|
 | `coordinator` (Orchestrator) | Aktif | `docs/HANDOFF_V8.2.md`, gate, review, commit integrasi, Obsidian sync |
-| `archaeologist` | Phase 1 Selesai (`#6`) | `docs/NET_COMPARE.md` (338 baris, 0 edit `.kt`) |
-| `metrics` | Phase 2A (Aktif) | `app/src/debug/.../MupaNetBenchReceiver.kt`, `app/.../performance/MupaNetworkDiagnosticsRunner.kt`, `scripts/net-bench/` |
-| `resolver` | Phase 2A (Aktif) | `streaming/**`, `app/.../data/local/db/` (`MupaDatabase.kt` v1->v2, `VerifiedStreamIdEntity/Dao`, `RoomVerifiedStreamIdPersistence`) |
-| `transport` | Phase 2A (Aktif) | `core/model/.../MupaNetworkAbConfig.kt`, `MupaHyperEngineConfig.kt`, `playback/.../MupaChunkedRangeDataSource.kt`, `MupaAdaptiveLoadControl.kt`, `MupaAudioCache.kt`, `MupaStreamPreloader.kt`, `MupaCronetEngineHolder.kt`, `app/.../performance/MupaDualNetworkEngine.kt`, `FlagshipHyperEngine.kt` |
-| `recovery` | Phase 2A (Aktif) | `playback/.../MupaNetworkStateCoordinator.kt`, `MupaPlaybackRecoveryPolicy.kt`, `app/.../performance/NetworkConnectivityMonitor.kt` (Stage 2B: `MupaPlaybackService.kt`, `MupaApplication.kt`, `AppModule.kt`, `MupaPlayerViewModel.kt`, `SettingsEngineSection.kt`) |
-| `chaos` | Phase 3 (Antre) | Test regresi & matriks chaos emulator (`**/src/test/**` saja) |
+| `archaeologist` | Phase 3A Verifier | Read-only audit `git diff c29939f..42e02d1` vs `NET_COMPARE.md` & aturan prompt |
+| `metrics` | Phase 3A (Aktif) | Build debug APK, jalankan Matriks A/B Section 7 (Cronet/DNS/DualNet/Chunking/Buffer 450-1000-1500) + tabel p50/p95 `yt`/`dz_`/`it_` |
+| `resolver` | Phase 2 Selesai (`1b1cdde`) | Siap perbaikan bila Verifier/Chaos menemukan temuan |
+| `transport` | Phase 2 Selesai (`d3aedde`, `81a68b4`) | Siap hapus lapisan A/B yang tidak terbukti membantu + toggle/string-nya |
+| `recovery` | Phase 2 Selesai (`f8a13a5`, `42e02d1`) | Siap perbaikan bila Verifier/Chaos menemukan temuan |
+| `chaos` | Phase 3A (Aktif) | Test regresi (`**/src/test/**`) + Matriks Chaos Emulator Section 8 |
 
 ## 4. Log Progres
 - **[2026-12-27 23:11] Orchestrator:** Verifikasi `MUPA_DIR` (`D:\MUPA`, `c29939f`, `8.1.1`) & `MOCHY_DIR` (`D:\MUPA\Refrensi\Mochy-Music`, `778bad36`, `10.4.0`), buat branch lokal `v8.2-net`, inisialisasi `docs/HANDOFF_V8.2.md`, meluncurkan Phase 1 (`archaeologist` + `metrics` + `monitor`).
 - **[2026-12-27 23:17] Archaeologist (`#6`):** Selesai menulis `docs/NET_COMPARE.md` (338 baris). Semua 7 temuan awal terkonfirmasi + 6 temuan kritis baru (double reconnect race di ViewModel, `onCleared()` menghapus bridge 403/rotate, `onWindowHidden` membuang pool saat playback aktif, 429 `Retry-After` diabaikan 350ms, toggle mati `overdriveNetworkLock`, string stale `SettingsEngineSection`).
 - **[2026-12-27 23:28] Metrics (`#8`):** Baseline `--offline` 100% lolos (60/60 unit test di 4 modul dalam 14,8 dtk; `:app:assembleDebug --offline` PASS). Emulator `Medium_Phone_API_36.0` siap headless (`-s emulator-5554`, Cronet 140 aktif). Baseline live `c29939f`: Wi-Fi normal resolve p50=149ms/p95=657ms, TTFA p50=688ms/p95=1717ms; **Slow Cellular UMTS + 120:250ms delay: 0/3 pencarian berhasil pasca handover Wi-Fi→Seluler**. Mochy `10.4.0` tidak bisa dibuild offline (cache Gradle lokal kurang 4 artefak) -> referensi baca saja.
 - **[2026-12-27 23:30] Orchestrator:** Meluncurkan Phase 2 Stage 2A secara paralel dengan kepemilikan file 100% terpisah (`resolver`, `transport`, `recovery`, `metrics`).
+- **[2026-12-27 23:43] Stage 2A Selesai & 4 Commit Atomik (`ac990cb`, `1b1cdde`, `d3aedde`, `f8a13a5`):**
+  - `resolver` (`#17`, `1b1cdde`): 45/45 test PASS (`:streaming:api/innertube/aggregator`).
+  - `transport` (`#18`, `d3aedde`) + `recovery` (`#16`, `f8a13a5`): 77/77 test PASS (`:playback:testDebugUnitTest`).
+  - `metrics` (`#13`, `f8a13a5`): `MupaNetBenchReceiver` debug-only + `run_ab_matrix.ps1` + parser terverifikasi.
+- **[2026-12-27 23:45] Orchestrator:** Meluncurkan Stage 2B — `recovery` (wiring `MupaPlaybackService`, `MupaApplication`, `AppModule`, `MupaPlayerViewModel`) & `transport` (bersih-bersih toggle mati `overdriveNetworkLock` + string stale `SettingsEngineSection` & `MupaAppViewModel`).
+- **[2026-12-27 23:55] Stage 2B Selesai & 2 Commit Atomik (`81a68b4`, `42e02d1`):** `:playback:testDebugUnitTest` (77/77), `:app:compileDebugKotlin`, dan `:app:compileDebugUnitTestKotlin` PASS 0 error; tinggal 1 `registerDefaultNetworkCallback` di seluruh repo.
+- **[2026-12-27 23:58] Archaeologist Diff Audit (`#29`) & Perbaikan Cepat (`#34`–`#37`):** Audit menemukan 2 bug HIGH (`HANDOVER` belum me-resume `awaitingNetworkRecovery`; A/B runtime `M1_cronet_on` & `M3_dual_net_on` tidak aktif di service berjalan) & 2 bug MEDIUM (`onPlayerError` saat paused/suppressed & potensi leak `PendingResult`). Seluruh perbaikan + test Chaos deterministik di-commit atomik (`52fa597`, `f200e6d`).
+- **[2026-12-28 00:19] Metrics A/B Matrix (`#45`):** 136/136 unit test PASS. A/B seluler lambat membuktikan: **HAPUS** Cronet (`M1`, `yt` 0/3), **HAPUS** Custom RAM DNS Cache (`M2`, p95 lebih lambat), **HAPUS** Dual-Network Boost (`M3`, tanpa keunggulan handover + tahan radio/403). **SIMPAN** 1 MB Chunking (`M4`, tanpa chunking p95 memburuk +1080 ms) & Buffer Adaptif `1000 ms` Wi-Fi / `1500 ms` Seluler (`M5`).
+- **[2026-12-28 00:22] Phase 3B Cleanup (`77354b6`):** Hapus `MupaCronetEngineHolder.kt` + dependensi Cronet, `MupaDualNetworkEngine.kt` + toggle/string, custom RAM DNS cache (`SmartCachedIpv4Dns` → `MupaIpv4PreferredDns` stateless) + chip `dnsCacheHits`.
+- **[2026-12-28 00:32] Chaos Matrix (`#55`):** 0 crash, 0 ANR, 0 retry loop; slow cell `2.48s`, high latency `2.80s`, handover saat resolve `2.00s`, rapid 20× skip `1.40s`, cut 2s/10s saat PAUSED tidak auto-resume. Skenario tak bisa disimulasikan emulator (packet loss, captive portal, DNS blackhole, expired URL, 30m screen-off) ditandai jujur `BELUM DIUJI` & tertutup unit test.
+- **[2026-12-28 00:42] Final Gate & Live ADB Xiaomi 15T:** `:streaming:*` + `:playback` unit test PASS, `:app:lintVitalRelease` + `:app:assembleRelease --offline` **BUILD SUCCESSFUL** (`app-arm64-v8a-release.apk` **`4.942.268 B` / `4,71 MB`, `-47,3 KB`**; `app-universal-release.apk` **`5.040.204 B` / `4,81 MB`**). Terpasang live via `adb -s B6YP7XLZR44HAIV8 install -r` (**`PID 13198`**, **`CRASH_LINES=0`**). Tidak dirilis ke GitHub; signing key tidak diubah.
