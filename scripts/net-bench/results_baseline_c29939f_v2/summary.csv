@@ -1,0 +1,7 @@
+﻿"Profile","Trial","Query","ResolvedTitle","Provider","FromCache","ResolveMs","TtfaMs","Rebuffers12s","CronetFallbacks","SearchPerf"
+"normal","1","Billie Eilish Birds of a Feather","BIRDS OF A FEATHER","innertube","False","134","1087","0","0","12-27 23:23:54.123 D/MupaPerf( 4353): MupaPerf[first_result] provider=innertube label=""search:alexanderjamesm’s top songs of 2024 alexanderjamesm"" ms=1293 cache=false"
+"normal","2","Bruno Mars Just The Way You Are","Just the Way You Are","innertube","False","89","577","0","0","12-27 23:24:19.931 D/MupaPerf( 4353): MupaPerf[first_result] provider=innertube label=""search:male vs female pop singers (sing off) michael constantino (ft. chrissy spratt)"" ms=724 cache=false"
+"normal","3","Adele Someone Like You","Someone Like You","innertube","False","168","810","0","0","12-27 23:24:42.690 D/MupaPerf( 4353): MupaPerf[first_result] provider=innertube label=""search:the 200 greatest songs by 21st century women+ npr"" ms=442 cache=false"
+"slow_cell","1","Linkin Park Numb","","","False",,,"0","0",
+"slow_cell","2","Tulus Hati Hati di Jalan","","","False",,,"0","0",
+"slow_cell","3","Queen Bohemian Rhapsody","","","False",,,"0","0",

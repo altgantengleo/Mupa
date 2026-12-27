@@ -1,0 +1,80 @@
+﻿[
+    {
+        "Profile":  "normal",
+        "Trial":  1,
+        "Query":  "Billie Eilish Birds of a Feather",
+        "ResolvedTitle":  "BIRDS OF A FEATHER",
+        "Provider":  "innertube",
+        "FromCache":  false,
+        "ResolveMs":  134,
+        "TtfaMs":  1087,
+        "Rebuffers12s":  0,
+        "CronetFallbacks":  0,
+        "SearchPerf":  "12-27 23:23:54.123 D/MupaPerf( 4353): MupaPerf[first_result] provider=innertube label=\"search:alexanderjamesm’s top songs of 2024 alexanderjamesm\" ms=1293 cache=false"
+    },
+    {
+        "Profile":  "normal",
+        "Trial":  2,
+        "Query":  "Bruno Mars Just The Way You Are",
+        "ResolvedTitle":  "Just the Way You Are",
+        "Provider":  "innertube",
+        "FromCache":  false,
+        "ResolveMs":  89,
+        "TtfaMs":  577,
+        "Rebuffers12s":  0,
+        "CronetFallbacks":  0,
+        "SearchPerf":  "12-27 23:24:19.931 D/MupaPerf( 4353): MupaPerf[first_result] provider=innertube label=\"search:male vs female pop singers (sing off) michael constantino (ft. chrissy spratt)\" ms=724 cache=false"
+    },
+    {
+        "Profile":  "normal",
+        "Trial":  3,
+        "Query":  "Adele Someone Like You",
+        "ResolvedTitle":  "Someone Like You",
+        "Provider":  "innertube",
+        "FromCache":  false,
+        "ResolveMs":  168,
+        "TtfaMs":  810,
+        "Rebuffers12s":  0,
+        "CronetFallbacks":  0,
+        "SearchPerf":  "12-27 23:24:42.690 D/MupaPerf( 4353): MupaPerf[first_result] provider=innertube label=\"search:the 200 greatest songs by 21st century women+ npr\" ms=442 cache=false"
+    },
+    {
+        "Profile":  "slow_cell",
+        "Trial":  1,
+        "Query":  "Linkin Park Numb",
+        "ResolvedTitle":  "",
+        "Provider":  "",
+        "FromCache":  false,
+        "ResolveMs":  null,
+        "TtfaMs":  null,
+        "Rebuffers12s":  0,
+        "CronetFallbacks":  0,
+        "SearchPerf":  null
+    },
+    {
+        "Profile":  "slow_cell",
+        "Trial":  2,
+        "Query":  "Tulus Hati Hati di Jalan",
+        "ResolvedTitle":  "",
+        "Provider":  "",
+        "FromCache":  false,
+        "ResolveMs":  null,
+        "TtfaMs":  null,
+        "Rebuffers12s":  0,
+        "CronetFallbacks":  0,
+        "SearchPerf":  null
+    },
+    {
+        "Profile":  "slow_cell",
+        "Trial":  3,
+        "Query":  "Queen Bohemian Rhapsody",
+        "ResolvedTitle":  "",
+        "Provider":  "",
+        "FromCache":  false,
+        "ResolveMs":  null,
+        "TtfaMs":  null,
+        "Rebuffers12s":  0,
+        "CronetFallbacks":  0,
+        "SearchPerf":  null
+    }
+]
