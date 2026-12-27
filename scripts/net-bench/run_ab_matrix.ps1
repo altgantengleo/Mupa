@@ -72,6 +72,11 @@ function Apply-AbVariant {
     if ($Variant -eq "M1_cronet_on") {
         # Give async GMS Cronet engine initialization time to attach before trials start
         Start-Sleep -Seconds 3
+        & $adb -s $Serial shell am broadcast -n $receiver -a com.xeno.mupa.debug.BENCH_SET_AB | Out-Null
+    } elseif ($Variant -eq "M3_dual_net_on") {
+        # Give Cellular NetworkCallback time to validate before trials start
+        Start-Sleep -Seconds 2
+        & $adb -s $Serial shell am broadcast -n $receiver -a com.xeno.mupa.debug.BENCH_SET_AB | Out-Null
     } else {
         Start-Sleep -Milliseconds 600
     }
@@ -92,7 +97,7 @@ function Invoke-CorpusTrial {
     $deadline = [System.DateTime]::UtcNow.AddSeconds(22)
     $started = $false
     while ([System.DateTime]::UtcNow -lt $deadline) {
-        $recent = (& $adb -s $Serial logcat -d -t 50 -s MupaNetBench:I MupaNetBench:W) -join "`n"
+        $recent = (& $adb -s $Serial logcat -d -t 50 -s MupaNetBench:I) -join "`n"
         if ($recent -match "EVENT=FIRST_AUDIO trackId=$([regex]::Escape($Track.Id))\b") {
             $started = $true
             break
@@ -127,7 +132,7 @@ function Run-VariantSweep {
     $logFile = Join-Path $OutDir "${runName}.log"
     $jsonFile = Join-Path $OutDir "${runName}.json"
     $mdFile = Join-Path $OutDir "${runName}.md"
-    & $adb -s $Serial logcat -d -v time -s MupaNetBench:I MupaNetBench:W MupaNetBench:E MupaPerf:D MupaCronet:I MupaCronet:W > $logFile
+    & $adb -s $Serial logcat -d -v time -s MupaNetBench:I MupaPerf:D MupaCronet:I > $logFile
     & powershell -NoProfile -ExecutionPolicy Bypass -File $parser -LogFile $logFile -OutJson $jsonFile -OutMarkdown $mdFile | Out-Null
 
     if (Test-Path $jsonFile) {

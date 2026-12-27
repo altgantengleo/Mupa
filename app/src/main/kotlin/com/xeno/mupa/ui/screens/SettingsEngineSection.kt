@@ -371,17 +371,7 @@ internal fun LazyListScope.settingsEngineItems(
                                         "RAM ${artRamPct}% · ${crossfadeMs}ms"
                                     },
                                 )
-                                add(
-                                    if (com.xeno.mupa.core.model.MupaNetworkAbConfig.customDnsCacheEnabled) {
-                                        if (hardwareProfile.dnsCacheHits > 0L) {
-                                            "DNS ${hardwareProfile.dnsCacheHits} hit"
-                                        } else {
-                                            "DNS Cache"
-                                        }
-                                    } else {
-                                        "IPv4-First DNS"
-                                    },
-                                )
+                                add("IPv4-First DNS")
                                 if (!engineCfg.effectiveDataSaverEnabled && hardwareProfile.audioHeadPrefetchHits > 0L) {
                                     add("Pre-Buffer ${hardwareProfile.audioHeadPrefetchHits}×")
                                 }
@@ -555,41 +545,7 @@ internal fun LazyListScope.settingsEngineItems(
 
                     // Panel Khusus Mode UNLI (terbuka via kode rahasia UNLI: Cache hingga 5 GB + Jaringan Ultra-Agresif)
                     val unliCtx = LocalContext.current
-                    var dualNetEnabled by remember(hardwareProfile.dualNetworkBoostEnabled) {
-                        mutableStateOf(
-                            hardwareProfile.dualNetworkBoostEnabled ||
-                                com.xeno.mupa.core.model.MupaHyperEngineConfig.dualNetworkBoostEnabled,
-                        )
-                    }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MupaSettingRow(
-                        title = mupaTr("Dual-Network Boost (Wi-Fi + 4G/5G)", "Dual-Network Boost (Wi-Fi + 4G/5G)", "双网加速 (Wi-Fi + 4G/5G)"),
-                        subtitle = if (dualNetEnabled) {
-                            val warm = com.xeno.mupa.performance.MupaDualNetworkEngine.isCellularWarm
-                            val rescues = com.xeno.mupa.performance.MupaDualNetworkEngine.failoverCount
-                            val statusTxt = if (warm) {
-                                mupaTr("Wi-Fi + 4G/5G Siaga", "Wi-Fi + 4G/5G Standby", "Wi-Fi + 4G/5G 就绪")
-                            } else {
-                                mupaTr("Menyiapkan 4G/5G", "Preparing 4G/5G", "正在准备 4G/5G")
-                            }
-                            mupaTr(
-                                "$statusTxt · Failover instan 0ms saat Wi-Fi kedip (tercatat ${rescues}× rescue)",
-                                "$statusTxt · Instant 0ms failover on Wi-Fi drop (${rescues}× rescued)",
-                                "$statusTxt · Wi-Fi 波动时 0ms 无缝切换（已救援 ${rescues}×）",
-                            )
-                        } else {
-                            mupaTr(
-                                "Aktifkan jalur data seluler bersamaan dengan Wi-Fi agar lagu tidak putus saat Wi-Fi goyah (hemat baterai saat OFF)",
-                                "Keep mobile data warm alongside Wi-Fi to avoid drops on flaky Wi-Fi (saves battery when OFF)",
-                                "同时保持移动数据待命，Wi-Fi 不稳不断流（关闭更省电）",
-                            )
-                        },
-                        checked = dualNetEnabled,
-                        onCheckedChange = { checked ->
-                            com.xeno.mupa.performance.MupaDualNetworkEngine.setEnabled(unliCtx, checked)
-                            dualNetEnabled = checked
-                        },
-                    )
 
                     var audioCacheUsedBytes by remember { mutableStateOf(0L) }
                     LaunchedEffect(Unit) {

@@ -8,12 +8,9 @@ import android.os.Build
 import android.view.Display
 import androidx.compose.runtime.Immutable
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
-import com.xeno.mupa.core.model.MupaNetworkAbConfig
 import okhttp3.Dns
 import java.net.Inet4Address
 import java.net.InetAddress
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
 @Immutable
@@ -23,7 +20,6 @@ data class FlagshipHardwareProfile(
     val peakRefreshRateHz: Int = 60,
     val socLabel: String = "",
     val isFlagshipDevice: Boolean = false,
-    val dnsCacheHits: Long = 0L,
     val audioHeadPrefetchHits: Long = 0L,
     val lastWarmupMs: Long = 0L,
     val stallRescueCount: Long = 0L,
@@ -32,7 +28,6 @@ data class FlagshipHardwareProfile(
     val unliAudioCacheGb: Int = 5,
     val autoDataSaverOnCellular: Boolean = false,
     val isCurrentlyOnMeteredCellular: Boolean = false,
-    val dualNetworkBoostEnabled: Boolean = false,
 ) {
     val summaryLine: String
         get() = buildString {
@@ -81,7 +76,6 @@ object FlagshipHyperEngine {
     private const val KEY_UNLI_ACTIVE = "mupa_engine_unli_active"
     private const val KEY_UNLI_CACHE_GB = "mupa_engine_unli_cache_gb"
     private const val KEY_AUTO_DATA_SAVER_CELLULAR = "mupa_auto_data_saver_cellular"
-    private const val KEY_DUAL_NETWORK_BOOST = "mupa_dual_network_boost"
     private const val KEY_PREFER_OFFLINE_WHEN_STREAMING = "mupa_prefer_offline_when_streaming"
 
     @Volatile
@@ -146,7 +140,6 @@ object FlagshipHyperEngine {
             MupaHyperEngineConfig.unliModeActive = sp.getBoolean(KEY_UNLI_ACTIVE, false)
             MupaHyperEngineConfig.unliAudioCacheGb = sp.getInt(KEY_UNLI_CACHE_GB, 5).coerceIn(1, 5)
             MupaHyperEngineConfig.autoDataSaverOnCellular = sp.getBoolean(KEY_AUTO_DATA_SAVER_CELLULAR, false)
-            MupaHyperEngineConfig.dualNetworkBoostEnabled = sp.getBoolean(KEY_DUAL_NETWORK_BOOST, false)
             MupaHyperEngineConfig.preferOfflineWhenStreaming = sp.getBoolean(KEY_PREFER_OFFLINE_WHEN_STREAMING, true)
         }
         initialized = true
@@ -252,13 +245,6 @@ object FlagshipHyperEngine {
         persist(appCtx) { putBoolean(KEY_AUTO_DATA_SAVER_CELLULAR, enabled) }
     }
 
-    fun setDualNetworkBoostEnabled(context: Context, enabled: Boolean) {
-        val appCtx = context.applicationContext ?: context
-        if (!initialized) initialize(appCtx)
-        MupaHyperEngineConfig.dualNetworkBoostEnabled = enabled
-        persistSync(appCtx) { putBoolean(KEY_DUAL_NETWORK_BOOST, enabled) }
-    }
-
     fun setPreferOfflineWhenStreaming(context: Context, enabled: Boolean) {
         val appCtx = context.applicationContext ?: context
         if (!initialized) initialize(appCtx)
@@ -302,7 +288,6 @@ object FlagshipHyperEngine {
         peakRefreshRateHz = MupaHyperEngineConfig.peakRefreshRateHz,
         socLabel = MupaHyperEngineConfig.socLabel,
         isFlagshipDevice = MupaHyperEngineConfig.isHardwareFlagship,
-        dnsCacheHits = MupaHyperEngineConfig.dnsCacheHits,
         audioHeadPrefetchHits = MupaHyperEngineConfig.audioHeadPrefetchHits,
         lastWarmupMs = MupaHyperEngineConfig.lastWarmupMs,
         stallRescueCount = MupaHyperEngineConfig.stallRescueCount,
@@ -311,7 +296,6 @@ object FlagshipHyperEngine {
         unliAudioCacheGb = MupaHyperEngineConfig.unliAudioCacheGb,
         autoDataSaverOnCellular = MupaHyperEngineConfig.autoDataSaverOnCellular,
         isCurrentlyOnMeteredCellular = MupaHyperEngineConfig.isCurrentlyOnMeteredCellular,
-        dualNetworkBoostEnabled = MupaHyperEngineConfig.dualNetworkBoostEnabled,
     )
 
     /**
@@ -373,77 +357,14 @@ object FlagshipHyperEngine {
 }
 
 /**
- * IPv4-first DNS Resolver (V8.2 A/B-gated):
- * - When `MupaNetworkAbConfig.customDnsCacheEnabled == false` (V8.2 default): purely stateless
- *   IPv4-first wrapper over `Dns.SYSTEM.lookup()` (relies on Android `netd` authoritative TTL cache,
- *   ZERO mutable RAM cache to go stale across VPN/handovers).
- * - When `MupaNetworkAbConfig.customDnsCacheEnabled == true` (A/B experiment only): uses bounded
- *   in-RAM cache for non-CDN hosts up to 90s.
+ * Stateless IPv4-first DNS Resolver (V8.2):
+ * Delegates directly to Android `netd` (`Dns.SYSTEM.lookup`) and orders IPv4 addresses before IPv6
+ * with ZERO mutable RAM cache or stale-IP state across VPN/handovers.
  */
-class SmartCachedIpv4Dns : Dns {
-    private data class Entry(val addresses: List<InetAddress>, val expiresAtMs: Long)
-
-    private val cache = ConcurrentHashMap<String, Entry>()
-    private val hits = AtomicLong(0L)
-
-    init {
-        instances.add(this)
-    }
-
+object MupaIpv4PreferredDns : Dns {
     override fun lookup(hostname: String): List<InetAddress> {
-        if (!MupaNetworkAbConfig.customDnsCacheEnabled) {
-            return orderIpv4First(Dns.SYSTEM.lookup(hostname))
-        }
-
-        val lower = hostname.lowercase()
-        // Jangan cache DNS untuk CDN media dinamis (googlevideo/saavncdn/dzcdn)
-        val isDynamicMediaCdn = lower.endsWith(".googlevideo.com") ||
-            lower.endsWith(".saavncdn.com") ||
-            lower.endsWith(".dzcdn.net") ||
-            lower.endsWith(".scdn.co")
-
-        val now = System.currentTimeMillis()
-        if (MupaHyperEngineConfig.isEnabled && !isDynamicMediaCdn) {
-            val cached = cache[lower]
-            if (cached != null && cached.expiresAtMs > now && cached.addresses.isNotEmpty()) {
-                val totalHits = hits.incrementAndGet()
-                MupaHyperEngineConfig.dnsCacheHits = totalHits
-                return cached.addresses
-            }
-        }
-
-        val ordered = orderIpv4First(Dns.SYSTEM.lookup(hostname))
-
-        if (MupaHyperEngineConfig.isEnabled && !isDynamicMediaCdn && ordered.isNotEmpty()) {
-            if (cache.size > 256) cache.clear()
-            val cappedTtl = MupaHyperEngineConfig.dnsCacheTtlMs.coerceAtMost(90_000L)
-            cache[lower] = Entry(ordered, now + cappedTtl)
-        }
-        return ordered
-    }
-
-    private fun orderIpv4First(all: List<InetAddress>): List<InetAddress> {
+        val all = Dns.SYSTEM.lookup(hostname)
         val v4 = all.filterIsInstance<Inet4Address>()
         return if (v4.isEmpty()) all else v4 + all.filterNot { it is Inet4Address }
-    }
-
-    fun invalidateHost(hostname: String) {
-        cache.remove(hostname.lowercase())
-    }
-
-    fun clear() {
-        cache.clear()
-    }
-
-    companion object {
-        private val instances = java.util.concurrent.CopyOnWriteArrayList<SmartCachedIpv4Dns>()
-
-        fun invalidateHostAll(hostname: String) {
-            instances.forEach { it.invalidateHost(hostname) }
-        }
-
-        fun clearAll() {
-            instances.forEach { it.clear() }
-        }
     }
 }

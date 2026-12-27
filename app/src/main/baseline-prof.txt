@@ -3,9 +3,8 @@ HSPLcom/xeno/mupa/MupaApplication;->**(**)**
 HSPLcom/xeno/mupa/MainActivity;->**(**)**
 HSPLcom/xeno/mupa/MainActivity$**;->**(**)**
 HSPLcom/xeno/mupa/performance/FlagshipHyperEngine;->**(**)**
-HSPLcom/xeno/mupa/performance/SmartCachedIpv4Dns;->**(**)**
+HSPLcom/xeno/mupa/performance/MupaIpv4PreferredDns;->**(**)**
 HSPLcom/xeno/mupa/performance/MupaThermalGovernor;->**(**)**
-HSPLcom/xeno/mupa/performance/MupaDualNetworkEngine;->**(**)**
 HSPLcom/xeno/mupa/performance/MupaLiveIslandLyricsManager;->**(**)**
 HSPLcom/xeno/mupa/ui/MupaAppKt;->**(**)**
 HSPLcom/xeno/mupa/ui/MupaAppViewModel;->**(**)**
@@ -61,7 +60,6 @@ HSPLcom/xeno/mupa/ui/player/MupaFullCoverGesturesKt;->**(**)**
 HSPLcom/xeno/mupa/ui/player/MupaStyleSelectorHostKt;->**(**)**
 HSPLcom/xeno/mupa/ui/player/MupaPlayerMoreMenuOverlayKt;->**(**)**
 HSPLcom/xeno/mupa/playback/MupaMixDspProcessor;->**(**)**
-HSPLcom/xeno/mupa/playback/MupaCronetEngineHolder;->**(**)**
 HSPLcom/xeno/mupa/core/model/MupaLiveAudioTelemetry;->**(**)**
 # Mupa v7.0.0 Zero-Friction Heavy-Data & Self-Healing Artwork AOT Hot Paths
 HSPLcom/xeno/mupa/data/stats/ListeningStatsRepository;->**(**)**

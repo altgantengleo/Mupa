@@ -2,12 +2,10 @@ package com.xeno.mupa.playback
 
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSource
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.MupaNetworkAbConfig
 import org.junit.After
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -124,24 +122,5 @@ class MupaAdaptiveLoadControlTest {
         MupaHyperEngineConfig.isActiveNetworkMetered = true
         assertFalse(lc.evaluateStartPlayback(bufferedDurationUs = 2_900_000L, playbackSpeed = 1f, rebuffering = true))
         assertTrue(lc.evaluateStartPlayback(bufferedDurationUs = 3_000_000L, playbackSpeed = 1f, rebuffering = true))
-    }
-
-    @Test
-    fun `Cronet engine holder stays disabled by default A-B flag and delegates to OkHttp fallback`() {
-        assertFalse(MupaNetworkAbConfig.cronetEnabled)
-        assertFalse(MupaCronetEngineHolder.isAvailable())
-        assertFalse(MupaCronetEngineHolder.isQuicReady)
-
-        val fakeOkHttpDataSource = object : DataSource {
-            override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) = Unit
-            override fun open(dataSpec: androidx.media3.datasource.DataSpec): Long = 0L
-            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = -1
-            override fun getUri(): android.net.Uri? = null
-            override fun close() = Unit
-        }
-        val factory = MupaCronetEngineHolder.HybridFactory(
-            okHttpFallbackFactory = DataSource.Factory { fakeOkHttpDataSource },
-        )
-        assertSame(fakeOkHttpDataSource, factory.createDataSource())
     }
 }

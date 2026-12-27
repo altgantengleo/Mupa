@@ -16,9 +16,9 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
- * Diagnostik & penyegaran jaringan langsung di dalam aplikasi (v4.8.0):
- * 1. Bersihkan DNS cache, connection pool zombie, stream URL cache, dan circuit breaker.
- * 2. Ukur latensi DNS, resolusi InnerTube, dan kecepatan nyata 1 MB Range chunk `googlevideo.com`.
+ * Diagnostik & penyegaran jaringan langsung di dalam aplikasi (v8.2):
+ * 1. Bersihkan connection pool zombie, stream URL cache, dan circuit breaker.
+ * 2. Ukur latensi DNS (stateless IPv4-first / OS netd), resolusi InnerTube, dan kecepatan nyata 512 KB Range chunk `googlevideo.com`.
  */
 object MupaNetworkDiagnosticsRunner {
     @Volatile
@@ -51,7 +51,6 @@ object MupaNetworkDiagnosticsRunner {
      * Bersihkan cache jaringan/URL/profil secara deterministik untuk benchmark cold-start (debug harness).
      */
     fun clearCachesForBench(trackId: String? = null, clearVerifiedId: Boolean = false) {
-        runCatching { SmartCachedIpv4Dns.clearAll() }
         runCatching { okHttpClient?.connectionPool?.evictAll() }
         runCatching { providerRegistry?.clearCachedStreams() }
         runCatching { providerRegistry?.resetCircuitBreakers() }
@@ -67,16 +66,15 @@ object MupaNetworkDiagnosticsRunner {
     suspend fun resetAndDiagnose(): String = withContext(Dispatchers.IO) {
         val client = okHttpClient ?: return@withContext "Mesin jaringan belum siap"
 
-        // 1. Segarkan total seluruh state jaringan (DNS, soket, URL stream, circuit breaker)
-        runCatching { SmartCachedIpv4Dns.clearAll() }
+        // 1. Segarkan total seluruh state jaringan (soket, URL stream, circuit breaker)
         runCatching { client.connectionPool.evictAll() }
         runCatching { providerRegistry?.clearCachedStreams() }
         runCatching { providerRegistry?.resetCircuitBreakers() }
         runCatching { innerTubeProvider?.clearPreferredProfile() }
 
-        // 2. Ukur DNS lookup nyata
+        // 2. Ukur DNS lookup nyata (OS netd + IPv4-first stateless)
         val tDns = System.nanoTime()
-        val dnsOk = runCatching { InetAddress.getAllByName("www.youtube.com").isNotEmpty() }.getOrDefault(false)
+        val dnsOk = runCatching { MupaIpv4PreferredDns.lookup("www.youtube.com").isNotEmpty() }.getOrDefault(false)
         val dnsMs = ((System.nanoTime() - tDns) / 1_000_000L).coerceAtLeast(1L)
         if (!dnsOk) {
             return@withContext "DNS gagal (${dnsMs} ms) — periksa koneksi internet"

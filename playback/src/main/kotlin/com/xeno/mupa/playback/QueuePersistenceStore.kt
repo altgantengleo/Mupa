@@ -77,10 +77,6 @@ object MupaMediaSessionBridge {
     @Volatile
     var resolveOfflineFilePath: ((trackId: String, title: String, artistName: String) -> String?)? = null
 
-    /** Callback pembersih cache DNS RAM saat stall rescue / ganti jaringan di Service. */
-    @Volatile
-    var onClearDnsCache: (() -> Unit)? = null
-
     /** Callback saat ExoPlayer menemui HTTP 403/410 agar InnerTube memverifikasi ulang profil klien. */
     @Volatile
     var onStreamForbidden: (() -> Unit)? = null
@@ -89,27 +85,19 @@ object MupaMediaSessionBridge {
     @Volatile
     var onRotateStreamProfile: (() -> Unit)? = null
 
-    /** Callback saat jaringan putus agar DualNetworkEngine segera memindahkan soket ke seluler bila aktif. */
-    @Volatile
-    var onServiceNetworkLost: (() -> Unit)? = null
-
     /** Status foreground UI (v5.4.0) untuk Game-Safe Buffer & ambang Stall Watchdog adaptif. */
     @Volatile
     var isAppForeground: Boolean = true
 
-    /** Label transport streaming aktif ("Cronet HTTP/3 QUIC" vs "OkHttp HTTP/2") untuk diagnostik. */
+    /** Label transport streaming aktif untuk diagnostik. */
     @Volatile
-    var streamingTransportLabel: String = "OkHttp HTTP/2"
+    var streamingTransportLabel: String = "HTTP/2 (OkHttp)"
 
     /** Label ReplayGain 2.0 aktif pada lagu saat ini (v5.6.0) untuk DNA Lagu & diagnostik. */
     @Volatile
     var latestReplayGainLabel: String = "Netral (0 dB)"
 
-    /** Provider status failover seluler Dual-Network agar Cronet mundur ke OkHttp saat failover aktif. */
-    @Volatile
-    var isCellularFailoverActiveProvider: (() -> Boolean)? = null
-
-    /** Callback invalidasi cache URL stream saat ganti jaringan / failover seluler / ganti region. */
+    /** Callback invalidasi cache URL stream saat ganti jaringan / ganti region. */
     @Volatile
     var onInvalidateStreamUrlCache: (() -> Unit)? = null
 

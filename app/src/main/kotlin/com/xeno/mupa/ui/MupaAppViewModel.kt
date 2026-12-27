@@ -780,9 +780,8 @@ class MupaAppViewModel @Inject constructor(
             com.xeno.mupa.core.model.MupaHyperEngineConfig.lastWarmupMs = elapsedMs
             val profile = FlagshipHyperEngine.currentProfile()
             _uiState.update { it.copy(hardwareProfile = profile) }
-            val dnsPart = if (profile.dnsCacheHits > 0L) " · ${profile.dnsCacheHits} DNS hit" else ""
             postTransientSettingsStatus(
-                "MupaEngine optimal · ${ProviderPrewarmer.hostCount} host hangat ${elapsedMs} ms · ${profile.peakRefreshRateHz} Hz$dnsPart.",
+                "MupaEngine optimal · ${ProviderPrewarmer.hostCount} host hangat ${elapsedMs} ms · ${profile.peakRefreshRateHz} Hz.",
             )
         }
     }

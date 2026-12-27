@@ -13,7 +13,7 @@ import com.xeno.mupa.core.domain.ArtistRepository
 import com.xeno.mupa.core.domain.MusicSource
 import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
-import com.xeno.mupa.performance.SmartCachedIpv4Dns
+import com.xeno.mupa.performance.MupaIpv4PreferredDns
 import com.xeno.mupa.data.local.db.LocalFolderDao
 import com.xeno.mupa.data.local.db.LocalTrackDao
 import com.xeno.mupa.data.local.db.LyricsCacheDao
@@ -116,9 +116,7 @@ object AppInfrastructureModule {
             maxRequestsPerHost = MupaHyperEngineConfig.okHttpMaxPerHost
         }
         return OkHttpClient.Builder()
-            .dns(SmartCachedIpv4Dns())
-            .socketFactory(com.xeno.mupa.performance.MupaDualNetworkEngine.createSocketFactory())
-            .addInterceptor(com.xeno.mupa.performance.MupaDualNetworkEngine.createFailoverInterceptor())
+            .dns(MupaIpv4PreferredDns)
             .dispatcher(dispatcher)
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .connectTimeout(if (flagship) 4 else 6, TimeUnit.SECONDS)

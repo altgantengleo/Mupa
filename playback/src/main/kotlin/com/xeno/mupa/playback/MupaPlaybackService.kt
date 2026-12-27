@@ -49,7 +49,6 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
-import com.xeno.mupa.core.model.MupaNetworkAbConfig
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.aggregator.ProviderRegistry
 import com.xeno.mupa.streaming.api.MupaStreamingDiagnostics
@@ -357,7 +356,6 @@ class MupaPlaybackService : MediaLibraryService() {
 
     private var player: ExoPlayer? = null
     private var streamingHttpClient: OkHttpClient? = null
-    private var dualNetStreamingHttpClient: OkHttpClient? = null
     private var sharedCacheDataSourceFactory: CacheDataSource.Factory? = null
     private var streamPreloader: MupaStreamPreloader? = null
     private var resilientBitmapLoader: MupaResilientBitmapLoader? = null
@@ -469,9 +467,6 @@ class MupaPlaybackService : MediaLibraryService() {
                         "STALL_RESCUE",
                         "trackId=$mediaId isBuffering=${state == Player.STATE_BUFFERING} stalledMs=$stalledMs",
                     )
-                    if (MupaCronetEngineHolder.isQuicReady) {
-                        MupaCronetEngineHolder.recordCronetFailure("stall_watchdog")
-                    }
                     val idx = active.currentMediaItemIndex.takeIf { it >= 0 } ?: 0
                     val resumePos = maxOf(curPos, lastKnownPositionMs)
                     executeRecoveryAction(
@@ -660,9 +655,6 @@ class MupaPlaybackService : MediaLibraryService() {
                 failureClass == FailureClass.READ_TIMEOUT ||
                 failureClass == FailureClass.HTTP_5XX
             networkCoordinator.reportTransportError(isNetworkError = isNetworkFailure)
-            if (isNetworkFailure && MupaCronetEngineHolder.isQuicReady) {
-                MupaCronetEngineHolder.recordCronetFailure("player_error_${error.errorCode}")
-            }
 
             val isSuppressed = active.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
             val action = recoveryPolicy.onPlayerError(
@@ -749,7 +741,6 @@ class MupaPlaybackService : MediaLibraryService() {
                 }
                 if (action.evictHttpPool) {
                     runCatching { streamingHttpClient?.connectionPool?.evictAll() }
-                    runCatching { dualNetStreamingHttpClient?.connectionPool?.evictAll() }
                 }
                 if (action.evictAudioDiskCache && targetMediaId.isNotBlank()) {
                     evictCacheBeforeResumeTrackIds.add(targetMediaId)
@@ -803,17 +794,12 @@ class MupaPlaybackService : MediaLibraryService() {
                 when (ev.kind) {
                     TransitionKind.HANDOVER -> {
                         runCatching { streamingHttpClient?.connectionPool?.evictAll() }
-                        runCatching { dualNetStreamingHttpClient?.connectionPool?.evictAll() }
                         runCatching { providerRegistry.clearCachedStreamsForOldEpoch(ev.epoch) }
-                        if (MupaNetworkAbConfig.cronetEnabled) {
-                            MupaCronetEngineHolder.resetCronetCircuitBreaker()
-                        }
                         resumeAwaitingTrackOnNetworkOnline()
                         refreshArtworkIfNeededAfterNetwork()
                     }
                     TransitionKind.RESTORED -> {
                         runCatching { streamingHttpClient?.connectionPool?.evictAll() }
-                        runCatching { dualNetStreamingHttpClient?.connectionPool?.evictAll() }
                         resumeAwaitingTrackOnNetworkOnline()
                         refreshArtworkIfNeededAfterNetwork()
                     }
@@ -1136,14 +1122,10 @@ class MupaPlaybackService : MediaLibraryService() {
             ),
         )
 
-        // V8.2: Cronet QUIC is A/B-gated (OFF by default -> pure OkHttp HTTP/2)
-        MupaCronetEngineHolder.ensureInitializedAsync(this)
-
         val loadControl = MupaAdaptiveLoadControl()
 
-        // V8.2 Isolated Streaming OkHttp: zero inherited DualNetworkSocketFactory/FailoverInterceptor
-        // unless A/B dualNetworkFailoverEnabled is explicitly ON, retryOnConnectionFailure(false),
-        // stateless IPv4-first DNS (or SmartCachedIpv4Dns when customDnsCacheEnabled A/B flag is ON).
+        // V8.2 Single Clean Streaming OkHttp: HTTP/2 + HTTP/1.1, stateless IPv4-first DNS,
+        // retryOnConnectionFailure(false), Content-Type integrity guard, 0-overhead debug EventListener.
         val streamingDispatcher = okhttp3.Dispatcher().apply {
             maxRequests = 16
             maxRequestsPerHost = 8
@@ -1155,14 +1137,6 @@ class MupaPlaybackService : MediaLibraryService() {
                 val v6 = all.filter { it !is java.net.Inet4Address }
                 return if (v4.isNotEmpty() && v6.isNotEmpty()) v4 + v6 else all
             }
-        }
-        val streamingDns = object : okhttp3.Dns {
-            override fun lookup(hostname: String): List<java.net.InetAddress> =
-                if (MupaNetworkAbConfig.customDnsCacheEnabled) {
-                    okHttpClient.dns.lookup(hostname)
-                } else {
-                    statelessIpv4Dns.lookup(hostname)
-                }
         }
         val netBenchEventListenerFactory = EventListener.Factory { _ ->
             if (MupaStreamingDiagnostics.onNetBenchEvent == null) {
@@ -1201,9 +1175,9 @@ class MupaPlaybackService : MediaLibraryService() {
             }
             resp
         }
-        fun configureStreamingClient(builder: OkHttpClient.Builder): OkHttpClient = builder
+        val streamingOkHttp = OkHttpClient.Builder()
             .dispatcher(streamingDispatcher)
-            .dns(streamingDns)
+            .dns(statelessIpv4Dns)
             .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
             .connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
@@ -1214,29 +1188,11 @@ class MupaPlaybackService : MediaLibraryService() {
             .eventListenerFactory(netBenchEventListenerFactory)
             .addInterceptor(nonAudioContentGuard)
             .build()
-
-        // Default clean client (zero DualNetworkSocketFactory/FailoverInterceptor overhead) +
-        // live A/B dual-network client selected dynamically per createDataSource() when dualNetworkFailoverEnabled == true.
-        val cleanStreamingOkHttp = configureStreamingClient(OkHttpClient.Builder())
-        val dualNetStreamingOkHttp = configureStreamingClient(okHttpClient.newBuilder())
-        streamingHttpClient = cleanStreamingOkHttp
-        dualNetStreamingHttpClient = dualNetStreamingOkHttp
-        val cleanOkHttpFactory = OkHttpDataSource.Factory(cleanStreamingOkHttp)
-        val dualNetOkHttpFactory = OkHttpDataSource.Factory(dualNetStreamingOkHttp)
-        val okHttpUpstreamFactory = androidx.media3.datasource.DataSource.Factory {
-            if (MupaNetworkAbConfig.dualNetworkFailoverEnabled) {
-                dualNetOkHttpFactory.createDataSource()
-            } else {
-                cleanOkHttpFactory.createDataSource()
-            }
-        }
-        val hybridHttpFactory = MupaCronetEngineHolder.HybridFactory(
-            okHttpFallbackFactory = okHttpUpstreamFactory,
-            shouldBypassCronet = { MupaMediaSessionBridge.isCellularFailoverActiveProvider?.invoke() == true },
-        )
-        // V8.2 Pure Chunked Range DataSource: zero hot 403 runBlocking / zero sleep; 403/410 bubbles cleanly to Recovery.
+        streamingHttpClient = streamingOkHttp
+        val okHttpUpstreamFactory = OkHttpDataSource.Factory(streamingOkHttp)
+        // V8.2 Pure 1 MB Chunked Range DataSource -> OkHttp HTTP/2 (zero Cronet / zero DualNetwork / zero hot-403 runBlocking).
         val upstreamFactory = MupaChunkedRangeDataSource.Factory(
-            upstreamFactory = hybridHttpFactory,
+            upstreamFactory = okHttpUpstreamFactory,
         )
         val cacheFactory = CacheDataSource.Factory()
             .setCache(audioCache.simpleCache)
@@ -1550,9 +1506,7 @@ class MupaPlaybackService : MediaLibraryService() {
         crossfadeEngine?.release()
         crossfadeEngine = null
         runCatching { streamingHttpClient?.connectionPool?.evictAll() }
-        runCatching { dualNetStreamingHttpClient?.connectionPool?.evictAll() }
         streamingHttpClient = null
-        dualNetStreamingHttpClient = null
         resilientBitmapLoader = null
         player = null
         super.onDestroy()

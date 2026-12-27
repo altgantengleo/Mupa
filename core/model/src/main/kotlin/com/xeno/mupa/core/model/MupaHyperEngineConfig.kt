@@ -34,10 +34,6 @@ object MupaHyperEngineConfig {
     val isEffectivelyMetered: Boolean
         get() = isActiveNetworkMetered || isCurrentlyOnMeteredCellular
 
-    /** Dual-Network Boost (Wi-Fi + Data Seluler 4G/5G secara bersamaan — default OFF agar hemat kuota). */
-    @Volatile
-    var dualNetworkBoostEnabled: Boolean = false
-
     /** Utamakan file unduhan / folder lokal saat memutar lagu di mode Streaming (v5.8.0 — default ON, 0 kuota & 0ms). */
     @Volatile
     var preferOfflineWhenStreaming: Boolean = true
@@ -94,9 +90,6 @@ object MupaHyperEngineConfig {
 
     @Volatile
     var socLabel: String = ""
-
-    @Volatile
-    var dnsCacheHits: Long = 0L
 
     @Volatile
     var audioHeadPrefetchHits: Long = 0L
@@ -275,15 +268,6 @@ object MupaHyperEngineConfig {
             isOverdriveAudioOn || isOverdriveSearchOn -> 24
             isEnabled -> 20
             else -> 12
-        }
-
-    /** TTL cache DNS RAM (3 menit: selaras TTL GGC googlevideo.com agar tidak memakai IP edge ISP lama!). */
-    val dnsCacheTtlMs: Long
-        get() = when {
-            isUnliActive -> 4 * 60_000L
-            isOverdriveAudioOn || isOverdriveSearchOn -> 3 * 60_000L
-            isEnabled -> 3 * 60_000L
-            else -> 2 * 60_000L
         }
 
     /**

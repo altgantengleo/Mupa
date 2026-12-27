@@ -97,15 +97,6 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         // v6.3.0 Hyper-Zero Cold Start Diet: FlagshipHyperEngine sudah di-init di attachBaseContext.
         // Hanya daftarkan bridge callback ringan di Main Thread; semua I/O, network callback, & prewarm dipindah ke IO post-start!
-        com.xeno.mupa.playback.MupaMediaSessionBridge.onClearDnsCache = {
-            com.xeno.mupa.performance.SmartCachedIpv4Dns.clearAll()
-        }
-        com.xeno.mupa.playback.MupaMediaSessionBridge.onServiceNetworkLost = {
-            com.xeno.mupa.performance.MupaDualNetworkEngine.triggerTemporaryCellularFailover(6_000L)
-        }
-        com.xeno.mupa.playback.MupaMediaSessionBridge.isCellularFailoverActiveProvider = {
-            com.xeno.mupa.performance.MupaDualNetworkEngine.isCellularFailoverActive
-        }
         if (::providerRegistry.isInitialized) {
             com.xeno.mupa.playback.MupaMediaSessionBridge.onInvalidateStreamUrlCache = {
                 providerRegistry.get().clearCachedStreams()
@@ -127,7 +118,6 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
         // Post-Frame-1 Lazy Staging: seluruh registrasi OS, OkHttp/TLS init, attachHttpClient, & prewarm berjalan off-main-thread
         appScope.launch {
             runCatching { com.xeno.mupa.performance.MupaThermalGovernor.initialize(this@MupaApplication) }
-            runCatching { com.xeno.mupa.performance.MupaDualNetworkEngine.initialize(this@MupaApplication) }
             if (::verifiedStreamIdPersistence.isInitialized) {
                 runCatching {
                     VerifiedStreamIdStore.attachPersistence(verifiedStreamIdPersistence.get())
@@ -206,7 +196,6 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
             coordinator.transitions.collect { ev ->
                 when (ev.kind) {
                     TransitionKind.HANDOVER -> {
-                        com.xeno.mupa.performance.SmartCachedIpv4Dns.clearAll()
                         runCatching { client.connectionPool.evictAll() }
                         registry?.clearCachedStreamsForOldEpoch(ev.epoch)
                         if (::catalogAggregator.isInitialized) {
@@ -218,7 +207,6 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                         }
                     }
                     TransitionKind.RESTORED -> {
-                        com.xeno.mupa.performance.SmartCachedIpv4Dns.clearAll()
                         runCatching { client.connectionPool.evictAll() }
                         if (::catalogAggregator.isInitialized) {
                             catalogAggregator.get().resetCircuitBreakers()
@@ -228,10 +216,7 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                             ProviderPrewarmer.prewarm(client)
                         }
                     }
-                    TransitionKind.LOST -> {
-                        com.xeno.mupa.performance.SmartCachedIpv4Dns.clearAll()
-                        com.xeno.mupa.performance.MupaDualNetworkEngine.triggerTemporaryCellularFailover(6_000L)
-                    }
+                    TransitionKind.LOST -> Unit
                 }
             }
         }

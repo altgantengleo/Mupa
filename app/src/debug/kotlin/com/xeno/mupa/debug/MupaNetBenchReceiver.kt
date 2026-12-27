@@ -13,11 +13,8 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
-import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.MupaNetworkAbConfig
-import com.xeno.mupa.performance.MupaDualNetworkEngine
 import com.xeno.mupa.performance.MupaNetworkDiagnosticsRunner
-import com.xeno.mupa.playback.MupaCronetEngineHolder
 import com.xeno.mupa.playback.MupaMediaSessionBridge
 import com.xeno.mupa.playback.MupaPlaybackService
 import com.xeno.mupa.streaming.api.MupaStreamingDiagnostics
@@ -32,8 +29,7 @@ import kotlinx.coroutines.launch
  *
  * Supported ADB broadcasts (`adb -s emulator-5554 shell am broadcast -n com.xeno.mupa.debug/com.xeno.mupa.debug.MupaNetBenchReceiver ...`):
  * 1. `com.xeno.mupa.debug.BENCH_SET_AB`
- *    Extras: `reset` (bool), `cronet` (bool), `dns_cache` (bool), `dual_net` (bool),
- *            `chunking` (bool), `start_buffer_ms` (int; <=0 or "auto" clears override).
+ *    Extras: `reset` (bool), `chunking` (bool), `start_buffer_ms` (int; <=0 or "auto" clears override).
  * 2. `com.xeno.mupa.debug.BENCH_PLAY_CORPUS`
  *    Extras: `track_id` (String, required), `title` (String), `artist` (String),
  *            `duration_ms` (Long/Int/String), `clear_cache` (bool, default true),
@@ -49,37 +45,17 @@ class MupaNetBenchReceiver : BroadcastReceiver() {
         ensureDiagnosticsAttached()
 
         when (action) {
-            ACTION_BENCH_SET_AB -> handleSetAb(appContext, intent.extras)
+            ACTION_BENCH_SET_AB -> handleSetAb(intent.extras)
             ACTION_BENCH_PLAY_CORPUS -> handlePlayCorpus(appContext, intent.extras)
             ACTION_BENCH_STOP -> handleStop(appContext)
             ACTION_BENCH_DIAGNOSE -> handleDiagnose()
         }
     }
 
-    private fun handleSetAb(appContext: Context, extras: Bundle?) {
+    private fun handleSetAb(extras: Bundle?) {
         if (extras != null) {
             if (readBooleanExtra(extras, "reset") == true) {
                 MupaNetworkAbConfig.resetDefaults()
-                MupaHyperEngineConfig.isEnabled = false
-                MupaDualNetworkEngine.setEnabled(appContext, false)
-                MupaCronetEngineHolder.resetCronetCircuitBreaker()
-            }
-            readBooleanExtra(extras, "cronet")?.let { enabled ->
-                MupaNetworkAbConfig.cronetEnabled = enabled
-                if (enabled) {
-                    MupaCronetEngineHolder.ensureInitializedAsync(appContext)
-                }
-                MupaCronetEngineHolder.resetCronetCircuitBreaker()
-            }
-            readBooleanExtra(extras, "dns_cache")?.let { enabled ->
-                MupaNetworkAbConfig.customDnsCacheEnabled = enabled
-                if (enabled) {
-                    MupaHyperEngineConfig.isEnabled = true
-                }
-            }
-            readBooleanExtra(extras, "dual_net")?.let { enabled ->
-                MupaNetworkAbConfig.dualNetworkFailoverEnabled = enabled
-                MupaDualNetworkEngine.setEnabled(appContext, enabled)
             }
             readBooleanExtra(extras, "chunking")?.let { MupaNetworkAbConfig.chunkedRangeEnabled = it }
             if (extras.containsKey("start_buffer_ms")) {
@@ -98,13 +74,7 @@ class MupaNetBenchReceiver : BroadcastReceiver() {
         val bufText = MupaNetworkAbConfig.overrideStartBufferMs?.toString() ?: "auto"
         Log.i(
             TAG,
-            "EVENT=AB_CONFIG cronet=${MupaNetworkAbConfig.cronetEnabled} " +
-                "quicReady=${MupaCronetEngineHolder.isQuicReady} " +
-                "dnsCache=${MupaNetworkAbConfig.customDnsCacheEnabled} " +
-                "dnsHits=${MupaHyperEngineConfig.dnsCacheHits} " +
-                "dualNet=${MupaNetworkAbConfig.dualNetworkFailoverEnabled} " +
-                "dualNetWarm=${MupaDualNetworkEngine.isCellularWarm} " +
-                "chunking=${MupaNetworkAbConfig.chunkedRangeEnabled} " +
+            "EVENT=AB_CONFIG chunking=${MupaNetworkAbConfig.chunkedRangeEnabled} " +
                 "startBufferMs=$bufText " +
                 "transport=\"${sanitize(MupaMediaSessionBridge.streamingTransportLabel)}\" " +
                 "tMs=${SystemClock.elapsedRealtime()}",

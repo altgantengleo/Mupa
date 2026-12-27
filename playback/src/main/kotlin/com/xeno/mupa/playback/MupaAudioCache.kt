@@ -9,19 +9,15 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import java.io.File
 import java.io.IOException
 
@@ -116,48 +112,6 @@ class MupaAudioCache(
                 yieldDelayMs = yieldDelayMs,
             )
         }
-    }
-
-    /**
-     * Legacy audio-head prewarm kept deprecated for Stage 2A compile compatibility (`MupaPlayerViewModel`).
-     * Stage 2B removes callers in favor of `MupaStreamPreloader` + `warmAudioHeadWithDataSource`.
-     */
-    @Deprecated("V8.2: Use warmAudioHeadWithDataSource via MupaStreamPreloader with shared CacheDataSource.Factory")
-    fun warmAudioHead(
-        trackId: String,
-        streamUrl: String,
-        headers: Map<String, String>,
-        httpClient: OkHttpClient,
-        mimeType: String? = null,
-        maxBytes: Long = 196_608L,
-    ): Boolean {
-        if (trackId.isBlank() || streamUrl.isBlank()) return false
-        val cacheKey = buildCacheKey(trackId, mimeType)
-        val alreadyCached = runCatching {
-            simpleCache.getCachedBytes(cacheKey, 0L, maxBytes)
-        }.getOrDefault(0L)
-        if (alreadyCached >= maxBytes) return false
-
-        return runCatching {
-            val rawUpstreamFactory = MupaCronetEngineHolder.HybridFactory(
-                okHttpFallbackFactory = OkHttpDataSource.Factory(httpClient),
-            )
-            val chunkedUpstreamFactory = MupaChunkedRangeDataSource.Factory(rawUpstreamFactory)
-            val cacheDataSource = CacheDataSource.Factory()
-                .setCache(simpleCache)
-                .setUpstreamDataSourceFactory(chunkedUpstreamFactory)
-                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-                .createDataSourceForDownloading()
-            val dataSpec = DataSpec.Builder()
-                .setUri(Uri.parse(streamUrl))
-                .setKey(cacheKey)
-                .setPosition(0L)
-                .setLength(maxBytes)
-                .setHttpRequestHeaders(headers)
-                .build()
-            CacheWriter(cacheDataSource, dataSpec, ByteArray(PREWARM_READ_CHUNK_BYTES), null).cache()
-            true
-        }.getOrDefault(false)
     }
 
     fun evictTrack(trackId: String) {

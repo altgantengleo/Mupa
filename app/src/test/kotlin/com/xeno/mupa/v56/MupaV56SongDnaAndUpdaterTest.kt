@@ -44,7 +44,7 @@ class MupaV56SongDnaAndUpdaterTest {
                 sampleRateHz = 48_000,
             ),
             replayGainLabelOverride = "-4.2 dB · Album",
-            transportLabelOverride = "Cronet HTTP/3 QUIC",
+            transportLabelOverride = "HTTP/2 (OkHttp)",
         )
 
         assertEquals(130, dna.bpm)
@@ -56,7 +56,7 @@ class MupaV56SongDnaAndUpdaterTest {
         assertEquals("256 kbps", dna.bitrateLabel)
         assertEquals("48.0 kHz", dna.sampleRateLabel)
         assertEquals("-4.2 dB · Album", dna.replayGainLabel)
-        assertEquals("Cronet HTTP/3 QUIC", dna.transportLabel)
+        assertEquals("HTTP/2 (OkHttp)", dna.transportLabel)
     }
 
     @Test
