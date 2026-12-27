@@ -8,6 +8,7 @@ import android.os.Build
 import android.view.Display
 import androidx.compose.runtime.Immutable
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
+import com.xeno.mupa.core.model.MupaNetworkAbConfig
 import okhttp3.Dns
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -377,8 +378,12 @@ object FlagshipHyperEngine {
 }
 
 /**
- * Smart DNS Resolver IPv4-first dengan cache memori adaptif (TTL 2–3 menit, otomatis dibersihkan saat ganti jaringan):
- * memangkas latensi lookup DNS berulang dari ~20–80ms menjadi <0.1ms tanpa menyimpan IP edge googlevideo.com basi!
+ * IPv4-first DNS Resolver (V8.2 A/B-gated):
+ * - When `MupaNetworkAbConfig.customDnsCacheEnabled == false` (V8.2 default): purely stateless
+ *   IPv4-first wrapper over `Dns.SYSTEM.lookup()` (relies on Android `netd` authoritative TTL cache,
+ *   ZERO mutable RAM cache to go stale across VPN/handovers).
+ * - When `MupaNetworkAbConfig.customDnsCacheEnabled == true` (A/B experiment only): uses bounded
+ *   in-RAM cache for non-CDN hosts up to 90s.
  */
 class SmartCachedIpv4Dns : Dns {
     private data class Entry(val addresses: List<InetAddress>, val expiresAtMs: Long)
@@ -391,9 +396,12 @@ class SmartCachedIpv4Dns : Dns {
     }
 
     override fun lookup(hostname: String): List<InetAddress> {
+        if (!MupaNetworkAbConfig.customDnsCacheEnabled) {
+            return orderIpv4First(Dns.SYSTEM.lookup(hostname))
+        }
+
         val lower = hostname.lowercase()
-        // v4.0.0 NetFix: JANGAN cache DNS untuk CDN media dinamis (googlevideo/saavncdn/dzcdn)
-        // karena IP CDN terikat sesi/rute ISP & cepat kedaluwarsa saat pindah Wi-Fi <-> 4G!
+        // Jangan cache DNS untuk CDN media dinamis (googlevideo/saavncdn/dzcdn)
         val isDynamicMediaCdn = lower.endsWith(".googlevideo.com") ||
             lower.endsWith(".saavncdn.com") ||
             lower.endsWith(".dzcdn.net") ||
@@ -409,9 +417,7 @@ class SmartCachedIpv4Dns : Dns {
             }
         }
 
-        val all = Dns.SYSTEM.lookup(hostname)
-        val v4 = all.filterIsInstance<Inet4Address>()
-        val ordered = if (v4.isEmpty()) all else v4 + all.filterNot { it is Inet4Address }
+        val ordered = orderIpv4First(Dns.SYSTEM.lookup(hostname))
 
         if (MupaHyperEngineConfig.isEnabled && !isDynamicMediaCdn && ordered.isNotEmpty()) {
             if (cache.size > 256) cache.clear()
@@ -419,6 +425,11 @@ class SmartCachedIpv4Dns : Dns {
             cache[lower] = Entry(ordered, now + cappedTtl)
         }
         return ordered
+    }
+
+    private fun orderIpv4First(all: List<InetAddress>): List<InetAddress> {
+        val v4 = all.filterIsInstance<Inet4Address>()
+        return if (v4.isEmpty()) all else v4 + all.filterNot { it is Inet4Address }
     }
 
     fun invalidateHost(hostname: String) {

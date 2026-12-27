@@ -8,6 +8,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.cronet.CronetDataSource
 import com.google.android.gms.net.CronetProviderInstaller
+import com.xeno.mupa.core.model.MupaNetworkAbConfig
 import org.chromium.net.CronetEngine
 import org.chromium.net.CronetProvider
 import java.util.concurrent.ExecutorService
@@ -15,11 +16,11 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Pengelola HTTP/3 QUIC berbasis Google Play Services Cronet (v5.4.0):
+ * Pengelola HTTP/3 QUIC berbasis Google Play Services Cronet (V8.2 A/B-gated):
+ * - Gated behind `MupaNetworkAbConfig.cronetEnabled` (default OFF in V8.2 baseline so streaming
+ *   runs cleanly on OkHttp HTTP/2 + 1 MB Range chunks unless explicitly enabled for A/B testing).
  * - 0 file `.so` native di APK (menumpang Cronet bawaan Google Play Services di perangkat).
  * - Diaktifkan secara async agar 0 ms dampak ke cold-start.
- * - Bebas TCP head-of-line blocking saat jaringan padat / bermain game (Mobile Legends).
- * - Otomatis fallback ke OkHttp HTTP/2 jika perangkat non-GMS atau saat unit test Robolectric.
  */
 @OptIn(UnstableApi::class)
 object MupaCronetEngineHolder {
@@ -44,8 +45,12 @@ object MupaCronetEngineHolder {
         }
     }
 
+    /** True only when the A/B flag enables Cronet AND GMS Cronet engine is ready and not cooled down. */
+    fun isAvailable(): Boolean =
+        MupaNetworkAbConfig.cronetEnabled && cronetFactory != null && !isCronetTemporarilyBypassed()
+
     val isQuicReady: Boolean
-        get() = cronetFactory != null && !isCronetTemporarilyBypassed()
+        get() = isAvailable()
 
     /** True bila QUIC/UDP 443 baru saja gagal/macet sehingga transport otomatis dialihkan ke OkHttp TCP. */
     fun isCronetTemporarilyBypassed(nowMs: Long = System.currentTimeMillis()): Boolean =
@@ -53,21 +58,27 @@ object MupaCronetEngineHolder {
 
     /** Dipanggil saat Cronet mengalami timeout/stall/IO error agar segera fallback ke OkHttp TCP selama 5 menit. */
     fun recordCronetFailure(reason: String = "io_error", nowMs: Long = System.currentTimeMillis()) {
-        if (cronetFactory == null) return
+        if (!MupaNetworkAbConfig.cronetEnabled || cronetFactory == null) return
         cronetBypassedUntilMs = nowMs + CRONET_COOLDOWN_MS
         MupaMediaSessionBridge.streamingTransportLabel = "OkHttp HTTP/2 (QUIC Guard)"
-        Log.w(TAG, "Cronet QUIC diturunkan sementara 5 menit ($reason) -> fallback OkHttp TCP")
+        runCatching { Log.w(TAG, "Cronet QUIC diturunkan sementara 5 menit ($reason) -> fallback OkHttp TCP") }
     }
 
     /** Dipanggil saat pindah jaringan (Wi-Fi <-> Seluler) agar QUIC bisa dievaluasi ulang di jaringan baru. */
     fun resetCronetCircuitBreaker() {
         cronetBypassedUntilMs = 0L
-        if (cronetFactory != null) {
-            MupaMediaSessionBridge.streamingTransportLabel = "Cronet HTTP/3 QUIC"
+        MupaMediaSessionBridge.streamingTransportLabel = if (MupaNetworkAbConfig.cronetEnabled && cronetFactory != null) {
+            "Cronet HTTP/3 QUIC"
+        } else {
+            "OkHttp HTTP/2"
         }
     }
 
     fun ensureInitializedAsync(context: Context) {
+        if (!MupaNetworkAbConfig.cronetEnabled) {
+            MupaMediaSessionBridge.streamingTransportLabel = "OkHttp HTTP/2"
+            return
+        }
         if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) return
         if (!initStarted.compareAndSet(false, true)) return
         val appContext = context.applicationContext ?: context
@@ -85,7 +96,7 @@ object MupaCronetEngineHolder {
     }
 
     private fun buildAndAttachEngine(appContext: Context) {
-        if (cronetFactory != null) return
+        if (!MupaNetworkAbConfig.cronetEnabled || cronetFactory != null) return
         val engine = runCatching {
             val providers = CronetProvider.getAllProviders(appContext)
                 .filter { it.isEnabled && !it.name.equals(CronetProvider.PROVIDER_NAME_FALLBACK, ignoreCase = true) }
@@ -109,13 +120,15 @@ object MupaCronetEngineHolder {
             .setReadTimeoutMs(8_000)
             .setResetTimeoutOnRedirects(true)
             .setHandleSetCookieRequests(false)
-        MupaMediaSessionBridge.streamingTransportLabel = "Cronet HTTP/3 QUIC"
+        if (MupaNetworkAbConfig.cronetEnabled) {
+            MupaMediaSessionBridge.streamingTransportLabel = "Cronet HTTP/3 QUIC"
+        }
         Log.i(TAG, "Cronet HTTP/3 QUIC aktif untuk streaming audio Mupa")
     }
 
     /**
-     * DataSource.Factory hibrida: memakai Cronet HTTP/3 QUIC begitu siap,
-     * dan mulus kembali ke OkHttp HTTP/2 jika belum siap / Dual-Network Cellular failover aktif.
+     * DataSource.Factory hibrida: memakai Cronet HTTP/3 QUIC hanya bila `MupaNetworkAbConfig.cronetEnabled`
+     * aktif & engine siap; default V8.2 langsung memakai OkHttp HTTP/2 tanpa overhead.
      */
     class HybridFactory(
         private val okHttpFallbackFactory: DataSource.Factory,
@@ -123,7 +136,7 @@ object MupaCronetEngineHolder {
     ) : DataSource.Factory {
         override fun createDataSource(): DataSource {
             val cf = cronetFactory
-            return if (cf != null && !isCronetTemporarilyBypassed() && !shouldBypassCronet()) {
+            return if (MupaNetworkAbConfig.cronetEnabled && cf != null && !isCronetTemporarilyBypassed() && !shouldBypassCronet()) {
                 cf.createDataSource()
             } else {
                 okHttpFallbackFactory.createDataSource()

@@ -4,37 +4,58 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.analytics.PlayerId
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 
 /**
- * LoadControl adaptif lintas-dek (v5.4.0):
- * - Membaca `MupaHyperEngineConfig` secara LIVE setiap siklus buffer (tidak terkunci di `onCreate()`),
- *   dan dipakai bersama oleh Active Deck maupun Standby Deck Super Crossfade!
- * - Start awal tetap gesit (350–500 ms), namun bantalan rebuffer adaptif (>= 2.0–2.8 dtk,
- *   dan >= 2.6 dtk saat app di background / bermain game seperti Mobile Legends) mencegah loop stutter!
+ * Adaptive cross-deck LoadControl (V8.2):
+ * - Reads `MupaHyperEngineConfig` live on every buffer evaluation cycle (Wi-Fi vs Cellular vs OS Data Saver).
+ * - Enforces **time-over-size priority**: when `bufferedDurationUs < minBufferUs`, loading always continues
+ *   even if `allocatedBytes >= targetBytes`, preventing high-bitrate / FLAC starvation.
+ * - Keeps a minimum 2,600 ms background rebuffer floor to avoid stutter loops while backgrounded.
  */
 @OptIn(UnstableApi::class)
 class MupaAdaptiveLoadControl : DefaultLoadControl() {
     @Volatile
     private var isLoading: Boolean = false
 
-    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
+    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean =
+        evaluateContinueLoading(
+            bufferedDurationUs = parameters.bufferedDurationUs,
+            allocatedBytes = allocator.totalBytesAllocated,
+        )
+
+    internal fun evaluateContinueLoading(
+        bufferedDurationUs: Long,
+        allocatedBytes: Int,
+    ): Boolean {
         val minBufferUs = MupaHyperEngineConfig.exoMinBufferMs.toLong() * 1_000L
         val maxBufferUs = maxOf(minBufferUs, MupaHyperEngineConfig.exoMaxBufferMs.toLong() * 1_000L)
         val targetBytes = MupaHyperEngineConfig.exoTargetBufferBytes
-        val bufferedUs = parameters.bufferedDurationUs
-        val allocatedBytes = allocator.totalBytesAllocated
+        val targetBufferReached = targetBytes > 0 && allocatedBytes >= targetBytes
 
-        if (bufferedUs < minBufferUs) {
-            isLoading = true
-        } else if (bufferedUs >= maxBufferUs || allocatedBytes >= targetBytes) {
-            isLoading = false
+        isLoading = when {
+            // Time-over-size priority: never starve minBufferMs even if byte target is reached (e.g., FLAC).
+            bufferedDurationUs < minBufferUs -> true
+            bufferedDurationUs >= maxBufferUs || targetBufferReached -> false
+            else -> isLoading
         }
         return isLoading
     }
 
-    override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
-        val baseMs = if (parameters.rebuffering) {
+    override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean =
+        evaluateStartPlayback(
+            bufferedDurationUs = parameters.bufferedDurationUs,
+            playbackSpeed = parameters.playbackSpeed,
+            rebuffering = parameters.rebuffering,
+        )
+
+    internal fun evaluateStartPlayback(
+        bufferedDurationUs: Long,
+        playbackSpeed: Float,
+        rebuffering: Boolean,
+    ): Boolean {
+        val baseMs = if (rebuffering) {
             val configured = MupaHyperEngineConfig.exoRebufferMs
             if (!MupaMediaSessionBridge.isAppForeground) {
                 configured.coerceAtLeast(BACKGROUND_REBUFFER_FLOOR_MS)
@@ -44,9 +65,19 @@ class MupaAdaptiveLoadControl : DefaultLoadControl() {
         } else {
             MupaHyperEngineConfig.exoPlaybackBufferMs
         }
-        val speed = parameters.playbackSpeed.coerceAtLeast(0.5f)
+        val speed = playbackSpeed.coerceAtLeast(0.5f)
         val minBufferUs = (baseMs * 1_000L * speed).toLong()
-        return minBufferUs <= 0L || parameters.bufferedDurationUs >= minBufferUs
+        return minBufferUs <= 0L || bufferedDurationUs >= minBufferUs
+    }
+
+    override fun onStopped(playerId: PlayerId) {
+        isLoading = false
+        super.onStopped(playerId)
+    }
+
+    override fun onReleased(playerId: PlayerId) {
+        isLoading = false
+        super.onReleased(playerId)
     }
 
     companion object {

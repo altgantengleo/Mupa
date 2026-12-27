@@ -22,6 +22,18 @@ object MupaHyperEngineConfig {
     @Volatile
     var isCurrentlyOnMeteredCellular: Boolean = false
 
+    /** Updated by MupaNetworkStateCoordinator when active network meteredness changes. */
+    @Volatile
+    var isActiveNetworkMetered: Boolean = false
+
+    /** Updated by MupaNetworkStateCoordinator when Android OS Data Saver is active. */
+    @Volatile
+    var isOsDataSaverActive: Boolean = false
+
+    /** True when the active network is metered (either via V8.2 coordinator or legacy metered cellular flag). */
+    val isEffectivelyMetered: Boolean
+        get() = isActiveNetworkMetered || isCurrentlyOnMeteredCellular
+
     /** Dual-Network Boost (Wi-Fi + Data Seluler 4G/5G secara bersamaan — default OFF agar hemat kuota). */
     @Volatile
     var dualNetworkBoostEnabled: Boolean = false
@@ -46,11 +58,11 @@ object MupaHyperEngineConfig {
     val effectiveLosslessFlacEnabled: Boolean
         get() = losslessFlacEnabled &&
             !effectiveDataSaverEnabled &&
-            (!losslessWifiOnly || !isCurrentlyOnMeteredCellular)
+            (!losslessWifiOnly || !isEffectivelyMetered)
 
-    /** Status efektif Data Saver (manual ON atau otomatis di jaringan seluler 4G/5G). */
+    /** Status efektif Data Saver (manual ON, OS Data Saver ON, atau otomatis di jaringan seluler bermeter). */
     val effectiveDataSaverEnabled: Boolean
-        get() = isDataSaverEnabled || (autoDataSaverOnCellular && isCurrentlyOnMeteredCellular)
+        get() = isDataSaverEnabled || isOsDataSaverActive || (autoDataSaverOnCellular && isEffectivelyMetered)
 
     // --- Mode Rahasia UNLI (kode: UNLI) — Cache hingga 5 GB + Jaringan Ultra-Agresif ---
     @Volatile
@@ -118,7 +130,8 @@ object MupaHyperEngineConfig {
     @Volatile
     var overdriveSearchBoost: Boolean = true
 
-    /** Overdrive 4: Kunci Wi-Fi/5G High-Performance WakeLock saat streaming agar layar mati tidak throttle. */
+    /** Overdrive 4 (Deprecated in V8.2): unused wake-lock toggle kept temporarily for Stage 2A compile safety. */
+    @Deprecated("Removed in V8.2; unused wake-lock toggle")
     @Volatile
     var overdriveNetworkLock: Boolean = true
 
@@ -131,15 +144,16 @@ object MupaHyperEngineConfig {
     val isOverdriveSearchOn: Boolean
         get() = isEnabled && (isUnliActive || (secretFlagshipUnlocked && secretFlagshipActive && overdriveSearchBoost))
 
+    @Deprecated("Removed in V8.2; unused wake-lock toggle")
     val isOverdriveNetworkLockOn: Boolean
         get() = !effectiveDataSaverEnabled && isEnabled && (isUnliActive || (secretFlagshipUnlocked && secretFlagshipActive && overdriveNetworkLock))
 
-    /** Jumlah lagu berikutnya yang di-preresolusi stream URL-nya secara berurutan (0 saat Hemat Kuota!). */
+    /** Jumlah lagu berikutnya yang di-preresolusi stream URL-nya (0 saat Hemat Kuota, maks 1 saat seluler, maks 3 saat Wi-Fi). */
     val queuePrefetchCount: Int
         get() = when {
             effectiveDataSaverEnabled -> 0
-            isUnliActive -> 5
-            isOverdriveAudioOn -> 3
+            isEffectivelyMetered -> 1
+            isUnliActive || isOverdriveAudioOn -> 3
             isEnabled -> 2
             else -> 1
         }
@@ -148,27 +162,29 @@ object MupaHyperEngineConfig {
     val lyricsPrefetchCount: Int
         get() = when {
             effectiveDataSaverEnabled -> 0
+            isEffectivelyMetered -> 1
             isUnliActive -> 3
             isOverdriveAudioOn -> 2
             isEnabled -> 1
             else -> 0
         }
 
-    /** Jumlah lagu berikutnya yang awal audio-nya dihangatkan langsung ke SimpleCache disk (0 saat Hemat Kuota!). */
+    /** Jumlah lagu berikutnya yang awal audio-nya dihangatkan langsung ke SimpleCache disk (0 Hemat Kuota, 1 Seluler, 1-3 Wi-Fi). */
     val audioHeadWarmCount: Int
         get() = when {
             effectiveDataSaverEnabled -> 0
-            isUnliActive -> 3
-            isOverdriveAudioOn -> 2
-            isEnabled -> 1
-            else -> 0
+            isEffectivelyMetered -> 1
+            isUnliActive || isOverdriveAudioOn -> 3
+            isEnabled -> 2
+            else -> 1
         }
 
-    /** Ukuran pra-panas disk per lagu berikutnya: 640 KB (UNLI ≈ 40 dtk) / 384 KB (Overdrive ≈ 24 dtk) / 256 KB (Flagship). */
+    /** Ukuran pra-panas disk per lagu berikutnya: 160 KB (Seluler) / 256 KB (Wi-Fi Standar & MupaEngine) / 384 KB (Overdrive & UNLI). */
     val audioHeadWarmBytes: Long
         get() = when {
-            isUnliActive -> 655_360L
-            isOverdriveAudioOn -> 393_216L
+            effectiveDataSaverEnabled -> 0L
+            isEffectivelyMetered -> 163_840L
+            isUnliActive || isOverdriveAudioOn -> 393_216L
             else -> 262_144L
         }
 
@@ -279,47 +295,57 @@ object MupaHyperEngineConfig {
             else -> 2 * 60_000L
         }
 
-    /** Parameter ExoPlayer DefaultLoadControl: Hemat Kuota membatasi buffer 8–18 dtk (3 MB) agar skip hampir 0 buang kuota! */
+    /**
+     * V8.2 ExoPlayer LoadControl profiles (NET_COMPARE §4.5):
+     * - Data Saver (Mupa or OS): min=10s, max=20s, start=1.2s, rebuffer=2.5s, target=3MB
+     * - Cellular (Metered):      min=15s, max=45s, start=1.5s, rebuffer=3.0s, target=6MB
+     * - Wi-Fi Default:           min=15s, max=60s, start=1.0s, rebuffer=2.5s, target=8MB
+     * - MupaEngine / Overdrive:  min=25s, max=90s, start=1.0s, rebuffer=2.5s, target=16MB
+     * - UNLI (Wi-Fi):            min=30s, max=120s, start=1.0s, rebuffer=2.5s, target=24MB
+     */
     val exoMinBufferMs: Int
         get() = when {
-            effectiveDataSaverEnabled -> 8_000
-            isUnliActive -> 90_000
-            isOverdriveAudioOn -> 60_000
-            isEnabled -> 40_000
-            else -> 20_000
+            effectiveDataSaverEnabled -> 10_000
+            isEffectivelyMetered -> 15_000
+            isUnliActive -> 30_000
+            isOverdriveAudioOn || isEnabled -> 25_000
+            else -> 15_000
         }
+
     val exoMaxBufferMs: Int
         get() = when {
-            effectiveDataSaverEnabled -> 18_000
-            isUnliActive -> 300_000
-            isOverdriveAudioOn -> 240_000
-            isEnabled -> 180_000
+            effectiveDataSaverEnabled -> 20_000
+            isEffectivelyMetered -> 45_000
+            isUnliActive -> 120_000
+            isOverdriveAudioOn || isEnabled -> 90_000
             else -> 60_000
         }
-    // v6.3.2 Zero-Delay Next Engine: Start-Fast buffer (350-450ms) untuk Next instan,
-    // sementara exoRebufferMs tetap tebal (2400-3000ms) agar kebal jitter di jaringan tak stabil!
+
     val exoPlaybackBufferMs: Int
-        get() = when {
-            effectiveDataSaverEnabled -> 450
-            isUnliActive -> 350
-            isOverdriveAudioOn -> 380
-            isEnabled -> 400
-            else -> 450
+        get() {
+            MupaNetworkAbConfig.overrideStartBufferMs?.let { override ->
+                return override.coerceIn(100, 10_000)
+            }
+            return when {
+                effectiveDataSaverEnabled -> 1_200
+                isEffectivelyMetered -> 1_500
+                else -> 1_000
+            }
         }
+
     val exoRebufferMs: Int
         get() = when {
-            effectiveDataSaverEnabled -> 2_400
-            isUnliActive -> 2_500
-            isOverdriveAudioOn -> 2_700
-            isEnabled -> 2_900
-            else -> 3_000
+            effectiveDataSaverEnabled -> 2_500
+            isEffectivelyMetered -> 3_000
+            else -> 2_500
         }
+
     val exoTargetBufferBytes: Int
         get() = when {
             effectiveDataSaverEnabled -> 3 * 1024 * 1024
-            isUnliActive -> 48 * 1024 * 1024
-            isOverdriveAudioOn -> 32 * 1024 * 1024
-            isEnabled -> 24 * 1024 * 1024
-            else -> 12 * 1024 * 1024
+            isEffectivelyMetered -> 6 * 1024 * 1024
+            isUnliActive -> 24 * 1024 * 1024
+            isOverdriveAudioOn || isEnabled -> 16 * 1024 * 1024
+            else -> 8 * 1024 * 1024
         }
 }

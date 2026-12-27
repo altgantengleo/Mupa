@@ -7,8 +7,8 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.SystemClock
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
+import com.xeno.mupa.core.model.MupaNetworkAbConfig
 import okhttp3.Interceptor
-import okhttp3.Response
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -17,12 +17,11 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.net.SocketFactory
 
 /**
- * **Dual-Network Boost (Wi-Fi + Data Seluler 4G/5G secara bersamaan — toggle ON/OFF)**:
- * - Saat AKTIF: meminta Android menjaga interface Cellular (`TRANSPORT_CELLULAR`) tetap hangat berdampingan
- *   dengan Wi-Fi menggunakan `ConnectivityManager.requestNetwork(...)` (hanya butuh izin normal `CHANGE_NETWORK_STATE`).
- * - Jalur utama tetap Wi-Fi saat sehat (tidak memboroskan kuota), namun begitu Wi-Fi kedip/timeout/pindah router,
- *   `DualNetworkSocketFactory` langsung memindahkan soket ke jalur 4G/5G yang sudah siap dalam 0ms (tanpa tunggu OS handover)!
- * - Saat NONAKTIF: segera memanggil `unregisterNetworkCallback` sehingga radio seluler kembali istirahat (0 baterai, 0 kuota).
+ * **Dual-Network Boost (V8.2 A/B-gated — default OFF):**
+ * - Gated cleanly behind `MupaNetworkAbConfig.dualNetworkFailoverEnabled && MupaHyperEngineConfig.dualNetworkBoostEnabled`.
+ * - When OFF (default): `DualNetworkSocketFactory` and `createFailoverInterceptor()` are pure pass-throughs
+ *   with ZERO retries, ZERO cellular radio hold, and ZERO stream URL-cache invalidations.
+ * - When explicitly enabled for A/B testing: holds cellular warm alongside Wi-Fi for failover comparison.
  */
 object MupaDualNetworkEngine {
     @Volatile
@@ -42,8 +41,12 @@ object MupaDualNetworkEngine {
 
     private val failoverCounter = AtomicLong(0L)
 
+    /** True only when both the V8.2 A/B gate AND user toggle permit Dual-Network failover. */
+    val isFailoverEnabled: Boolean
+        get() = MupaNetworkAbConfig.dualNetworkFailoverEnabled && MupaHyperEngineConfig.dualNetworkBoostEnabled
+
     val isCellularWarm: Boolean
-        get() = cellularNetwork != null && cellularValidated && MupaHyperEngineConfig.dualNetworkBoostEnabled
+        get() = isFailoverEnabled && cellularNetwork != null && cellularValidated
 
     val isCellularFailoverActive: Boolean
         get() = isCellularWarm && SystemClock.elapsedRealtime() < preferCellularUntilElapsedMs
@@ -53,15 +56,17 @@ object MupaDualNetworkEngine {
 
     fun initialize(context: Context) {
         appContext = context.applicationContext ?: context
-        if (MupaHyperEngineConfig.dualNetworkBoostEnabled) {
+        if (isFailoverEnabled) {
             startCellularHold()
+        } else {
+            stopCellularHold()
         }
     }
 
     fun setEnabled(context: Context, enabled: Boolean) {
         appContext = context.applicationContext ?: context
         FlagshipHyperEngine.setDualNetworkBoostEnabled(context, enabled)
-        if (enabled) {
+        if (enabled && MupaNetworkAbConfig.dualNetworkFailoverEnabled) {
             startCellularHold()
         } else {
             stopCellularHold()
@@ -70,7 +75,7 @@ object MupaDualNetworkEngine {
 
     @Synchronized
     private fun startCellularHold() {
-        if (cellCallback != null) return
+        if (!isFailoverEnabled || cellCallback != null) return
         val ctx = appContext ?: return
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         val req = NetworkRequest.Builder()
@@ -124,12 +129,13 @@ object MupaDualNetworkEngine {
         runCatching { cm.unregisterNetworkCallback(cb) }
     }
 
-    /** Dipanggil saat Wi-Fi terputus/goyah agar jalur 4G/5G yang sudah hangat langsung mengambil alih. */
+    /** Dipanggil saat Wi-Fi terputus/goyah; no-op sepenuhnya bila Dual-Network failover nonaktif. */
     fun triggerTemporaryCellularFailover(durationMs: Long = 6_000L) {
+        if (!isFailoverEnabled) return
         if (isCellularWarm) {
             val wasActive = isCellularFailoverActive
             preferCellularUntilElapsedMs = SystemClock.elapsedRealtime() + durationMs
-            // v5.4.0: Bersihkan URL stream terikat IP Wi-Fi/VPN agar jalur seluler tidak kena HTTP 403!
+            // Bersihkan URL stream terikat IP Wi-Fi/VPN hanya saat failover benar-benar aktif.
             if (!wasActive) {
                 runCatching { com.xeno.mupa.playback.MupaMediaSessionBridge.onInvalidateStreamUrlCache?.invoke() }
             }
@@ -137,11 +143,13 @@ object MupaDualNetworkEngine {
     }
 
     /**
-     * OkHttp Interceptor Conscrypt-safe: saat Wi-Fi blackhole / timeout (IOException) sementara jalur
-     * seluler 4G/5G sudah warm & tervalidasi, langsung pindahkan ke jalur seluler dan retry 1x.
+     * OkHttp Interceptor: pure pass-through (0 retries, 0 cache invalidations) when failover is OFF.
      */
     fun createFailoverInterceptor(): Interceptor = Interceptor { chain ->
         val req = chain.request()
+        if (!isFailoverEnabled) {
+            return@Interceptor chain.proceed(req)
+        }
         val wasFailover = isCellularFailoverActive
         try {
             chain.proceed(req)
@@ -166,13 +174,12 @@ object MupaDualNetworkEngine {
         private val defaultFactory = getDefault()
 
         private fun pickFactory(): SocketFactory {
-            if (!MupaHyperEngineConfig.dualNetworkBoostEnabled || !cellularValidated) return defaultFactory
+            if (!isFailoverEnabled || !cellularValidated) return defaultFactory
             val cell = cellularNetwork ?: return defaultFactory
             val now = SystemClock.elapsedRealtime()
             if (now < preferCellularUntilElapsedMs) {
                 return runCatching { cell.socketFactory }.getOrDefault(defaultFactory)
             }
-            // Jika jaringan default sedang tidak tervalidasi / Wi-Fi lemot/putus, langsung pakai jalur 4G/5G!
             val ctx = appContext
             if (ctx != null) {
                 val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -191,12 +198,15 @@ object MupaDualNetworkEngine {
         }
 
         private fun connectWithFailover(connectBlock: (SocketFactory) -> Socket): Socket {
+            if (!isFailoverEnabled) {
+                return connectBlock(defaultFactory)
+            }
             val primary = pickFactory()
             return try {
                 connectBlock(primary)
             } catch (io: IOException) {
                 val cell = cellularNetwork
-                if (MupaHyperEngineConfig.dualNetworkBoostEnabled && cell != null && primary === defaultFactory) {
+                if (isFailoverEnabled && cell != null && primary === defaultFactory) {
                     failoverCounter.incrementAndGet()
                     preferCellularUntilElapsedMs = SystemClock.elapsedRealtime() + 6_000L
                     connectBlock(cell.socketFactory)
@@ -207,24 +217,40 @@ object MupaDualNetworkEngine {
         }
 
         override fun createSocket(): Socket {
-            val primary = pickFactory()
-            return primary.createSocket()
+            if (!isFailoverEnabled) return defaultFactory.createSocket()
+            return pickFactory().createSocket()
         }
 
         override fun createSocket(host: String, port: Int): Socket =
-            connectWithFailover { f ->
-                f.createSocket().apply { connect(InetSocketAddress(host, port), 4_000) }
+            if (!isFailoverEnabled) {
+                defaultFactory.createSocket(host, port)
+            } else {
+                connectWithFailover { f ->
+                    f.createSocket().apply { connect(InetSocketAddress(host, port), 4_000) }
+                }
             }
 
         override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
-            connectWithFailover { f -> f.createSocket(host, port, localHost, localPort) }
+            if (!isFailoverEnabled) {
+                defaultFactory.createSocket(host, port, localHost, localPort)
+            } else {
+                connectWithFailover { f -> f.createSocket(host, port, localHost, localPort) }
+            }
 
         override fun createSocket(host: InetAddress, port: Int): Socket =
-            connectWithFailover { f ->
-                f.createSocket().apply { connect(InetSocketAddress(host, port), 4_000) }
+            if (!isFailoverEnabled) {
+                defaultFactory.createSocket(host, port)
+            } else {
+                connectWithFailover { f ->
+                    f.createSocket().apply { connect(InetSocketAddress(host, port), 4_000) }
+                }
             }
 
         override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
-            connectWithFailover { f -> f.createSocket(address, port, localAddress, localPort) }
+            if (!isFailoverEnabled) {
+                defaultFactory.createSocket(address, port, localAddress, localPort)
+            } else {
+                connectWithFailover { f -> f.createSocket(address, port, localAddress, localPort) }
+            }
     }
 }

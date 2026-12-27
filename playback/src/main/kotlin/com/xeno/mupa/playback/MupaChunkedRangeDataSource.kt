@@ -8,33 +8,49 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
+import com.xeno.mupa.core.model.MupaNetworkAbConfig
 import java.io.EOFException
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.ProtocolException
+import java.net.SocketException
+import java.net.SocketTimeoutException
 
 /**
- * Pembungkus DataSource anti-throttle YouTube CDN (`*.googlevideo.com`) (v4.8.0):
+ * Optional metadata attached to `DataSpec.customData` when stream content length is already known
+ * (e.g., from stream resolver response metadata for URLs without a `clen` query parameter).
+ */
+data class ResolvedContentLength(val bytes: Long)
+
+/**
+ * Clean 1 MB range-chunked DataSource for YouTube CDN (`*.googlevideo.com`) (V8.2):
  *
- * Benchmark langsung membuktikan request unbounded GET ke `googlevideo.com` dicekik YouTube
- * ke ~34 KB/s (hingga timeout 8 dtk / macet di tengah lagu), sedangkan request potongan `Range` 1 MB
- * melaju penuh di ~4,8 MB/s (**140x lebih cepat**).
- *
- * - Khusus host `*.googlevideo.com`: memecah aliran panjang menjadi potongan Range `chunkSizeBytes`
- *   (default 1 MB) secara transparan di belakang `CacheDataSource`, membaca total ukuran dari
- *   `Content-Range`, dan melakukan 1x retry otomatis pada potongan tunggal bila terjadi blip jaringan.
- * - Host lain (lokal, JioSaavn, FLAC, dll.): diteruskan 100% pass-through tanpa overhead.
+ * - Splits unbounded / large `*.googlevideo.com` requests into 1 MB HTTP Range chunks behind
+ *   `CacheDataSource` to bypass CDN throttling, resolving total length via `clen=`,
+ *   `DataSpec.customData` (`ResolvedContentLength`), or `Content-Range`.
+ * - Enforces `EOFException` cache integrity guard on persistently truncated chunks so `SimpleCache`
+ *   never seals short files.
+ * - **Single-retry boundary (NET_COMPARE §4.3):** ZERO `open()` / `openNextChunk()` retries,
+ *   ZERO `Thread.sleep`, ZERO hot 403/410 URL refresh inside DataSource. HTTP errors (403/410/404/416/5xx)
+ *   bubble immediately to the Recovery coordinator.
+ * - Allows ONLY bounded mid-chunk socket read-drop resume (max 2 attempts, 0 ms sleep, only after
+ *   HTTP 200/206 is already open, only for `SocketTimeoutException`/`EOFException`/`SocketException`/
+ *   `ProtocolException`, NEVER on `InterruptedIOException` or HTTP status errors).
+ * - Honors `MupaNetworkAbConfig.chunkedRangeEnabled`: delegates straight through when `false`.
  */
 @OptIn(UnstableApi::class)
 class MupaChunkedRangeDataSource(
     private val upstream: DataSource,
     private val chunkSizeBytes: Long = DEFAULT_CHUNK_SIZE_BYTES,
-    private val onRefreshExpiredUrl: ((DataSpec) -> DataSpec?)? = null,
-    private val fallbackUpstreamFactory: DataSource.Factory? = null,
-    private val onTransientUpstreamError: ((IOException) -> Unit)? = null,
+    // V8.2 Stage 2A compatibility: ignored — 403/410 & transport errors bubble to MupaPlaybackService Recovery
+    @Suppress("UNUSED_PARAMETER")
+    onRefreshExpiredUrl: ((DataSpec) -> DataSpec?)? = null,
+    @Suppress("UNUSED_PARAMETER")
+    fallbackUpstreamFactory: DataSource.Factory? = null,
+    @Suppress("UNUSED_PARAMETER")
+    onTransientUpstreamError: ((IOException) -> Unit)? = null,
 ) : DataSource {
 
-    private var activeUpstream: DataSource = upstream
-    private var switchedToFallback: Boolean = false
-    private val transferListeners = mutableListOf<TransferListener>()
     private var activeBaseSpec: DataSpec? = null
     private var isChunkingActive: Boolean = false
     private var nextPosition: Long = 0L
@@ -44,46 +60,39 @@ class MupaChunkedRangeDataSource(
     private var currentChunkRemaining: Long = 0L
     private var currentChunkRead: Long = 0L
     private var consecutiveShortChunks: Int = 0
+    private var midChunkResumeAttempts: Int = 0
     private var upstreamOpened: Boolean = false
-    private var urlRefreshCountForOpen: Int = 0
 
+    /**
+     * Clean V8.2 factory. Deprecated optional parameters are accepted and intentionally ignored
+     * for Stage 2A compatibility until Stage 2B cleans up `MupaPlaybackService`.
+     */
     class Factory(
         private val upstreamFactory: DataSource.Factory,
         private val chunkSizeBytes: Long = DEFAULT_CHUNK_SIZE_BYTES,
-        private val onRefreshExpiredUrl: ((DataSpec) -> DataSpec?)? = null,
-        private val fallbackUpstreamFactory: DataSource.Factory? = null,
-        private val onTransientUpstreamError: ((IOException) -> Unit)? = null,
+        // V8.2 Stage 2A compatibility: ignored — removed in Stage 2B MupaPlaybackService cleanup
+        @Suppress("UNUSED_PARAMETER")
+        onRefreshExpiredUrl: ((DataSpec) -> DataSpec?)? = null,
+        @Suppress("UNUSED_PARAMETER")
+        fallbackUpstreamFactory: DataSource.Factory? = null,
+        @Suppress("UNUSED_PARAMETER")
+        onTransientUpstreamError: ((IOException) -> Unit)? = null,
     ) : DataSource.Factory {
         override fun createDataSource(): DataSource =
             MupaChunkedRangeDataSource(
                 upstream = upstreamFactory.createDataSource(),
                 chunkSizeBytes = chunkSizeBytes,
-                onRefreshExpiredUrl = onRefreshExpiredUrl,
-                fallbackUpstreamFactory = fallbackUpstreamFactory,
-                onTransientUpstreamError = onTransientUpstreamError,
             )
     }
 
     override fun addTransferListener(transferListener: TransferListener) {
-        transferListeners.add(transferListener)
-        activeUpstream.addTransferListener(transferListener)
-    }
-
-    private fun switchToFallbackUpstreamIfAvailable(io: IOException): Boolean {
-        onTransientUpstreamError?.invoke(io)
-        if (switchedToFallback || fallbackUpstreamFactory == null) return false
-        closeUpstreamOnly()
-        val fallback = fallbackUpstreamFactory.createDataSource()
-        transferListeners.forEach { fallback.addTransferListener(it) }
-        activeUpstream = fallback
-        switchedToFallback = true
-        return true
+        upstream.addTransferListener(transferListener)
     }
 
     private fun openUpstreamTracked(spec: DataSpec): Long {
         upstreamOpened = true
         return try {
-            activeUpstream.open(spec)
+            upstream.open(spec)
         } catch (t: Throwable) {
             closeUpstreamOnly()
             throw t
@@ -94,35 +103,29 @@ class MupaChunkedRangeDataSource(
         closeInternal()
         try {
             activeBaseSpec = dataSpec
-            val host = dataSpec.uri.host?.lowercase().orEmpty()
-            val shouldChunk = isGoogleVideoHost(host) &&
+            val host = extractHost(dataSpec.uri)
+            val shouldChunk = MupaNetworkAbConfig.chunkedRangeEnabled &&
+                isGoogleVideoHost(host) &&
                 (dataSpec.length == C.LENGTH_UNSET.toLong() || dataSpec.length > chunkSizeBytes)
 
             if (!shouldChunk) {
                 isChunkingActive = false
-                return try {
-                    openUpstreamTracked(dataSpec)
-                } catch (io: IOException) {
-                    if (!isNonRetryableHttp(io) && switchToFallbackUpstreamIfAvailable(io)) {
-                        openUpstreamTracked(dataSpec)
-                    } else {
-                        throw io
-                    }
-                }
+                return openUpstreamTracked(dataSpec)
             }
 
             isChunkingActive = true
             nextPosition = dataSpec.position.coerceAtLeast(0L)
             requestedRemaining = dataSpec.length
-            // v5.4.0: Baca `clen` langsung dari URL googlevideo.com (seperti Mochy) agar SimpleCache
-            // langsung mengetahui ukuran total berkas sebelum membaca potongan #1!
-            totalContentLength = parseTotalLengthFromUri(dataSpec.uri) ?: C.LENGTH_UNSET.toLong()
+            totalContentLength = parseTotalLengthFromUri(dataSpec.uri)
+                ?: parseResolvedLengthFromCustomData(dataSpec.customData)
+                ?: C.LENGTH_UNSET.toLong()
+
             if (totalContentLength != C.LENGTH_UNSET.toLong() && nextPosition >= totalContentLength) {
                 isChunkingActive = false
                 return openUpstreamTracked(dataSpec)
             }
 
-            openNextChunk(retryTransient = true)
+            openNextChunk()
 
             return when {
                 requestedRemaining != C.LENGTH_UNSET.toLong() && totalContentLength != C.LENGTH_UNSET.toLong() ->
@@ -141,7 +144,7 @@ class MupaChunkedRangeDataSource(
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
         if (!isChunkingActive) {
-            return activeUpstream.read(buffer, offset, length)
+            return upstream.read(buffer, offset, length)
         }
 
         while (true) {
@@ -149,7 +152,7 @@ class MupaChunkedRangeDataSource(
                 return C.RESULT_END_OF_INPUT
             }
             if (!upstreamOpened || currentChunkRemaining <= 0L) {
-                val opened = openNextChunk(retryTransient = true)
+                val opened = openNextChunk()
                 if (!opened) return C.RESULT_END_OF_INPUT
             }
 
@@ -160,14 +163,16 @@ class MupaChunkedRangeDataSource(
             }
 
             val readCount = try {
-                activeUpstream.read(buffer, offset, bytesToRead)
+                upstream.read(buffer, offset, bytesToRead)
             } catch (io: IOException) {
-                if (isNonRetryableHttp(io)) throw io
-                // Coba ulang potongan 1 MB ini; jika Cronet QUIC bermasalah, otomatis pindah ke OkHttp TCP di byte yang sama!
-                switchToFallbackUpstreamIfAvailable(io)
                 closeUpstreamOnly()
-                if (!openNextChunk(retryTransient = true)) throw io
-                activeUpstream.read(buffer, offset, bytesToRead)
+                if (!isRecoverableMidChunkReadError(io) || midChunkResumeAttempts >= MAX_MID_CHUNK_RESUME_ATTEMPTS) {
+                    throw io
+                }
+                // Bounded mid-chunk socket read drop resume (max 2 attempts, 0 ms sleep, no URL refresh).
+                midChunkResumeAttempts += 1
+                if (!openNextChunk()) throw io
+                continue
             }
 
             if (readCount == C.RESULT_END_OF_INPUT) {
@@ -177,11 +182,11 @@ class MupaChunkedRangeDataSource(
                 if (hasKnownMoreBytes) {
                     if (shortChunk || currentChunkRead == 0L) {
                         consecutiveShortChunks += 1
-                        if (consecutiveShortChunks > MAX_SHORT_CHUNK_RETRIES) {
-                            // v4.9.0 Cache Integrity Guard: lempar EOFException (BUKAN RESULT_END_OF_INPUT)
-                            // agar SimpleCache tidak menyimpan ukuran file terpotong secara permanen!
+                        if (consecutiveShortChunks >= MAX_SHORT_CHUNK_RETRIES) {
+                            // Cache Integrity Guard: throw EOFException (NOT RESULT_END_OF_INPUT)
+                            // so SimpleCache never seals a truncated stream permanently.
                             throw EOFException(
-                                "Truncated Range chunk at $nextPosition/$totalContentLength after $consecutiveShortChunks retries",
+                                "Truncated Range chunk at $nextPosition/$totalContentLength after $consecutiveShortChunks short chunks",
                             )
                         }
                     } else {
@@ -191,7 +196,7 @@ class MupaChunkedRangeDataSource(
                 }
                 if (shortChunk && currentChunkRead == 0L) {
                     consecutiveShortChunks += 1
-                    if (consecutiveShortChunks > MAX_SHORT_CHUNK_RETRIES) {
+                    if (consecutiveShortChunks >= MAX_SHORT_CHUNK_RETRIES) {
                         throw EOFException("Zero-byte short chunk at offset $nextPosition")
                     }
                 }
@@ -201,6 +206,8 @@ class MupaChunkedRangeDataSource(
                 continue
             }
 
+            // Forward progress achieved: reset mid-chunk socket drop counter.
+            midChunkResumeAttempts = 0
             nextPosition += readCount
             currentChunkRead += readCount
             if (currentChunkRemaining > 0L) {
@@ -216,9 +223,9 @@ class MupaChunkedRangeDataSource(
         }
     }
 
-    override fun getUri(): Uri? = activeUpstream.uri ?: activeBaseSpec?.uri
+    override fun getUri(): Uri? = upstream.uri ?: activeBaseSpec?.uri
 
-    override fun getResponseHeaders(): Map<String, List<String>> = activeUpstream.responseHeaders
+    override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
 
     override fun close() {
         closeInternal()
@@ -230,7 +237,7 @@ class MupaChunkedRangeDataSource(
         return false
     }
 
-    private fun openNextChunk(retryTransient: Boolean): Boolean {
+    private fun openNextChunk(): Boolean {
         val base = activeBaseSpec ?: return false
         if (isAtEndOfStream()) return false
 
@@ -252,42 +259,12 @@ class MupaChunkedRangeDataSource(
             .setLength(chunkLen)
             .build()
 
-        val openedLen = try {
-            openUpstreamTracked(chunkSpec)
-        } catch (io: IOException) {
-            // v5.5.0 + v6.2.0 Hot Mid-Stream 403/410 URL Renewal (hingga 2x per sesi) TANPA restart decoder ExoPlayer!
-            if (isExpiredHttp403Or410(io) && urlRefreshCountForOpen < MAX_HOT_URL_REFRESHES && onRefreshExpiredUrl != null) {
-                urlRefreshCountForOpen += 1
-                closeUpstreamOnly()
-                val refreshedBase = runCatching { onRefreshExpiredUrl?.invoke(base) }.getOrNull()
-                if (refreshedBase != null) {
-                    activeBaseSpec = refreshedBase
-                    val refreshedChunkSpec = refreshedBase.buildUpon()
-                        .setPosition(nextPosition)
-                        .setLength(chunkLen)
-                        .build()
-                    openUpstreamTracked(refreshedChunkSpec)
-                } else {
-                    throw io
-                }
-            } else {
-                if (!retryTransient || isNonRetryableHttp(io)) throw io
-                val switched = switchToFallbackUpstreamIfAvailable(io)
-                closeUpstreamOnly()
-                if (!switched) {
-                    try {
-                        Thread.sleep(150L)
-                    } catch (_: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                    }
-                }
-                openUpstreamTracked(chunkSpec)
-            }
-        }
+        // Single open attempt with ZERO silent retries and ZERO Thread.sleep.
+        val openedLen = openUpstreamTracked(chunkSpec)
 
         currentChunkRequested = chunkLen
         currentChunkRead = 0L
-        parseTotalLengthFromHeaders(activeUpstream.responseHeaders)?.let { parsedTotal ->
+        parseTotalLengthFromHeaders(upstream.responseHeaders)?.let { parsedTotal ->
             if (parsedTotal > 0L) {
                 totalContentLength = parsedTotal
             }
@@ -304,14 +281,12 @@ class MupaChunkedRangeDataSource(
     private fun closeUpstreamOnly() {
         if (upstreamOpened) {
             upstreamOpened = false
-            runCatching { activeUpstream.close() }
+            runCatching { upstream.close() }
         }
     }
 
     private fun closeInternal() {
         closeUpstreamOnly()
-        activeUpstream = upstream
-        switchedToFallback = false
         activeBaseSpec = null
         isChunkingActive = false
         nextPosition = 0L
@@ -321,24 +296,33 @@ class MupaChunkedRangeDataSource(
         currentChunkRemaining = 0L
         currentChunkRead = 0L
         consecutiveShortChunks = 0
-        urlRefreshCountForOpen = 0
+        midChunkResumeAttempts = 0
     }
 
     companion object {
-        const val DEFAULT_CHUNK_SIZE_BYTES: Long = 1_048_576L // 1 MB — terbukti ~4.8 MB/s di googlevideo.com
+        const val DEFAULT_CHUNK_SIZE_BYTES: Long = 1_048_576L // 1 MB — optimal throughput on googlevideo.com
         const val MAX_SHORT_CHUNK_RETRIES: Int = 3
-        const val MAX_HOT_URL_REFRESHES: Int = 2
+        const val MAX_MID_CHUNK_RESUME_ATTEMPTS: Int = 2
         private val CONTENT_RANGE_TOTAL_REGEX = Regex("""bytes\s+\d+-\d+/(\d+)""", RegexOption.IGNORE_CASE)
 
         fun isGoogleVideoHost(host: String): Boolean =
             host.equals("googlevideo.com", ignoreCase = true) ||
                 host.endsWith(".googlevideo.com", ignoreCase = true)
 
+        internal fun extractHost(uri: Uri): String =
+            runCatching { uri.host?.lowercase().orEmpty() }.getOrDefault("")
+
         fun parseTotalLengthFromUri(uri: Uri): Long? = runCatching {
             val host = uri.host?.lowercase().orEmpty()
             if (!uri.isHierarchical || !isGoogleVideoHost(host)) return@runCatching null
             uri.getQueryParameter("clen")?.toLongOrNull()?.takeIf { it > 0L }
         }.getOrNull()
+
+        fun parseResolvedLengthFromCustomData(customData: Any?): Long? = when (customData) {
+            is ResolvedContentLength -> customData.bytes.takeIf { it > 0L }
+            is Long -> customData.takeIf { it > 0L }
+            else -> null
+        }
 
         fun parseTotalLengthFromHeaders(headers: Map<String, List<String>>): Long? {
             for ((k, values) in headers) {
@@ -353,18 +337,18 @@ class MupaChunkedRangeDataSource(
             return null
         }
 
-        private fun isNonRetryableHttp(io: IOException): Boolean {
-            val httpErr = generateSequence<Throwable>(io) { it.cause }
-                .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
-                .firstOrNull() ?: return false
-            return httpErr.responseCode in setOf(401, 403, 404, 410, 416)
-        }
-
-        private fun isExpiredHttp403Or410(io: IOException): Boolean {
-            val httpErr = generateSequence<Throwable>(io) { it.cause }
-                .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
-                .firstOrNull() ?: return false
-            return httpErr.responseCode == 403 || httpErr.responseCode == 410
+        internal fun isRecoverableMidChunkReadError(error: IOException): Boolean {
+            if (Thread.currentThread().isInterrupted) return false
+            val chain = generateSequence<Throwable>(error) { it.cause }.toList()
+            if (chain.any { it is HttpDataSource.InvalidResponseCodeException }) return false
+            // SocketTimeoutException extends InterruptedIOException in Java — allow timeouts, reject cancellations/interrupts.
+            if (chain.any { it is InterruptedIOException && it !is SocketTimeoutException }) return false
+            return chain.any {
+                it is SocketTimeoutException ||
+                    it is EOFException ||
+                    it is SocketException ||
+                    it is ProtocolException
+            }
         }
     }
 }
