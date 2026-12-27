@@ -357,6 +357,7 @@ class MupaPlaybackService : MediaLibraryService() {
 
     private var player: ExoPlayer? = null
     private var streamingHttpClient: OkHttpClient? = null
+    private var dualNetStreamingHttpClient: OkHttpClient? = null
     private var sharedCacheDataSourceFactory: CacheDataSource.Factory? = null
     private var streamPreloader: MupaStreamPreloader? = null
     private var resilientBitmapLoader: MupaResilientBitmapLoader? = null
@@ -564,6 +565,7 @@ class MupaPlaybackService : MediaLibraryService() {
             (active as? ExoPlayer)?.let { updateAdaptiveWakeMode(it) }
             updateGlobalPlaybackActive(active)
             if (!playWhenReady) {
+                recoveryPolicy.onUserPause()
                 pendingRetryAction = null
                 readyPlayingSinceElapsedMs = 0L
                 stopStallWatchdog()
@@ -590,6 +592,7 @@ class MupaPlaybackService : MediaLibraryService() {
             val active = mediaLibrarySession?.player ?: player
             updateGlobalPlaybackActive(active)
             if (playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                recoveryPolicy.onUserPause()
                 pendingRetryAction = null
                 readyPlayingSinceElapsedMs = 0L
                 stopStallWatchdog()
@@ -746,6 +749,7 @@ class MupaPlaybackService : MediaLibraryService() {
                 }
                 if (action.evictHttpPool) {
                     runCatching { streamingHttpClient?.connectionPool?.evictAll() }
+                    runCatching { dualNetStreamingHttpClient?.connectionPool?.evictAll() }
                 }
                 if (action.evictAudioDiskCache && targetMediaId.isNotBlank()) {
                     evictCacheBeforeResumeTrackIds.add(targetMediaId)
@@ -799,50 +803,55 @@ class MupaPlaybackService : MediaLibraryService() {
                 when (ev.kind) {
                     TransitionKind.HANDOVER -> {
                         runCatching { streamingHttpClient?.connectionPool?.evictAll() }
+                        runCatching { dualNetStreamingHttpClient?.connectionPool?.evictAll() }
                         runCatching { providerRegistry.clearCachedStreamsForOldEpoch(ev.epoch) }
                         if (MupaNetworkAbConfig.cronetEnabled) {
                             MupaCronetEngineHolder.resetCronetCircuitBreaker()
                         }
+                        resumeAwaitingTrackOnNetworkOnline()
                         refreshArtworkIfNeededAfterNetwork()
                     }
                     TransitionKind.RESTORED -> {
                         runCatching { streamingHttpClient?.connectionPool?.evictAll() }
-                        mainHandler.post {
-                            val active = mediaLibrarySession?.player ?: player
-                            if (active != null) {
-                                val isSuppressed =
-                                    active.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
-                                val shouldResume = recoveryPolicy.onNetworkRestored(
-                                    playWhenReady = active.playWhenReady,
-                                    isSuppressed = isSuppressed,
-                                )
-                                if (shouldResume) {
-                                    val targetId = recoveryMediaId ?: active.currentMediaItem?.mediaId.orEmpty()
-                                    val idx = recoveryMediaIndex.takeIf { it in 0 until active.mediaItemCount }
-                                        ?: active.currentMediaItemIndex.takeIf { it in 0 until active.mediaItemCount }
-                                        ?: 0
-                                    val pos = maxOf(active.currentPosition.coerceAtLeast(0L), recoveryPositionMs)
-                                    executeRecoveryAction(
-                                        action = RecoveryAction.RetryTrack(
-                                            delayMs = 0L,
-                                            evictUrlCache = true,
-                                            evictAudioDiskCache = false,
-                                        ),
-                                        targetMediaId = targetId,
-                                        fallbackIdx = idx,
-                                        basePositionMs = pos,
-                                        isStallRescue = false,
-                                        stallStartPosMs = 0L,
-                                    )
-                                }
-                            }
-                        }
+                        runCatching { dualNetStreamingHttpClient?.connectionPool?.evictAll() }
+                        resumeAwaitingTrackOnNetworkOnline()
                         refreshArtworkIfNeededAfterNetwork()
                     }
                     TransitionKind.LOST -> {
                         streamPreloader?.cancel()
                     }
                 }
+            }
+        }
+    }
+
+    private fun resumeAwaitingTrackOnNetworkOnline() {
+        mainHandler.post {
+            val active = mediaLibrarySession?.player ?: player ?: return@post
+            val isSuppressed =
+                active.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+            val shouldResume = recoveryPolicy.onNetworkRestored(
+                playWhenReady = active.playWhenReady,
+                isSuppressed = isSuppressed,
+            )
+            if (shouldResume) {
+                val targetId = recoveryMediaId ?: active.currentMediaItem?.mediaId.orEmpty()
+                val idx = recoveryMediaIndex.takeIf { it in 0 until active.mediaItemCount }
+                    ?: active.currentMediaItemIndex.takeIf { it in 0 until active.mediaItemCount }
+                    ?: 0
+                val pos = maxOf(active.currentPosition.coerceAtLeast(0L), recoveryPositionMs)
+                executeRecoveryAction(
+                    action = RecoveryAction.RetryTrack(
+                        delayMs = 0L,
+                        evictUrlCache = true,
+                        evictAudioDiskCache = false,
+                    ),
+                    targetMediaId = targetId,
+                    fallbackIdx = idx,
+                    basePositionMs = pos,
+                    isStallRescue = false,
+                    stallStartPosMs = 0L,
+                )
             }
         }
     }
@@ -1155,12 +1164,44 @@ class MupaPlaybackService : MediaLibraryService() {
                     statelessIpv4Dns.lookup(hostname)
                 }
         }
-        val streamingBuilder = if (MupaNetworkAbConfig.dualNetworkFailoverEnabled) {
-            okHttpClient.newBuilder()
-        } else {
-            OkHttpClient.Builder()
+        val netBenchEventListenerFactory = EventListener.Factory { _ ->
+            if (MupaStreamingDiagnostics.onNetBenchEvent == null) {
+                EventListener.NONE
+            } else {
+                object : EventListener() {
+                    private var startNs: Long = 0L
+                    override fun callStart(call: Call) {
+                        startNs = System.nanoTime()
+                    }
+                    override fun responseHeadersEnd(call: Call, response: Response) {
+                        val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+                        MupaStreamingDiagnostics.emitNetBench(
+                            "HTTP_CALL",
+                            "host=${call.request().url.host} code=${response.code} elapsedMs=$elapsedMs",
+                        )
+                    }
+                    override fun callFailed(call: Call, ioe: IOException) {
+                        val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+                        MupaStreamingDiagnostics.emitNetBench(
+                            "HTTP_CALL",
+                            "host=${call.request().url.host} err=${ioe.javaClass.simpleName} elapsedMs=$elapsedMs",
+                        )
+                    }
+                }
+            }
         }
-        val streamingOkHttp = streamingBuilder
+        val nonAudioContentGuard = okhttp3.Interceptor { chain ->
+            val resp = chain.proceed(chain.request())
+            if (resp.isSuccessful) {
+                val ct = resp.header("Content-Type")?.lowercase().orEmpty()
+                if (ct.startsWith("text/") || ct.startsWith("application/json")) {
+                    resp.close()
+                    throw IOException("Server CDN mengembalikan respons non-audio ($ct)")
+                }
+            }
+            resp
+        }
+        fun configureStreamingClient(builder: OkHttpClient.Builder): OkHttpClient = builder
             .dispatcher(streamingDispatcher)
             .dns(streamingDns)
             .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
@@ -1170,46 +1211,25 @@ class MupaPlaybackService : MediaLibraryService() {
             .callTimeout(0, TimeUnit.SECONDS)
             .connectionPool(okhttp3.ConnectionPool(10, 45, TimeUnit.SECONDS))
             .retryOnConnectionFailure(false)
-            .eventListenerFactory { _ ->
-                if (MupaStreamingDiagnostics.onNetBenchEvent == null) {
-                    EventListener.NONE
-                } else {
-                    object : EventListener() {
-                        private var startNs: Long = 0L
-                        override fun callStart(call: Call) {
-                            startNs = System.nanoTime()
-                        }
-                        override fun responseHeadersEnd(call: Call, response: Response) {
-                            val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
-                            MupaStreamingDiagnostics.emitNetBench(
-                                "HTTP_CALL",
-                                "host=${call.request().url.host} code=${response.code} elapsedMs=$elapsedMs",
-                            )
-                        }
-                        override fun callFailed(call: Call, ioe: IOException) {
-                            val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
-                            MupaStreamingDiagnostics.emitNetBench(
-                                "HTTP_CALL",
-                                "host=${call.request().url.host} err=${ioe.javaClass.simpleName} elapsedMs=$elapsedMs",
-                            )
-                        }
-                    }
-                }
-            }
-            .addInterceptor { chain ->
-                val resp = chain.proceed(chain.request())
-                if (resp.isSuccessful) {
-                    val ct = resp.header("Content-Type")?.lowercase().orEmpty()
-                    if (ct.startsWith("text/") || ct.startsWith("application/json")) {
-                        resp.close()
-                        throw IOException("Server CDN mengembalikan respons non-audio ($ct)")
-                    }
-                }
-                resp
-            }
+            .eventListenerFactory(netBenchEventListenerFactory)
+            .addInterceptor(nonAudioContentGuard)
             .build()
-        streamingHttpClient = streamingOkHttp
-        val okHttpUpstreamFactory = OkHttpDataSource.Factory(streamingOkHttp)
+
+        // Default clean client (zero DualNetworkSocketFactory/FailoverInterceptor overhead) +
+        // live A/B dual-network client selected dynamically per createDataSource() when dualNetworkFailoverEnabled == true.
+        val cleanStreamingOkHttp = configureStreamingClient(OkHttpClient.Builder())
+        val dualNetStreamingOkHttp = configureStreamingClient(okHttpClient.newBuilder())
+        streamingHttpClient = cleanStreamingOkHttp
+        dualNetStreamingHttpClient = dualNetStreamingOkHttp
+        val cleanOkHttpFactory = OkHttpDataSource.Factory(cleanStreamingOkHttp)
+        val dualNetOkHttpFactory = OkHttpDataSource.Factory(dualNetStreamingOkHttp)
+        val okHttpUpstreamFactory = androidx.media3.datasource.DataSource.Factory {
+            if (MupaNetworkAbConfig.dualNetworkFailoverEnabled) {
+                dualNetOkHttpFactory.createDataSource()
+            } else {
+                cleanOkHttpFactory.createDataSource()
+            }
+        }
         val hybridHttpFactory = MupaCronetEngineHolder.HybridFactory(
             okHttpFallbackFactory = okHttpUpstreamFactory,
             shouldBypassCronet = { MupaMediaSessionBridge.isCellularFailoverActiveProvider?.invoke() == true },
@@ -1530,7 +1550,9 @@ class MupaPlaybackService : MediaLibraryService() {
         crossfadeEngine?.release()
         crossfadeEngine = null
         runCatching { streamingHttpClient?.connectionPool?.evictAll() }
+        runCatching { dualNetStreamingHttpClient?.connectionPool?.evictAll() }
         streamingHttpClient = null
+        dualNetStreamingHttpClient = null
         resilientBitmapLoader = null
         player = null
         super.onDestroy()

@@ -120,7 +120,11 @@ foreach ($line in $lines) {
             }
             "HTTP_CALL" {
                 if ($currentSession) {
-                    if ($kv['role'] -eq 'stream') { $currentSession.HttpCdnReqs++ } else { $currentSession.HttpApiReqs++ }
+                    if ($kv['role'] -eq 'stream' -or ($kv['host'] -and $kv['host'] -match 'googlevideo|saavncdn|dzcdn|scdn')) {
+                        $currentSession.HttpCdnReqs++
+                    } else {
+                        $currentSession.HttpApiReqs++
+                    }
                 }
             }
             "CHUNK_OPEN" {
@@ -137,7 +141,9 @@ foreach ($line in $lines) {
                 }
             }
             "REBUFFER" {
-                if ($currentSession -and ($kv['trackId'] -eq $currentSession.TrackId -or -not $kv['trackId'])) {
+                # MupaNetBenchReceiver emits REBUFFER with count=<n>; MupaPlaybackService also emits REBUFFER without count=.
+                # Count only receiver's authoritative session-scoped count= events to avoid 2x double-counting.
+                if ($currentSession -and $kv['count'] -and ($kv['trackId'] -eq $currentSession.TrackId -or -not $kv['trackId'])) {
                     $currentSession.RebufferCount++
                 }
             }

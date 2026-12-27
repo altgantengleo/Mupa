@@ -6,7 +6,6 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.SystemClock
-import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.MupaNetworkAbConfig
 import okhttp3.Interceptor
 import java.io.IOException
@@ -18,10 +17,11 @@ import javax.net.SocketFactory
 
 /**
  * **Dual-Network Boost (V8.2 A/B-gated — default OFF):**
- * - Gated cleanly behind `MupaNetworkAbConfig.dualNetworkFailoverEnabled && MupaHyperEngineConfig.dualNetworkBoostEnabled`.
+ * - Gated cleanly behind `MupaNetworkAbConfig.dualNetworkFailoverEnabled` (default `false`).
  * - When OFF (default): `DualNetworkSocketFactory` and `createFailoverInterceptor()` are pure pass-throughs
  *   with ZERO retries, ZERO cellular radio hold, and ZERO stream URL-cache invalidations.
- * - When explicitly enabled for A/B testing: holds cellular warm alongside Wi-Fi for failover comparison.
+ * - When explicitly enabled for A/B testing (`MupaNetworkAbConfig.dualNetworkFailoverEnabled = true`):
+ *   holds cellular warm alongside Wi-Fi for failover comparison even if the legacy user toggle is off.
  */
 object MupaDualNetworkEngine {
     @Volatile
@@ -41,9 +41,9 @@ object MupaDualNetworkEngine {
 
     private val failoverCounter = AtomicLong(0L)
 
-    /** True only when both the V8.2 A/B gate AND user toggle permit Dual-Network failover. */
+    /** True when the V8.2 A/B gate enables Dual-Network failover (default false = pure zero-overhead pass-through). */
     val isFailoverEnabled: Boolean
-        get() = MupaNetworkAbConfig.dualNetworkFailoverEnabled && MupaHyperEngineConfig.dualNetworkBoostEnabled
+        get() = MupaNetworkAbConfig.dualNetworkFailoverEnabled
 
     val isCellularWarm: Boolean
         get() = isFailoverEnabled && cellularNetwork != null && cellularValidated

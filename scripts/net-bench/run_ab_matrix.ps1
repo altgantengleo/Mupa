@@ -1,12 +1,12 @@
-﻿# Headless ADB A/B Matrix Runner for Mupa V8.2 (PowerShell 5.1)
+﻿# Headless ADB A/B Matrix & Before-vs-After Runner for Mupa V8.2 (PowerShell 5.1)
 # Uses com.xeno.mupa.debug.MupaNetBenchReceiver (zero fragile UI taps!).
 # ALWAYS targets emulator-NNNN only — NEVER touches physical devices!
 param(
     [string]$Serial = "emulator-5554",
-    [string]$OutRoot = "D:\MUPA\scripts\net-bench\ab_runs",
+    [string]$OutDir = "D:\MUPA\scripts\net-bench\results_v82_ab",
     [int]$Reps = 3,
-    [int]$ObserveSeconds = 15,
-    [string[]]$Variants = @(
+    [int]$ObserveSeconds = 8,
+    [string[]]$SlowAbVariants = @(
         "M0_v82_default",
         "M1_cronet_on",
         "M2_dns_cache_on",
@@ -16,7 +16,8 @@ param(
         "M5_buf_1000",
         "M5_buf_1500"
     ),
-    [string[]]$Profiles = @("normal", "slow_cell")
+    [switch]$RunNormalM0 = $true,
+    [switch]$RunWarmVerifiedIdCheck = $true
 )
 
 $ErrorActionPreference = 'Continue'
@@ -29,18 +30,13 @@ if ($Serial -notmatch "^emulator-\d+$") {
     exit 2
 }
 
-$stamp = Get-Date -Format "yyyyMMdd_HHmmss"
-$runDir = Join-Path $OutRoot $stamp
-New-Item -ItemType Directory -Force -Path $runDir | Out-Null
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
-# 3-category corpus: YouTube direct (yt), Deezer (dz_), iTunes (it_)
+# 3-category representative corpus (YouTube direct, Deezer dz_, iTunes it_)
 $corpus = @(
     @{ Id = "gset79KMmt0";   Title = "Snowman";              Artist = "Sia";        Dur = 165000; Cat = "yt" },
-    @{ Id = "kTJczUoc26U";   Title = "STAY";                 Artist = "The Kid LAROI"; Dur = 141000; Cat = "yt" },
     @{ Id = "dz_114811546";  Title = "Hymn for the Weekend"; Artist = "Coldplay";   Dur = 258000; Cat = "dz" },
-    @{ Id = "dz_1063560152"; Title = "Yoru ni Kakeru";       Artist = "YOASOBI";    Dur = 261000; Cat = "dz" },
-    @{ Id = "it_1440857781"; Title = "Blinding Lights";      Artist = "The Weeknd"; Dur = 200000; Cat = "it" },
-    @{ Id = "it_159260351";  Title = "Fix You";              Artist = "Coldplay";   Dur = 295000; Cat = "it" }
+    @{ Id = "it_1440857781"; Title = "Blinding Lights";      Artist = "The Weeknd"; Dur = 200000; Cat = "it" }
 )
 
 function Set-EmuProfile {
@@ -73,24 +69,30 @@ function Apply-AbVariant {
         "M5_buf_1500"     { $args += @("--ei", "start_buffer_ms", "1500") }
     }
     & $adb @args | Out-Null
-    Start-Sleep -Milliseconds 400
+    if ($Variant -eq "M1_cronet_on") {
+        # Give async GMS Cronet engine initialization time to attach before trials start
+        Start-Sleep -Seconds 3
+    } else {
+        Start-Sleep -Milliseconds 600
+    }
 }
 
 function Invoke-CorpusTrial {
     param([hashtable]$Track, [bool]$ClearCache = $true, [bool]$KeepVerifiedId = $false)
+    $clearStr = if ($ClearCache) { "true" } else { "false" }
+    $keepStr = if ($KeepVerifiedId) { "true" } else { "false" }
     & $adb -s $Serial shell am broadcast -n $receiver -a com.xeno.mupa.debug.BENCH_PLAY_CORPUS `
         --es track_id "$($Track.Id)" `
         --es title "$($Track.Title)" `
         --es artist "$($Track.Artist)" `
         --el duration_ms $Track.Dur `
-        --ez clear_cache ($ClearCache.ToString().ToLower()) `
-        --ez keep_verified_id ($KeepVerifiedId.ToString().ToLower()) | Out-Null
+        --ez clear_cache $clearStr `
+        --ez keep_verified_id $keepStr | Out-Null
 
-    # Wait for FIRST_AUDIO or PLAYER_ERROR (up to 22s), then observe ObserveSeconds for rebuffers
     $deadline = [System.DateTime]::UtcNow.AddSeconds(22)
     $started = $false
     while ([System.DateTime]::UtcNow -lt $deadline) {
-        $recent = (& $adb -s $Serial logcat -d -t 40 -s MupaNetBench:I MupaNetBench:W) -join "`n"
+        $recent = (& $adb -s $Serial logcat -d -t 50 -s MupaNetBench:I MupaNetBench:W) -join "`n"
         if ($recent -match "EVENT=FIRST_AUDIO trackId=$([regex]::Escape($Track.Id))\b") {
             $started = $true
             break
@@ -107,57 +109,90 @@ function Invoke-CorpusTrial {
     Start-Sleep -Milliseconds 500
 }
 
-# Ensure app is running
+function Run-VariantSweep {
+    param([string]$Profile, [string]$Variant, [bool]$KeepVerifiedId = $false, [string]$LabelOverride = "")
+    $runName = if ($LabelOverride) { $LabelOverride } else { "${Profile}_${Variant}" }
+    Write-Host "=========================================================="
+    Write-Host ">>> RUN=$runName (profile=$Profile, variant=$Variant, reps=$Reps x $($corpus.Count) tracks, keepVerifiedId=$KeepVerifiedId)"
+    & $adb -s $Serial logcat -c | Out-Null
+    Apply-AbVariant $Variant
+
+    for ($r = 1; $r -le $Reps; $r++) {
+        Write-Host "    Rep $r/$Reps ..."
+        foreach ($track in $corpus) {
+            Invoke-CorpusTrial -Track $track -ClearCache $true -KeepVerifiedId $KeepVerifiedId
+        }
+    }
+
+    $logFile = Join-Path $OutDir "${runName}.log"
+    $jsonFile = Join-Path $OutDir "${runName}.json"
+    $mdFile = Join-Path $OutDir "${runName}.md"
+    & $adb -s $Serial logcat -d -v time -s MupaNetBench:I MupaNetBench:W MupaNetBench:E MupaPerf:D MupaCronet:I MupaCronet:W > $logFile
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $parser -LogFile $logFile -OutJson $jsonFile -OutMarkdown $mdFile | Out-Null
+
+    if (Test-Path $jsonFile) {
+        $j = Get-Content $jsonFile -Raw | ConvertFrom-Json
+        $yt = $j.ByCategory | Where-Object { $_.Category -eq 'yt' }
+        $dz = $j.ByCategory | Where-Object { $_.Category -eq 'dz' }
+        $it = $j.ByCategory | Where-Object { $_.Category -eq 'it' }
+        $row = [PSCustomObject]@{
+            Run = $runName
+            Profile = $Profile
+            Variant = $Variant
+            OK = "$($j.SuccessSessions)/$($j.TotalSessions)"
+            AllTtfaP50 = $j.TtfaP50Ms
+            AllTtfaP95 = $j.TtfaP95Ms
+            AllResP50 = $j.ResolveP50Ms
+            YtTtfaP50 = $yt.TtfaP50Ms
+            DzTtfaP50 = $dz.TtfaP50Ms
+            ItTtfaP50 = $it.TtfaP50Ms
+            Rebuffers = $j.TotalRebuffers
+            StallRescues = $j.TotalStallRescues
+            WrongSongs = $j.WrongSongs
+            AvgHttpYt = $yt.AvgHttpReqs
+            AvgHttpDz = $dz.AvgHttpReqs
+            AvgHttpIt = $it.AvgHttpReqs
+        }
+        Write-Host ("    SUMMARY: OK={0} TTFA_p50={1}ms TTFA_p95={2}ms (yt={3} dz={4} it={5}) rebuf={6} wrong={7}" -f $row.OK, $row.AllTtfaP50, $row.AllTtfaP95, $row.YtTtfaP50, $row.DzTtfaP50, $row.ItTtfaP50, $row.Rebuffers, $row.WrongSongs)
+        return $row
+    }
+    return $null
+}
+
+# Launch app cleanly
 & $adb -s $Serial shell am start -W -n "com.xeno.mupa.debug/com.xeno.mupa.MainActivityDefault" | Out-Null
 Start-Sleep -Seconds 3
 
 $matrixSummary = @()
 
-foreach ($profile in $Profiles) {
-    Set-EmuProfile $profile
-    foreach ($variant in $Variants) {
-        Write-Host "=========================================================="
-        Write-Host ">>> PROFILE=$profile VARIANT=$variant (reps=$Reps x $($corpus.Count) tracks)"
-        & $adb -s $Serial logcat -c | Out-Null
-        Apply-AbVariant $variant
-
-        for ($r = 1; $r -le $Reps; $r++) {
-            Write-Host "    --- Rep $r/$Reps ---"
-            foreach ($track in $corpus) {
-                Invoke-CorpusTrial -Track $track -ClearCache $true -KeepVerifiedId $false
-            }
-        }
-
-        $logFile = Join-Path $runDir "${profile}_${variant}.log"
-        $jsonFile = Join-Path $runDir "${profile}_${variant}.json"
-        $mdFile = Join-Path $runDir "${profile}_${variant}.md"
-        & $adb -s $Serial logcat -d -v time -s MupaNetBench:I MupaNetBench:W MupaNetBench:E MupaPerf:D MupaCronet:I MupaCronet:W > $logFile
-        & powershell -NoProfile -ExecutionPolicy Bypass -File $parser -LogFile $logFile -OutJson $jsonFile -OutMarkdown $mdFile | Out-Null
-
-        if (Test-Path $jsonFile) {
-            $j = Get-Content $jsonFile -Raw | ConvertFrom-Json
-            $matrixSummary += [PSCustomObject]@{
-                Profile = $profile
-                Variant = $variant
-                OK = "$($j.SuccessSessions)/$($j.TotalSessions)"
-                ResolveP50 = $j.ResolveP50Ms
-                ResolveP95 = $j.ResolveP95Ms
-                TtfaP50 = $j.TtfaP50Ms
-                TtfaP95 = $j.TtfaP95Ms
-                Rebuffers = $j.TotalRebuffers
-                StallRescues = $j.TotalStallRescues
-                WrongSongs = $j.WrongSongs
-            }
-        }
-    }
+# 1. Normal Wi-Fi M0 baseline
+if ($RunNormalM0) {
+    Set-EmuProfile "normal"
+    $r = Run-VariantSweep -Profile "normal" -Variant "M0_v82_default" -KeepVerifiedId $false
+    if ($r) { $matrixSummary += $r }
 }
 
-# Restore normal network & default A/B flags
+# 2. Slow Cellular (Wi-Fi OFF + UMTS 384kbps + 120:250ms) full Section 7 A/B Matrix
+Set-EmuProfile "slow_cell"
+foreach ($variant in $SlowAbVariants) {
+    $r = Run-VariantSweep -Profile "slow_cell" -Variant $variant -KeepVerifiedId $false
+    if ($r) { $matrixSummary += $r }
+}
+
+# 3. Bonus: Slow Cellular M0 with warm VerifiedStreamIdStore (Room persisted IDs -> 0 search calls)
+if ($RunWarmVerifiedIdCheck) {
+    $r = Run-VariantSweep -Profile "slow_cell" -Variant "M0_v82_default" -KeepVerifiedId $true -LabelOverride "slow_cell_M0_warm_verified_id"
+    if ($r) { $matrixSummary += $r }
+}
+
+# Restore clean default network & A/B flags (leaving emulator running for chaos handoff!)
 Set-EmuProfile "normal"
 Apply-AbVariant "M0_v82_default"
 
-$matrixCsv = Join-Path $runDir "matrix_summary.csv"
+$matrixCsv = Join-Path $OutDir "matrix_summary.csv"
+$matrixJson = Join-Path $OutDir "matrix_summary.json"
 $matrixSummary | Export-Csv -Path $matrixCsv -NoTypeInformation -Encoding UTF8
+$matrixSummary | ConvertTo-Json -Depth 4 | Set-Content -Path $matrixJson -Encoding UTF8
 Write-Output ""
-Write-Output "=== A/B MATRIX SUMMARY ($runDir) ==="
+Write-Output "=== V8.2 FULL A/B MATRIX SUMMARY ($OutDir) ==="
 $matrixSummary | Format-Table -AutoSize

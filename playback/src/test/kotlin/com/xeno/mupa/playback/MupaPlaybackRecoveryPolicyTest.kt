@@ -386,6 +386,40 @@ class MupaPlaybackRecoveryPolicyTest {
         assertFalse(policy.onNetworkRestored(playWhenReady = true, isSuppressed = false))
     }
 
+    @Test
+    fun `onPlayerError while paused or suppressed does not burn budget or arm network wait and onUserPause disarms wait`() {
+        val policy = newPolicy()
+
+        // Error while paused -> TerminalFailure, 0 retries burned, awaitingNetworkRecovery stays false
+        val pausedOnline = policy.onPlayerError("ps1", FailureClass.HTTP_403, NetworkHealth.ONLINE, playWhenReady = false)
+        assertTrue(pausedOnline is RecoveryAction.TerminalFailure)
+        assertEquals(0, policy.getTrackRetryCount("ps1"))
+        assertFalse(policy.isAwaitingNetworkRecovery)
+
+        val pausedOffline = policy.onPlayerError("ps1", FailureClass.DNS, NetworkHealth.OFFLINE, playWhenReady = false)
+        assertTrue(pausedOffline is RecoveryAction.TerminalFailure)
+        assertFalse(policy.isAwaitingNetworkRecovery)
+
+        // Error while suppressed -> TerminalFailure, 0 retries burned, awaitingNetworkRecovery stays false
+        val suppressedOffline = policy.onPlayerError(
+            "ps1",
+            FailureClass.CONNECT,
+            NetworkHealth.OFFLINE,
+            playWhenReady = true,
+            isSuppressed = true,
+        )
+        assertTrue(suppressedOffline is RecoveryAction.TerminalFailure)
+        assertEquals(0, policy.getTrackRetryCount("ps1"))
+        assertFalse(policy.isAwaitingNetworkRecovery)
+
+        // Arm wait while playing offline, then user pauses -> onUserPause() immediately disarms wait
+        assertTrue(policy.onPlayerError("ps1", FailureClass.DNS, NetworkHealth.OFFLINE, playWhenReady = true) is RecoveryAction.WaitForNetwork)
+        assertTrue(policy.isAwaitingNetworkRecovery)
+        policy.onUserPause()
+        assertFalse(policy.isAwaitingNetworkRecovery)
+        assertFalse(policy.onNetworkRestored(playWhenReady = true, isSuppressed = false))
+    }
+
     // --- Stall Watchdog Thresholds & Guards ---
 
     @Test

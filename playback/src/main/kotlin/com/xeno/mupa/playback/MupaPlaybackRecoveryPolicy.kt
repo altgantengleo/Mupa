@@ -256,6 +256,11 @@ class MupaPlaybackRecoveryPolicy(
         bytesPlayed: Long = 0L,
         retryAfterSeconds: Long? = null,
     ): RecoveryAction = synchronized(lock) {
+        if (!playWhenReady || isSuppressed) {
+            awaitingNetworkRecovery = false
+            awaitingNetworkTrackId = null
+            return RecoveryAction.TerminalFailure("Playback paused or suppressed")
+        }
         if (failureClass == FailureClass.UNSUPPORTED_CODEC) {
             return RecoveryAction.TerminalFailure("Unsupported audio codec")
         }
@@ -509,6 +514,17 @@ class MupaPlaybackRecoveryPolicy(
                 awaitingNetworkRecovery = false
                 awaitingNetworkTrackId = null
             }
+        }
+    }
+
+    /**
+     * Explicit user pause or audio-focus suppression disarms pending network auto-resume so a
+     * paused/suppressed track never keeps foreground notification flags or auto-plays on reconnect.
+     */
+    fun onUserPause() {
+        synchronized(lock) {
+            awaitingNetworkRecovery = false
+            awaitingNetworkTrackId = null
         }
     }
 

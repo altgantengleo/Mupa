@@ -13,8 +13,11 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.MupaNetworkAbConfig
+import com.xeno.mupa.performance.MupaDualNetworkEngine
 import com.xeno.mupa.performance.MupaNetworkDiagnosticsRunner
+import com.xeno.mupa.playback.MupaCronetEngineHolder
 import com.xeno.mupa.playback.MupaMediaSessionBridge
 import com.xeno.mupa.playback.MupaPlaybackService
 import com.xeno.mupa.streaming.api.MupaStreamingDiagnostics
@@ -46,21 +49,38 @@ class MupaNetBenchReceiver : BroadcastReceiver() {
         ensureDiagnosticsAttached()
 
         when (action) {
-            ACTION_BENCH_SET_AB -> handleSetAb(intent.extras)
+            ACTION_BENCH_SET_AB -> handleSetAb(appContext, intent.extras)
             ACTION_BENCH_PLAY_CORPUS -> handlePlayCorpus(appContext, intent.extras)
             ACTION_BENCH_STOP -> handleStop(appContext)
             ACTION_BENCH_DIAGNOSE -> handleDiagnose()
         }
     }
 
-    private fun handleSetAb(extras: Bundle?) {
+    private fun handleSetAb(appContext: Context, extras: Bundle?) {
         if (extras != null) {
             if (readBooleanExtra(extras, "reset") == true) {
                 MupaNetworkAbConfig.resetDefaults()
+                MupaHyperEngineConfig.isEnabled = false
+                MupaDualNetworkEngine.setEnabled(appContext, false)
+                MupaCronetEngineHolder.resetCronetCircuitBreaker()
             }
-            readBooleanExtra(extras, "cronet")?.let { MupaNetworkAbConfig.cronetEnabled = it }
-            readBooleanExtra(extras, "dns_cache")?.let { MupaNetworkAbConfig.customDnsCacheEnabled = it }
-            readBooleanExtra(extras, "dual_net")?.let { MupaNetworkAbConfig.dualNetworkFailoverEnabled = it }
+            readBooleanExtra(extras, "cronet")?.let { enabled ->
+                MupaNetworkAbConfig.cronetEnabled = enabled
+                if (enabled) {
+                    MupaCronetEngineHolder.ensureInitializedAsync(appContext)
+                }
+                MupaCronetEngineHolder.resetCronetCircuitBreaker()
+            }
+            readBooleanExtra(extras, "dns_cache")?.let { enabled ->
+                MupaNetworkAbConfig.customDnsCacheEnabled = enabled
+                if (enabled) {
+                    MupaHyperEngineConfig.isEnabled = true
+                }
+            }
+            readBooleanExtra(extras, "dual_net")?.let { enabled ->
+                MupaNetworkAbConfig.dualNetworkFailoverEnabled = enabled
+                MupaDualNetworkEngine.setEnabled(appContext, enabled)
+            }
             readBooleanExtra(extras, "chunking")?.let { MupaNetworkAbConfig.chunkedRangeEnabled = it }
             if (extras.containsKey("start_buffer_ms")) {
                 val raw = extras.get("start_buffer_ms")
@@ -79,8 +99,11 @@ class MupaNetBenchReceiver : BroadcastReceiver() {
         Log.i(
             TAG,
             "EVENT=AB_CONFIG cronet=${MupaNetworkAbConfig.cronetEnabled} " +
+                "quicReady=${MupaCronetEngineHolder.isQuicReady} " +
                 "dnsCache=${MupaNetworkAbConfig.customDnsCacheEnabled} " +
+                "dnsHits=${MupaHyperEngineConfig.dnsCacheHits} " +
                 "dualNet=${MupaNetworkAbConfig.dualNetworkFailoverEnabled} " +
+                "dualNetWarm=${MupaDualNetworkEngine.isCellularWarm} " +
                 "chunking=${MupaNetworkAbConfig.chunkedRangeEnabled} " +
                 "startBufferMs=$bufText " +
                 "transport=\"${sanitize(MupaMediaSessionBridge.streamingTransportLabel)}\" " +
@@ -110,7 +133,10 @@ class MupaNetBenchReceiver : BroadcastReceiver() {
                         clearVerifiedId = !keepVerifiedId,
                     )
                 }
-                withBenchController(appContext) { controller ->
+                withBenchController(
+                    appContext = appContext,
+                    onFailure = { runCatching { pending.finish() } },
+                ) { controller ->
                     try {
                         controller.stop()
                         controller.clearMediaItems()
@@ -154,7 +180,10 @@ class MupaNetBenchReceiver : BroadcastReceiver() {
 
     private fun handleStop(appContext: Context) {
         val pending = goAsync()
-        withBenchController(appContext) { controller ->
+        withBenchController(
+            appContext = appContext,
+            onFailure = { runCatching { pending.finish() } },
+        ) { controller ->
             try {
                 controller.stop()
                 controller.clearMediaItems()
@@ -289,39 +318,60 @@ class MupaNetBenchReceiver : BroadcastReceiver() {
             }
         }
 
-        private fun withBenchController(appContext: Context, onReady: (MediaController) -> Unit) {
+        private fun withBenchController(
+            appContext: Context,
+            onFailure: () -> Unit = {},
+            onReady: (MediaController) -> Unit,
+        ) {
             val mainExec = ContextCompat.getMainExecutor(appContext)
-            mainExec.execute {
-                val existing = cachedController
-                if (existing != null && existing.isConnected) {
-                    onReady(existing)
-                    return@execute
-                }
-                cachedController = null
-                val future = pendingFuture ?: MediaController.Builder(
-                    appContext,
-                    SessionToken(appContext, ComponentName(appContext, MupaPlaybackService::class.java)),
-                ).buildAsync().also { pendingFuture = it }
-
-                future.addListener(
-                    {
-                        val ctrl = runCatching { future.get() }.getOrNull()
-                        if (pendingFuture === future) pendingFuture = null
-                        if (ctrl != null) {
-                            if (cachedController !== ctrl) {
-                                cachedController = ctrl
-                                ctrl.addListener(benchPlayerListener)
-                            }
-                            onReady(ctrl)
-                        } else {
-                            Log.e(
-                                TAG,
-                                "EVENT=BENCH_ERROR reason=\"controller_connect_failed\" tMs=${SystemClock.elapsedRealtime()}",
-                            )
+            try {
+                mainExec.execute {
+                    try {
+                        val existing = cachedController
+                        if (existing != null && existing.isConnected) {
+                            onReady(existing)
+                            return@execute
                         }
-                    },
-                    mainExec,
+                        cachedController = null
+                        val future = pendingFuture ?: MediaController.Builder(
+                            appContext,
+                            SessionToken(appContext, ComponentName(appContext, MupaPlaybackService::class.java)),
+                        ).buildAsync().also { pendingFuture = it }
+
+                        future.addListener(
+                            {
+                                val ctrl = runCatching { future.get() }.getOrNull()
+                                if (pendingFuture === future) pendingFuture = null
+                                if (ctrl != null) {
+                                    if (cachedController !== ctrl) {
+                                        cachedController = ctrl
+                                        ctrl.addListener(benchPlayerListener)
+                                    }
+                                    onReady(ctrl)
+                                } else {
+                                    Log.e(
+                                        TAG,
+                                        "EVENT=BENCH_ERROR reason=\"controller_connect_failed\" tMs=${SystemClock.elapsedRealtime()}",
+                                    )
+                                    onFailure()
+                                }
+                            },
+                            mainExec,
+                        )
+                    } catch (t: Throwable) {
+                        Log.e(
+                            TAG,
+                            "EVENT=BENCH_ERROR reason=\"${sanitize(t.message ?: t.javaClass.simpleName)}\" tMs=${SystemClock.elapsedRealtime()}",
+                        )
+                        onFailure()
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.e(
+                    TAG,
+                    "EVENT=BENCH_ERROR reason=\"${sanitize(t.message ?: t.javaClass.simpleName)}\" tMs=${SystemClock.elapsedRealtime()}",
                 )
+                onFailure()
             }
         }
 

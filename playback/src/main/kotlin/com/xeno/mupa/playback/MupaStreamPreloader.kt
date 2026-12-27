@@ -128,7 +128,8 @@ class MupaStreamPreloader(
                 resolveStreamUrl(track, PRELOAD_RESOLVE_BUDGET_MS)
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Throwable) {
+            } catch (err: Throwable) {
+                runCatching { android.util.Log.d(TAG, "Preload resolve skipped for ${track.id}: ${err.message}") }
                 null
             } ?: continue
 
@@ -150,8 +151,8 @@ class MupaStreamPreloader(
                 return
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Throwable) {
-                // Non-fatal prewarm failure on one track; continue cleanly.
+            } catch (err: Throwable) {
+                runCatching { android.util.Log.d(TAG, "Preload warm skipped for ${track.id}: ${err.message}") }
             }
         }
     }
@@ -172,6 +173,7 @@ class MupaStreamPreloader(
     private class PreloadGateClosedException : CancellationException("Preload gate closed")
 
     companion object {
+        private const val TAG = "MupaStreamPreloader"
         const val START_DELAY_MS: Long = 4_000L
         const val YIELD_POLL_MS: Long = 500L
         const val PRELOAD_RESOLVE_BUDGET_MS: Long = 7_000L

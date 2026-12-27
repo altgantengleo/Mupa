@@ -91,6 +91,7 @@ class InnerTubeProvider(
             .readTimeout(4_500L, TimeUnit.MILLISECONDS)
             .writeTimeout(4_000L, TimeUnit.MILLISECONDS)
             .callTimeout(5_500L, TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(false)
             .build()
     }
 
