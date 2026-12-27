@@ -5,14 +5,20 @@ import com.xeno.mupa.streaming.api.MupaStreamingDiagnostics
 import com.xeno.mupa.streaming.api.StreamLookupRequest
 import com.xeno.mupa.streaming.api.StreamingAudioProvider
 import com.xeno.mupa.streaming.api.StreamingError
+import com.xeno.mupa.streaming.api.monotonicMillis
+import com.xeno.mupa.streaming.api.remainingBudgetMs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelChildren
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.ceil
+import kotlin.random.Random
 
 /**
  * Circuit Breaker per penyedia streaming untuk mencegah kegagalan beruntun dan spam jaringan.
@@ -59,11 +65,11 @@ class ProviderCircuitBreaker(
 }
 
 /**
- * Cache URL stream thread-safe (ConcurrentHashMap — memperbaiki data race HashMap di AUDIT.md).
+ * Cache URL stream thread-safe terisolasi per tier kualitas, lossless flag, dan networkEpoch.
  */
 class ThreadSafeStreamUrlCache(
     private val defaultTtlMs: Long = 20 * 60 * 1_000L,
-    private val safetyMarginMs: Long = 60_000L,
+    private val safetyMarginMs: Long = 90_000L,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     private data class Entry(
@@ -73,26 +79,42 @@ class ThreadSafeStreamUrlCache(
 
     private val entries = ConcurrentHashMap<String, Entry>()
 
-    fun get(trackId: String): ResolvedStream? {
-        val entry = entries[trackId] ?: return null
+    fun get(cacheKey: String): ResolvedStream? {
+        val entry = entries[cacheKey] ?: return null
         if (clockMs() >= entry.validUntilMs) {
-            entries.remove(trackId)
+            entries.remove(cacheKey)
             return null
         }
         return entry.stream
     }
 
-    fun put(trackId: String, stream: ResolvedStream) {
+    fun put(cacheKey: String, stream: ResolvedStream) {
         val expiry = stream.expiresAtEpochMs ?: (clockMs() + defaultTtlMs)
-        entries[trackId] = Entry(
+        entries[cacheKey] = Entry(
             stream = stream,
             validUntilMs = (expiry - safetyMarginMs).coerceAtLeast(clockMs() + 5_000L),
         )
     }
 
-    fun invalidate(trackId: String) {
-        entries.remove(trackId)
+    fun invalidate(cacheKey: String) {
+        entries.remove(cacheKey)
     }
+
+    fun invalidateByTrackId(trackId: String) {
+        val prefix = "$trackId|"
+        entries.remove(trackId)
+        entries.remove("flac:$trackId")
+        val keys = entries.keys.filter { it.startsWith(prefix) }
+        keys.forEach { entries.remove(it) }
+    }
+
+    fun clearForOldEpoch(currentEpoch: Long) {
+        val suffix = "|ep$currentEpoch"
+        val staleKeys = entries.keys.filterNot { it.endsWith(suffix) }
+        staleKeys.forEach { entries.remove(it) }
+    }
+
+    fun size(): Int = entries.size
 
     fun clear() {
         entries.clear()
@@ -100,18 +122,45 @@ class ThreadSafeStreamUrlCache(
 }
 
 /**
- * Registry + Router multi-penyedia dengan prioritas, retry backoff, fallback, circuit breaker, dan URL cache.
+ * Registry + Router multi-penyedia V8.2:
+ * - Single-deadline budget (default 12s interaktif / 7s preload).
+ * - Zero double-retry (0 retry di ProviderRegistry; InnerTube walk profile sekali, Recovery Service owns playback retry).
+ * - Zero blind PipedInvidious hedging; fallback bersih dalam sisa budget.
+ * - HTTP 429 cooldown menghormati Retry-After (5..120 dtk + jitter) dan langsung failover (0 immediate retry).
+ * - Single-flight dedup dengan refcount cancellation (rapid skip -> batalkan job & HTTP upstream seketika).
+ * - URL cache terisolasi per `${trackId}|${tier}|${lossless}|ep${epoch}`.
  */
 class ProviderRegistry(
     providers: List<StreamingAudioProvider>,
     private val circuitBreaker: ProviderCircuitBreaker = ProviderCircuitBreaker(),
     private val urlCache: ThreadSafeStreamUrlCache = ThreadSafeStreamUrlCache(),
-    private val maxRetryPerProvider: Int = 1,
-    private val baseRetryDelayMs: Long = 350L,
-    private val hedgeDelayMs: Long = 800L,
+    @Suppress("UNUSED_PARAMETER") maxRetryPerProvider: Int = 0,
+    @Suppress("UNUSED_PARAMETER") baseRetryDelayMs: Long = 0L,
+    @Suppress("UNUSED_PARAMETER") hedgeDelayMs: Long = 0L,
+    private val monotonicClockMs: () -> Long = ::monotonicMillis,
+    private val jitterMsProvider: () -> Long = { Random.nextLong(0L, 2_001L) },
+    private val singleFlightScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     private val orderedProviders: List<StreamingAudioProvider> = providers.sortedBy { it.priority }
-    private val inFlightResolutions = ConcurrentHashMap<String, CompletableDeferred<Result<ResolutionOutcome>>>()
+    private val rateLimitedUntilMs = ConcurrentHashMap<String, Long>()
+    private val singleFlightLock = Any()
+    private val inFlightEntries = HashMap<String, InFlightEntry>()
+
+    @Volatile
+    var networkEpochProvider: () -> Long = { 0L }
+
+    @Volatile
+    var qualityTierProvider: () -> String = { "default" }
+
+    private class InFlightEntry(
+        val key: String,
+        val isPreload: Boolean,
+        val deadlineMs: Long,
+        val deferred: CompletableDeferred<Result<ResolutionOutcome>> = CompletableDeferred(),
+        var job: Job? = null,
+        var waiters: Int = 1,
+        var active: Boolean = true,
+    )
 
     data class ResolutionOutcome(
         val providerId: String,
@@ -121,12 +170,30 @@ class ProviderRegistry(
 
     fun registeredProviderIds(): List<String> = orderedProviders.map { it.providerId }
 
-    fun invalidateCachedStream(trackId: String) {
-        urlCache.invalidate(trackId)
-        urlCache.invalidate("flac:$trackId")
+    fun isProviderRateLimited(providerId: String): Boolean {
+        val until = rateLimitedUntilMs[providerId] ?: return false
+        return until > monotonicClockMs()
     }
 
-    /** Hapus seluruh URL stream tersimpan (wajib saat ganti Wi-Fi <-> 4G karena URL googlevideo terikat IP!). */
+    fun rateLimitRemainingMs(providerId: String): Long {
+        val until = rateLimitedUntilMs[providerId] ?: return 0L
+        return (until - monotonicClockMs()).coerceAtLeast(0L)
+    }
+
+    fun clearRateLimits() {
+        rateLimitedUntilMs.clear()
+    }
+
+    fun invalidateCachedStream(trackId: String) {
+        urlCache.invalidateByTrackId(trackId)
+    }
+
+    /** Hapus URL stream dari epoch jaringan lama (saat handover Wi-Fi <-> 4G). */
+    fun clearCachedStreamsForOldEpoch(currentEpoch: Long) {
+        urlCache.clearForOldEpoch(currentEpoch)
+    }
+
+    /** Hapus seluruh URL stream tersimpan. */
     fun clearCachedStreams() {
         urlCache.clear()
     }
@@ -136,12 +203,28 @@ class ProviderRegistry(
         circuitBreaker.resetAll()
     }
 
-    private fun cacheKeyFor(trackId: String): String =
-        if (com.xeno.mupa.core.model.MupaHyperEngineConfig.effectiveLosslessFlacEnabled) "flac:$trackId" else trackId
+    private fun cacheKeyFor(trackId: String): String {
+        val tier = qualityTierProvider().ifBlank { "default" }
+        val lossless = com.xeno.mupa.core.model.MupaHyperEngineConfig.effectiveLosslessFlacEnabled
+        val epoch = networkEpochProvider()
+        return "$trackId|$tier|$lossless|ep$epoch"
+    }
 
-    suspend fun resolve(request: StreamLookupRequest, forceRefresh: Boolean = false): Result<ResolutionOutcome> {
-        val startMs = System.currentTimeMillis()
+    suspend fun resolve(
+        request: StreamLookupRequest,
+        forceRefresh: Boolean = false,
+        totalBudgetMs: Long = DEFAULT_INTERACTIVE_BUDGET_MS,
+        isPreload: Boolean = false,
+    ): Result<ResolutionOutcome> {
+        val effectiveBudgetMs = if (isPreload && totalBudgetMs == DEFAULT_INTERACTIVE_BUDGET_MS) {
+            DEFAULT_PRELOAD_BUDGET_MS
+        } else {
+            totalBudgetMs.coerceAtLeast(1L)
+        }
+        val startMonoMs = monotonicClockMs()
+        val deadlineMs = startMonoMs + effectiveBudgetMs
         val cacheKey = cacheKeyFor(request.trackId)
+
         if (!forceRefresh) {
             urlCache.get(cacheKey)?.let { cached ->
                 MupaStreamingDiagnostics.recordTimeToAudio(request.title, "cache", 0L, fromCache = true)
@@ -153,232 +236,235 @@ class ProviderRegistry(
                     ),
                 )
             }
-            // Single-flight dedup: bila prefetch/caller lain sedang me-resolve trackId ini, ikut tunggu hasilnya (0 request ganda!)
-            val newDeferred = CompletableDeferred<Result<ResolutionOutcome>>()
-            val existing = inFlightResolutions.putIfAbsent(cacheKey, newDeferred)
-            if (existing != null) {
-                val joined = try {
-                    existing.await()
-                } catch (_: kotlinx.coroutines.CancellationException) {
-                    // v8.1.1: hanya lanjut jika pemanggil ini MASIH aktif (bukan ikut dibatalkan saat Rapid Skip!)
-                    kotlinx.coroutines.currentCoroutineContext().let { ctx ->
-                        if (!ctx.isActive) throw kotlinx.coroutines.CancellationException("Caller cancelled")
-                    }
-                    null
-                }
-                if (joined != null) return joined
-                // Pastikan jika sudah masuk cache, langsung kembalikan
-                urlCache.get(cacheKey)?.let { cached ->
-                    return Result.success(ResolutionOutcome("cache", cached, fromCache = true))
-                }
-                return resolveUncached(request, startMs)
-            }
-            return try {
-                val resolved = resolveUncached(request, startMs)
-                newDeferred.complete(resolved)
-                resolved
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                newDeferred.cancel(ce)
-                throw ce
-            } catch (t: Throwable) {
-                newDeferred.complete(Result.failure(t))
-                throw t
-            } finally {
-                inFlightResolutions.remove(cacheKey, newDeferred)
-            }
+            return resolveWithSingleFlight(
+                request = request,
+                cacheKey = cacheKey,
+                startMonoMs = startMonoMs,
+                deadlineMs = deadlineMs,
+                effectiveBudgetMs = effectiveBudgetMs,
+                isPreload = isPreload,
+            )
         } else {
             urlCache.invalidate(cacheKey)
-            return resolveUncached(request, startMs)
+            return withTimeoutOrNull(effectiveBudgetMs) {
+                resolveUncached(request, cacheKey, startMonoMs, deadlineMs)
+            } ?: Result.failure(StreamingError.Network("Resolusi melewati budget ${effectiveBudgetMs}ms"))
+        }
+    }
+
+    private suspend fun resolveWithSingleFlight(
+        request: StreamLookupRequest,
+        cacheKey: String,
+        startMonoMs: Long,
+        deadlineMs: Long,
+        effectiveBudgetMs: Long,
+        isPreload: Boolean,
+    ): Result<ResolutionOutcome> {
+        var entryToStart: InFlightEntry? = null
+        val entry: InFlightEntry = synchronized(singleFlightLock) {
+            val existing = inFlightEntries[cacheKey]
+            if (existing != null &&
+                existing.active &&
+                !existing.deferred.isCompleted &&
+                (isPreload || !existing.isPreload || remainingBudgetMs(existing.deadlineMs, monotonicClockMs()) >= 3_000L)
+            ) {
+                existing.waiters++
+                existing
+            } else {
+                val created = InFlightEntry(
+                    key = cacheKey,
+                    isPreload = isPreload,
+                    deadlineMs = deadlineMs,
+                )
+                created.job = singleFlightScope.launch(start = CoroutineStart.LAZY) {
+                    try {
+                        val res = withTimeoutOrNull(effectiveBudgetMs) {
+                            resolveUncached(request, cacheKey, startMonoMs, deadlineMs)
+                        } ?: Result.failure(StreamingError.Network("Resolusi melewati budget ${effectiveBudgetMs}ms"))
+                        created.deferred.complete(res)
+                    } catch (ce: CancellationException) {
+                        created.deferred.cancel(ce)
+                        throw ce
+                    } catch (t: Throwable) {
+                        created.deferred.complete(Result.failure(t))
+                    } finally {
+                        synchronized(singleFlightLock) {
+                            created.active = false
+                            if (inFlightEntries[cacheKey] === created) {
+                                inFlightEntries.remove(cacheKey)
+                            }
+                        }
+                    }
+                }
+                inFlightEntries[cacheKey] = created
+                entryToStart = created
+                created
+            }
+        }
+
+        entryToStart?.job?.start()
+
+        return try {
+            if (deadlineMs < entry.deadlineMs) {
+                val remMs = remainingBudgetMs(deadlineMs, monotonicClockMs()).coerceAtLeast(1L)
+                withTimeoutOrNull(remMs) {
+                    entry.deferred.await()
+                } ?: Result.failure(StreamingError.Network("Resolusi melewati budget ${effectiveBudgetMs}ms"))
+            } else {
+                entry.deferred.await()
+            }
+        } finally {
+            var jobToCancel: Job? = null
+            synchronized(singleFlightLock) {
+                entry.waiters--
+                if (entry.waiters <= 0 && entry.active) {
+                    entry.active = false
+                    if (inFlightEntries[cacheKey] === entry) {
+                        inFlightEntries.remove(cacheKey)
+                    }
+                    jobToCancel = entry.job
+                }
+            }
+            jobToCancel?.cancel()
         }
     }
 
     private suspend fun resolveUncached(
         request: StreamLookupRequest,
-        startMs: Long,
+        cacheKey: String,
+        startMonoMs: Long,
+        deadlineMs: Long,
     ): Result<ResolutionOutcome> {
         val losslessOn = com.xeno.mupa.core.model.MupaHyperEngineConfig.effectiveLosslessFlacEnabled
-        // Opt-In Lossless FLAC: saat aktif, coba provider "monochrome" lebih dulu (fail-fast 0 retry);
-        // saat nonaktif, filter keluar sepenuhnya (0 ms overhead & hedging InnerTube tetap utuh!).
+        var lastError: Throwable = StreamingError.Unavailable("Tidak ada penyedia streaming aktif")
+
+        // Opt-In Lossless FLAC: coba Monochrome lebih dulu (bounded 2.8s, 0 retry, fail-fast ke InnerTube)
         if (losslessOn) {
             val losslessProvider = orderedProviders.firstOrNull {
                 it.providerId == com.xeno.mupa.streaming.aggregator.providers.MonochromeLosslessProvider.PROVIDER_ID &&
-                    !circuitBreaker.isOpen(it.providerId)
+                    !circuitBreaker.isOpen(it.providerId) &&
+                    !isProviderRateLimited(it.providerId)
             }
-            if (losslessProvider != null) {
-                val res = losslessProvider.resolveAudio(request)
+            val remForLossless = remainingBudgetMs(deadlineMs, monotonicClockMs())
+            if (losslessProvider != null && remForLossless > 200L) {
+                val losslessBudget = minOf(LOSSLESS_MAX_BUDGET_MS, remForLossless)
+                val losslessDeadline = monotonicClockMs() + losslessBudget
+                val res = withTimeoutOrNull(losslessBudget) {
+                    losslessProvider.resolveAudio(request, losslessDeadline)
+                } ?: Result.failure(StreamingError.Network("Lossless timeout (${losslessBudget}ms)"))
                 val flacStream = res.getOrNull()
                 if (flacStream != null) {
-                    return Result.success(finalizeSuccess(losslessProvider.providerId, flacStream, request, startMs))
+                    return Result.success(finalizeSuccess(losslessProvider.providerId, flacStream, request, cacheKey, startMonoMs))
                 }
-                recordError(losslessProvider.providerId, res.exceptionOrNull())
+                val err = res.exceptionOrNull()
+                if (err != null) {
+                    lastError = err
+                    recordError(losslessProvider.providerId, err)
+                }
             }
         }
 
-        val activeProviders = orderedProviders
-            .filterNot { it.providerId == com.xeno.mupa.streaming.aggregator.providers.MonochromeLosslessProvider.PROVIDER_ID }
-            .filterNot { circuitBreaker.isOpen(it.providerId) }
-        if (activeProviders.isEmpty()) {
-            val firstId = orderedProviders.firstOrNull()?.providerId ?: "none"
-            return Result.failure(
-                if (orderedProviders.isNotEmpty()) StreamingError.CircuitOpen(firstId)
-                else StreamingError.Unavailable("Tidak ada penyedia streaming aktif"),
-            )
+        val candidateProviders = orderedProviders.filterNot {
+            it.providerId == com.xeno.mupa.streaming.aggregator.providers.MonochromeLosslessProvider.PROVIDER_ID
+        }
+        if (candidateProviders.isEmpty()) {
+            return Result.failure(StreamingError.Unavailable("Tidak ada penyedia streaming aktif"))
         }
 
-        // v4.1.0 Smart Hedge Guard: bila track sudah punya videoId YouTube langsung atau sudah terverifikasi
-        // di VerifiedStreamIdStore, jangan memacu fallback secara paralel agar Piped/JioSaavn tidak pernah
-        // menyalip InnerTube primer; fallback tetap berjalan otomatis bila primer gagal!
-        val hasVerifiedDirectId = com.xeno.mupa.streaming.api.VerifiedStreamIdStore.isYouTubeVideoId(request.trackId) ||
-            com.xeno.mupa.streaming.api.VerifiedStreamIdStore.get(request.trackId) != null
-        val alreadyTried = HashSet<String>()
-        var lastError: Throwable = StreamingError.Unavailable("Tidak ada penyedia streaming aktif")
+        var skippedAllDueToRateLimit = true
+        var shortestRateLimitSec: Long? = null
+        var attemptedAny = false
 
-        if (activeProviders.size >= 2 && hedgeDelayMs > 0L && !hasVerifiedDirectId) {
-            val primary = activeProviders[0]
-            val secondary = activeProviders[1]
-            val (hedged, hedgedErr) = resolveHedgedPair(primary, secondary, request, startMs)
-            if (hedged != null) return Result.success(hedged)
-            if (hedgedErr != null) lastError = hedgedErr
-            alreadyTried.add(primary.providerId)
-            alreadyTried.add(secondary.providerId)
-        }
+        for (provider in candidateProviders) {
+            val remaining = remainingBudgetMs(deadlineMs, monotonicClockMs())
+            if (remaining <= 0L) {
+                lastError = StreamingError.Network("Sisa budget resolusi habis")
+                break
+            }
 
-        for (provider in activeProviders) {
-            if (provider.providerId in alreadyTried) continue
+            if (isProviderRateLimited(provider.providerId)) {
+                val remSec = ceil(rateLimitRemainingMs(provider.providerId) / 1_000.0).toLong().coerceAtLeast(1L)
+                if (shortestRateLimitSec == null || remSec < shortestRateLimitSec) {
+                    shortestRateLimitSec = remSec
+                }
+                lastError = StreamingError.RateLimited(retryAfterSeconds = remSec)
+                continue
+            }
+            skippedAllDueToRateLimit = false
+
             if (circuitBreaker.isOpen(provider.providerId)) {
                 lastError = StreamingError.CircuitOpen(provider.providerId)
                 continue
             }
 
-            val result = resolveWithRetry(provider, request)
+            attemptedAny = true
+            val result = withTimeoutOrNull(remaining) {
+                provider.resolveAudio(request, deadlineMs)
+            }
+            if (result == null) {
+                lastError = StreamingError.Network("Timeout penyedia ${provider.providerId} (${remaining}ms)")
+                recordError(provider.providerId, lastError)
+                break
+            }
+
             val stream = result.getOrNull()
             if (stream != null) {
-                circuitBreaker.recordSuccess(provider.providerId)
-                urlCache.put(cacheKeyFor(request.trackId), stream)
-                MupaStreamingDiagnostics.recordTimeToAudio(
-                    label = request.title,
-                    providerId = provider.providerId,
-                    durationMs = System.currentTimeMillis() - startMs,
-                )
-                return Result.success(
-                    ResolutionOutcome(
-                        providerId = provider.providerId,
-                        stream = stream,
-                        fromCache = false,
-                    ),
-                )
+                return Result.success(finalizeSuccess(provider.providerId, stream, request, cacheKey, startMonoMs))
             }
 
             val err = result.exceptionOrNull()
             if (err != null) {
                 lastError = err
-                if (err !is StreamingError || err.tripsCircuitBreaker) {
-                    circuitBreaker.recordFailure(provider.providerId)
-                }
+                recordError(provider.providerId, err)
             }
         }
 
+        if (!attemptedAny && skippedAllDueToRateLimit && shortestRateLimitSec != null) {
+            return Result.failure(StreamingError.RateLimited(retryAfterSeconds = shortestRateLimitSec))
+        }
         return Result.failure(lastError)
-    }
-
-    private suspend fun resolveHedgedPair(
-        primary: StreamingAudioProvider,
-        secondary: StreamingAudioProvider,
-        request: StreamLookupRequest,
-        startMs: Long,
-    ): Pair<ResolutionOutcome?, Throwable?> = coroutineScope {
-        val primaryDeferred = async { primary.providerId to resolveWithRetry(primary, request) }
-        val earlyPrimary = select<Pair<String, Result<ResolvedStream>>?> {
-            primaryDeferred.onAwait { it }
-            async { delay(hedgeDelayMs) }.onAwait { null }
-        }
-        if (earlyPrimary != null) {
-            val stream = earlyPrimary.second.getOrNull()
-            if (stream != null) {
-                coroutineContext.cancelChildren()
-                return@coroutineScope finalizeSuccess(earlyPrimary.first, stream, request, startMs) to null
-            }
-            val primErr = earlyPrimary.second.exceptionOrNull()
-            recordError(earlyPrimary.first, primErr)
-            val secResult = resolveWithRetry(secondary, request)
-            val secStream = secResult.getOrNull()
-            coroutineContext.cancelChildren()
-            return@coroutineScope if (secStream != null) {
-                finalizeSuccess(secondary.providerId, secStream, request, startMs) to null
-            } else {
-                val secErr = secResult.exceptionOrNull()
-                recordError(secondary.providerId, secErr)
-                null to (primErr ?: secErr)
-            }
-        }
-
-        // Primary melewati hedgeDelayMs -> picu secondary secara hedged paralel
-        val secondaryDeferred = async { secondary.providerId to resolveWithRetry(secondary, request) }
-        val firstWinner = select<Pair<String, Result<ResolvedStream>>> {
-            primaryDeferred.onAwait { it }
-            secondaryDeferred.onAwait { it }
-        }
-        val firstStream = firstWinner.second.getOrNull()
-        if (firstStream != null) {
-            coroutineContext.cancelChildren()
-            return@coroutineScope finalizeSuccess(firstWinner.first, firstStream, request, startMs) to null
-        }
-        val firstErr = firstWinner.second.exceptionOrNull()
-        recordError(firstWinner.first, firstErr)
-
-        val other = if (firstWinner.first == primary.providerId) secondaryDeferred.await() else primaryDeferred.await()
-        val otherStream = other.second.getOrNull()
-        coroutineContext.cancelChildren()
-        if (otherStream != null) {
-            finalizeSuccess(other.first, otherStream, request, startMs) to null
-        } else {
-            val otherErr = other.second.exceptionOrNull()
-            recordError(other.first, otherErr)
-            null to (firstErr ?: otherErr)
-        }
     }
 
     private fun finalizeSuccess(
         providerId: String,
         stream: ResolvedStream,
         request: StreamLookupRequest,
-        startMs: Long,
+        cacheKey: String,
+        startMonoMs: Long,
     ): ResolutionOutcome {
         circuitBreaker.recordSuccess(providerId)
-        urlCache.put(cacheKeyFor(request.trackId), stream)
+        rateLimitedUntilMs.remove(providerId)
+        urlCache.put(cacheKey, stream)
+        val elapsedMs = (monotonicClockMs() - startMonoMs).coerceAtLeast(0L)
         MupaStreamingDiagnostics.recordTimeToAudio(
             label = request.title,
             providerId = providerId,
-            durationMs = System.currentTimeMillis() - startMs,
+            durationMs = elapsedMs,
         )
         return ResolutionOutcome(providerId = providerId, stream = stream, fromCache = false)
     }
 
     private fun recordError(providerId: String, err: Throwable?) {
         if (err == null || err is StreamingError.Unavailable) return
+        if (err is StreamingError.RateLimited) {
+            val clampedSeconds = (err.retryAfterSeconds ?: DEFAULT_RATE_LIMIT_SECONDS)
+                .coerceIn(MIN_RATE_LIMIT_SECONDS, MAX_RATE_LIMIT_SECONDS)
+            val jitterMs = jitterMsProvider().coerceIn(0L, MAX_RATE_LIMIT_JITTER_MS)
+            rateLimitedUntilMs[providerId] = monotonicClockMs() + clampedSeconds * 1_000L + jitterMs
+            return
+        }
         if (err !is StreamingError || err.tripsCircuitBreaker) {
             circuitBreaker.recordFailure(providerId)
         }
     }
 
-    private suspend fun resolveWithRetry(
-        provider: StreamingAudioProvider,
-        request: StreamLookupRequest,
-    ): Result<ResolvedStream> {
-        var attempt = 0
-        var lastResult: Result<ResolvedStream> = Result.failure(StreamingError.Unavailable())
-        while (attempt <= maxRetryPerProvider) {
-            lastResult = provider.resolveAudio(request)
-            if (lastResult.isSuccess) return lastResult
-            val err = lastResult.exceptionOrNull()
-            val retryable = err is StreamingError && err.isRetryable
-            if (!retryable || attempt == maxRetryPerProvider) {
-                return lastResult
-            }
-            val backoff = baseRetryDelayMs * (1L shl attempt)
-            delay(backoff)
-            attempt++
-        }
-        return lastResult
+    companion object {
+        const val DEFAULT_INTERACTIVE_BUDGET_MS: Long = 12_000L
+        const val DEFAULT_PRELOAD_BUDGET_MS: Long = 7_000L
+        const val LOSSLESS_MAX_BUDGET_MS: Long = 2_800L
+        const val DEFAULT_RATE_LIMIT_SECONDS: Long = 30L
+        const val MIN_RATE_LIMIT_SECONDS: Long = 5L
+        const val MAX_RATE_LIMIT_SECONDS: Long = 120L
+        const val MAX_RATE_LIMIT_JITTER_MS: Long = 2_000L
     }
 }

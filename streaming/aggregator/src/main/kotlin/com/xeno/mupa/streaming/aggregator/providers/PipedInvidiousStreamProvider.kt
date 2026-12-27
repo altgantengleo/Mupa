@@ -5,7 +5,10 @@ import com.xeno.mupa.streaming.api.AudioQualityPreference
 import com.xeno.mupa.streaming.api.StreamLookupRequest
 import com.xeno.mupa.streaming.api.StreamingAudioProvider
 import com.xeno.mupa.streaming.api.StreamingError
+import com.xeno.mupa.streaming.api.VerifiedStreamIdStore
 import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.monotonicMillis
+import com.xeno.mupa.streaming.api.remainingBudgetMs
 import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelChildren
@@ -63,58 +66,76 @@ class PipedInvidiousStreamProvider(
     }
 
     override suspend fun resolveAudio(request: StreamLookupRequest): Result<ResolvedStream> =
-        withContext(Dispatchers.IO) {
-            val directId = extractYouTubeVideoId(request.trackId)
-                ?: com.xeno.mupa.streaming.api.VerifiedStreamIdStore.get(request.trackId)
-            val videoId = directId ?: searchVideoIdViaPiped(request)
-                ?: return@withContext Result.failure(
-                    StreamingError.Unavailable("Video ID cocok tidak ditemukan di Piped/Invidious"),
-                )
+        resolveAudio(request, monotonicMillis() + DEFAULT_FALLBACK_BUDGET_MS)
 
-            // v4.0.0: Health-Ranked Parallel Race (batas total 3,8 dtk, instance mati langsung cooldown 10 menit!)
-            val healthyPiped = PIPED_INSTANCES.filter(::isHostHealthy).ifEmpty { PIPED_INSTANCES.take(2) }
-            val healthyInvidious = INVIDIOUS_INSTANCES.filter(::isHostHealthy).ifEmpty { INVIDIOUS_INSTANCES.take(1) }
+    override suspend fun resolveAudio(
+        request: StreamLookupRequest,
+        deadlineMs: Long,
+    ): Result<ResolvedStream> = withContext(Dispatchers.IO) {
+        val totalRemaining = remainingBudgetMs(deadlineMs)
+        if (totalRemaining <= 250L) {
+            return@withContext Result.failure(StreamingError.Network("Sisa budget tidak cukup untuk Piped/Invidious"))
+        }
 
-            val tasks: List<Pair<String, suspend () -> ResolvedStream?>> =
-                healthyPiped.take(2).map { host -> host to suspend { fetchFromPiped(host, videoId, request.quality) } } +
-                    healthyInvidious.take(2).map { host -> host to suspend { fetchFromInvidious(host, videoId, request.quality) } }
+        val directId = extractYouTubeVideoId(request.trackId)
+            ?: VerifiedStreamIdStore.getOrLoad(request.trackId)
+        val videoId = directId ?: run {
+            val searchBudget = minOf(2_200L, remainingBudgetMs(deadlineMs))
+            if (searchBudget <= 250L) null else withTimeoutOrNull(searchBudget) { searchVideoIdViaPiped(request) }
+        } ?: return@withContext Result.failure(
+            StreamingError.Unavailable("Video ID cocok tidak ditemukan di Piped/Invidious"),
+        )
 
-            val winner = withTimeoutOrNull(3_800L) {
-                coroutineScope {
-                    val channel = Channel<ResolvedStream?>(capacity = tasks.size)
-                    tasks.forEach { (host, fetcher) ->
-                        launch(Dispatchers.IO) {
-                            val res = fetcher()
-                            if (res != null) {
-                                markHostHealthy(host)
-                            } else {
-                                markHostFailed(host)
-                            }
-                            channel.trySend(res)
+        val raceBudget = minOf(3_800L, remainingBudgetMs(deadlineMs))
+        if (raceBudget <= 250L) {
+            return@withContext Result.failure(StreamingError.Network("Sisa budget tidak cukup untuk race Piped/Invidious"))
+        }
+
+        // v4.0.0 -> v8.2: Health-Ranked Parallel Race terikat sisa deadline tunggal
+        val healthyPiped = PIPED_INSTANCES.filter(::isHostHealthy).ifEmpty { PIPED_INSTANCES.take(2) }
+        val healthyInvidious = INVIDIOUS_INSTANCES.filter(::isHostHealthy).ifEmpty { INVIDIOUS_INSTANCES.take(1) }
+
+        val tasks: List<Pair<String, suspend () -> ResolvedStream?>> =
+            healthyPiped.take(2).map { host -> host to suspend { fetchFromPiped(host, videoId, request.quality) } } +
+                healthyInvidious.take(2).map { host -> host to suspend { fetchFromInvidious(host, videoId, request.quality) } }
+
+        val winner = withTimeoutOrNull(raceBudget) {
+            coroutineScope {
+                val channel = Channel<ResolvedStream?>(capacity = tasks.size)
+                tasks.forEach { (host, fetcher) ->
+                    launch(Dispatchers.IO) {
+                        val res = fetcher()
+                        if (res != null) {
+                            markHostHealthy(host)
+                        } else {
+                            markHostFailed(host)
                         }
+                        channel.trySend(res)
                     }
-                    var found: ResolvedStream? = null
-                    repeat(tasks.size) {
-                        val candidate = channel.receive()
-                        if (candidate != null && found == null) {
-                            found = candidate
-                            coroutineContext.cancelChildren()
-                            return@coroutineScope found
-                        }
-                    }
-                    found
                 }
-            }
-
-            if (winner != null) {
-                Result.success(winner)
-            } else {
-                Result.failure(StreamingError.Network("Seluruh instance fallback Piped/Invidious tidak merespons"))
+                var found: ResolvedStream? = null
+                repeat(tasks.size) {
+                    val candidate = channel.receive()
+                    if (candidate != null && found == null) {
+                        found = candidate
+                        coroutineContext.cancelChildren()
+                        return@coroutineScope found
+                    }
+                }
+                found
             }
         }
 
+        if (winner != null) {
+            Result.success(winner)
+        } else {
+            Result.failure(StreamingError.Network("Seluruh instance fallback Piped/Invidious tidak merespons"))
+        }
+    }
+
     private fun extractYouTubeVideoId(rawId: String): String? {
-        val cleaned = rawId.removePrefix("yt_").removePrefix("it_").trim()
+        if (rawId.startsWith("dz_") || rawId.startsWith("it_") || rawId.startsWith("au_")) return null
+        val cleaned = rawId.removePrefix("yt_").trim()
         return if (YT_ID_REGEX.matches(cleaned)) cleaned else null
     }
 
@@ -297,6 +318,7 @@ class PipedInvidiousStreamProvider(
     }
 
     private companion object {
+        const val DEFAULT_FALLBACK_BUDGET_MS = 5_000L
         const val HOST_COOLDOWN_MS = 10 * 60_000L
         val YT_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
         val ALT_VERSION_REGEX = Regex(

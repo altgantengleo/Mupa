@@ -8,9 +8,12 @@ import com.xeno.mupa.streaming.api.StreamLookupRequest
 import com.xeno.mupa.streaming.api.StreamingAudioProvider
 import com.xeno.mupa.streaming.api.StreamingError
 import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.monotonicMillis
+import com.xeno.mupa.streaming.api.remainingBudgetMs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -57,7 +60,13 @@ class MonochromeLosslessProvider(
         .retryOnConnectionFailure(false)
         .build()
 
-    override suspend fun resolveAudio(request: StreamLookupRequest): Result<ResolvedStream> {
+    override suspend fun resolveAudio(request: StreamLookupRequest): Result<ResolvedStream> =
+        resolveAudio(request, monotonicMillis() + MAX_LOSSLESS_BUDGET_MS)
+
+    override suspend fun resolveAudio(
+        request: StreamLookupRequest,
+        deadlineMs: Long,
+    ): Result<ResolvedStream> {
         if (!MupaHyperEngineConfig.effectiveLosslessFlacEnabled) {
             return Result.failure(StreamingError.Unavailable("Lossless FLAC tidak aktif"))
         }
@@ -65,24 +74,38 @@ class MonochromeLosslessProvider(
         if (query.isBlank()) {
             return Result.failure(StreamingError.Unavailable("Query pencarian FLAC kosong"))
         }
+        val budgetMs = minOf(MAX_LOSSLESS_BUDGET_MS, remainingBudgetMs(deadlineMs))
+        if (budgetMs <= 200L) {
+            return Result.failure(StreamingError.Network("Sisa budget tidak cukup untuk Lossless FLAC"))
+        }
 
         val endpoints = buildCandidateEndpoints()
         val token = MupaHyperEngineConfig.losslessBearerToken.trim()
-        var lastErr: Throwable = StreamingError.Unavailable("Tidak ada server Lossless FLAC yang merespons")
 
-        for (base in endpoints) {
-            // 1. Coba protokol HiFi-API (/search/?s= -> /track/?id=&quality=LOSSLESS)
-            val hifiResult = resolveViaHiFiApi(base, query, request, token)
-            if (hifiResult.isSuccess) return hifiResult
+        return withTimeoutOrNull(budgetMs) {
+            var lastErr: Throwable = StreamingError.Unavailable("Tidak ada server Lossless FLAC yang merespons")
+            for (base in endpoints) {
+                if (remainingBudgetMs(deadlineMs) <= 200L) break
+                // 1. Coba protokol HiFi-API (/search/?s= -> /track/?id=&quality=LOSSLESS)
+                val hifiResult = resolveViaHiFiApi(base, query, request, token)
+                if (hifiResult.isSuccess) return@withTimeoutOrNull hifiResult
+                val hifiErr = hifiResult.exceptionOrNull()
+                if (hifiErr is StreamingError.RateLimited) return@withTimeoutOrNull Result.failure(hifiErr)
 
-            // 2. Coba protokol Monochrome REST (/search/tracks?q= -> /track/{id})
-            val monoResult = resolveViaMonochromeRest(base, query, request, token)
-            if (monoResult.isSuccess) return monoResult
+                if (remainingBudgetMs(deadlineMs) <= 200L) {
+                    lastErr = hifiErr ?: lastErr
+                    break
+                }
+                // 2. Coba protokol Monochrome REST (/search/tracks?q= -> /track/{id})
+                val monoResult = resolveViaMonochromeRest(base, query, request, token)
+                if (monoResult.isSuccess) return@withTimeoutOrNull monoResult
+                val monoErr = monoResult.exceptionOrNull()
+                if (monoErr is StreamingError.RateLimited) return@withTimeoutOrNull Result.failure(monoErr)
 
-            lastErr = monoResult.exceptionOrNull() ?: hifiResult.exceptionOrNull() ?: lastErr
-        }
-
-        return Result.failure(lastErr)
+                lastErr = monoErr ?: hifiErr ?: lastErr
+            }
+            Result.failure(lastErr)
+        } ?: Result.failure(StreamingError.Network("Timeout Lossless FLAC (${budgetMs}ms)"))
     }
 
     /** Uji cepat server HiFi / Monochrome dari layar Pengaturan. */
@@ -286,7 +309,11 @@ class MonochromeLosslessProvider(
         return try {
             fastClient.newCall(reqBuilder.build()).awaitResponse().use { resp ->
                 if (resp.code == 429) {
-                    return Result.failure(StreamingError.RateLimited())
+                    return Result.failure(
+                        StreamingError.RateLimited(
+                            retryAfterSeconds = resp.header("Retry-After")?.toLongOrNull(),
+                        ),
+                    )
                 }
                 if (resp.code in 400..404) {
                     return Result.failure(StreamingError.Unavailable("HTTP ${resp.code}"))
@@ -335,6 +362,7 @@ class MonochromeLosslessProvider(
 
     companion object {
         const val PROVIDER_ID = "monochrome"
+        private const val MAX_LOSSLESS_BUDGET_MS: Long = 2_800L
         @Volatile
         var activeInstance: MonochromeLosslessProvider? = null
         val DEFAULT_ENDPOINTS = listOf(

@@ -4,6 +4,19 @@ import com.xeno.mupa.core.domain.ResolvedStream
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.LyricsLine
 import com.xeno.mupa.core.model.Track
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
+
+/** Jam monotonik lintas-JVM (tanpa ketergantungan Android) dalam milidetik untuk budget deadline tunggal. */
+fun monotonicMillis(): Long = System.nanoTime() / 1_000_000L
+
+/** Sisa waktu budget (ms) terhadap [deadlineMs] pada jam monotonik. */
+fun remainingBudgetMs(deadlineMs: Long, nowMs: Long = monotonicMillis()): Long =
+    (deadlineMs - nowMs).coerceAtLeast(0L)
 
 /**
  * Error bertipe untuk seluruh lapisan streaming Mupa agar fallback, retry,
@@ -24,7 +37,7 @@ sealed class StreamingError(
     class Unknown(message: String, cause: Throwable? = null) : StreamingError(message, cause)
 
     val isRetryable: Boolean
-        get() = this is Network || this is RateLimited
+        get() = this is Network
 
     val tripsCircuitBreaker: Boolean
         get() = this is Network || this is RateLimited || this is BotCheck || this is ParseError
@@ -50,6 +63,12 @@ interface StreamingAudioProvider {
     val supportsDirectTrackId: Boolean
 
     suspend fun resolveAudio(request: StreamLookupRequest): Result<ResolvedStream>
+
+    /** Resolusi sadar deadline tunggal (monotonic ms) agar seluruh tahap berbagi 1 budget waktu. */
+    suspend fun resolveAudio(
+        request: StreamLookupRequest,
+        deadlineMs: Long,
+    ): Result<ResolvedStream> = resolveAudio(request)
 }
 
 interface StreamingCatalogProvider {
@@ -114,30 +133,140 @@ interface ExtendedCollectionCatalogProvider {
 }
 
 /**
- * Cache thread-safe lintas modul (v4.1.0 — `:streaming:aggregator` <-> `:streaming:innertube`):
- * Menyimpan pemetaan terverifikasi `catalogTrackId (dz_/it_/au_) -> youtubeVideoId (11 char)` yang
- * sudah ditemukan saat pencarian / merge katalog sehingga pemutaran berlangsung 0ms re-search & 0% salah lagu.
+ * Kontrak persistensi lokal (Room) untuk pemetaan terverifikasi `catalogTrackId -> youtubeVideoId`.
+ */
+interface VerifiedStreamIdPersistence {
+    suspend fun get(trackId: String): String?
+    suspend fun put(trackId: String, videoId: String, matchScore: Float)
+    suspend fun remove(trackId: String)
+    suspend fun prune(maxEntries: Int, maxAgeMs: Long)
+}
+
+/**
+ * Cache thread-safe lintas modul (v4.1.0 -> v8.2.0 — `:streaming:aggregator` <-> `:streaming:innertube` <-> Room):
+ * Menyimpan pemetaan terverifikasi `catalogTrackId (dz_/it_/au_) -> youtubeVideoId (11 char)` di
+ * LRU memori terbatas (maks 2.000, evict 25% terlama) + write-through/read-through asinkron ke Room.
  */
 object VerifiedStreamIdStore {
-    private val map = java.util.concurrent.ConcurrentHashMap<String, String>()
+    const val MAX_MEMORY_ENTRIES: Int = 2_000
+    const val EVICT_BATCH_SIZE: Int = 500
+    const val DEFAULT_PERSISTENCE_MAX_ENTRIES: Int = 5_000
+    const val DEFAULT_PERSISTENCE_MAX_AGE_MS: Long = 90L * 24L * 60L * 60L * 1_000L
+
+    private val lock = Any()
+    private val lru = LinkedHashMap<String, String>(256, 0.75f, true)
+    private val pendingRemovals = HashSet<String>()
     private val ytIdRegex = Regex("""^[A-Za-z0-9_-]{11}$""")
+    private val writeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val writeCounter = AtomicInteger(0)
+
+    @Volatile
+    private var persistence: VerifiedStreamIdPersistence? = null
 
     fun isYouTubeVideoId(id: String): Boolean = ytIdRegex.matches(id)
 
-    fun get(catalogTrackId: String): String? = map[catalogTrackId]
+    fun attachPersistence(persistence: VerifiedStreamIdPersistence) {
+        this.persistence = persistence
+    }
 
-    fun put(catalogTrackId: String, videoId: String) {
+    fun detachPersistence() {
+        this.persistence = null
+        synchronized(lock) {
+            pendingRemovals.clear()
+        }
+    }
+
+    fun get(catalogTrackId: String): String? {
+        if (catalogTrackId.isBlank()) return null
+        return synchronized(lock) {
+            if (catalogTrackId in pendingRemovals) null else lru[catalogTrackId]
+        }
+    }
+
+    suspend fun getOrLoad(trackId: String): String? {
+        if (trackId.isBlank()) return null
+        synchronized(lock) {
+            if (trackId in pendingRemovals) return null
+            lru[trackId]?.let { return it }
+        }
+        val store = persistence ?: return null
+        val loaded = runSuspendCatching { store.get(trackId) }.getOrNull() ?: return null
+        if (!isYouTubeVideoId(loaded)) return null
+        synchronized(lock) {
+            if (trackId in pendingRemovals) return null
+            putInMemoryLocked(trackId, loaded)
+        }
+        return loaded
+    }
+
+    @JvmOverloads
+    fun put(catalogTrackId: String, videoId: String, matchScore: Float = 1.0f) {
         if (catalogTrackId.isBlank() || !isYouTubeVideoId(videoId)) return
-        if (map.size > 2_000) map.clear()
-        map[catalogTrackId] = videoId
+        synchronized(lock) {
+            pendingRemovals.remove(catalogTrackId)
+            putInMemoryLocked(catalogTrackId, videoId)
+        }
+        val store = persistence ?: return
+        val shouldPrune = writeCounter.incrementAndGet() % 100 == 0
+        writeScope.launch {
+            runSuspendCatching {
+                store.put(catalogTrackId, videoId, matchScore)
+                if (shouldPrune) {
+                    store.prune(DEFAULT_PERSISTENCE_MAX_ENTRIES, DEFAULT_PERSISTENCE_MAX_AGE_MS)
+                }
+            }
+        }
+    }
+
+    fun invalidate(trackId: String) {
+        if (trackId.isBlank()) return
+        val store = persistence
+        synchronized(lock) {
+            lru.remove(trackId)
+            if (store != null) pendingRemovals.add(trackId)
+        }
+        if (store != null) {
+            writeScope.launch {
+                try {
+                    runSuspendCatching { store.remove(trackId) }
+                } finally {
+                    synchronized(lock) {
+                        pendingRemovals.remove(trackId)
+                    }
+                }
+            }
+        }
     }
 
     fun remove(catalogTrackId: String) {
-        map.remove(catalogTrackId)
+        invalidate(catalogTrackId)
     }
 
+    fun size(): Int = synchronized(lock) { lru.size }
+
     fun clear() {
-        map.clear()
+        synchronized(lock) {
+            lru.clear()
+            pendingRemovals.clear()
+        }
+    }
+
+    suspend fun flushPendingWrites() {
+        val jobs = writeScope.coroutineContext[Job]?.children?.toList().orEmpty()
+        jobs.forEach { it.join() }
+    }
+
+    private fun putInMemoryLocked(catalogTrackId: String, videoId: String) {
+        lru[catalogTrackId] = videoId
+        if (lru.size > MAX_MEMORY_ENTRIES) {
+            val iterator = lru.entries.iterator()
+            var removed = 0
+            while (iterator.hasNext() && removed < EVICT_BATCH_SIZE) {
+                iterator.next()
+                iterator.remove()
+                removed++
+            }
+        }
     }
 }
 
@@ -160,6 +289,15 @@ object MupaStreamingDiagnostics {
 
     @Volatile
     var logger: ((String) -> Unit)? = null
+
+    /** Hook benchmark jaringan lokal (0-overhead saat null). */
+    @Volatile
+    var onNetBenchEvent: ((event: String, kv: String) -> Unit)? = null
+
+    fun emitNetBench(event: String, kv: String) {
+        val listener = onNetBenchEvent ?: return
+        listener.invoke(event, kv)
+    }
 
     private val lock = Any()
     private val samples = ArrayDeque<MetricSample>(64)

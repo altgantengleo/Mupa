@@ -2,7 +2,7 @@ package com.xeno.mupa.streaming.aggregator
 
 import com.xeno.mupa.core.model.SmartQueueFilter
 import com.xeno.mupa.core.model.Track
-import java.util.concurrent.ConcurrentHashMap
+import com.xeno.mupa.streaming.api.VerifiedStreamIdStore
 import kotlin.math.abs
 
 /**
@@ -10,13 +10,11 @@ import kotlin.math.abs
  * - Skor berdasarkan judul ternormalisasi + artis ternormalisasi + toleransi durasi +-3 detik.
  * - Penalti berat bila target bersih tetapi kandidat adalah versi alternatif (live/slowed/karaoke/remix).
  * - Bila skor < MIN_MATCH_SCORE (0.72), JANGAN memutar lagu yang salah!
- * - Menyimpan pemetaan terverifikasi di cache thread-safe (ConcurrentHashMap).
+ * - Seluruh pemetaan terverifikasi disimpan tunggal di [VerifiedStreamIdStore] (LRU + Room persistence).
  */
 object CrossProviderTrackMatcher {
     const val MIN_MATCH_SCORE: Float = 0.72f
     const val STRICT_DURATION_TOLERANCE_MS: Long = 3_000L
-
-    private val verifiedIdCache = ConcurrentHashMap<String, String>()
 
     data class MatchResult(
         val candidate: Track,
@@ -24,18 +22,21 @@ object CrossProviderTrackMatcher {
     )
 
     fun getCachedStreamId(catalogTrackId: String): String? =
-        verifiedIdCache[catalogTrackId] ?: com.xeno.mupa.streaming.api.VerifiedStreamIdStore.get(catalogTrackId)
+        VerifiedStreamIdStore.get(catalogTrackId)
 
-    fun cacheVerifiedMapping(catalogTrackId: String, streamTrackId: String) {
+    @JvmOverloads
+    fun cacheVerifiedMapping(
+        catalogTrackId: String,
+        streamTrackId: String,
+        matchScore: Float = 1.0f,
+    ) {
         if (catalogTrackId.isNotBlank() && streamTrackId.isNotBlank()) {
-            verifiedIdCache[catalogTrackId] = streamTrackId
-            com.xeno.mupa.streaming.api.VerifiedStreamIdStore.put(catalogTrackId, streamTrackId)
+            VerifiedStreamIdStore.put(catalogTrackId, streamTrackId, matchScore)
         }
     }
 
     fun clearCache() {
-        verifiedIdCache.clear()
-        com.xeno.mupa.streaming.api.VerifiedStreamIdStore.clear()
+        VerifiedStreamIdStore.clear()
     }
 
     fun scoreCandidate(
@@ -93,7 +94,7 @@ object CrossProviderTrackMatcher {
         }.maxByOrNull { it.score } ?: return null
 
         if (best.score < MIN_MATCH_SCORE) return null
-        cacheVerifiedMapping(targetTrackId, best.candidate.id)
+        cacheVerifiedMapping(targetTrackId, best.candidate.id, best.score)
         return best
     }
 

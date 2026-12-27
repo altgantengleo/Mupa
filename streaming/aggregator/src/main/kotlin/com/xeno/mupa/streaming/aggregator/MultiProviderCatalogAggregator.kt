@@ -131,18 +131,57 @@ object ProviderPrewarmer {
         "https://itunes.apple.com/search?term=a&limit=1",
     )
 
-    suspend fun prewarm(client: OkHttpClient) = withContext(Dispatchers.IO) {
-        coroutineScope {
-            warmUrls.map { url ->
-                launch {
-                    withTimeoutOrNull(3_000L) {
-                        runSuspendCatching {
-                            val req = Request.Builder().url(url).head().build()
-                            client.newCall(req).awaitResponse().close()
+    val hostCount: Int
+        get() = warmUrls.size
+
+    private const val MIN_PREWARM_INTERVAL_MS: Long = 10_000L
+    private val lastPrewarmMonoMs = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
+    private val inProgress = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    internal fun resetGuardForTest() {
+        lastPrewarmMonoMs.set(Long.MIN_VALUE)
+        inProgress.set(false)
+    }
+
+    suspend fun prewarm(client: OkHttpClient) {
+        prewarmIfEligible(client)
+    }
+
+    internal suspend fun prewarmIfEligible(
+        client: OkHttpClient,
+        nowMonoMs: Long = com.xeno.mupa.streaming.api.monotonicMillis(),
+    ): Boolean {
+        val prev = lastPrewarmMonoMs.get()
+        if (prev != Long.MIN_VALUE && (nowMonoMs - prev) < MIN_PREWARM_INTERVAL_MS) {
+            return false
+        }
+        if (!inProgress.compareAndSet(false, true)) {
+            return false
+        }
+        val prevAfter = lastPrewarmMonoMs.get()
+        if (prevAfter != Long.MIN_VALUE && (nowMonoMs - prevAfter) < MIN_PREWARM_INTERVAL_MS) {
+            inProgress.set(false)
+            return false
+        }
+        lastPrewarmMonoMs.set(nowMonoMs)
+        return try {
+            withContext(Dispatchers.IO) {
+                coroutineScope {
+                    warmUrls.map { url ->
+                        launch {
+                            withTimeoutOrNull(3_000L) {
+                                runSuspendCatching {
+                                    val req = Request.Builder().url(url).head().build()
+                                    client.newCall(req).awaitResponse().close()
+                                }
+                            }
                         }
                     }
                 }
             }
+            true
+        } finally {
+            inProgress.set(false)
         }
     }
 }

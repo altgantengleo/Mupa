@@ -6,22 +6,31 @@ import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.api.AudioQualityPreference
 import com.xeno.mupa.streaming.api.ExtendedCollectionCatalogProvider
+import com.xeno.mupa.streaming.api.MupaStreamingDiagnostics
 import com.xeno.mupa.streaming.api.RadioPage
 import com.xeno.mupa.streaming.api.RemoteAlbumItem
 import com.xeno.mupa.streaming.api.RemotePublicPlaylistItem
 import com.xeno.mupa.streaming.api.StreamLookupRequest
 import com.xeno.mupa.streaming.api.StreamingAudioProvider
 import com.xeno.mupa.streaming.api.StreamingCatalogProvider
-import com.xeno.mupa.streaming.api.awaitResponse
-import com.xeno.mupa.streaming.api.runSuspendCatching
 import com.xeno.mupa.streaming.api.StreamingError
 import com.xeno.mupa.streaming.api.StreamingRadioProvider
+import com.xeno.mupa.streaming.api.VerifiedStreamIdStore
+import com.xeno.mupa.streaming.api.awaitResponse
+import com.xeno.mupa.streaming.api.monotonicMillis
+import com.xeno.mupa.streaming.api.remainingBudgetMs
+import com.xeno.mupa.streaming.api.runSuspendCatching
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -34,8 +43,14 @@ import org.schabi.newpipe.extractor.downloader.Response as NpResponse
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.resume
+import kotlin.math.abs
 
 /**
  * Klien InnerTube Mupa (guest mode, tanpa login/cookie).
@@ -44,6 +59,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class InnerTubeProvider(
     private val httpClient: OkHttpClient = defaultHttpClient(),
+    private val monotonicClockMs: () -> Long = ::monotonicMillis,
 ) : StreamingAudioProvider, StreamingCatalogProvider, StreamingRadioProvider, ExtendedCollectionCatalogProvider {
 
     override val providerId: String = "innertube"
@@ -51,14 +67,20 @@ class InnerTubeProvider(
     override val catalogPriority: Int = 30
     override val supportsDirectTrackId: Boolean = true
 
+    /** Provider epoch jaringan dari NetworkStateCoordinator untuk melewati probe 1 KB duplikat. */
+    @Volatile
+    var networkEpochProvider: () -> Long = { 0L }
+
     private data class CachedVisitor(val visitorData: String, val expiresAtMs: Long)
 
     private val visitorCache = ConcurrentHashMap<String, CachedVisitor>()
-    private val crossMatchVideoIdCache = ConcurrentHashMap<String, String>()
 
     // Ingat profil klien tercepat yang terakhir berhasil agar lagu berikutnya tidak buang waktu coba klien gagal
     @Volatile
     private var preferredStreamProfileId: String? = null
+
+    // Profil yang sudah terverifikasi playable di networkEpoch saat ini (lewati probe 1 KB berulang)
+    private val provenProfileEpochs = ConcurrentHashMap<String, Long>()
 
     // Cooldown sementara untuk profil yang baru saja stall/403 agar retry langsung berpindah ke klien/edge CDN lain
     private val demotedProfilesUntilMs = ConcurrentHashMap<String, Long>()
@@ -457,12 +479,11 @@ class InnerTubeProvider(
     suspend fun getRelatedTracksForSeed(seedTrack: Track, limit: Int = 14): List<Track> = withContext(Dispatchers.IO) {
         val videoId = when {
             isLikelyYouTubeVideoId(seedTrack.id) -> seedTrack.id
-            else -> com.xeno.mupa.streaming.api.VerifiedStreamIdStore.get(seedTrack.id)
-                ?: crossMatchVideoIdCache[seedTrack.id]
+            else -> VerifiedStreamIdStore.getOrLoad(seedTrack.id)
                 ?: run {
                     val q = "${seedTrack.artistName} ${seedTrack.title}".trim()
-                    val fast = searchSongsFast(q, limit = 6)
-                    val matched = pickRankedStrictMatches(
+                    val fast = searchSongsFast(q, limit = 6).getOrDefault(emptyList())
+                    val matched = pickRankedStrictMatchesScored(
                         StreamLookupRequest(
                             trackId = seedTrack.id,
                             title = seedTrack.title,
@@ -473,10 +494,9 @@ class InnerTubeProvider(
                         maxCandidates = 1,
                     ).firstOrNull()
                     if (matched != null) {
-                        crossMatchVideoIdCache[seedTrack.id] = matched.id
-                        com.xeno.mupa.streaming.api.VerifiedStreamIdStore.put(seedTrack.id, matched.id)
+                        VerifiedStreamIdStore.put(seedTrack.id, matched.first.id, matched.second)
                     }
-                    matched?.id
+                    matched?.first?.id
                 }
         } ?: return@withContext emptyList()
 
@@ -503,14 +523,14 @@ class InnerTubeProvider(
     }
 
     fun invalidateVideoMatch(trackId: String) {
-        crossMatchVideoIdCache.remove(trackId)
-        com.xeno.mupa.streaming.api.VerifiedStreamIdStore.remove(trackId)
+        VerifiedStreamIdStore.invalidate(trackId)
     }
 
     /** Dipanggil bila ExoPlayer menemui HTTP 403/410 agar resolusi berikutnya memverifikasi ulang profil klien. */
     fun clearPreferredProfile() {
         val prev = preferredStreamProfileId
         preferredStreamProfileId = null
+        provenProfileEpochs.clear()
         if (!prev.isNullOrBlank()) {
             demotedProfilesUntilMs[prev] = System.currentTimeMillis() + PROFILE_DEMOTE_COOLDOWN_MS
         }
@@ -526,6 +546,7 @@ class InnerTubeProvider(
         val current = preferredStreamProfileId ?: InnerTubeProfiles.STREAM_WALK_ORDER.firstOrNull()?.id
         preferredStreamProfileId = null
         if (!current.isNullOrBlank()) {
+            provenProfileEpochs.remove(current)
             demotedProfilesUntilMs[current] = System.currentTimeMillis() + PROFILE_DEMOTE_COOLDOWN_MS
             val prefix = "$current:"
             visitorCache.keys.filter { it == current || it.startsWith(prefix) }.forEach { visitorCache.remove(it) }
@@ -554,7 +575,11 @@ class InnerTubeProvider(
     }
 
     /** Pencarian cepat 1-request khusus shelf Lagu resmi untuk pemetaan cepat audio (hemat 50% traffic InnerTube). */
-    private suspend fun searchSongsFast(query: String, limit: Int): List<Track> {
+    private suspend fun searchSongsFast(
+        query: String,
+        limit: Int,
+        reqCount: AtomicInteger? = null,
+    ): Result<List<Track>> {
         val cleanedQuery = query.replace(Regex("""\s*[-–—|/]+\s*"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
@@ -564,10 +589,31 @@ class InnerTubeProvider(
             put("query", cleanedQuery)
             put("params", SONGS_FILTER_PARAMS)
         }
-        return postInnerTube(InnerTubeProfiles.WEB_REMIX, "search", withFilter.toString())
+        return postInnerTube(InnerTubeProfiles.WEB_REMIX, "search", withFilter.toString(), reqCount = reqCount)
             .fold(
-                onSuccess = { InnerTubeParser.parseSearchTracks(it, limit).getOrDefault(emptyList()) },
-                onFailure = { emptyList() },
+                onSuccess = { Result.success(InnerTubeParser.parseSearchTracks(it, limit).getOrDefault(emptyList())) },
+                onFailure = { Result.failure(it) },
+            )
+    }
+
+    /** Pencarian fallback 1-request tanpa filter shelf (hanya dipanggil bila searchSongsFast 0 hasil & budget cukup). */
+    private suspend fun searchBroadFast(
+        query: String,
+        limit: Int,
+        reqCount: AtomicInteger? = null,
+    ): Result<List<Track>> {
+        val cleanedQuery = query.replace(Regex("""\s*[-–—|/]+\s*"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .ifEmpty { query.trim() }
+        val plainBody = buildJsonObject {
+            put("context", InnerTubeProfiles.WEB_REMIX.buildContextJson())
+            put("query", cleanedQuery)
+        }
+        return postInnerTube(InnerTubeProfiles.WEB_REMIX, "search", plainBody.toString(), reqCount = reqCount)
+            .fold(
+                onSuccess = { Result.success(InnerTubeParser.parseSearchTracks(it, limit).getOrDefault(emptyList())) },
+                onFailure = { Result.failure(it) },
             )
     }
 
@@ -620,143 +666,407 @@ class InnerTubeProvider(
         Result.success(text)
     }
 
+    private data class SingleVideoOutcome(
+        val stream: ResolvedStream,
+        val videoLengthSeconds: Long,
+        val profileId: String,
+    )
+
+    private sealed interface ProfileAttemptResult {
+        data class Success(
+            val stream: ResolvedStream,
+            val videoLengthSeconds: Long,
+            val profileId: String,
+        ) : ProfileAttemptResult
+
+        data class Mismatch(val error: StreamingError.Unavailable) : ProfileAttemptResult
+
+        data class Failed(
+            val error: Throwable,
+            val isUnplayable: Boolean,
+        ) : ProfileAttemptResult
+    }
+
+    private fun remainingMs(deadlineMs: Long): Long = remainingBudgetMs(deadlineMs, monotonicClockMs())
+
     override suspend fun resolveAudio(request: StreamLookupRequest): Result<ResolvedStream> =
-        withContext(Dispatchers.IO) {
-            var lastError: Throwable = StreamingError.Unavailable("Semua klien InnerTube gagal")
-            val triedVideoIds = HashSet<String>()
+        resolveAudio(request, monotonicClockMs() + DEFAULT_RESOLVE_BUDGET_MS)
 
-            suspend fun tryResolveCandidateIds(ids: Collection<String>, verifyVideoMeta: Boolean): ResolvedStream? {
-                for (videoId in ids) {
-                    if (!triedVideoIds.add(videoId)) continue
-                    val streamResult = resolveSingleVideoId(videoId, request, verifyVideoMeta = verifyVideoMeta)
-                    val resolved = streamResult.getOrNull()
-                    if (resolved != null) {
-                        if (!isLikelyYouTubeVideoId(request.trackId)) {
-                            crossMatchVideoIdCache[request.trackId] = videoId
-                            com.xeno.mupa.streaming.api.VerifiedStreamIdStore.put(request.trackId, videoId)
-                        }
-                        return resolved
-                    }
-                    val err = streamResult.exceptionOrNull()
-                    if (err != null) lastError = err
-                    // Hapus dari cache jika videoId lama ternyata sudah tidak tersedia/terblokir/mismatch
-                    if (crossMatchVideoIdCache[request.trackId] == videoId) {
-                        crossMatchVideoIdCache.remove(request.trackId)
-                    }
-                    if (com.xeno.mupa.streaming.api.VerifiedStreamIdStore.get(request.trackId) == videoId) {
-                        com.xeno.mupa.streaming.api.VerifiedStreamIdStore.remove(request.trackId)
-                    }
-                }
-                return null
-            }
+    override suspend fun resolveAudio(
+        request: StreamLookupRequest,
+        deadlineMs: Long,
+    ): Result<ResolvedStream> = withContext(Dispatchers.IO) {
+        val startMonoMs = monotonicClockMs()
+        val reqCount = AtomicInteger(0)
+        var lastError: Throwable = StreamingError.Unavailable("Semua klien InnerTube gagal")
+        val triedVideoIds = HashSet<String>()
 
-            // 0. Jalur super-cepat: bila trackId sudah videoId YouTube atau sudah ada di VerifiedStreamIdStore/cache,
-            //    langsung resolve TANPA memanggil searchTracks (hemat 400–1200ms per lagu!).
-            if (isLikelyYouTubeVideoId(request.trackId)) {
-                tryResolveCandidateIds(listOf(request.trackId), verifyVideoMeta = false)
-                    ?.let { return@withContext Result.success(it) }
+        fun emitBench(videoId: String?, resolvedLenSec: Long, matchResult: String) {
+            val durDeltaMs = if (request.durationMs > 0L && resolvedLenSec > 0L) {
+                abs(request.durationMs - resolvedLenSec * 1_000L)
             } else {
-                val cachedId = com.xeno.mupa.streaming.api.VerifiedStreamIdStore.get(request.trackId)
-                    ?: crossMatchVideoIdCache[request.trackId]
-                cachedId?.let { vid ->
-                    tryResolveCandidateIds(listOf(vid), verifyVideoMeta = true)
-                        ?.let { return@withContext Result.success(it) }
-                }
+                -1L
             }
-
-            // 1. Kumpulkan kandidat videoId: pakai searchSongsFast (1 request!) dulu.
-            //    Jika strict match kosong karena lintas aksara (mis. Deezer "George Lam - Gan Ai Gan Zuo" vs
-            //    YouTube Music "林子祥 - 敢愛敢做", atau J-Pop/K-Pop romanisasi vs Kanji/Hangul), langsung pakai
-            //    peringkat teratas YouTube Music yang durasinya cocok (hemat 3-5 detik pencarian ulang sia-sia!).
-            val candidateVideoIds = LinkedHashSet<String>()
-            val primaryQuery = "${request.artistName} ${request.title}".trim()
-            val fastCandidates = searchSongsFast(primaryQuery, limit = 8)
-            pickRankedStrictMatches(request, fastCandidates, maxCandidates = 4).forEach {
-                candidateVideoIds.add(it.id)
-            }
-            if (candidateVideoIds.isEmpty() && fastCandidates.isNotEmpty()) {
-                pickCrossScriptFallbackMatches(request, fastCandidates, maxCandidates = 3).forEach {
-                    candidateVideoIds.add(it.id)
-                }
-            }
-            if (candidateVideoIds.isEmpty()) {
-                val broadCandidates = searchTracks(primaryQuery, limit = 10).getOrDefault(emptyList())
-                pickRankedStrictMatches(request, broadCandidates, maxCandidates = 4).forEach {
-                    candidateVideoIds.add(it.id)
-                }
-                if (candidateVideoIds.isEmpty() && broadCandidates.isNotEmpty()) {
-                    pickCrossScriptFallbackMatches(request, broadCandidates, maxCandidates = 3).forEach {
-                        candidateVideoIds.add(it.id)
-                    }
-                }
-            }
-
-            if (candidateVideoIds.isEmpty()) {
-                val fallbackAudioCandidates = searchSongsFast("${request.artistName} ${request.title} official audio", limit = 6)
-                pickRankedStrictMatches(request, fallbackAudioCandidates, maxCandidates = 3).forEach {
-                    candidateVideoIds.add(it.id)
-                }
-                if (candidateVideoIds.isEmpty() && fallbackAudioCandidates.isNotEmpty()) {
-                    pickCrossScriptFallbackMatches(request, fallbackAudioCandidates, maxCandidates = 2).forEach {
-                        candidateVideoIds.add(it.id)
-                    }
-                }
-            }
-
-            if (candidateVideoIds.isEmpty()) {
-                return@withContext Result.failure(
-                    StreamingError.Unavailable(
-                        "Tidak ditemukan audio cocok untuk \"${request.title}\" - ${request.artistName}",
-                    ),
-                )
-            }
-
-            tryResolveCandidateIds(candidateVideoIds, verifyVideoMeta = true)?.let { return@withContext Result.success(it) }
-
-            // 2. Fallback pencarian kedua ("audio") jika semua video kandidat awal tidak tersedia di wilayah pengguna
-            if (request.title.isNotBlank()) {
-                val secondaryQuery = "${request.artistName} ${request.title} audio".trim()
-                val extraCandidates = searchSongsFast(secondaryQuery, limit = 8)
-                val extraIds = pickRankedStrictMatches(request, extraCandidates, maxCandidates = 3)
-                    .ifEmpty { pickCrossScriptFallbackMatches(request, extraCandidates, maxCandidates = 2) }
-                    .map { it.id }
-                    .filterNot { it in triedVideoIds }
-                tryResolveCandidateIds(extraIds, verifyVideoMeta = true)?.let { return@withContext Result.success(it) }
-            }
-
-            Result.failure(lastError)
+            val elapsedMs = (monotonicClockMs() - startMonoMs).coerceAtLeast(0L)
+            MupaStreamingDiagnostics.emitNetBench(
+                "RESOLVE_MATCH",
+                "trackId=${request.trackId} videoId=${videoId ?: "none"} reqCount=${reqCount.get()} durDeltaMs=$durDeltaMs matchResult=$matchResult elapsedMs=$elapsedMs",
+            )
         }
+
+        // 0. Jalur super-cepat (0 search request): ID YouTube langsung atau mapping terverifikasi di LRU/Room
+        if (isLikelyYouTubeVideoId(request.trackId)) {
+            triedVideoIds.add(request.trackId)
+            val directRes = resolveSingleVideoId(
+                videoId = request.trackId,
+                request = request,
+                verifyVideoMeta = false,
+                deadlineMs = deadlineMs,
+                reqCount = reqCount,
+            )
+            val ok = directRes.getOrNull()
+            if (ok != null) {
+                emitBench(request.trackId, ok.videoLengthSeconds, "direct_hit")
+                return@withContext Result.success(ok.stream)
+            }
+            val err = directRes.exceptionOrNull()
+            if (err is StreamingError.RateLimited) {
+                emitBench(request.trackId, 0L, "rate_limited")
+                return@withContext Result.failure(err)
+            }
+            if (err != null) lastError = err
+            if (request.title.isBlank()) {
+                emitBench(request.trackId, 0L, "direct_failed")
+                return@withContext Result.failure(lastError)
+            }
+        } else {
+            val cachedId = VerifiedStreamIdStore.getOrLoad(request.trackId)
+            if (cachedId != null) {
+                triedVideoIds.add(cachedId)
+                val cachedRes = resolveSingleVideoId(
+                    videoId = cachedId,
+                    request = request,
+                    verifyVideoMeta = true,
+                    deadlineMs = deadlineMs,
+                    reqCount = reqCount,
+                )
+                val ok = cachedRes.getOrNull()
+                if (ok != null) {
+                    emitBench(cachedId, ok.videoLengthSeconds, "verified_cache_hit")
+                    return@withContext Result.success(ok.stream)
+                }
+                val err = cachedRes.exceptionOrNull()
+                if (err is StreamingError.RateLimited) {
+                    emitBench(cachedId, 0L, "rate_limited")
+                    return@withContext Result.failure(err)
+                }
+                if (err != null) lastError = err
+                // Invalidasi mapping basi bila videoDetails mismatch atau tidak tersedia/geo-blocked
+                if (err is StreamingError.Unavailable || err is StreamingError.GeoBlocked) {
+                    VerifiedStreamIdStore.invalidate(request.trackId)
+                }
+            }
+        }
+
+        // 1. Pencarian kandidat terikat budget (maks 1 searchSongsFast + maks 1 fallback broad jika > 4s tersisa)
+        val remSearch1 = remainingMs(deadlineMs)
+        if (remSearch1 <= MIN_STEP_BUDGET_MS) {
+            emitBench(null, 0L, "deadline_exceeded")
+            return@withContext Result.failure(lastError)
+        }
+
+        val primaryQuery = "${request.artistName} ${request.title}".trim()
+        if (primaryQuery.isBlank()) {
+            emitBench(null, 0L, "empty_query")
+            return@withContext Result.failure(lastError)
+        }
+
+        val rankedCandidates = ArrayList<Pair<Track, Float>>(MAX_SEARCH_CANDIDATES)
+        val fastResult = withTimeoutOrNull(minOf(SEARCH_FAST_TIMEOUT_MS, remSearch1)) {
+            searchSongsFast(primaryQuery, limit = 8, reqCount = reqCount)
+        }
+        val fastErr = fastResult?.exceptionOrNull()
+        if (fastErr is StreamingError.RateLimited) {
+            emitBench(null, 0L, "rate_limited")
+            return@withContext Result.failure(fastErr)
+        }
+        val fastList = fastResult?.getOrDefault(emptyList()).orEmpty()
+        pickRankedStrictMatchesScored(request, fastList, maxCandidates = MAX_SEARCH_CANDIDATES).forEach {
+            rankedCandidates.add(it)
+        }
+        if (rankedCandidates.isEmpty() && fastList.isNotEmpty()) {
+            pickCrossScriptFallbackMatches(request, fastList, maxCandidates = MAX_SEARCH_CANDIDATES).forEach {
+                rankedCandidates.add(it to 0.72f)
+            }
+        }
+
+        // Fallback maks 1 broad search HANYA bila 0 strict/cross-script match dan sisa budget > 4.000 ms
+        val remSearch2 = remainingMs(deadlineMs)
+        if (rankedCandidates.isEmpty() && remSearch2 > BROAD_FALLBACK_MIN_REMAINING_MS) {
+            val broadResult = withTimeoutOrNull(minOf(SEARCH_FAST_TIMEOUT_MS, remSearch2)) {
+                searchBroadFast(primaryQuery, limit = 8, reqCount = reqCount)
+            }
+            val broadErr = broadResult?.exceptionOrNull()
+            if (broadErr is StreamingError.RateLimited) {
+                emitBench(null, 0L, "rate_limited")
+                return@withContext Result.failure(broadErr)
+            }
+            val broadList = broadResult?.getOrDefault(emptyList()).orEmpty()
+            pickRankedStrictMatchesScored(request, broadList, maxCandidates = MAX_SEARCH_CANDIDATES).forEach {
+                rankedCandidates.add(it)
+            }
+            if (rankedCandidates.isEmpty() && broadList.isNotEmpty()) {
+                pickCrossScriptFallbackMatches(request, broadList, maxCandidates = MAX_SEARCH_CANDIDATES).forEach {
+                    rankedCandidates.add(it to 0.72f)
+                }
+            }
+        }
+
+        val topCandidates = rankedCandidates.distinctBy { it.first.id }.take(MAX_SEARCH_CANDIDATES)
+        if (topCandidates.isEmpty()) {
+            emitBench(null, 0L, "no_match")
+            return@withContext Result.failure(
+                StreamingError.Unavailable(
+                    "Tidak ditemukan audio cocok untuk \"${request.title}\" - ${request.artistName}",
+                ),
+            )
+        }
+
+        // 2. Resolve maks 2 kandidat teratas (wajib lulus post-resolve isPlayerVideoDetailsCompatible)
+        for ((candTrack, matchScore) in topCandidates) {
+            if (!triedVideoIds.add(candTrack.id)) continue
+            if (remainingMs(deadlineMs) <= MIN_STEP_BUDGET_MS) break
+            val streamResult = resolveSingleVideoId(
+                videoId = candTrack.id,
+                request = request,
+                verifyVideoMeta = true,
+                deadlineMs = deadlineMs,
+                reqCount = reqCount,
+            )
+            val ok = streamResult.getOrNull()
+            if (ok != null) {
+                if (!isLikelyYouTubeVideoId(request.trackId)) {
+                    VerifiedStreamIdStore.put(request.trackId, candTrack.id, matchScore)
+                }
+                emitBench(candTrack.id, ok.videoLengthSeconds, "matched")
+                return@withContext Result.success(ok.stream)
+            }
+            val err = streamResult.exceptionOrNull()
+            if (err is StreamingError.RateLimited) {
+                emitBench(candTrack.id, 0L, "rate_limited")
+                return@withContext Result.failure(err)
+            }
+            if (err != null) lastError = err
+        }
+
+        emitBench(null, 0L, "failed")
+        Result.failure(lastError)
+    }
 
     private suspend fun resolveSingleVideoId(
         videoId: String,
         request: StreamLookupRequest,
         verifyVideoMeta: Boolean = false,
-    ): Result<ResolvedStream> {
+        deadlineMs: Long = monotonicClockMs() + DEFAULT_RESOLVE_BUDGET_MS,
+        reqCount: AtomicInteger = AtomicInteger(0),
+    ): Result<SingleVideoOutcome> {
         var lastError: Throwable = StreamingError.Unavailable("Video tidak tersedia")
-        val preferredId = preferredStreamProfileId
-        val walkOrder = buildProfileWalkOrder()
+        val nowWall = System.currentTimeMillis()
+        val walkOrder = buildProfileWalkOrder(nowWall)
+        val nonDemoted = walkOrder.filter { (demotedProfilesUntilMs[it.id] ?: 0L) <= nowWall }
+            .ifEmpty { walkOrder.take(2) }
 
         val effectiveQuality = if (MupaHyperEngineConfig.effectiveDataSaverEnabled) {
-            com.xeno.mupa.streaming.api.AudioQualityPreference.LOW
+            AudioQualityPreference.LOW
         } else {
             request.quality
         }
 
         var unplayableCount = 0
-        for (profile in walkOrder) {
-            // Selalu kirim visitorData untuk klien native (termasuk VISIONOS) agar stream tidak diputus HTTP 403 di tengah lagu!
-            // Sudah dipra-hangatkan di MupaApplication.onCreate() sehingga 0ms saat putar lagu.
+        val preferredId = preferredStreamProfileId
+        val preferredProfile = preferredId?.let { id -> nonDemoted.firstOrNull { it.id == id } }
+
+        // A. Jika preferredStreamProfileId aktif & tidak demoted, coba 1x lebih dulu (min(3000ms, remainingMs))
+        if (preferredProfile != null) {
+            val prefBudget = minOf(PREFERRED_PROFILE_TIMEOUT_MS, remainingMs(deadlineMs))
+            if (prefBudget > MIN_STEP_BUDGET_MS) {
+                when (
+                    val res = attemptProfile(
+                        profile = preferredProfile,
+                        videoId = videoId,
+                        request = request,
+                        verifyVideoMeta = verifyVideoMeta,
+                        effectiveQuality = effectiveQuality,
+                        timeoutMs = prefBudget,
+                        reqCount = reqCount,
+                    )
+                ) {
+                    is ProfileAttemptResult.Success -> {
+                        return Result.success(SingleVideoOutcome(res.stream, res.videoLengthSeconds, res.profileId))
+                    }
+                    is ProfileAttemptResult.Mismatch -> {
+                        return Result.failure(res.error)
+                    }
+                    is ProfileAttemptResult.Failed -> {
+                        if (res.error is StreamingError.RateLimited) {
+                            return Result.failure(res.error)
+                        }
+                        lastError = res.error
+                        if (res.isUnplayable) unplayableCount++
+                    }
+                }
+            }
+        }
+
+        // B. Balapan paralel terbatas (maks 2 profil non-demoted, graceMs = 550ms, loser langsung dibatalkan!)
+        val raceProfiles = nonDemoted.filterNot { it.id == preferredProfile?.id }.take(2)
+        val raceBudget = minOf(PROFILE_RACE_TIMEOUT_MS, remainingMs(deadlineMs))
+        if (raceProfiles.size == 1 && raceBudget > MIN_STEP_BUDGET_MS) {
+            when (
+                val res = attemptProfile(
+                    profile = raceProfiles[0],
+                    videoId = videoId,
+                    request = request,
+                    verifyVideoMeta = verifyVideoMeta,
+                    effectiveQuality = effectiveQuality,
+                    timeoutMs = raceBudget,
+                    reqCount = reqCount,
+                )
+            ) {
+                is ProfileAttemptResult.Success -> {
+                    return Result.success(SingleVideoOutcome(res.stream, res.videoLengthSeconds, res.profileId))
+                }
+                is ProfileAttemptResult.Mismatch -> {
+                    return Result.failure(res.error)
+                }
+                is ProfileAttemptResult.Failed -> {
+                    if (res.error is StreamingError.RateLimited) {
+                        return Result.failure(res.error)
+                    }
+                    lastError = res.error
+                    if (res.isUnplayable) unplayableCount++
+                }
+            }
+        } else if (raceProfiles.size == 2 && raceBudget > MIN_STEP_BUDGET_MS) {
+            val raceResult = raceTwoWithGrace(
+                graceMs = PROFILE_RACE_GRACE_MS,
+                budgetMs = raceBudget,
+                isImmediateAbort = { it is StreamingError.RateLimited || it is VideoMetaMismatchSentinel },
+                primary = {
+                    profileResultToResult(
+                        attemptProfile(
+                            profile = raceProfiles[0],
+                            videoId = videoId,
+                            request = request,
+                            verifyVideoMeta = verifyVideoMeta,
+                            effectiveQuality = effectiveQuality,
+                            timeoutMs = raceBudget,
+                            reqCount = reqCount,
+                        ),
+                    )
+                },
+                secondary = {
+                    profileResultToResult(
+                        attemptProfile(
+                            profile = raceProfiles[1],
+                            videoId = videoId,
+                            request = request,
+                            verifyVideoMeta = verifyVideoMeta,
+                            effectiveQuality = effectiveQuality,
+                            timeoutMs = raceBudget,
+                            reqCount = reqCount,
+                        ),
+                    )
+                },
+            )
+
+            val winner = raceResult.winner
+            if (winner != null) {
+                return Result.success(winner)
+            }
+
+            for (err in raceResult.errors) {
+                if (err is VideoMetaMismatchSentinel) {
+                    return Result.failure(err.error)
+                }
+                if (err is StreamingError.RateLimited) {
+                    return Result.failure(err)
+                }
+                lastError = err
+                if (err is StreamingError.Unavailable || err is StreamingError.GeoBlocked) {
+                    unplayableCount++
+                }
+            }
+        }
+
+        if (unplayableCount >= 2) {
+            return Result.failure(lastError)
+        }
+
+        // C. Fallback NewPipe cancellable strictly dalam sisa budget (>= 2.000 ms)
+        val remForNewPipe = remainingMs(deadlineMs)
+        if (remForNewPipe < MIN_NEWPIPE_BUDGET_MS) {
+            return Result.failure(lastError)
+        }
+
+        val npRes = resolveWithNewPipe(
+            videoId = videoId,
+            quality = effectiveQuality,
+            budgetMs = remForNewPipe,
+            reqCount = reqCount,
+        )
+        return npRes.fold(
+            onSuccess = { npStream ->
+                val remProbe = remainingMs(deadlineMs)
+                if (remProbe <= MIN_STEP_BUDGET_MS) {
+                    Result.success(SingleVideoOutcome(npStream, 0L, "newpipe"))
+                } else {
+                    val playable = withTimeoutOrNull(minOf(2_500L, remProbe)) {
+                        verifyStreamPlayable(npStream, reqCount)
+                    } == true
+                    if (playable) {
+                        Result.success(SingleVideoOutcome(npStream, 0L, "newpipe"))
+                    } else {
+                        Result.failure(StreamingError.BotCheck("Stream NewPipe ditolak HTTP 403"))
+                    }
+                }
+            },
+            onFailure = { npErr ->
+                Result.failure(if (lastError is StreamingError) lastError else npErr)
+            },
+        )
+    }
+
+    private class VideoMetaMismatchSentinel(val error: StreamingError.Unavailable) : Exception(error.message)
+
+    private fun profileResultToResult(attempt: ProfileAttemptResult): Result<SingleVideoOutcome> =
+        when (attempt) {
+            is ProfileAttemptResult.Success -> Result.success(
+                SingleVideoOutcome(attempt.stream, attempt.videoLengthSeconds, attempt.profileId),
+            )
+            is ProfileAttemptResult.Mismatch -> Result.failure(VideoMetaMismatchSentinel(attempt.error))
+            is ProfileAttemptResult.Failed -> Result.failure(attempt.error)
+        }
+
+    private suspend fun attemptProfile(
+        profile: InnerTubeClientProfile,
+        videoId: String,
+        request: StreamLookupRequest,
+        verifyVideoMeta: Boolean,
+        effectiveQuality: AudioQualityPreference,
+        timeoutMs: Long,
+        reqCount: AtomicInteger,
+    ): ProfileAttemptResult {
+        val result = withTimeoutOrNull(timeoutMs) {
             val visitorData = if (!profile.isNativeApp && !InnerTubeAuthConfig.visitorData.isNullOrBlank()) {
                 InnerTubeAuthConfig.visitorData
             } else if (profile.ownVisitorId) {
-                getOrFetchVisitorData(profile)
+                getOrFetchVisitorData(profile, reqCount)
             } else {
                 null
             }
             val poToken = if (!profile.isNativeApp) InnerTubeAuthConfig.activePoToken() else null
             val payload = buildJsonObject {
-                // v5.4.0 Multi-Regional: pakai hl="en" khusus di /player (sambil tetap mempertahankan gl=activeRegion.gl!)
-                // agar playabilityStatus.reason & videoDetails selalu seragam lintas semua region (JP/KR/CN/IN/ID/US).
                 put("context", profile.buildContextJson(hl = "en", visitorData = visitorData))
                 put("videoId", videoId)
                 put("contentCheckOk", true)
@@ -769,7 +1079,13 @@ class InnerTubeProvider(
                 }
             }
             val streamHeaders = profile.buildStreamHeaders()
-            val raw = postInnerTube(profile, "player", payload.toString(), visitorData = visitorData)
+            val raw = postInnerTube(
+                profile = profile,
+                endpoint = "player",
+                jsonBody = payload.toString(),
+                visitorData = visitorData,
+                reqCount = reqCount,
+            )
             val parsed = raw.fold(
                 onSuccess = {
                     InnerTubeParser.parsePlayerResponse(
@@ -783,57 +1099,52 @@ class InnerTubeProvider(
             val parsedOk = parsed.getOrNull()
             val resolved = parsedOk?.stream
             if (resolved != null) {
-                // v4.1.0 Post-Resolve Gate (0ms): validasi videoDetails /player sebelum audio menyentuh ExoPlayer!
                 if (verifyVideoMeta && !isPlayerVideoDetailsCompatible(request, parsedOk)) {
-                    return Result.failure(
+                    return@withTimeoutOrNull ProfileAttemptResult.Mismatch(
                         StreamingError.Unavailable(
                             "Mismatch videoDetails untuk \"$videoId\" (${parsedOk.videoTitle} - ${parsedOk.videoAuthor})",
                         ),
                     )
                 }
-                // Fast-path: bila profil sudah terbukti lancar di sesi ini (preferredStreamProfileId == profile.id),
-                // langsung serahkan URL ke ExoPlayer tanpa blocking probe 1KB (hemat 150–1000ms setiap lagu!).
-                // Bila ExoPlayer suatu saat kena 403, MupaPlaybackService otomatis panggil clearPreferredProfile() & retry terverifikasi.
-                val isAlreadyProvenProfile = (preferredId != null && preferredId == profile.id)
-                if (isAlreadyProvenProfile || verifyStreamPlayable(resolved)) {
+                val currentEpoch = networkEpochProvider()
+                val isProvenInEpoch = provenProfileEpochs[profile.id] == currentEpoch
+                if (isProvenInEpoch || verifyStreamPlayable(resolved, reqCount)) {
                     preferredStreamProfileId = profile.id
-                    return Result.success(resolved)
+                    provenProfileEpochs[profile.id] = currentEpoch
+                    return@withTimeoutOrNull ProfileAttemptResult.Success(
+                        stream = resolved,
+                        videoLengthSeconds = parsedOk.videoLengthSeconds,
+                        profileId = profile.id,
+                    )
                 } else {
+                    provenProfileEpochs.remove(profile.id)
                     if (profile.ownVisitorId) visitorCache.remove(visitorCacheKey(profile))
-                    lastError = StreamingError.BotCheck("Stream HTTP 403 dari ${profile.id}")
-                    continue
+                    return@withTimeoutOrNull ProfileAttemptResult.Failed(
+                        error = StreamingError.BotCheck("Stream HTTP 403 dari ${profile.id}"),
+                        isUnplayable = false,
+                    )
                 }
             }
             if (parsedOk?.hasCipheredAudioOnly == true) {
-                // v5.2.1: Jika WEB_REMIX/profil hanya mengembalikan signatureCipher, demote sementara 3 menit
-                // agar lagu berikutnya langsung meloncat ke VISIONOS/IPADOS dalam 0ms!
                 demotedProfilesUntilMs[profile.id] = System.currentTimeMillis() + PROFILE_DEMOTE_COOLDOWN_MS
+                provenProfileEpochs.remove(profile.id)
+                return@withTimeoutOrNull ProfileAttemptResult.Failed(
+                    error = StreamingError.BotCheck("Stream ciphered-only dari ${profile.id}"),
+                    isUnplayable = false,
+                )
             }
-            val err = parsed.exceptionOrNull()
+            val err = parsed.exceptionOrNull() ?: StreamingError.Unavailable("Video tidak tersedia")
             if (err is StreamingError.BotCheck && profile.ownVisitorId) {
                 visitorCache.remove(visitorCacheKey(profile))
             }
-            if (err != null) lastError = err
-            // Jika 2 klien teratas sama-sama menyatakan video tidak tersedia / geo-blocked,
-            // segera berhenti agar cepat beralih ke kandidat videoId berikutnya (hemat 3-4 detik!).
-            if (err is StreamingError.Unavailable || err is StreamingError.GeoBlocked) {
-                unplayableCount++
-                if (unplayableCount >= 2) {
-                    return Result.failure(lastError)
-                }
-            }
+            ProfileAttemptResult.Failed(
+                error = err,
+                isUnplayable = (err is StreamingError.Unavailable || err is StreamingError.GeoBlocked),
+            )
         }
-
-        // Fallback terisolasi ke NewPipeExtractor (untuk stream bersignature/n-param) + verifikasi anti-403
-        return resolveWithNewPipe(videoId, effectiveQuality).fold(
-            onSuccess = { npStream ->
-                if (verifyStreamPlayable(npStream)) {
-                    Result.success(npStream)
-                } else {
-                    Result.failure(StreamingError.BotCheck("Stream NewPipe ditolak HTTP 403"))
-                }
-            },
-            onFailure = { npErr -> Result.failure(if (lastError is StreamingError) lastError else npErr) },
+        return result ?: ProfileAttemptResult.Failed(
+            error = StreamingError.Network("Timeout profil ${profile.id} (${timeoutMs}ms)"),
+            isUnplayable = false,
         )
     }
 
@@ -848,10 +1159,14 @@ class InnerTubeProvider(
 
     /**
      * Validasi cepat (Range: bytes=0-1023) sebelum menyerahkan URL audio ke ExoPlayer.
-     * Menangkap HTTP 403 / URL kadaluwarsa dalam ~80ms sehingga ExoPlayer tidak pernah gagal 403 di layar!
+     * Hanya dijalankan bila profil belum terbukti playable pada `networkEpoch` saat ini.
      */
-    private suspend fun verifyStreamPlayable(stream: ResolvedStream): Boolean {
+    private suspend fun verifyStreamPlayable(
+        stream: ResolvedStream,
+        reqCount: AtomicInteger? = null,
+    ): Boolean {
         return runSuspendCatching {
+            reqCount?.incrementAndGet()
             val builder = Request.Builder()
                 .url(stream.url)
                 .header("Range", "bytes=0-1023")
@@ -863,7 +1178,10 @@ class InnerTubeProvider(
         }.getOrDefault(false)
     }
 
-    private suspend fun getOrFetchVisitorData(profile: InnerTubeClientProfile): String? {
+    private suspend fun getOrFetchVisitorData(
+        profile: InnerTubeClientProfile,
+        reqCount: AtomicInteger? = null,
+    ): String? {
         val now = System.currentTimeMillis()
         val key = visitorCacheKey(profile)
         val cached = visitorCache[key]
@@ -873,17 +1191,63 @@ class InnerTubeProvider(
         val body = buildJsonObject {
             put("context", profile.buildContextJson())
         }
-        val raw = postInnerTube(profile, "visitor_id", body.toString()).getOrNull() ?: return null
+        val raw = postInnerTube(profile, "visitor_id", body.toString(), reqCount = reqCount).getOrNull() ?: return null
         val vd = InnerTubeParser.extractVisitorData(raw)?.takeIf { it.isNotBlank() } ?: return null
         visitorCache[key] = CachedVisitor(vd, now + TimeUnit.MINUTES.toMillis(30))
         return vd
     }
 
-    private fun resolveWithNewPipe(
+    private suspend fun resolveWithNewPipe(
+        videoId: String,
+        quality: AudioQualityPreference,
+        budgetMs: Long,
+        reqCount: AtomicInteger? = null,
+    ): Result<ResolvedStream> {
+        if (budgetMs < MIN_NEWPIPE_BUDGET_MS) {
+            return Result.failure(StreamingError.Network("Sisa waktu tidak cukup untuk NewPipe"))
+        }
+        ensureNewPipeInitialized(httpClient)
+        val tracker = NewPipeCallTracker(reqCount)
+        val timedResult = withTimeoutOrNull(budgetMs) {
+            suspendCancellableCoroutine<Result<ResolvedStream>> { cont ->
+                val future = newPipeExecutor.submit {
+                    val previousTracker = activeNewPipeTracker.get()
+                    activeNewPipeTracker.set(tracker)
+                    try {
+                        if (tracker.isCancelled) {
+                            if (cont.isActive) {
+                                cont.resume(Result.failure(StreamingError.Network("Fallback NewPipe dibatalkan")))
+                            }
+                            return@submit
+                        }
+                        val resolved = executeNewPipeBlocking(videoId, quality)
+                        if (cont.isActive) cont.resume(resolved)
+                    } catch (t: Throwable) {
+                        if (cont.isActive) {
+                            val mapped = if (t is StreamingError) t else StreamingError.Network("Fallback NewPipe gagal: ${t.message}", t)
+                            cont.resume(Result.failure(mapped))
+                        }
+                    } finally {
+                        activeNewPipeTracker.set(previousTracker)
+                    }
+                }
+                cont.invokeOnCancellation {
+                    tracker.cancelAll()
+                    future.cancel(true)
+                }
+            }
+        }
+        if (timedResult == null) {
+            tracker.cancelAll()
+            return Result.failure(StreamingError.Network("Fallback NewPipe melewati sisa budget (${budgetMs}ms)"))
+        }
+        return timedResult
+    }
+
+    private fun executeNewPipeBlocking(
         videoId: String,
         quality: AudioQualityPreference,
     ): Result<ResolvedStream> = runCatching {
-        ensureNewPipeInitialized(httpClient)
         val url = "https://www.youtube.com/watch?v=$videoId"
         val info = StreamInfo.getInfo(ServiceList.YouTube, url)
         val audioStreams = info.audioStreams.orEmpty().filter { !it.content.isNullOrBlank() }
@@ -914,7 +1278,9 @@ class InnerTubeProvider(
         endpoint: String,
         jsonBody: String,
         visitorData: String? = null,
+        reqCount: AtomicInteger? = null,
     ): Result<String> {
+        reqCount?.incrementAndGet()
         val url = "${profile.apiOrigin}/youtubei/v1/$endpoint?prettyPrint=false"
         val hl = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion.hl
         val acceptLang = if (endpoint == "player" || hl.startsWith("en", ignoreCase = true)) {
@@ -982,7 +1348,121 @@ class InnerTubeProvider(
         private const val ALBUMS_FILTER_PARAMS = "EgWKAQIYAWoKEAkQBRAKEAMQBA=="
         private const val COMMUNITY_PLAYLISTS_FILTER_PARAMS = "EgeKAQQoAEABagoQAxAEEAkQBRAK"
         private const val PROFILE_DEMOTE_COOLDOWN_MS = 180_000L
+        const val DEFAULT_RESOLVE_BUDGET_MS: Long = 12_000L
+        const val PROFILE_RACE_GRACE_MS: Long = 550L
+        private const val PREFERRED_PROFILE_TIMEOUT_MS: Long = 3_000L
+        private const val PROFILE_RACE_TIMEOUT_MS: Long = 4_500L
+        private const val SEARCH_FAST_TIMEOUT_MS: Long = 3_500L
+        private const val BROAD_FALLBACK_MIN_REMAINING_MS: Long = 4_000L
+        private const val MIN_NEWPIPE_BUDGET_MS: Long = 2_000L
+        private const val MIN_STEP_BUDGET_MS: Long = 200L
+        private const val MAX_SEARCH_CANDIDATES: Int = 2
+
         private val newPipeReady = AtomicBoolean(false)
+        @Volatile
+        private var sharedNewPipeDownloader: OkHttpNewPipeDownloader? = null
+        internal val activeNewPipeTracker = ThreadLocal<NewPipeCallTracker?>()
+        private val newPipeExecutor = Executors.newCachedThreadPool(
+            object : ThreadFactory {
+                private val idx = AtomicInteger(0)
+                override fun newThread(r: Runnable): Thread = Thread(r, "mupa-newpipe-${idx.incrementAndGet()}").apply {
+                    isDaemon = true
+                }
+            },
+        )
+
+        internal data class RaceOutcome<out T>(
+            val winner: T?,
+            val errors: List<Throwable>,
+        )
+
+        /**
+         * Clean-room bounded max-2 parallel race dengan jendela grace [graceMs]:
+         * - Jika [primary] (peringkat lebih tinggi) menang lebih dulu, [secondary] langsung dibatalkan (0ms).
+         * - Jika [secondary] menang lebih dulu, [primary] diberi grace [graceMs] (550ms) untuk menyusul;
+         *   bila melewati grace, [primary] langsung dibatalkan dan hasil [secondary] dipakai.
+         * - Seluruh task pecundang dibatalkan di blok `finally` sehingga 0 request bocor.
+         */
+        internal suspend fun <T> raceTwoWithGrace(
+            graceMs: Long = PROFILE_RACE_GRACE_MS,
+            budgetMs: Long,
+            isImmediateAbort: (Throwable) -> Boolean = { it is StreamingError.RateLimited },
+            primary: suspend () -> Result<T>,
+            secondary: suspend () -> Result<T>,
+        ): RaceOutcome<T> {
+            if (budgetMs <= 0L) {
+                return RaceOutcome(null, listOf(StreamingError.Network("Budget habis sebelum race")))
+            }
+            val result = withTimeoutOrNull(budgetMs) {
+                coroutineScope {
+                    val primaryJob = async { primary() }
+                    val secondaryJob = async { secondary() }
+                    val collectedErrors = ArrayList<Throwable>(2)
+                    try {
+                        val first: Pair<Boolean, Result<T>> = select {
+                            primaryJob.onAwait { true to it }
+                            secondaryJob.onAwait { false to it }
+                        }
+                        if (first.first) {
+                            // Primary selesai duluan
+                            val pVal = first.second.getOrNull()
+                            if (pVal != null) {
+                                secondaryJob.cancel()
+                                return@coroutineScope RaceOutcome(pVal, emptyList())
+                            }
+                            first.second.exceptionOrNull()?.let { err ->
+                                collectedErrors.add(err)
+                                if (isImmediateAbort(err)) {
+                                    secondaryJob.cancel()
+                                    return@coroutineScope RaceOutcome(null, collectedErrors)
+                                }
+                            }
+                            val secRes = secondaryJob.await()
+                            val sVal = secRes.getOrNull()
+                            if (sVal != null) {
+                                return@coroutineScope RaceOutcome(sVal, collectedErrors)
+                            }
+                            secRes.exceptionOrNull()?.let { collectedErrors.add(it) }
+                            return@coroutineScope RaceOutcome(null, collectedErrors)
+                        } else {
+                            // Secondary selesai duluan
+                            val sVal = first.second.getOrNull()
+                            if (sVal != null) {
+                                val primaryInGrace = if (graceMs > 0L) {
+                                    withTimeoutOrNull(graceMs) { primaryJob.await() }
+                                } else {
+                                    null
+                                }
+                                val pVal = primaryInGrace?.getOrNull()
+                                if (pVal != null) {
+                                    return@coroutineScope RaceOutcome(pVal, emptyList())
+                                }
+                                primaryJob.cancel()
+                                return@coroutineScope RaceOutcome(sVal, emptyList())
+                            }
+                            first.second.exceptionOrNull()?.let { err ->
+                                collectedErrors.add(err)
+                                if (isImmediateAbort(err)) {
+                                    primaryJob.cancel()
+                                    return@coroutineScope RaceOutcome(null, collectedErrors)
+                                }
+                            }
+                            val primRes = primaryJob.await()
+                            val pVal = primRes.getOrNull()
+                            if (pVal != null) {
+                                return@coroutineScope RaceOutcome(pVal, collectedErrors)
+                            }
+                            primRes.exceptionOrNull()?.let { collectedErrors.add(it) }
+                            return@coroutineScope RaceOutcome(null, collectedErrors)
+                        }
+                    } finally {
+                        if (primaryJob.isActive) primaryJob.cancel()
+                        if (secondaryJob.isActive) secondaryJob.cancel()
+                    }
+                }
+            }
+            return result ?: RaceOutcome(null, listOf(StreamingError.Network("Timeout race profil (${budgetMs}ms)")))
+        }
 
         fun isLikelyYouTubeVideoId(id: String): Boolean =
             Regex("""^[A-Za-z0-9_-]{11}$""").matches(id)
@@ -1045,11 +1525,16 @@ class InnerTubeProvider(
         private val newPipeLock = Any()
 
         private fun ensureNewPipeInitialized(client: OkHttpClient) {
+            sharedNewPipeDownloader?.updateClient(client)
             if (newPipeReady.get()) return
             synchronized(newPipeLock) {
                 if (!newPipeReady.get()) {
-                    NewPipe.init(OkHttpNewPipeDownloader(client))
+                    val downloader = OkHttpNewPipeDownloader(client)
+                    sharedNewPipeDownloader = downloader
+                    NewPipe.init(downloader)
                     newPipeReady.set(true)
+                } else {
+                    sharedNewPipeDownloader?.updateClient(client)
                 }
             }
         }
@@ -1063,7 +1548,13 @@ class InnerTubeProvider(
             request: StreamLookupRequest,
             candidates: List<Track>,
             maxCandidates: Int = 4,
-        ): List<Track> {
+        ): List<Track> = pickRankedStrictMatchesScored(request, candidates, maxCandidates).map { it.first }
+
+        internal fun pickRankedStrictMatchesScored(
+            request: StreamLookupRequest,
+            candidates: List<Track>,
+            maxCandidates: Int = 4,
+        ): List<Pair<Track, Float>> {
             val targetTitle = com.xeno.mupa.core.model.SmartQueueFilter.normalizeTitle(request.title)
             val targetArtist = cleanChannelSuffix(
                 com.xeno.mupa.core.model.SmartQueueFilter.extractPrimaryArtist(request.artistName),
@@ -1084,13 +1575,11 @@ class InnerTubeProvider(
                 )
                 val candIsAlt = com.xeno.mupa.core.model.SmartQueueFilter.isAlternateVersionTitle(cand.title) ||
                     com.xeno.mupa.core.model.SmartQueueFilter.isAlternateVersionTitle(cand.artistName)
-                // v4.1.0: Tolak keras cover/karaoke/tribute/deep house/arabic bila user tidak memintanya!
                 if (!targetIsAlt && candIsAlt) continue
 
                 val rawTitleSim = tokenSim(targetTitle, candTitle)
                 if (targetTitle.isNotEmpty() && rawTitleSim < 0.55f) continue
 
-                // v4.1.0 Strict Artist Guard: artis wajib cocok (mencegah lowren / Cj Borika / Release - Topic lolos sebagai Coldplay!)
                 val rawArtistSim = if (targetArtist.isNotEmpty()) {
                     maxOf(
                         tokenSim(targetArtist, candPrimaryArtist),
@@ -1121,10 +1610,9 @@ class InnerTubeProvider(
                     fallbacks.add(cand to score)
                 }
             }
-            val combined = (scored.sortedByDescending { it.second } + fallbacks.sortedByDescending { it.second })
-                .map { it.first }
-                .distinctBy { it.id }
-            return combined.take(maxCandidates)
+            return (scored.sortedByDescending { it.second } + fallbacks.sortedByDescending { it.second })
+                .distinctBy { it.first.id }
+                .take(maxCandidates)
         }
 
         /**
@@ -1307,10 +1795,51 @@ class InnerTubeProvider(
     }
 }
 
-private class OkHttpNewPipeDownloader(
-    private val client: OkHttpClient,
+internal class NewPipeCallTracker(
+    val reqCount: AtomicInteger? = null,
+) {
+    @Volatile
+    var isCancelled: Boolean = false
+        private set
+
+    private val activeCalls = CopyOnWriteArrayList<Call>()
+
+    fun register(call: Call) {
+        activeCalls.add(call)
+        if (isCancelled) {
+            runCatching { call.cancel() }
+        }
+    }
+
+    fun unregister(call: Call) {
+        activeCalls.remove(call)
+    }
+
+    fun cancelAll() {
+        isCancelled = true
+        for (call in activeCalls) {
+            runCatching { call.cancel() }
+        }
+        activeCalls.clear()
+    }
+}
+
+internal class OkHttpNewPipeDownloader(
+    initialClient: OkHttpClient,
 ) : Downloader() {
+    @Volatile
+    private var client: OkHttpClient = initialClient
+
+    fun updateClient(newClient: OkHttpClient) {
+        client = newClient
+    }
+
     override fun execute(request: NpRequest): NpResponse {
+        val tracker = InnerTubeProvider.activeNewPipeTracker.get()
+        if (Thread.currentThread().isInterrupted || tracker?.isCancelled == true) {
+            throw IOException("NewPipe request dibatalkan")
+        }
+        tracker?.reqCount?.incrementAndGet()
         val builder = Request.Builder().url(request.url())
         request.headers().forEach { (key, values) ->
             values.forEach { value -> builder.addHeader(key, value) }
@@ -1321,14 +1850,24 @@ private class OkHttpNewPipeDownloader(
             "HEAD" -> builder.head()
             else -> builder.get()
         }
-        client.newCall(builder.build()).execute().use { resp ->
-            return NpResponse(
-                resp.code,
-                resp.message,
-                resp.headers.toMultimap(),
-                resp.body?.string(),
-                resp.request.url.toString(),
-            )
+        val call = client.newCall(builder.build())
+        tracker?.register(call)
+        return try {
+            if (Thread.currentThread().isInterrupted || tracker?.isCancelled == true) {
+                call.cancel()
+                throw IOException("NewPipe request dibatalkan")
+            }
+            call.execute().use { resp ->
+                NpResponse(
+                    resp.code,
+                    resp.message,
+                    resp.headers.toMultimap(),
+                    resp.body?.string(),
+                    resp.request.url.toString(),
+                )
+            }
+        } finally {
+            tracker?.unregister(call)
         }
     }
 }

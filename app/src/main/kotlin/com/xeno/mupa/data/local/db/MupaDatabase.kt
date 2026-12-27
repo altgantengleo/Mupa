@@ -8,6 +8,8 @@ import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "local_tracks")
@@ -201,8 +203,9 @@ interface LyricsCacheDao {
         UserPlaylistEntity::class,
         PlaylistTrackCrossRef::class,
         LyricsCacheEntity::class,
+        VerifiedStreamIdEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class MupaDatabase : RoomDatabase() {
@@ -210,4 +213,24 @@ abstract class MupaDatabase : RoomDatabase() {
     abstract fun localFolderDao(): LocalFolderDao
     abstract fun userPlaylistDao(): UserPlaylistDao
     abstract fun lyricsCacheDao(): LyricsCacheDao
+    abstract fun verifiedStreamIdDao(): VerifiedStreamIdDao
+
+    companion object {
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `verified_stream_ids` (
+                        `catalogTrackId` TEXT NOT NULL,
+                        `youtubeVideoId` TEXT NOT NULL,
+                        `matchScore` REAL NOT NULL,
+                        `verifiedAtEpochMs` INTEGER NOT NULL,
+                        `lastUsedEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`catalogTrackId`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+    }
 }
