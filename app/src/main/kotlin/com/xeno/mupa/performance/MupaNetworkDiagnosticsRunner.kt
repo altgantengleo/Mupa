@@ -30,6 +30,9 @@ object MupaNetworkDiagnosticsRunner {
     @Volatile
     private var innerTubeProvider: InnerTubeProvider? = null
 
+    @Volatile
+    private var audioCacheEvictor: ((String) -> Unit)? = null
+
     fun attach(
         client: OkHttpClient?,
         registry: ProviderRegistry?,
@@ -38,6 +41,27 @@ object MupaNetworkDiagnosticsRunner {
         if (client != null) okHttpClient = client
         if (registry != null) providerRegistry = registry
         if (innerTube != null) innerTubeProvider = innerTube
+    }
+
+    fun attachAudioCacheEvictor(evictor: ((String) -> Unit)?) {
+        audioCacheEvictor = evictor
+    }
+
+    /**
+     * Bersihkan cache jaringan/URL/profil secara deterministik untuk benchmark cold-start (debug harness).
+     */
+    fun clearCachesForBench(trackId: String? = null, clearVerifiedId: Boolean = false) {
+        runCatching { SmartCachedIpv4Dns.clearAll() }
+        runCatching { okHttpClient?.connectionPool?.evictAll() }
+        runCatching { providerRegistry?.clearCachedStreams() }
+        runCatching { providerRegistry?.resetCircuitBreakers() }
+        runCatching { innerTubeProvider?.clearPreferredProfile() }
+        if (!trackId.isNullOrBlank()) {
+            runCatching { audioCacheEvictor?.invoke(trackId) }
+            if (clearVerifiedId) {
+                runCatching { com.xeno.mupa.streaming.api.VerifiedStreamIdStore.remove(trackId) }
+            }
+        }
     }
 
     suspend fun resetAndDiagnose(): String = withContext(Dispatchers.IO) {

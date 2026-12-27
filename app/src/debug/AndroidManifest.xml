@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Debug-only network benchmark broadcast receiver (0 bytes in release APK) -->
+    <application>
+        <receiver
+            android:name="com.xeno.mupa.debug.MupaNetBenchReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.xeno.mupa.debug.BENCH_SET_AB" />
+                <action android:name="com.xeno.mupa.debug.BENCH_PLAY_CORPUS" />
+                <action android:name="com.xeno.mupa.debug.BENCH_STOP" />
+                <action android:name="com.xeno.mupa.debug.BENCH_DIAGNOSE" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
