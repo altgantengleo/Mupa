@@ -875,7 +875,7 @@ class InnerTubeProvider(
         val nowWall = System.currentTimeMillis()
         val walkOrder = buildProfileWalkOrder(nowWall)
         val nonDemoted = walkOrder.filter { (demotedProfilesUntilMs[it.id] ?: 0L) <= nowWall }
-            .ifEmpty { walkOrder.take(2) }
+            .ifEmpty { walkOrder }
 
         val effectiveQuality = if (MupaHyperEngineConfig.effectiveDataSaverEnabled) {
             AudioQualityPreference.LOW
@@ -883,7 +883,13 @@ class InnerTubeProvider(
             request.quality
         }
 
-        var unplayableCount = 0
+        val unplayableFamilies = HashSet<String>(3)
+        fun clientFamily(profile: InnerTubeClientProfile): String = when {
+            profile.id.startsWith("android_vr") -> "android_vr"
+            profile.id == "web_remix" -> "web"
+            else -> "apple"
+        }
+
         val preferredId = preferredStreamProfileId
         val preferredProfile = preferredId?.let { id -> nonDemoted.firstOrNull { it.id == id } }
 
@@ -913,49 +919,55 @@ class InnerTubeProvider(
                             return Result.failure(res.error)
                         }
                         lastError = res.error
-                        if (res.isUnplayable) unplayableCount++
+                        if (res.isUnplayable) unplayableFamilies.add(clientFamily(preferredProfile))
                     }
                 }
             }
         }
 
-        // B. Balapan paralel terbatas (maks 2 profil non-demoted, graceMs = 550ms, loser langsung dibatalkan!)
-        val raceProfiles = nonDemoted.filterNot { it.id == preferredProfile?.id }.take(2)
-        val raceBudget = minOf(PROFILE_RACE_TIMEOUT_MS, remainingMs(deadlineMs))
-        if (raceProfiles.size == 1 && raceBudget > MIN_STEP_BUDGET_MS) {
-            when (
-                val res = attemptProfile(
-                    profile = raceProfiles[0],
-                    videoId = videoId,
-                    request = request,
-                    verifyVideoMeta = verifyVideoMeta,
-                    effectiveQuality = effectiveQuality,
-                    timeoutMs = raceBudget,
-                    reqCount = reqCount,
-                )
-            ) {
-                is ProfileAttemptResult.Success -> {
-                    return Result.success(SingleVideoOutcome(res.stream, res.videoLengthSeconds, res.profileId))
-                }
-                is ProfileAttemptResult.Mismatch -> {
-                    return Result.failure(res.error)
-                }
-                is ProfileAttemptResult.Failed -> {
-                    if (res.error is StreamingError.RateLimited) {
+        // B. Balapan paralel terbatas per pasangan (maks 2 profil aktif bersamaan, graceMs = 550ms,
+        // loser langsung dibatalkan!). Lanjut ke pasangan profil berikutnya (IOS -> ANDROID_VR -> WEB_REMIX)
+        // di dalam sisa budget tunggal jika pasangan sebelumnya gagal 403/BotCheck/cipher.
+        val remainingPairs = nonDemoted.filterNot { it.id == preferredProfile?.id }.chunked(2)
+        for (raceProfiles in remainingPairs) {
+            if (unplayableFamilies.size >= 2) break
+            val raceBudget = minOf(PROFILE_RACE_TIMEOUT_MS, remainingMs(deadlineMs))
+            if (raceBudget <= MIN_STEP_BUDGET_MS) break
+
+            if (raceProfiles.size == 1) {
+                when (
+                    val res = attemptProfile(
+                        profile = raceProfiles[0],
+                        videoId = videoId,
+                        request = request,
+                        verifyVideoMeta = verifyVideoMeta,
+                        effectiveQuality = effectiveQuality,
+                        timeoutMs = raceBudget,
+                        reqCount = reqCount,
+                    )
+                ) {
+                    is ProfileAttemptResult.Success -> {
+                        return Result.success(SingleVideoOutcome(res.stream, res.videoLengthSeconds, res.profileId))
+                    }
+                    is ProfileAttemptResult.Mismatch -> {
                         return Result.failure(res.error)
                     }
-                    lastError = res.error
-                    if (res.isUnplayable) unplayableCount++
+                    is ProfileAttemptResult.Failed -> {
+                        if (res.error is StreamingError.RateLimited) {
+                            return Result.failure(res.error)
+                        }
+                        lastError = res.error
+                        if (res.isUnplayable) unplayableFamilies.add(clientFamily(raceProfiles[0]))
+                    }
                 }
-            }
-        } else if (raceProfiles.size == 2 && raceBudget > MIN_STEP_BUDGET_MS) {
-            val raceResult = raceTwoWithGrace(
-                graceMs = PROFILE_RACE_GRACE_MS,
-                budgetMs = raceBudget,
-                isImmediateAbort = { it is StreamingError.RateLimited || it is VideoMetaMismatchSentinel },
-                primary = {
-                    profileResultToResult(
-                        attemptProfile(
+            } else {
+                val pairUnplayable = arrayOf(false, false)
+                val raceResult = raceTwoWithGrace(
+                    graceMs = PROFILE_RACE_GRACE_MS,
+                    budgetMs = raceBudget,
+                    isImmediateAbort = { it is StreamingError.RateLimited || it is VideoMetaMismatchSentinel },
+                    primary = {
+                        val attempt = attemptProfile(
                             profile = raceProfiles[0],
                             videoId = videoId,
                             request = request,
@@ -963,12 +975,12 @@ class InnerTubeProvider(
                             effectiveQuality = effectiveQuality,
                             timeoutMs = raceBudget,
                             reqCount = reqCount,
-                        ),
-                    )
-                },
-                secondary = {
-                    profileResultToResult(
-                        attemptProfile(
+                        )
+                        if (attempt is ProfileAttemptResult.Failed && attempt.isUnplayable) pairUnplayable[0] = true
+                        profileResultToResult(attempt)
+                    },
+                    secondary = {
+                        val attempt = attemptProfile(
                             profile = raceProfiles[1],
                             videoId = videoId,
                             request = request,
@@ -976,31 +988,33 @@ class InnerTubeProvider(
                             effectiveQuality = effectiveQuality,
                             timeoutMs = raceBudget,
                             reqCount = reqCount,
-                        ),
-                    )
-                },
-            )
+                        )
+                        if (attempt is ProfileAttemptResult.Failed && attempt.isUnplayable) pairUnplayable[1] = true
+                        profileResultToResult(attempt)
+                    },
+                )
 
-            val winner = raceResult.winner
-            if (winner != null) {
-                return Result.success(winner)
-            }
+                val winner = raceResult.winner
+                if (winner != null) {
+                    return Result.success(winner)
+                }
 
-            for (err in raceResult.errors) {
-                if (err is VideoMetaMismatchSentinel) {
-                    return Result.failure(err.error)
-                }
-                if (err is StreamingError.RateLimited) {
-                    return Result.failure(err)
-                }
-                lastError = err
-                if (err is StreamingError.Unavailable || err is StreamingError.GeoBlocked) {
-                    unplayableCount++
+                if (pairUnplayable[0]) unplayableFamilies.add(clientFamily(raceProfiles[0]))
+                if (pairUnplayable[1]) unplayableFamilies.add(clientFamily(raceProfiles[1]))
+
+                for (err in raceResult.errors) {
+                    if (err is VideoMetaMismatchSentinel) {
+                        return Result.failure(err.error)
+                    }
+                    if (err is StreamingError.RateLimited) {
+                        return Result.failure(err)
+                    }
+                    lastError = err
                 }
             }
         }
 
-        if (unplayableCount >= 2) {
+        if (unplayableFamilies.size >= 2) {
             return Result.failure(lastError)
         }
 
@@ -1118,6 +1132,7 @@ class InnerTubeProvider(
                         profileId = profile.id,
                     )
                 } else {
+                    demotedProfilesUntilMs[profile.id] = System.currentTimeMillis() + PROFILE_DEMOTE_COOLDOWN_MS
                     provenProfileEpochs.remove(profile.id)
                     if (profile.ownVisitorId) visitorCache.remove(visitorCacheKey(profile))
                     return@withTimeoutOrNull ProfileAttemptResult.Failed(
@@ -1135,8 +1150,10 @@ class InnerTubeProvider(
                 )
             }
             val err = parsed.exceptionOrNull() ?: StreamingError.Unavailable("Video tidak tersedia")
-            if (err is StreamingError.BotCheck && profile.ownVisitorId) {
-                visitorCache.remove(visitorCacheKey(profile))
+            if (err is StreamingError.BotCheck) {
+                demotedProfilesUntilMs[profile.id] = System.currentTimeMillis() + PROFILE_DEMOTE_COOLDOWN_MS
+                provenProfileEpochs.remove(profile.id)
+                if (profile.ownVisitorId) visitorCache.remove(visitorCacheKey(profile))
             }
             ProfileAttemptResult.Failed(
                 error = err,
@@ -1352,7 +1369,7 @@ class InnerTubeProvider(
         const val DEFAULT_RESOLVE_BUDGET_MS: Long = 12_000L
         const val PROFILE_RACE_GRACE_MS: Long = 550L
         private const val PREFERRED_PROFILE_TIMEOUT_MS: Long = 3_000L
-        private const val PROFILE_RACE_TIMEOUT_MS: Long = 4_500L
+        private const val PROFILE_RACE_TIMEOUT_MS: Long = 3_500L
         private const val SEARCH_FAST_TIMEOUT_MS: Long = 3_500L
         private const val BROAD_FALLBACK_MIN_REMAINING_MS: Long = 4_000L
         private const val MIN_NEWPIPE_BUDGET_MS: Long = 2_000L
