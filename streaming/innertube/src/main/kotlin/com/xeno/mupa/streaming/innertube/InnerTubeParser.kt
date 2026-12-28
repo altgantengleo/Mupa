@@ -911,6 +911,43 @@ object InnerTubeParser {
         return runs
     }
 
+    /**
+     * Parser respons `/youtubei/v1/browse` untuk halaman artis YouTube Music
+     * (`musicImmersiveHeaderRenderer` / `musicVisualHeaderRenderer`):
+     * pendengar bulanan, jumlah subscriber, biografi resmi, & banner widescreen HD.
+     */
+    fun parseArtistBrowseOverview(rawJson: String): com.xeno.mupa.streaming.api.ArtistOverviewStats? {
+        val root = runCatching { tolerantJson.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return null
+        val header = root["header"]?.asObjectOrNull() ?: return null
+        val renderer = header["musicImmersiveHeaderRenderer"]?.asObjectOrNull()
+            ?: header["musicVisualHeaderRenderer"]?.asObjectOrNull()
+            ?: return null
+
+        val monthly = renderer["monthlyListenerCount"]?.let { extractRunsText(it) }?.trim()?.takeIf { it.isNotBlank() }
+        val subRenderer = renderer["subscriptionButton"]?.asObjectOrNull()
+            ?.get("subscribeButtonRenderer")?.asObjectOrNull()
+        val subscribers = (
+            subRenderer?.get("longSubscriberCountText")?.let { extractRunsText(it) }
+                ?: subRenderer?.get("subscriberCountText")?.let { extractRunsText(it) }
+                ?: subRenderer?.get("shortSubscriberCountText")?.let { extractRunsText(it) }
+            )?.trim()?.takeIf { it.isNotBlank() }
+        val bio = renderer["description"]?.let { extractRunsText(it) }?.trim()?.takeIf { it.isNotBlank() }
+        val banner = upscaleBannerUrl(extractBestThumbnail(renderer))
+
+        if (monthly == null && subscribers == null && bio == null && banner == null) return null
+        return com.xeno.mupa.streaming.api.ArtistOverviewStats(
+            monthlyListenersText = monthly,
+            subscriberCountText = subscribers,
+            biography = bio,
+            bannerUrl = banner,
+        )
+    }
+
+    private fun upscaleBannerUrl(url: String?): String? {
+        val raw = url?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        return raw.replace(Regex("""=w\d+-h\d+[^&\s]*"""), "=w1200-h675-p-l90-rj")
+    }
+
     private fun extractBestThumbnail(renderer: JsonObject): String? {
         val thumbHolder = renderer["thumbnail"]?.asObjectOrNull()
             ?: renderer["thumbnailRenderer"]?.asObjectOrNull()

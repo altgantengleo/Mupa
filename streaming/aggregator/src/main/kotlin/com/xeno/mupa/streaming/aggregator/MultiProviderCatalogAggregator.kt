@@ -84,6 +84,11 @@ data class ArtistProfileBundle(
     val topTracks: List<Track>,
     val releases: List<CatalogRelease>,
     val relatedArtists: List<Artist> = emptyList(),
+    val monthlyListenerCount: String? = null,
+    val subscriberCountText: String? = null,
+    val deezerFanCount: Int = 0,
+    val biography: String? = null,
+    val bannerArtworkUrl: String? = null,
 )
 
 /**
@@ -1205,6 +1210,13 @@ class MultiProviderCatalogAggregator(
                 deezer?.getRelatedArtists(artist.id, artist.name, limit = 10)?.getOrDefault(emptyList())
             }.orEmpty()
         }
+        val overviewJob = async(Dispatchers.IO) {
+            withTimeoutOrNull(3_500L) {
+                orderedProviders.firstNotNullOfOrNull { provider ->
+                    runCatching { provider.getArtistOverview(artist.id, artist.name) }.getOrNull()
+                }
+            }
+        }
 
         val normArtist = SmartQueueFilter.normalizeArtist(artist.name)
         val officialSongs = (dzTopJob.await() + itOfficialSongsJob.await())
@@ -1252,11 +1264,18 @@ class MultiProviderCatalogAggregator(
             limit = 28,
         )
 
+        val overview = overviewJob.await()
+        val deezerFans = DeezerCatalogProvider.getArtistFans(artist)
         val bundle = ArtistProfileBundle(
             artist = artist,
             topTracks = topTracks,
             releases = releases,
             relatedArtists = relatedJob.await().filter { !it.name.equals(artist.name, ignoreCase = true) },
+            monthlyListenerCount = overview?.monthlyListenersText,
+            subscriberCountText = overview?.subscriberCountText,
+            deezerFanCount = deezerFans,
+            biography = overview?.biography,
+            bannerArtworkUrl = overview?.bannerUrl,
         )
         if (topTracks.isNotEmpty() || releases.isNotEmpty()) {
             artistProfileCache.put(cacheKey, bundle)

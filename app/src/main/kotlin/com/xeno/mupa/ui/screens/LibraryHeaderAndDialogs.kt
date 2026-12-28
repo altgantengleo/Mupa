@@ -5,16 +5,20 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -24,7 +28,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudSync
@@ -50,20 +53,30 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xeno.mupa.core.designsystem.component.MupaAppleActionButton
-import com.xeno.mupa.core.designsystem.component.MupaAppleGlassPill
 import com.xeno.mupa.core.designsystem.component.MupaAppleLargeTitle
+import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
 import com.xeno.mupa.core.designsystem.component.MupaAppleTonalSurface
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
@@ -80,6 +93,7 @@ import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
 import com.xeno.mupa.data.local.LocalImportProgress
+import com.xeno.mupa.data.offline.OfflineArtistGrouping
 import com.xeno.mupa.data.playlists.MupaSavedCollection
 
 @Composable
@@ -212,10 +226,12 @@ internal fun LibraryAppleTonalSearchCapsule(
 }
 
 /**
- * Header Root Pustaka bergaya iOS 26 / Pure Apple Music (tetap berada di dalam LazyColumn agar ikut scroll alami).
- * - Baris atas: MupaSourceSwitch + tombol kaca bulat iOS 26 (Cari inline, Spotify Sync bila streaming, `+` Buat Playlist).
- * - Baris judul: MupaAppleLargeTitle ("Pustaka").
- * - Tanpa baris chip horizontal panjang di halaman root.
+ * Header Pustaka bergaya **Hybrid Cepat Apple-Clean** (di dalam LazyColumn agar ikut scroll alami, BUKAN sticky overlay):
+ * - Baris atas: `MupaSourceSwitch` (Awan/Ponsel) + tombol kaca bulat (Cari inline, Spotify bila streaming, Urutkan, `+` Buat Playlist).
+ * - Baris judul: `MupaAppleLargeTitle` ("Pustaka") + toggle Grid/List kaca bulat.
+ * - Kapsul pencarian inline borderless (saat dibuka).
+ * - Baris chip filter horizontal 1-ketuk (`Semua · Unduhan · Playlist · Artis · Album · Lagu` + `Folder` saat Lokal)
+ *   menggunakan `MupaAppleTonalPill` borderless + trailing fade mask `28.dp` (`BlendMode.DstIn`).
  */
 @Composable
 internal fun LibraryHeaderSection(
@@ -224,13 +240,24 @@ internal fun LibraryHeaderSection(
     inlineSearchQuery: String,
     searchFocusRequester: FocusRequester,
     showSpotifyHeaderBtn: Boolean,
+    showLibraryContent: Boolean,
+    visibleChips: List<LibraryFilterChip>,
+    effectiveActiveFilter: LibraryFilterChip,
+    isGridView: Boolean,
+    initialChipScrollPx: Int,
+    onChipScrollOffsetChange: (Int) -> Unit,
     onToggleInlineSearch: () -> Unit,
     onInlineSearchQueryChange: (String) -> Unit,
     onCloseInlineSearch: () -> Unit,
     onOpenSpotifyImport: () -> Unit,
+    onOpenFilterSheet: () -> Unit,
+    onToggleGridView: () -> Unit,
     onCreatePlaylistClick: () -> Unit,
     onSwitchSource: (AudioSourceType) -> Unit,
+    onSelectFilterChip: (LibraryFilterChip) -> Unit,
 ) {
+    val supportsSort = showLibraryContent && effectiveActiveFilter != LibraryFilterChip.FOLDERS
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -246,7 +273,7 @@ internal fun LibraryHeaderSection(
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 MupaGlassIconButton(
                     icon = Icons.Rounded.Search,
@@ -258,6 +285,14 @@ internal fun LibraryHeaderSection(
                     active = isInlineSearchOpen,
                     onClick = onToggleInlineSearch,
                 )
+                if (supportsSort) {
+                    MupaGlassIconButton(
+                        icon = Icons.Rounded.Tune,
+                        contentDescription = mupaTr(id = "Urutkan & Filter", en = "Sort & Filter", zh = "排序与筛选"),
+                        active = uiState.favoritesOnlyInList,
+                        onClick = onOpenFilterSheet,
+                    )
+                }
                 if (uiState.activeSource == AudioSourceType.STREAMING && showSpotifyHeaderBtn) {
                     MupaGlassIconButton(
                         icon = Icons.Rounded.CloudSync,
@@ -274,134 +309,28 @@ internal fun LibraryHeaderSection(
             }
         }
 
-        MupaAppleLargeTitle(
-            text = LocalMupaStrings.current.libraryTitle,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        AnimatedVisibility(
-            visible = isInlineSearchOpen,
-            enter = expandVertically(
-                animationSpec = MupaMotion.emphasizedTween(240),
-                expandFrom = Alignment.Top,
-            ) + fadeIn(animationSpec = MupaMotion.standardTween(160)),
-            exit = shrinkVertically(
-                animationSpec = MupaMotion.emphasizedTween(200),
-                shrinkTowards = Alignment.Top,
-            ) + fadeOut(animationSpec = MupaMotion.standardTween(140)),
-        ) {
-            LibraryAppleTonalSearchCapsule(
-                query = inlineSearchQuery,
-                onQueryChange = onInlineSearchQueryChange,
-                placeholder = LocalMupaStrings.current.libraryInlineSearchPlaceholder,
-                focusRequester = searchFocusRequester,
-                onClose = onCloseInlineSearch,
-            )
-        }
-    }
-}
-
-/**
- * Header Sub-halaman Kategori Pustaka (Playlist, Unduhan, Artis, Album, Lagu, Folder).
- * Menampilkan tombol `< Pustaka` kaca iOS 26, aksi relevan (cari inline, sortir, grid/list, +), & Large Title kategori.
- */
-@Composable
-internal fun LibrarySubPageHeaderSection(
-    tabFilter: LibraryFilterChip,
-    subtitle: String,
-    isInlineSearchOpen: Boolean,
-    inlineSearchQuery: String,
-    searchFocusRequester: FocusRequester,
-    isGridView: Boolean,
-    favoritesOnlyInList: Boolean,
-    onBackToRoot: () -> Unit,
-    onToggleInlineSearch: () -> Unit,
-    onInlineSearchQueryChange: (String) -> Unit,
-    onCloseInlineSearch: () -> Unit,
-    onOpenFilterSheet: () -> Unit,
-    onToggleGridView: () -> Unit,
-    onCreatePlaylistClick: () -> Unit,
-) {
-    val supportsGrid = tabFilter == LibraryFilterChip.ARTISTS || tabFilter == LibraryFilterChip.ALBUMS
-    val supportsSort = tabFilter != LibraryFilterChip.FOLDERS
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            MupaAppleGlassPill(
-                minHeight = 36.dp,
-                horizontalPadding = 12.dp,
-                onClick = onBackToRoot,
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                    contentDescription = mupaTr(id = "Kembali ke Pustaka", en = "Back to Library", zh = "返回曲库"),
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = LocalMupaStrings.current.libraryTitle,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            MupaAppleLargeTitle(
+                text = LocalMupaStrings.current.libraryTitle,
+                modifier = Modifier.weight(1f),
+            )
+            if (showLibraryContent) {
                 MupaGlassIconButton(
-                    icon = Icons.Rounded.Search,
-                    contentDescription = if (isInlineSearchOpen) {
-                        mupaTr(id = "Tutup pencarian pustaka", en = "Close library search", zh = "关闭曲库搜索")
+                    icon = if (isGridView) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
+                    contentDescription = if (isGridView) {
+                        mupaTr(id = "Tampilan daftar", en = "List view", zh = "列表视图")
                     } else {
-                        mupaTr(id = "Cari di pustaka", en = "Search library", zh = "搜索曲库")
+                        mupaTr(id = "Tampilan grid", en = "Grid view", zh = "网格视图")
                     },
-                    active = isInlineSearchOpen,
-                    onClick = onToggleInlineSearch,
+                    active = isGridView,
+                    onClick = onToggleGridView,
                 )
-                if (supportsSort) {
-                    MupaGlassIconButton(
-                        icon = Icons.Rounded.Tune,
-                        contentDescription = mupaTr(id = "Urutkan & Filter", en = "Sort & Filter", zh = "排序与筛选"),
-                        active = favoritesOnlyInList,
-                        onClick = onOpenFilterSheet,
-                    )
-                }
-                if (supportsGrid) {
-                    MupaGlassIconButton(
-                        icon = if (isGridView) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
-                        contentDescription = if (isGridView) {
-                            mupaTr(id = "Tampilan daftar", en = "List view", zh = "列表视图")
-                        } else {
-                            mupaTr(id = "Tampilan grid", en = "Grid view", zh = "网格视图")
-                        },
-                        active = isGridView,
-                        onClick = onToggleGridView,
-                    )
-                }
-                if (tabFilter == LibraryFilterChip.PLAYLISTS) {
-                    MupaGlassIconButton(
-                        icon = Icons.Rounded.Add,
-                        contentDescription = mupaTr(id = "Buat playlist baru", en = "Create new playlist", zh = "创建新歌单"),
-                        onClick = onCreatePlaylistClick,
-                    )
-                }
             }
         }
-
-        MupaAppleLargeTitle(
-            text = tabFilter.localizedLabel(),
-            subtitle = subtitle,
-            modifier = Modifier.fillMaxWidth(),
-        )
 
         AnimatedVisibility(
             visible = isInlineSearchOpen,
@@ -421,6 +350,70 @@ internal fun LibrarySubPageHeaderSection(
                 focusRequester = searchFocusRequester,
                 onClose = onCloseInlineSearch,
             )
+        }
+
+        if (showLibraryContent) {
+            val chipScrollState = remember(effectiveActiveFilter) { ScrollState(initial = initialChipScrollPx) }
+            LaunchedEffect(chipScrollState) {
+                snapshotFlow { chipScrollState.value }.collect { px ->
+                    onChipScrollOffsetChange(px)
+                }
+            }
+            val folderCount = uiState.connectedFolders.size +
+                if (uiState.localTracksByFolder[OfflineArtistGrouping.SINGLE_IMPORTS_FOLDER_KEY]?.isNotEmpty() == true) 1 else 0
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        drawContent()
+                        val fadePx = 28.dp.toPx().coerceAtMost(size.width * 0.25f)
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(Color.Black, Color.Transparent),
+                                startX = size.width - fadePx,
+                                endX = size.width,
+                            ),
+                            topLeft = Offset(size.width - fadePx, 0f),
+                            size = Size(fadePx, size.height),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+                    .horizontalScroll(chipScrollState),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                visibleChips.forEach { chip ->
+                    val label = when (chip) {
+                        LibraryFilterChip.DOWNLOADS -> when {
+                            uiState.activeDownloads.isNotEmpty() -> mupaTr(
+                                id = "Unduhan · ↓${uiState.activeDownloads.size}",
+                                en = "Downloads · ↓${uiState.activeDownloads.size}",
+                                zh = "下载 · ↓${uiState.activeDownloads.size}",
+                            )
+                            uiState.offlineTracks.isNotEmpty() -> mupaTr(
+                                id = "Unduhan (${uiState.offlineTracks.size})",
+                                en = "Downloads (${uiState.offlineTracks.size})",
+                                zh = "下载 (${uiState.offlineTracks.size})",
+                            )
+                            else -> chip.localizedLabel()
+                        }
+                        LibraryFilterChip.FOLDERS -> if (folderCount > 0) {
+                            mupaTr(id = "Folder ($folderCount)", en = "Folders ($folderCount)", zh = "文件夹 ($folderCount)")
+                        } else {
+                            chip.localizedLabel()
+                        }
+                        else -> chip.localizedLabel()
+                    }
+                    MupaAppleTonalPill(
+                        label = label,
+                        selected = chip == effectiveActiveFilter,
+                        onClick = { onSelectFilterChip(chip) },
+                    )
+                }
+                Spacer(modifier = Modifier.width(20.dp))
+            }
         }
     }
 }

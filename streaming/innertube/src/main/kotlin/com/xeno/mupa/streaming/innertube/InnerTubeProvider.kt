@@ -346,6 +346,39 @@ class InnerTubeProvider(
     override suspend fun getArtistTopTracks(artistId: String, artistName: String): Result<List<Track>> =
         searchTracks(artistName, limit = 10)
 
+    override suspend fun getArtistOverview(
+        artistId: String,
+        artistName: String,
+    ): com.xeno.mupa.streaming.api.ArtistOverviewStats? = withContext(Dispatchers.IO) {
+        val rawId = artistId.removePrefix("yt_artist_").trim()
+        val browseId = if (rawId.startsWith("UC") && rawId.length >= 16) {
+            rawId
+        } else {
+            val cleanName = artistName.trim()
+            if (cleanName.isBlank()) return@withContext null
+            val candidates = searchArtists(cleanName, limit = 5).getOrDefault(emptyList())
+            val normTarget = com.xeno.mupa.core.model.SmartQueueFilter.normalizeArtist(cleanName)
+            val best = candidates.firstOrNull { cand ->
+                cand.id.startsWith("UC") &&
+                    com.xeno.mupa.core.model.SmartQueueFilter.normalizeArtist(cand.name) == normTarget
+            } ?: candidates.firstOrNull { cand ->
+                cand.id.startsWith("UC") && (
+                    com.xeno.mupa.core.model.SmartQueueFilter.normalizeArtist(cand.name).contains(normTarget) ||
+                        normTarget.contains(com.xeno.mupa.core.model.SmartQueueFilter.normalizeArtist(cand.name))
+                    )
+            } ?: candidates.firstOrNull { it.id.startsWith("UC") }
+            best?.id ?: return@withContext null
+        }
+
+        val body = buildJsonObject {
+            put("context", InnerTubeProfiles.WEB_REMIX.buildContextJson())
+            put("browseId", browseId)
+        }
+        postInnerTube(InnerTubeProfiles.WEB_REMIX, "browse", body.toString())
+            .getOrNull()
+            ?.let { InnerTubeParser.parseArtistBrowseOverview(it) }
+    }
+
     /**
      * Endpoint `POST /youtubei/v1/next` (Radio / Up Next / Automix) clean-room.
      * - Untuk seed baru: memanggil `playlistId = "RDAMVM$videoId"`.

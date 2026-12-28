@@ -47,6 +47,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,13 +68,13 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
-import kotlin.math.hypot
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 private val LeftChannelColor = Color(0xFF6BBAF2)
 private val RightChannelColor = Color(0xFFF28BA8)
@@ -471,115 +472,691 @@ private fun DrawScope.drawSpeakerIcon(path: Path, center: Offset, color: Color, 
 }
 
 // ---------------------------------------------------------------------------
-// 2. Spatial Audio — Dummy-Head Studio HRTF 3D (Neumann KU-100 / Apple Spatial)
-//    + Gelombang Akustik Melingkar Konsentris + Head-Shadow + Kubah Elevasi 3D
+// 2. Spatial Audio — True 3D Perspective Studio Dummy-Head (Neumann KU-100)
+//    Depth-Sorted 3D Spherical Sound Waves (Back -> 3D Bust -> Front)
+//    Zero-GC Scratch Buffers + 0% CPU saat OFF + Robolectric-safe Canvas
 // ---------------------------------------------------------------------------
 
-private class SpatialStageScratch {
-    val headPath = Path()
-    val earLPath = Path()
-    val earRPath = Path()
-    val innerEarLPath = Path()
-    val innerEarRPath = Path()
+private class DummyHead3DScratch {
+    companion object {
+        const val HEAD_RINGS = 17
+        const val HEAD_SLICES = 24
+        const val HEAD_VERTS = HEAD_RINGS * HEAD_SLICES
+
+        const val BUST_RINGS = 9
+        const val BUST_SLICES = 20
+        const val BUST_VERTS = BUST_RINGS * BUST_SLICES
+
+        const val EAR_PTS = 14
+        const val INNER_EAR_PTS = 8
+        const val BROW_PTS = 11
+        const val NOSE_PTS = 9
+
+        const val RING_SEGS = 48
+        const val RING_PTS = RING_SEGS + 1
+
+        const val CAM_DIST = 6.2f
+        const val TWO_PI = (PI * 2.0).toFloat()
+
+        val BUST_LAT_RINGS = intArrayOf(2, 5, 7, BUST_RINGS - 1)
+        val HEAD_LAT_ROWS = intArrayOf(3, 5, 7, 9, 11, 13)
+    }
+
+    // State rotasi kontinu (tersimpan lintas frame tanpa rekomposisi)
+    var orbitYaw: Float = 0.32f
+
+    // Mesh 3D lokal kepala dummy anatomis (dikomputasi sekali di init)
+    val headLx = FloatArray(HEAD_VERTS)
+    val headLy = FloatArray(HEAD_VERTS)
+    val headLz = FloatArray(HEAD_VERTS)
+    val headNx = FloatArray(HEAD_VERTS)
+    val headNy = FloatArray(HEAD_VERTS)
+    val headNz = FloatArray(HEAD_VERTS)
+
+    // Buffer proyeksi layar kepala (diperbarui in-place per frame, 0 GC)
+    val headSx = FloatArray(HEAD_VERTS)
+    val headSy = FloatArray(HEAD_VERTS)
+    val headRz = FloatArray(HEAD_VERTS)
+    val headRnz = FloatArray(HEAD_VERTS)
+
+    // Mesh 3D lokal leher & bahu studio acoustic bust (Neumann KU-100)
+    val bustLx = FloatArray(BUST_VERTS)
+    val bustLy = FloatArray(BUST_VERTS)
+    val bustLz = FloatArray(BUST_VERTS)
+    val bustNx = FloatArray(BUST_VERTS)
+    val bustNy = FloatArray(BUST_VERTS)
+    val bustNz = FloatArray(BUST_VERTS)
+
+    // Buffer proyeksi layar leher & bahu
+    val bustSx = FloatArray(BUST_VERTS)
+    val bustSy = FloatArray(BUST_VERTS)
+    val bustRz = FloatArray(BUST_VERTS)
+    val bustRnz = FloatArray(BUST_VERTS)
+
+    // Kontur siluet 2D hasil ekstraksi proyeksi (0 alloc)
+    val silRightX = FloatArray(HEAD_RINGS)
+    val silRightY = FloatArray(HEAD_RINGS)
+    val silLeftX = FloatArray(HEAD_RINGS)
+    val silLeftY = FloatArray(HEAD_RINGS)
+    val bustSilRightX = FloatArray(BUST_RINGS)
+    val bustSilRightY = FloatArray(BUST_RINGS)
+    val bustSilLeftX = FloatArray(BUST_RINGS)
+    val bustSilLeftY = FloatArray(BUST_RINGS)
+    var bustBottomRightIdx: Int = 0
+    var bustBottomLeftIdx: Int = 0
+
+    // Pinna telinga 3D kiri & kanan + antihelix dalam
+    val earLLx = FloatArray(EAR_PTS)
+    val earLLy = FloatArray(EAR_PTS)
+    val earLLz = FloatArray(EAR_PTS)
+    val earRLx = FloatArray(EAR_PTS)
+    val earRLy = FloatArray(EAR_PTS)
+    val earRLz = FloatArray(EAR_PTS)
+    val earLSx = FloatArray(EAR_PTS)
+    val earLSy = FloatArray(EAR_PTS)
+    val earLRz = FloatArray(EAR_PTS)
+    val earRSx = FloatArray(EAR_PTS)
+    val earRSy = FloatArray(EAR_PTS)
+    val earRRz = FloatArray(EAR_PTS)
+
+    val inEarLLx = FloatArray(INNER_EAR_PTS)
+    val inEarLLy = FloatArray(INNER_EAR_PTS)
+    val inEarLLz = FloatArray(INNER_EAR_PTS)
+    val inEarRLx = FloatArray(INNER_EAR_PTS)
+    val inEarRLy = FloatArray(INNER_EAR_PTS)
+    val inEarRLz = FloatArray(INNER_EAR_PTS)
+    val inEarLSx = FloatArray(INNER_EAR_PTS)
+    val inEarLSy = FloatArray(INNER_EAR_PTS)
+    val inEarRSx = FloatArray(INNER_EAR_PTS)
+    val inEarRSy = FloatArray(INNER_EAR_PTS)
+
+    // Posisi pusat mikrofon telinga (concha) & kedalaman hasil proyeksi
+    var earLMicX = 0f
+    var earLMicY = 0f
+    var earLMicZ = 0f
+    var earLPersp = 1f
+    var earRMicX = 0f
+    var earRMicY = 0f
+    var earRMicZ = 0f
+    var earRPersp = 1f
+
+    // Kontur landmark wajah 3D (alis/visor + batang-ujung hidung)
+    val browLx = FloatArray(BROW_PTS)
+    val browLy = FloatArray(BROW_PTS)
+    val browLz = FloatArray(BROW_PTS)
+    val browSx = FloatArray(BROW_PTS)
+    val browSy = FloatArray(BROW_PTS)
+    val browRnz = FloatArray(BROW_PTS)
+
+    val noseLx = FloatArray(NOSE_PTS)
+    val noseLy = FloatArray(NOSE_PTS)
+    val noseLz = FloatArray(NOSE_PTS)
+    val noseSx = FloatArray(NOSE_PTS)
+    val noseSy = FloatArray(NOSE_PTS)
+    val noseRnz = FloatArray(NOSE_PTS)
+
+    // Tabel trigonometri & buffer cincin gelombang bola 3D (reused untuk semua cincin)
+    val ringAngle = FloatArray(RING_PTS)
+    val ringCos = FloatArray(RING_PTS)
+    val ringSin = FloatArray(RING_PTS)
+    val ringSx = FloatArray(RING_PTS)
+    val ringSy = FloatArray(RING_PTS)
+    val ringRz = FloatArray(RING_PTS)
+
+    // Path reusable (0 alloc di DrawScope)
+    val bustSilhouettePath = Path()
+    val headSilhouettePath = Path()
+    val earPath = Path()
+    val innerEarPath = Path()
+    val browPath = Path()
+    val nosePath = Path()
+    val meshPath = Path()
+    val wavePath = Path()
+    val waveCrestPath = Path()
     val crossfeedLRPath = Path()
     val crossfeedRLPath = Path()
-    val elevationArcPath = Path()
-    var cachedW: Float = -1f
-    var cachedH: Float = -1f
-    var cachedRx: Float = 0f
-    var cachedRy: Float = 0f
 
-    fun ensureHeadGeometry(hx: Float, hy: Float, rx: Float, ry: Float, w: Float, h: Float) {
-        if (cachedW == w && cachedH == h) return
-        cachedW = w
-        cachedH = h
-        cachedRx = rx
-        cachedRy = ry
+    // Scratch output kecil untuk proyeksi satu titik (0 alloc)
+    val tmpPoint = FloatArray(4) // [sx, sy, rz, persp]
 
-        // Siluet kranial top-down anatomis (Neumann KU-100):
-        // Oksiput belakang sedikit lebih penuh, meruncing halus ke dahi, dan hidung kecil lembut ke arah -Y
-        headPath.reset()
-        headPath.moveTo(hx, hy - ry * 1.18f) // ujung hidung halus
-        // Sisi kanan: pangkal hidung -> dahi -> pelipis -> belakang kepala
-        headPath.cubicTo(
-            hx + rx * 0.14f, hy - ry * 1.17f,
-            hx + rx * 0.21f, hy - ry * 1.00f,
-            hx + rx * 0.36f, hy - ry * 0.94f,
-        )
-        headPath.cubicTo(
-            hx + rx * 0.84f, hy - ry * 0.80f,
-            hx + rx * 1.02f, hy - ry * 0.34f,
-            hx + rx * 0.98f, hy + ry * 0.06f,
-        )
-        headPath.cubicTo(
-            hx + rx * 0.96f, hy + ry * 0.56f,
-            hx + rx * 0.64f, hy + ry * 0.99f,
-            hx, hy + ry * 1.02f,
-        )
-        // Sisi kiri: cermin simetris sempurna
-        headPath.cubicTo(
-            hx - rx * 0.64f, hy + ry * 0.99f,
-            hx - rx * 0.96f, hy + ry * 0.56f,
-            hx - rx * 0.98f, hy + ry * 0.06f,
-        )
-        headPath.cubicTo(
-            hx - rx * 1.02f, hy - ry * 0.34f,
-            hx - rx * 0.84f, hy - ry * 0.80f,
-            hx - rx * 0.36f, hy - ry * 0.94f,
-        )
-        headPath.cubicTo(
-            hx - rx * 0.21f, hy - ry * 1.00f,
-            hx - rx * 0.14f, hy - ry * 1.17f,
-            hx, hy - ry * 1.18f,
-        )
-        headPath.close()
+    // Konstanta hasil proyeksi posisi kepala
+    var headTopY = 0f
+    var headBotY = 0f
+    var headCenterSx = 0f
+    var headCenterSy = 0f
+    var bustTopY = 0f
+    var bustBotY = 0f
 
-        // Pinna telinga kanan (melengkung lembut agak condong ke belakang)
-        earRPath.reset()
-        earRPath.moveTo(hx + rx * 0.94f, hy - ry * 0.22f)
-        earRPath.cubicTo(
-            hx + rx * 1.21f, hy - ry * 0.26f,
-            hx + rx * 1.29f, hy + ry * 0.06f,
-            hx + rx * 1.16f, hy + ry * 0.27f,
-        )
-        earRPath.cubicTo(
-            hx + rx * 1.08f, hy + ry * 0.36f,
-            hx + rx * 0.97f, hy + ry * 0.30f,
-            hx + rx * 0.94f, hy + ry * 0.20f,
-        )
-        earRPath.close()
-
-        innerEarRPath.reset()
-        innerEarRPath.moveTo(hx + rx * 1.01f, hy - ry * 0.10f)
-        innerEarRPath.cubicTo(
-            hx + rx * 1.13f, hy - ry * 0.08f,
-            hx + rx * 1.14f, hy + ry * 0.12f,
-            hx + rx * 1.02f, hy + ry * 0.16f,
-        )
-
-        // Pinna telinga kiri (cermin simetris)
-        earLPath.reset()
-        earLPath.moveTo(hx - rx * 0.94f, hy - ry * 0.22f)
-        earLPath.cubicTo(
-            hx - rx * 1.21f, hy - ry * 0.26f,
-            hx - rx * 1.29f, hy + ry * 0.06f,
-            hx - rx * 1.16f, hy + ry * 0.27f,
-        )
-        earLPath.cubicTo(
-            hx - rx * 1.08f, hy + ry * 0.36f,
-            hx - rx * 0.97f, hy + ry * 0.30f,
-            hx - rx * 0.94f, hy + ry * 0.20f,
-        )
-        earLPath.close()
-
-        innerEarLPath.reset()
-        innerEarLPath.moveTo(hx - rx * 1.01f, hy - ry * 0.10f)
-        innerEarLPath.cubicTo(
-            hx - rx * 1.13f, hy - ry * 0.08f,
-            hx - rx * 1.14f, hy + ry * 0.12f,
-            hx - rx * 1.02f, hy + ry * 0.16f,
-        )
+    init {
+        buildHeadMesh()
+        buildBustMesh()
+        buildEarAndFaceLandmarks()
+        for (i in 0 until RING_PTS) {
+            val a = (i.toFloat() / RING_SEGS) * TWO_PI
+            ringAngle[i] = a
+            ringCos[i] = cos(a)
+            ringSin[i] = sin(a)
+        }
     }
+
+    private fun gauss(x: Float, center: Float, width: Float): Float {
+        val d = (x - center) / width
+        return exp(-(d * d))
+    }
+
+    private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+        val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
+    private fun evalHeadSurface(lat: Float, u: Float, out: FloatArray) {
+        val sinLat = sin(lat)
+        val cosLat = cos(lat)
+        val cosU = cos(u)
+        val sinU = sin(u)
+        val uFront = if (u > PI.toFloat()) u - TWO_PI else u
+        val absU = abs(uFront)
+        val frontMask = max(0f, cosU)
+        val backMask = max(0f, -cosU)
+
+        // Ketinggian anatomis kranium (-Y atas, +Y bawah)
+        val chinDrop = frontMask * frontMask * gauss(lat, 0.78f, 0.34f) * 0.11f
+        val y = sinLat * 0.88f - 0.16f + chinDrop
+
+        // Lebar kepala: pelipis sedikit penuh, rahang & dagu meruncing halus ke bawah
+        val templeFull = gauss(lat, -0.26f, 0.44f) * 0.055f
+        val jawTaper = 1f - 0.31f * smoothstep(0.06f, 1.08f, lat)
+        val cheekBone = gauss(absU, 0.62f, 0.28f) * gauss(lat, 0.15f, 0.22f) * 0.048f
+        val x = sinU * ((0.69f * cosLat + templeFull) * jawTaper + cheekBone)
+
+        // Kedalaman depan-belakang (+Z wajah/hidung, -Z oksiput belakang kepala)
+        val zBase = cosU * (0.83f * cosLat)
+        val occiputFull = backMask * gauss(lat, -0.18f, 0.46f) * 0.10f
+        val napeTuck = backMask * smoothstep(0.32f, 1.05f, lat) * 0.15f
+
+        val browRidge = frontMask * frontMask * gauss(lat, -0.16f, 0.11f) * 0.050f
+        val eyeRecess = gauss(absU, 0.35f, 0.18f) * gauss(lat, -0.02f, 0.11f) * 0.062f * frontMask
+        val noseWidth = gauss(uFront, 0f, 0.17f)
+        val noseTip = gauss(lat, 0.16f, 0.10f) * 0.25f
+        val noseBridge = gauss(lat, 0.01f, 0.14f) * 0.135f
+        val noseBump = noseWidth * (noseTip + noseBridge) * frontMask
+        val lipBump = gauss(uFront, 0f, 0.24f) * gauss(lat, 0.40f, 0.085f) * 0.055f * frontMask
+        val chinBump = gauss(uFront, 0f, 0.34f) * gauss(lat, 0.68f, 0.16f) * 0.095f * frontMask
+
+        val z = zBase + browRidge - eyeRecess + noseBump + lipBump + chinBump - occiputFull + napeTuck
+        out[0] = x
+        out[1] = y
+        out[2] = z
+    }
+
+    private fun buildHeadMesh() {
+        val p0 = FloatArray(3)
+        val pu = FloatArray(3)
+        val pv = FloatArray(3)
+        val eps = 0.015f
+        val latMin = -(PI.toFloat() * 0.5f) + 0.06f
+        val latMax = (PI.toFloat() * 0.5f) - 0.06f
+
+        for (r in 0 until HEAD_RINGS) {
+            val v = r.toFloat() / (HEAD_RINGS - 1)
+            val lat = latMin + v * (latMax - latMin)
+            for (s in 0 until HEAD_SLICES) {
+                val u = (s.toFloat() / HEAD_SLICES) * TWO_PI
+                val idx = r * HEAD_SLICES + s
+                evalHeadSurface(lat, u, p0)
+                headLx[idx] = p0[0]
+                headLy[idx] = p0[1]
+                headLz[idx] = p0[2]
+
+                // Normal permukaan keluar via diferensial hingga (finite difference)
+                evalHeadSurface(lat, u + eps, pu)
+                evalHeadSurface((lat + eps).coerceAtMost(latMax + 0.03f), u, pv)
+                val dux = pu[0] - p0[0]
+                val duy = pu[1] - p0[1]
+                val duz = pu[2] - p0[2]
+                val dvx = pv[0] - p0[0]
+                val dvy = pv[1] - p0[1]
+                val dvz = pv[2] - p0[2]
+                var nx = duy * dvz - duz * dvy
+                var ny = duz * dvx - dux * dvz
+                var nz = dux * dvy - duy * dvx
+                // Pastikan arah normal selalu keluar dari pusat kepala (0, -0.16, 0)
+                val dotOut = nx * p0[0] + ny * (p0[1] + 0.16f) + nz * p0[2]
+                if (dotOut < 0f) {
+                    nx = -nx
+                    ny = -ny
+                    nz = -nz
+                }
+                val len = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-4f)
+                headNx[idx] = nx / len
+                headNy[idx] = ny / len
+                headNz[idx] = nz / len
+            }
+        }
+    }
+
+    private fun evalBustSurface(t: Float, u: Float, out: FloatArray) {
+        val sinU = sin(u)
+        val cosU = cos(u)
+        // Leher meruncing halus (t = 0..0.42) -> flare bahu acoustic bust (t = 0.42..0.86) -> alas pedestal (0.86..1.0)
+        val flare = smoothstep(0.36f, 0.84f, t)
+        val baseBevel = smoothstep(0.86f, 1.0f, t)
+        val rx = (0.33f + 0.04f * t + flare * 0.72f) * (1f - 0.05f * baseBevel)
+        val rz = (0.35f + 0.03f * t + flare * 0.20f) * (1f - 0.04f * baseBevel)
+        val shoulderSlope = flare * sinU * sinU * 0.09f
+        val y = 0.44f + t * 0.68f + shoulderSlope
+        val zCenter = -0.07f * (1f - flare * 0.45f)
+        out[0] = sinU * rx
+        out[1] = y
+        out[2] = zCenter + cosU * rz
+    }
+
+    private fun buildBustMesh() {
+        val p0 = FloatArray(3)
+        val pu = FloatArray(3)
+        val pv = FloatArray(3)
+        val eps = 0.02f
+
+        for (r in 0 until BUST_RINGS) {
+            val t = r.toFloat() / (BUST_RINGS - 1)
+            for (s in 0 until BUST_SLICES) {
+                val u = (s.toFloat() / BUST_SLICES) * TWO_PI
+                val idx = r * BUST_SLICES + s
+                evalBustSurface(t, u, p0)
+                bustLx[idx] = p0[0]
+                bustLy[idx] = p0[1]
+                bustLz[idx] = p0[2]
+
+                evalBustSurface(t, u + eps, pu)
+                evalBustSurface((t + eps).coerceAtMost(1.02f), u, pv)
+                val dux = pu[0] - p0[0]
+                val duy = pu[1] - p0[1]
+                val duz = pu[2] - p0[2]
+                val dvx = pv[0] - p0[0]
+                val dvy = pv[1] - p0[1]
+                val dvz = pv[2] - p0[2]
+                var nx = duy * dvz - duz * dvy
+                var ny = duz * dvx - dux * dvz
+                var nz = dux * dvy - duy * dvx
+                val dotOut = nx * p0[0] + nz * (p0[2] + 0.05f)
+                if (dotOut < 0f) {
+                    nx = -nx
+                    ny = -ny
+                    nz = -nz
+                }
+                val len = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-4f)
+                bustNx[idx] = nx / len
+                bustNy[idx] = ny / len
+                bustNz[idx] = nz / len
+            }
+        }
+    }
+
+    private fun buildEarAndFaceLandmarks() {
+        // Kontur helix C telinga anatomis dalam bidang YZ (ez > 0 depan, ez < 0 belakang; ey < 0 atas)
+        val earZ = floatArrayOf(
+            0.06f, 0.02f, -0.05f, -0.14f, -0.21f, -0.22f, -0.19f,
+            -0.14f, -0.07f, 0.00f, 0.06f, 0.09f, 0.09f, 0.07f,
+        )
+        val earY = floatArrayOf(
+            -0.21f, -0.29f, -0.32f, -0.28f, -0.17f, -0.03f, 0.11f,
+            0.21f, 0.26f, 0.25f, 0.19f, 0.09f, -0.03f, -0.13f,
+        )
+        for (i in 0 until EAR_PTS) {
+            val ez = earZ[i]
+            val ey = earY[i] - 0.04f
+            // Bagian helix belakang membuka sedikit keluar seperti pinna manusia asli
+            val flareOut = ((-ez + 0.09f) / 0.31f).coerceIn(0f, 1f)
+            val ex = 0.67f + flareOut * 0.17f
+            val zWorld = ez - 0.06f
+            earLLx[i] = -ex
+            earLLy[i] = ey
+            earLLz[i] = zWorld
+            earRLx[i] = ex
+            earRLy[i] = ey
+            earRLz[i] = zWorld
+        }
+
+        // Antihelix dalam (lekukan akustik concha)
+        val inZ = floatArrayOf(0.02f, -0.04f, -0.11f, -0.14f, -0.12f, -0.07f, -0.01f, 0.03f)
+        val inY = floatArrayOf(-0.14f, -0.19f, -0.14f, -0.03f, 0.07f, 0.14f, 0.13f, 0.06f)
+        for (i in 0 until INNER_EAR_PTS) {
+            val ez = inZ[i]
+            val ey = inY[i] - 0.04f
+            val flareOut = ((-ez + 0.06f) / 0.24f).coerceIn(0f, 1f)
+            val ex = 0.70f + flareOut * 0.10f
+            val zWorld = ez - 0.06f
+            inEarLLx[i] = -ex
+            inEarLLy[i] = ey
+            inEarLLz[i] = zWorld
+            inEarRLx[i] = ex
+            inEarRLy[i] = ey
+            inEarRLz[i] = zWorld
+        }
+
+        // Garis alis / visor wajah 3D (halus, membantu arah hadap wajah terbaca seketika)
+        val p = FloatArray(3)
+        for (i in 0 until BROW_PTS) {
+            val f = (i.toFloat() / (BROW_PTS - 1)) * 2f - 1f
+            val u = f * 0.56f
+            val uNorm = if (u < 0f) u + TWO_PI else u
+            val lat = -0.15f + 0.035f * f * f
+            evalHeadSurface(lat, uNorm, p)
+            browLx[i] = p[0] * 1.015f
+            browLy[i] = p[1]
+            browLz[i] = p[2] * 1.015f
+        }
+
+        // Garis punggung & ujung hidung 3D (bridge -> tip -> philtrum)
+        for (i in 0 until NOSE_PTS) {
+            val f = i.toFloat() / (NOSE_PTS - 1)
+            val lat = -0.14f + f * 0.42f
+            evalHeadSurface(lat, 0f, p)
+            noseLx[i] = p[0]
+            noseLy[i] = p[1]
+            noseLz[i] = p[2] + 0.012f
+        }
+    }
+
+    fun projectSingle(
+        lx: Float,
+        ly: Float,
+        lz: Float,
+        cosY: Float,
+        sinY: Float,
+        cosX: Float,
+        sinX: Float,
+        cx: Float,
+        cy: Float,
+        scale: Float,
+    ) {
+        val rx = lx * cosY + lz * sinY
+        val rz1 = -lx * sinY + lz * cosY
+        val ry = ly * cosX + rz1 * sinX
+        val rz = -ly * sinX + rz1 * cosX
+        val persp = CAM_DIST / (CAM_DIST - rz).coerceAtLeast(0.8f)
+        tmpPoint[0] = cx + rx * scale * persp
+        tmpPoint[1] = cy + ry * scale * persp
+        tmpPoint[2] = rz
+        tmpPoint[3] = persp
+    }
+
+    fun projectDummyBust(
+        yaw: Float,
+        headPitch: Float,
+        cx: Float,
+        cy: Float,
+        scale: Float,
+    ) {
+        val cosY = cos(yaw)
+        val sinY = sin(yaw)
+        val cosX = cos(headPitch)
+        val sinX = sin(headPitch)
+
+        // Pusat kepala untuk referensi shading
+        projectSingle(0f, -0.16f, 0f, cosY, sinY, cosX, sinX, cx, cy, scale)
+        headCenterSx = tmpPoint[0]
+        headCenterSy = tmpPoint[1]
+
+        // 1. Proyeksi mesh kepala + ekstrak siluet kiri/kanan per cincin
+        var topX = cx
+        var topY = Float.MAX_VALUE
+        var botX = cx
+        var botY = -Float.MAX_VALUE
+
+        for (r in 0 until HEAD_RINGS) {
+            val base = r * HEAD_SLICES
+            var minX = Float.MAX_VALUE
+            var minY = cy
+            var maxX = -Float.MAX_VALUE
+            var maxY = cy
+            for (s in 0 until HEAD_SLICES) {
+                val i = base + s
+                val lx = headLx[i]
+                val ly = headLy[i]
+                val lz = headLz[i]
+                val rx = lx * cosY + lz * sinY
+                val rz1 = -lx * sinY + lz * cosY
+                val ry = ly * cosX + rz1 * sinX
+                val rz = -ly * sinX + rz1 * cosX
+                val persp = CAM_DIST / (CAM_DIST - rz).coerceAtLeast(0.8f)
+                val sx = cx + rx * scale * persp
+                val sy = cy + ry * scale * persp
+                headSx[i] = sx
+                headSy[i] = sy
+                headRz[i] = rz
+
+                // Rotasi komponen Z dari normal untuk back-face culling & shading
+                val nrz1 = -headNx[i] * sinY + headNz[i] * cosY
+                headRnz[i] = -headNy[i] * sinX + nrz1 * cosX
+
+                if (sx < minX) {
+                    minX = sx
+                    minY = sy
+                }
+                if (sx > maxX) {
+                    maxX = sx
+                    maxY = sy
+                }
+                if (r <= 3 && sy < topY) {
+                    topY = sy
+                    topX = sx
+                }
+                if (r >= HEAD_RINGS - 4 && sy > botY) {
+                    botY = sy
+                    botX = sx
+                }
+            }
+            silLeftX[r] = minX
+            silLeftY[r] = minY
+            silRightX[r] = maxX
+            silRightY[r] = maxY
+        }
+        headTopY = topY
+        headBotY = botY
+
+        // Bangun Path siluet kepala mulus tanpa celah antar-poligon (monotonik anti self-intersect)
+        headSilhouettePath.reset()
+        headSilhouettePath.moveTo(topX, topY)
+        var lastY = topY
+        for (r in 1 until HEAD_RINGS - 1) {
+            val ry = silRightY[r]
+            if (ry > lastY + 0.25f && ry < botY - 0.25f) {
+                headSilhouettePath.lineTo(silRightX[r], ry)
+                lastY = ry
+            }
+        }
+        headSilhouettePath.lineTo(botX, botY)
+        lastY = botY
+        for (r in HEAD_RINGS - 2 downTo 1) {
+            val ly = silLeftY[r]
+            if (ly < lastY - 0.25f && ly > topY + 0.25f) {
+                headSilhouettePath.lineTo(silLeftX[r], ly)
+                lastY = ly
+            }
+        }
+        headSilhouettePath.close()
+
+        // 2. Proyeksi mesh leher & bahu studio + siluet alas pedestal melengkung 3D
+        bustTopY = Float.MAX_VALUE
+        bustBotY = -Float.MAX_VALUE
+        for (r in 0 until BUST_RINGS) {
+            val base = r * BUST_SLICES
+            var minX = Float.MAX_VALUE
+            var minY = cy
+            var minS = 0
+            var maxX = -Float.MAX_VALUE
+            var maxY = cy
+            var maxS = 0
+            for (s in 0 until BUST_SLICES) {
+                val i = base + s
+                val lx = bustLx[i]
+                val ly = bustLy[i]
+                val lz = bustLz[i]
+                val rx = lx * cosY + lz * sinY
+                val rz1 = -lx * sinY + lz * cosY
+                val ry = ly * cosX + rz1 * sinX
+                val rz = -ly * sinX + rz1 * cosX
+                val persp = CAM_DIST / (CAM_DIST - rz).coerceAtLeast(0.8f)
+                val sx = cx + rx * scale * persp
+                val sy = cy + ry * scale * persp
+                bustSx[i] = sx
+                bustSy[i] = sy
+                bustRz[i] = rz
+
+                val nrz1 = -bustNx[i] * sinY + bustNz[i] * cosY
+                bustRnz[i] = -bustNy[i] * sinX + nrz1 * cosX
+
+                if (sx < minX) {
+                    minX = sx
+                    minY = sy
+                    minS = s
+                }
+                if (sx > maxX) {
+                    maxX = sx
+                    maxY = sy
+                    maxS = s
+                }
+                if (sy < bustTopY) bustTopY = sy
+                if (sy > bustBotY) bustBotY = sy
+            }
+            bustSilLeftX[r] = minX
+            bustSilLeftY[r] = minY
+            bustSilRightX[r] = maxX
+            bustSilRightY[r] = maxY
+            if (r == BUST_RINGS - 1) {
+                bustBottomLeftIdx = minS
+                bustBottomRightIdx = maxS
+            }
+        }
+
+        // Siluet leher + bahu dengan busur alas pedestal depan 3D yang mulus
+        bustSilhouettePath.reset()
+        bustSilhouettePath.moveTo(bustSilLeftX[0], bustSilLeftY[0])
+        bustSilhouettePath.lineTo(bustSilRightX[0], bustSilRightY[0])
+        for (r in 1 until BUST_RINGS) {
+            bustSilhouettePath.lineTo(bustSilRightX[r], bustSilRightY[r])
+        }
+        val botBase = (BUST_RINGS - 1) * BUST_SLICES
+        var sWalk = bustBottomRightIdx
+        var steps = 0
+        while (sWalk != bustBottomLeftIdx && steps <= BUST_SLICES) {
+            sWalk = (sWalk - 1 + BUST_SLICES) % BUST_SLICES
+            bustSilhouettePath.lineTo(bustSx[botBase + sWalk], bustSy[botBase + sWalk])
+            steps++
+        }
+        for (r in BUST_RINGS - 2 downTo 1) {
+            bustSilhouettePath.lineTo(bustSilLeftX[r], bustSilLeftY[r])
+        }
+        bustSilhouettePath.close()
+
+        // 3. Proyeksi pinna telinga L/R + titik pickup mikrofon concha
+        for (i in 0 until EAR_PTS) {
+            projectSingle(earLLx[i], earLLy[i], earLLz[i], cosY, sinY, cosX, sinX, cx, cy, scale)
+            earLSx[i] = tmpPoint[0]
+            earLSy[i] = tmpPoint[1]
+            earLRz[i] = tmpPoint[2]
+
+            projectSingle(earRLx[i], earRLy[i], earRLz[i], cosY, sinY, cosX, sinX, cx, cy, scale)
+            earRSx[i] = tmpPoint[0]
+            earRSy[i] = tmpPoint[1]
+            earRRz[i] = tmpPoint[2]
+        }
+        for (i in 0 until INNER_EAR_PTS) {
+            projectSingle(inEarLLx[i], inEarLLy[i], inEarLLz[i], cosY, sinY, cosX, sinX, cx, cy, scale)
+            inEarLSx[i] = tmpPoint[0]
+            inEarLSy[i] = tmpPoint[1]
+
+            projectSingle(inEarRLx[i], inEarRLy[i], inEarRLz[i], cosY, sinY, cosX, sinX, cx, cy, scale)
+            inEarRSx[i] = tmpPoint[0]
+            inEarRSy[i] = tmpPoint[1]
+        }
+        projectSingle(-0.74f, -0.05f, -0.08f, cosY, sinY, cosX, sinX, cx, cy, scale)
+        earLMicX = tmpPoint[0]
+        earLMicY = tmpPoint[1]
+        earLMicZ = tmpPoint[2]
+        earLPersp = tmpPoint[3]
+
+        projectSingle(0.74f, -0.05f, -0.08f, cosY, sinY, cosX, sinX, cx, cy, scale)
+        earRMicX = tmpPoint[0]
+        earRMicY = tmpPoint[1]
+        earRMicZ = tmpPoint[2]
+        earRPersp = tmpPoint[3]
+
+        // 4. Proyeksi landmark alis & hidung
+        for (i in 0 until BROW_PTS) {
+            projectSingle(browLx[i], browLy[i], browLz[i], cosY, sinY, cosX, sinX, cx, cy, scale)
+            browSx[i] = tmpPoint[0]
+            browSy[i] = tmpPoint[1]
+            // Normal arah wajah (+Z lokal) terotasi
+            val nrz1 = -browLx[i] * sinY + browLz[i] * cosY
+            browRnz[i] = -browLy[i] * sinX + nrz1 * cosX
+        }
+        for (i in 0 until NOSE_PTS) {
+            projectSingle(noseLx[i], noseLy[i], noseLz[i], cosY, sinY, cosX, sinX, cx, cy, scale)
+            noseSx[i] = tmpPoint[0]
+            noseSy[i] = tmpPoint[1]
+            val nrz1 = -noseLx[i] * sinY + noseLz[i] * cosY
+            noseRnz[i] = -noseLy[i] * sinX + nrz1 * cosX
+        }
+    }
+
+    fun projectSphereRing(
+        radius: Float,
+        yOffset: Float,
+        tiltZ: Float,
+        spinY: Float,
+        camTilt: Float,
+        rippleAmp: Float,
+        rippleFreq: Float,
+        ripplePhase: Float,
+        cx: Float,
+        cy: Float,
+        scale: Float,
+    ) {
+        val cosTZ = cos(tiltZ)
+        val sinTZ = sin(tiltZ)
+        val cosSp = cos(spinY)
+        val sinSp = sin(spinY)
+        val cosCam = cos(camTilt)
+        val sinCam = sin(camTilt)
+
+        for (i in 0 until RING_PTS) {
+            val rMod = if (rippleAmp > 0.0005f) {
+                radius * (1f + rippleAmp * sin(rippleFreq * ringAngle[i] + ripplePhase))
+            } else {
+                radius
+            }
+            val x0 = rMod * ringCos[i]
+            val z0 = rMod * ringSin[i]
+            val y0 = yOffset
+
+            // 1. Miringkan bidang cincin di sumbu Z (membentuk cangkang meridian 3D)
+            val x1 = x0 * cosTZ - y0 * sinTZ
+            val y1 = x0 * sinTZ + y0 * cosTZ
+
+            // 2. Presesi/rotasi perlahan mengelilingi sumbu vertikal Y
+            val x2 = x1 * cosSp + z0 * sinSp
+            val z2 = -x1 * sinSp + z0 * cosSp
+
+            // 3. Kemiringan kamera panggung (sama persis dengan kamera dummy head)
+            val ry = y1 * cosCam + z2 * sinCam
+            val rz = -y1 * sinCam + z2 * cosCam
+
+            val persp = CAM_DIST / (CAM_DIST - rz).coerceAtLeast(0.8f)
+            ringSx[i] = cx + x2 * scale * persp
+            ringSy[i] = cy + ry * scale * persp
+            ringRz[i] = rz
+        }
+    }
+}
+
+private fun wrapAngleRad(angle: Float): Float {
+    val twoPi = DummyHead3DScratch.TWO_PI
+    var a = angle % twoPi
+    if (a > PI.toFloat()) a -= twoPi
+    if (a < -PI.toFloat()) a += twoPi
+    return a
 }
 
 @Composable
@@ -626,12 +1203,9 @@ internal fun SpatialStageVisual(
         animationSpec = spring(dampingRatio = 0.80f, stiffness = 170f),
         label = "fxSpatialElev",
     )
-    val scratch = remember { SpatialStageScratch() }
+
+    val scratch = remember { DummyHead3DScratch() }
     val density = LocalDensity.current
-    val hrtfRingDash = remember(density) {
-        val d = with(density) { 4.dp.toPx() }
-        PathEffect.dashPathEffect(floatArrayOf(d, d))
-    }
     val crossfeedIntervals = remember(density) {
         val d = with(density) { 5.dp.toPx() }
         floatArrayOf(d, d)
@@ -640,154 +1214,231 @@ internal fun SpatialStageVisual(
 
     val maxAngleDeg = if (isHrtf) 75f else 60f
     val canDragSpeakers = config.enabled && isSpeakerOrHrtf
+
+    val degLabel = config.speakerAngleDeg.roundToInt()
+    val elLabel = config.hrtfElevationDeg.roundToInt()
+    val elSignStr = if (elLabel > 0) "+$elLabel°" else "$elLabel°"
+    val statusBadge = when {
+        !config.enabled -> mupaTr(id = "Spatial · OFF", en = "Spatial · OFF", zh = "空间音频 · 关闭")
+        isHrtf -> mupaTr(
+            id = "HRTF 3D · ±$degLabel° · $elSignStr",
+            en = "HRTF 3D · ±$degLabel° · $elSignStr",
+            zh = "HRTF 3D · ±$degLabel° · $elSignStr",
+        )
+        config.mode == MupaSpatialMode.VIRTUAL_SPEAKERS -> mupaTr(
+            id = "Speaker · ±$degLabel°",
+            en = "Speakers · ±$degLabel°",
+            zh = "虚拟音箱 · ±$degLabel°",
+        )
+        config.mode == MupaSpatialMode.CROSSFEED -> "Crossfeed · BS2B"
+        else -> mupaTr(id = "Mono · Center", en = "Mono · Center", zh = "单声道 · 居中")
+    }
+
     FxStageBox(
         modifier = modifier.pointerInput(canDragSpeakers, maxAngleDeg) {
             if (!canDragSpeakers) return@pointerInput
-            detectDragGestures { change, _ ->
-                change.consume()
-                val headX = size.width * 0.5f
-                val headY = size.height * 0.64f
-                val dx = abs(change.position.x - headX)
-                val dy = max(headY - change.position.y, 12f)
-                val deg = (atan2(dx, dy) * 180.0 / PI).toFloat().coerceIn(10f, maxAngleDeg)
-                val bucket = (deg / 5f).roundToInt()
-                if (bucket != lastBucket[0]) {
-                    lastBucket[0] = bucket
-                    haptics.tick()
-                }
-                latestOnAngle(deg)
-            }
+            detectHorizontalDragGestures(
+                onHorizontalDrag = { change, _ ->
+                    change.consume()
+                    val halfW = (size.width * 0.44f).coerceAtLeast(1f)
+                    val dx = abs(change.position.x - size.width * 0.5f)
+                    val norm = (dx / halfW).coerceIn(0f, 1f)
+                    val deg = (10f + norm * (maxAngleDeg - 10f)).coerceIn(10f, maxAngleDeg)
+                    val bucket = (deg / 5f).roundToInt()
+                    if (bucket != lastBucket[0]) {
+                        lastBucket[0] = bucket
+                        haptics.tick()
+                    }
+                    latestOnAngle(deg)
+                },
+            )
         },
-        height = 152.dp,
+        height = 192.dp,
         hint = if (canDragSpeakers) {
-            val deg = config.speakerAngleDeg.roundToInt()
-            if (isHrtf) {
-                val el = config.hrtfElevationDeg.roundToInt()
-                val elStr = if (el > 0) "+$el°" else "$el°"
-                mupaTr(id = "HRTF 3D · ±$deg° · El $elStr", en = "HRTF 3D · ±$deg° · El $elStr", zh = "HRTF 3D · ±$deg° · 仰角 $elStr")
-            } else {
-                mupaTr(id = "Geser speaker · ±$deg°", en = "Drag speakers · ±$deg°", zh = "拖动扬声器 · ±$deg°")
-            }
+            mupaTr(
+                id = "Geser ↔ atur sudut speaker",
+                en = "Drag ↔ adjust speaker angle",
+                zh = "左右拖动调节音箱夹角",
+            )
         } else null,
     ) {
         FxStageCanvas(animate = config.enabled) { clock ->
             val w = size.width
             val h = size.height
-            val head = Offset(w * 0.5f, h * 0.64f)
-            val headRx = 16.5.dp.toPx()
-            val headRy = 20.5.dp.toPx()
-            scratch.ensureHeadGeometry(head.x, head.y, headRx, headRy, w, h)
+            if (w <= 2f || h <= 2f) return@FxStageCanvas
 
-            val earL = Offset(head.x - headRx * 1.12f, head.y + headRy * 0.02f)
-            val earR = Offset(head.x + headRx * 1.12f, head.y + headRy * 0.02f)
+            val cx = w * 0.5f
+            val cy = h * 0.505f
+            val unitScale = min(w * 0.195f, h * 0.210f).coerceAtLeast(16f)
             val pulse = clock.beatPulse
+            val liveLevel = clock.liveLevel
             val t = clock.timeSec
+            val dt = clock.dtSec
 
-            val ring = min(w * 0.37f, h * 0.54f)
             val activeStereo = animOn * (1f - animMono)
             val speakerAmt = activeStereo * animSpeakers
             val crossfeedAmt = activeStereo * (1f - animSpeakers)
+            val monoAmt = animOn * animMono
+            val insideAmt = 1f - animOn
             val elevNorm = (animElevation / 45f).coerceIn(-0.67f, 1.0f)
 
-            val rad = animAngle * PI.toFloat() / 180f
-            val elevLift = animHrtf * elevNorm * 10.dp.toPx()
-            val spL = Offset(head.x - sin(rad) * ring, head.y - cos(rad) * ring - elevLift)
-            val spR = Offset(head.x + sin(rad) * ring, head.y - cos(rad) * ring - elevLift)
+            // Rotasi 3D otomatis sinematik 360° pada HRTF aktif; sway halus pada mode lain; diam 0% CPU saat OFF
+            if (dt > 0f) {
+                if (latestConfig.enabled && latestConfig.mode == MupaSpatialMode.HRTF) {
+                    scratch.orbitYaw = wrapAngleRad(scratch.orbitYaw + dt * 0.42f)
+                } else if (latestConfig.enabled) {
+                    val targetYaw = sin(t * 0.85f) * 0.14f
+                    val delta = wrapAngleRad(targetYaw - scratch.orbitYaw)
+                    scratch.orbitYaw = wrapAngleRad(scratch.orbitYaw + delta * (1f - exp(-dt * 4.5f)))
+                }
+            }
 
-            // 1. Kubah Elevasi 3D & Horizon Azimuth (aktif di HRTF 3D)
-            if (speakerAmt > 0.02f && animHrtf > 0.02f) {
-                val hrtfAmt = speakerAmt * animHrtf
-                val horizonR = ring * (0.98f + 0.035f * pulse)
-                // Cincin horizon luar
-                drawCircle(
-                    color = ink.copy(alpha = 0.10f * hrtfAmt),
-                    radius = horizonR,
-                    center = head,
-                    style = Stroke(width = 0.9.dp.toPx(), pathEffect = hrtfRingDash),
-                )
-                // Cincin perspektif elevasi 3D (bergeser vertikal & mengecil saat elevasi naik ke zenith)
-                val elevRad = animElevation * PI.toFloat() / 180f
-                val domeRx = horizonR * cos(elevRad * 0.72f).coerceIn(0.46f, 1f)
-                val domeRy = (domeRx * (0.40f + 0.24f * abs(elevNorm))).coerceAtLeast(10.dp.toPx())
-                val domeCenterY = head.y - elevNorm * 16.dp.toPx()
-                val elevTint = if (elevNorm >= 0f) accent else LeftChannelColor
+            // Kamera panggung agak miring ke bawah agar cincin bola suara tampil elips 3D lega
+            val camTilt = (0.28f - elevNorm * animHrtf * 0.08f).coerceIn(0.16f, 0.36f)
+            // Kepala dummy mendongak/menunduk halus mengikuti hrtfElevationDeg (-30°..+45°)
+            val headPitch = (camTilt - elevNorm * animHrtf * 0.22f).coerceIn(-0.14f, 0.42f)
 
-                // Cahaya kubah vertikal (zenith / nadir glow)
-                val domeGlowR = (domeRx * (0.95f + 0.10f * pulse)).coerceAtLeast(1f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            elevTint.copy(alpha = (0.09f + 0.14f * abs(elevNorm) + 0.07f * pulse) * hrtfAmt),
-                            Color.Transparent,
-                        ),
-                        center = Offset(head.x, domeCenterY),
-                        radius = domeGlowR,
+            // Proyeksi seluruh geometri 3D dummy head + bahu + telinga + wajah (0 alloc)
+            scratch.projectDummyBust(
+                yaw = scratch.orbitYaw,
+                headPitch = headPitch,
+                cx = cx,
+                cy = cy,
+                scale = unitScale,
+            )
+
+            // Posisi 3D Speaker Virtual L & R di orbit bola suara (sesuai speakerAngleDeg & hrtfElevationDeg)
+            val spOrbitR = 2.04f
+            val elevRad = (animElevation * animHrtf) * PI.toFloat() / 180f
+            val spAzDeg = 22f + ((animAngle - 10f).coerceIn(0f, 65f) / 65f) * 76f
+            val spAzRad = spAzDeg * PI.toFloat() / 180f
+            val cosEl = cos(elevRad)
+            val spLocalX = spOrbitR * cosEl * sin(spAzRad)
+            val spLocalY = -spOrbitR * sin(elevRad)
+            val spLocalZ = -spOrbitR * cosEl * cos(spAzRad)
+
+            val cosCam = cos(camTilt)
+            val sinCam = sin(camTilt)
+            scratch.projectSingle(-spLocalX, spLocalY, spLocalZ, 1f, 0f, cosCam, sinCam, cx, cy, unitScale)
+            val spL = Offset(scratch.tmpPoint[0], scratch.tmpPoint[1])
+            val spLRz = scratch.tmpPoint[2]
+            val spLPersp = scratch.tmpPoint[3]
+
+            scratch.projectSingle(spLocalX, spLocalY, spLocalZ, 1f, 0f, cosCam, sinCam, cx, cy, unitScale)
+            val spR = Offset(scratch.tmpPoint[0], scratch.tmpPoint[1])
+            val spRRz = scratch.tmpPoint[2]
+            val spRPersp = scratch.tmpPoint[3]
+
+            val sphereVisualR = (2.06f * unitScale).coerceAtLeast(1f)
+            val sphereIntensity = max(animOn, 0.24f)
+            val rippleAmp = (0.015f + 0.044f * pulse + 0.022f * liveLevel) * animOn
+            val elevTint = if (elevNorm >= 0f) accent else LeftChannelColor
+
+            // =================================================================
+            // LAPISAN 1 — GELOMBANG BOLA SUARA BELAKANG (z < 0, di belakang dummy)
+            // =================================================================
+            val chamberGlowR = (sphereVisualR * (1.12f + 0.06f * pulse * animOn)).coerceAtLeast(1f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        elevTint.copy(alpha = (0.11f + 0.09f * pulse) * animOn + 0.04f),
+                        LeftChannelColor.copy(alpha = 0.04f * activeStereo),
+                        Color.Transparent,
                     ),
-                    radius = domeGlowR,
-                    center = Offset(head.x, domeCenterY),
-                )
-                drawOval(
-                    color = elevTint.copy(alpha = (0.18f + 0.22f * abs(elevNorm)) * hrtfAmt),
-                    topLeft = Offset(head.x - domeRx, domeCenterY - domeRy),
-                    size = Size(domeRx * 2f, domeRy * 2f),
-                    style = Stroke(width = 1.05.dp.toPx()),
-                )
+                    center = Offset(cx, cy),
+                    radius = chamberGlowR,
+                ),
+                radius = chamberGlowR,
+                center = Offset(cx, cy),
+            )
 
-                // Busur meridian vertikal (indikator elevasi -30°..+45°)
-                val arcSpan = horizonR * 0.78f
-                val arcPeak = 20.dp.toPx() + elevNorm * 14.dp.toPx()
-                scratch.elevationArcPath.reset()
-                scratch.elevationArcPath.moveTo(head.x - arcSpan * 0.42f, head.y)
-                scratch.elevationArcPath.quadraticTo(head.x, head.y - arcPeak * 1.45f, head.x + arcSpan * 0.42f, head.y)
-                drawPath(
-                    path = scratch.elevationArcPath,
-                    color = elevTint.copy(alpha = 0.14f * hrtfAmt),
-                    style = Stroke(width = 0.9.dp.toPx(), cap = StrokeCap.Round),
-                )
-            }
+            // Batas cangkang kaca bola suara luar yang halus
+            drawCircle(
+                color = ink.copy(alpha = 0.07f + 0.06f * animOn),
+                radius = sphereVisualR,
+                center = Offset(cx, cy),
+                style = Stroke(width = 0.85.dp.toPx()),
+            )
 
-            // 2. Gelombang Akustik Melingkar Konsentris (Spherical Wavefront Ripples) + Head-Shadow
-            if (speakerAmt > 0.02f) {
-                drawSphericalWavefronts(
-                    speaker = spL,
-                    head = head,
-                    headRx = headRx,
-                    headRy = headRy,
-                    color = LeftChannelColor,
-                    isLeftSpeaker = true,
-                    timeSec = t,
-                    beatPulse = pulse,
-                    intensity = speakerAmt,
-                    hrtfWeight = animHrtf,
-                )
-                drawSphericalWavefronts(
-                    speaker = spR,
-                    head = head,
-                    headRx = headRx,
-                    headRy = headRy,
-                    color = RightChannelColor,
-                    isLeftSpeaker = false,
-                    timeSec = t + 0.14f,
-                    beatPulse = pulse,
-                    intensity = speakerAmt,
-                    hrtfWeight = animHrtf,
-                )
-
-                // Aliran energi akustik langsung (ipsilateral terang) vs head-shadowed (kontralateral redup)
-                drawFlowDots(spL, earL, LeftChannelColor.copy(alpha = 0.82f * speakerAmt), t, 0.95f)
-                drawFlowDots(spL, earR, LeftChannelColor.copy(alpha = 0.22f * speakerAmt), t - 0.10f, 0.58f)
-                drawFlowDots(spR, earR, RightChannelColor.copy(alpha = 0.82f * speakerAmt), t, 0.95f)
-                drawFlowDots(spR, earL, RightChannelColor.copy(alpha = 0.22f * speakerAmt), t - 0.10f, 0.58f)
-            }
-
-            // 3. Siluet Kepala Dummy Studio Top-Down (Neumann KU-100 / Apple Spatial Sculpted Head)
-            drawSculptedDummyHead(
+            // Cincin gelombang bola 3D — SISI BELAKANG (z < 0)
+            drawSoundSphereShellLayer(
                 scratch = scratch,
-                head = head,
-                headRx = headRx,
-                headRy = headRy,
-                earL = earL,
-                earR = earR,
+                drawFrontHalf = false,
+                cx = cx,
+                cy = cy,
+                unitScale = unitScale,
+                camTilt = camTilt,
+                timeSec = t,
+                beatPulse = pulse,
+                rippleAmp = rippleAmp,
+                animOn = animOn,
+                activeStereo = activeStereo,
+                animHrtf = animHrtf,
+                monoAmt = monoAmt,
+                elevRad = elevRad,
+                accent = accent,
+                elevTint = elevTint,
+                ink = ink,
+                sphereIntensity = sphereIntensity,
+            )
+
+            // Bayangan melayang lembut di bawah alas bahu dummy head
+            val shadowCx = scratch.headCenterSx
+            val shadowCy = scratch.bustBotY + 5.dp.toPx()
+            val shadowR = (1.10f * unitScale).coerceAtLeast(1f)
+            drawOval(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color.Black.copy(alpha = 0.56f), Color.Transparent),
+                    center = Offset(shadowCx, shadowCy),
+                    radius = shadowR,
+                ),
+                topLeft = Offset(shadowCx - shadowR, shadowCy - shadowR * 0.26f),
+                size = Size(shadowR * 2f, shadowR * 0.52f),
+            )
+
+            // =================================================================
+            // LAPISAN 2 — SPEAKER BELAKANG + KEPALA DUMMY 3D (NEUMANN KU-100)
+            // =================================================================
+            val earLPos = Offset(scratch.earLMicX, scratch.earLMicY)
+            val earRPos = Offset(scratch.earRMicX, scratch.earRMicY)
+            val headTarget = Offset(scratch.headCenterSx, scratch.headCenterSy)
+
+            if (speakerAmt > 0.02f) {
+                if (spLRz < 0f) {
+                    draw3DStudioSpeaker(spL, headTarget, LeftChannelColor, speakerAmt, pulse, spLPersp)
+                }
+                if (spRRz < 0f) {
+                    draw3DStudioSpeaker(spR, headTarget, RightChannelColor, speakerAmt, pulse, spRPersp)
+                }
+                // Sinar akustik langsung (ipsilateral terang) vs head-shadowed (kontralateral redup)
+                drawFlowDots(spL, earLPos, LeftChannelColor.copy(alpha = 0.72f * speakerAmt), t, 0.90f)
+                drawFlowDots(spL, earRPos, LeftChannelColor.copy(alpha = 0.18f * speakerAmt), t - 0.10f, 0.52f)
+                drawFlowDots(spR, earRPos, RightChannelColor.copy(alpha = 0.72f * speakerAmt), t, 0.90f)
+                drawFlowDots(spR, earLPos, RightChannelColor.copy(alpha = 0.18f * speakerAmt), t - 0.10f, 0.52f)
+            }
+
+            // 2a. Leher & Bahu Studio Acoustic Bust (3D shaded + wireframe collar)
+            draw3DDummyNeckAndShoulders(
+                scratch = scratch,
+                unitScale = unitScale,
+                ink = ink,
+                accent = accent,
+                activeStereo = activeStereo,
+                pulse = pulse,
+            )
+
+            // 2b. Telinga belakang (yang sedang membelakangi kamera, teroklusi sebagian oleh kepala)
+            if (scratch.earLMicZ < 0f) {
+                draw3DPinnaEar(scratch, isLeft = true, color = LeftChannelColor, ink = ink, activeStereo = activeStereo, pulse = pulse)
+            }
+            if (scratch.earRMicZ < 0f) {
+                draw3DPinnaEar(scratch, isLeft = false, color = RightChannelColor, ink = ink, activeStereo = activeStereo, pulse = pulse)
+            }
+
+            // 2c. Kranium, Wajah, Hidung & Rahang Kepala Dummy 3D
+            draw3DDummyHeadShell(
+                scratch = scratch,
+                unitScale = unitScale,
                 ink = ink,
                 accent = accent,
                 activeStereo = activeStereo,
@@ -795,333 +1446,852 @@ internal fun SpatialStageVisual(
                 pulse = pulse,
             )
 
-            // 4. Studio Monitor Capsules L & R (menghadap langsung ke kepala dummy)
-            if (speakerAmt > 0.02f) {
-                drawStudioMonitorSpeaker(spL, head, LeftChannelColor, speakerAmt, pulse)
-                drawStudioMonitorSpeaker(spR, head, RightChannelColor, speakerAmt, pulse)
+            // 2d. Telinga depan (tampil penuh dengan pickup mikrofon binaural berpendar)
+            if (scratch.earLMicZ >= 0f) {
+                draw3DPinnaEar(scratch, isLeft = true, color = LeftChannelColor, ink = ink, activeStereo = activeStereo, pulse = pulse)
+            }
+            if (scratch.earRMicZ >= 0f) {
+                draw3DPinnaEar(scratch, isLeft = false, color = RightChannelColor, ink = ink, activeStereo = activeStereo, pulse = pulse)
             }
 
-            // 5. Mono: kedua kanal menyatu di titik pusat kranial
-            val monoAmt = animOn * animMono
+            // Mode Mono: energi suara menyatu di inti pusat kepala
             if (monoAmt > 0.02f) {
-                val monoGlowR = 14.dp.toPx() + 4.dp.toPx() * pulse
+                val monoGlowR = (16.dp.toPx() + 4.dp.toPx() * pulse).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(accent.copy(alpha = 0.45f * monoAmt), Color.Transparent),
-                        center = head,
+                        colors = listOf(accent.copy(alpha = 0.46f * monoAmt), Color.Transparent),
+                        center = headTarget,
                         radius = monoGlowR,
                     ),
                     radius = monoGlowR,
-                    center = head,
+                    center = headTarget,
                 )
                 drawCircle(
-                    color = ink.copy(alpha = 0.92f * monoAmt),
-                    radius = 5.5.dp.toPx() + 2.2.dp.toPx() * pulse,
-                    center = head,
+                    color = ink.copy(alpha = 0.90f * monoAmt),
+                    radius = 4.6.dp.toPx() + 1.8.dp.toPx() * pulse,
+                    center = headTarget,
                 )
             }
 
-            // 6. Headphone murni (saat Spatial OFF)
-            val insideAmt = 1f - animOn
+            // Mode OFF: indikator kanal telinga dalam lembut
             if (insideAmt > 0.02f) {
                 drawCircle(
-                    LeftChannelColor.copy(alpha = 0.68f * insideAmt),
-                    4.4.dp.toPx() + 1.5.dp.toPx() * pulse,
-                    Offset(head.x - headRx * 0.44f, head.y + headRy * 0.02f),
+                    color = LeftChannelColor.copy(alpha = 0.56f * insideAmt),
+                    radius = 3.2.dp.toPx(),
+                    center = earLPos,
                 )
                 drawCircle(
-                    RightChannelColor.copy(alpha = 0.68f * insideAmt),
-                    4.4.dp.toPx() + 1.5.dp.toPx() * pulse,
-                    Offset(head.x + headRx * 0.44f, head.y + headRy * 0.02f),
+                    color = RightChannelColor.copy(alpha = 0.56f * insideAmt),
+                    radius = 3.2.dp.toPx(),
+                    center = earRPos,
                 )
             }
 
-            // 7. Crossfeed BS2B (lengkung inter-aural antar pinna L <-> R)
+            // Mode Crossfeed BS2B: lengkung inter-aural antar pinna 3D L <-> R
             if (crossfeedAmt > 0.02f) {
                 val cur = latestConfig
                 val strength = (1f - (cur.feedDb - 1.5f) / 11f).coerceIn(0.22f, 1f)
-                val lift = headRy * 2.15f
-                val dash = PathEffect.dashPathEffect(crossfeedIntervals, -t * 38.dp.toPx())
+                val lift = unitScale * 1.48f
+                val dash = PathEffect.dashPathEffect(crossfeedIntervals, -t * 36.dp.toPx())
                 scratch.crossfeedLRPath.reset()
-                scratch.crossfeedLRPath.moveTo(earL.x, earL.y - 4.dp.toPx())
-                scratch.crossfeedLRPath.cubicTo(earL.x, earL.y - lift, earR.x, earR.y - lift, earR.x, earR.y - 4.dp.toPx())
-
+                scratch.crossfeedLRPath.moveTo(earLPos.x, earLPos.y - 3.dp.toPx())
+                scratch.crossfeedLRPath.cubicTo(
+                    earLPos.x, earLPos.y - lift,
+                    earRPos.x, earRPos.y - lift,
+                    earRPos.x, earRPos.y - 3.dp.toPx(),
+                )
                 scratch.crossfeedRLPath.reset()
-                scratch.crossfeedRLPath.moveTo(earR.x, earR.y - 4.dp.toPx())
-                scratch.crossfeedRLPath.cubicTo(earR.x, earR.y - lift * 0.78f, earL.x, earL.y - lift * 0.78f, earL.x, earL.y - 4.dp.toPx())
-
-                drawPath(
-                    scratch.crossfeedLRPath,
-                    LeftChannelColor.copy(alpha = 0.68f * crossfeedAmt * strength),
-                    style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, pathEffect = dash),
+                scratch.crossfeedRLPath.moveTo(earRPos.x, earRPos.y - 3.dp.toPx())
+                scratch.crossfeedRLPath.cubicTo(
+                    earRPos.x, earRPos.y - lift * 0.78f,
+                    earLPos.x, earLPos.y - lift * 0.78f,
+                    earLPos.x, earLPos.y - 3.dp.toPx(),
                 )
                 drawPath(
-                    scratch.crossfeedRLPath,
-                    RightChannelColor.copy(alpha = 0.56f * crossfeedAmt * strength),
-                    style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, pathEffect = dash),
+                    path = scratch.crossfeedLRPath,
+                    color = LeftChannelColor.copy(alpha = 0.70f * crossfeedAmt * strength),
+                    style = Stroke(1.7.dp.toPx(), cap = StrokeCap.Round, pathEffect = dash),
+                )
+                drawPath(
+                    path = scratch.crossfeedRLPath,
+                    color = RightChannelColor.copy(alpha = 0.58f * crossfeedAmt * strength),
+                    style = Stroke(1.7.dp.toPx(), cap = StrokeCap.Round, pathEffect = dash),
                 )
                 drawCircle(
-                    LeftChannelColor.copy(alpha = 0.88f * crossfeedAmt),
-                    4.6.dp.toPx() + 1.8.dp.toPx() * pulse,
-                    Offset(earL.x - 10.dp.toPx(), earL.y),
+                    color = LeftChannelColor.copy(alpha = 0.86f * crossfeedAmt),
+                    radius = 4.2.dp.toPx() + 1.5.dp.toPx() * pulse,
+                    center = Offset(earLPos.x - 10.dp.toPx(), earLPos.y),
                 )
                 drawCircle(
-                    RightChannelColor.copy(alpha = 0.88f * crossfeedAmt),
-                    4.6.dp.toPx() + 1.8.dp.toPx() * pulse,
-                    Offset(earR.x + 10.dp.toPx(), earR.y),
+                    color = RightChannelColor.copy(alpha = 0.86f * crossfeedAmt),
+                    radius = 4.2.dp.toPx() + 1.5.dp.toPx() * pulse,
+                    center = Offset(earRPos.x + 10.dp.toPx(), earRPos.y),
                 )
             }
+
+            // =================================================================
+            // LAPISAN 3 — GELOMBANG BOLA SUARA DEPAN (z >= 0) & SPEAKER DEPAN
+            //             Melintas DI DEPAN kepala dummy -> efek dummy di dalam bola!
+            // =================================================================
+            drawSoundSphereShellLayer(
+                scratch = scratch,
+                drawFrontHalf = true,
+                cx = cx,
+                cy = cy,
+                unitScale = unitScale,
+                camTilt = camTilt,
+                timeSec = t,
+                beatPulse = pulse,
+                rippleAmp = rippleAmp,
+                animOn = animOn,
+                activeStereo = activeStereo,
+                animHrtf = animHrtf,
+                monoAmt = monoAmt,
+                elevRad = elevRad,
+                accent = accent,
+                elevTint = elevTint,
+                ink = ink,
+                sphereIntensity = sphereIntensity,
+            )
+
+            // Speaker depan (ketika sudut melebar mendekati ±75° & maju ke z >= 0)
+            if (speakerAmt > 0.02f) {
+                if (spLRz >= 0f) {
+                    draw3DStudioSpeaker(spL, headTarget, LeftChannelColor, speakerAmt, pulse, spLPersp)
+                }
+                if (spRRz >= 0f) {
+                    draw3DStudioSpeaker(spR, headTarget, RightChannelColor, speakerAmt, pulse, spRPersp)
+                }
+            }
+
+            // Kilau halus permukaan kaca bola suara 3D (atas-kiri & bawah-kanan)
+            val orbRectTopLeft = Offset(cx - sphereVisualR, cy - sphereVisualR)
+            val orbSize = Size(sphereVisualR * 2f, sphereVisualR * 2f)
+            drawArc(
+                color = ink.copy(alpha = 0.16f + 0.10f * animOn),
+                startAngle = -142f,
+                sweepAngle = 56f,
+                useCenter = false,
+                topLeft = orbRectTopLeft,
+                size = orbSize,
+                style = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round),
+            )
+            drawArc(
+                color = elevTint.copy(alpha = 0.14f * animOn + 0.04f),
+                startAngle = 32f,
+                sweepAngle = 44f,
+                useCenter = false,
+                topLeft = orbRectTopLeft,
+                size = orbSize,
+                style = Stroke(width = 1.0.dp.toPx(), cap = StrokeCap.Round),
+            )
+        }
+
+        // Badge status pojok kiri atas yang bersih tanpa menutupi bola 3D di tengah
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 10.dp, top = 8.dp)
+                .background(
+                    color = Color.Black.copy(alpha = 0.38f),
+                    shape = RoundedCornerShape(10.dp),
+                )
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+        ) {
+            Text(
+                text = statusBadge,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (config.enabled) Color.White.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.50f),
+            )
         }
     }
 }
 
-private fun DrawScope.drawSculptedDummyHead(
-    scratch: SpatialStageScratch,
-    head: Offset,
-    headRx: Float,
-    headRy: Float,
-    earL: Offset,
-    earR: Offset,
+/**
+ * Menggambar seluruh himpunan cangkang gelombang bola suara 3D untuk satu pass kedalaman:
+ * - [drawFrontHalf] = false -> hanya segmen belakang (z < 0), melewati DI BELAKANG kepala dummy.
+ * - [drawFrontHalf] = true  -> hanya segmen depan (z >= 0), melintas DI DEPAN kepala dummy.
+ */
+private fun DrawScope.drawSoundSphereShellLayer(
+    scratch: DummyHead3DScratch,
+    drawFrontHalf: Boolean,
+    cx: Float,
+    cy: Float,
+    unitScale: Float,
+    camTilt: Float,
+    timeSec: Float,
+    beatPulse: Float,
+    rippleAmp: Float,
+    animOn: Float,
+    activeStereo: Float,
+    animHrtf: Float,
+    monoAmt: Float,
+    elevRad: Float,
+    accent: Color,
+    elevTint: Color,
+    ink: Color,
+    sphereIntensity: Float,
+) {
+    // 1. Cincin ekuator akustik utama (stabil, tempat orbit speaker & batas tengah bola)
+    scratch.projectSphereRing(
+        radius = 2.04f,
+        yOffset = 0f,
+        tiltZ = 0f,
+        spinY = timeSec * 0.16f * animOn,
+        camTilt = camTilt,
+        rippleAmp = rippleAmp * 0.45f,
+        rippleFreq = 4f,
+        ripplePhase = timeSec * 3.0f,
+        cx = cx,
+        cy = cy,
+        scale = unitScale,
+    )
+    drawDepthFilteredRing(
+        scratch = scratch,
+        drawFrontHalf = drawFrontHalf,
+        radius = 2.04f,
+        color = if (activeStereo > 0.05f) elevTint else ink,
+        baseAlpha = (0.28f + 0.24f * animOn + 0.10f * beatPulse) * sphereIntensity,
+        strokeWidth = if (drawFrontHalf) 1.25.dp.toPx() else 0.85.dp.toPx(),
+        glowWidth = if (drawFrontHalf) 3.4.dp.toPx() else 0f,
+    )
+
+    // 2. Cincin kubah elevasi 3D (bergeser naik/turun di permukaan bola sesuai hrtfElevationDeg)
+    if (animHrtf > 0.05f && animOn > 0.05f) {
+        val domeR = (2.02f * cos(elevRad)).coerceAtLeast(0.68f)
+        val domeY = -2.02f * sin(elevRad)
+        scratch.projectSphereRing(
+            radius = domeR,
+            yOffset = domeY,
+            tiltZ = 0f,
+            spinY = -timeSec * 0.22f,
+            camTilt = camTilt,
+            rippleAmp = rippleAmp * 0.65f,
+            rippleFreq = 5f,
+            ripplePhase = timeSec * 3.8f,
+            cx = cx,
+            cy = cy,
+            scale = unitScale,
+        )
+        drawDepthFilteredRing(
+            scratch = scratch,
+            drawFrontHalf = drawFrontHalf,
+            radius = domeR,
+            color = elevTint,
+            baseAlpha = (0.24f + 0.28f * abs(sin(elevRad)) + 0.12f * beatPulse) * animHrtf * animOn,
+            strokeWidth = if (drawFrontHalf) 1.20.dp.toPx() else 0.80.dp.toPx(),
+            glowWidth = if (drawFrontHalf) 3.0.dp.toPx() else 0f,
+        )
+    }
+
+    // 3. Dua cincin meridian miring 3D (Left Cyan +54° & Right Rose -54°) membentuk bola suara penuh
+    val meridianAlpha = (0.14f + 0.34f * activeStereo + 0.12f * beatPulse * activeStereo) * sphereIntensity
+    val leftTilt = 0.94f + 0.10f * animHrtf
+    scratch.projectSphereRing(
+        radius = 1.98f,
+        yOffset = 0f,
+        tiltZ = leftTilt,
+        spinY = timeSec * 0.24f * animOn + 0.35f,
+        camTilt = camTilt,
+        rippleAmp = rippleAmp * 0.72f,
+        rippleFreq = 6f,
+        ripplePhase = timeSec * 4.4f,
+        cx = cx,
+        cy = cy,
+        scale = unitScale,
+    )
+    drawDepthFilteredRing(
+        scratch = scratch,
+        drawFrontHalf = drawFrontHalf,
+        radius = 1.98f,
+        color = LeftChannelColor,
+        baseAlpha = meridianAlpha,
+        strokeWidth = if (drawFrontHalf) 1.25.dp.toPx() else 0.80.dp.toPx(),
+        glowWidth = if (drawFrontHalf) 3.6.dp.toPx() else 0f,
+    )
+
+    scratch.projectSphereRing(
+        radius = 1.98f,
+        yOffset = 0f,
+        tiltZ = -leftTilt,
+        spinY = -timeSec * 0.20f * animOn - 0.35f,
+        camTilt = camTilt,
+        rippleAmp = rippleAmp * 0.72f,
+        rippleFreq = 6f,
+        ripplePhase = -timeSec * 4.2f + 1.4f,
+        cx = cx,
+        cy = cy,
+        scale = unitScale,
+    )
+    drawDepthFilteredRing(
+        scratch = scratch,
+        drawFrontHalf = drawFrontHalf,
+        radius = 1.98f,
+        color = RightChannelColor,
+        baseAlpha = meridianAlpha,
+        strokeWidth = if (drawFrontHalf) 1.25.dp.toPx() else 0.80.dp.toPx(),
+        glowWidth = if (drawFrontHalf) 3.6.dp.toPx() else 0f,
+    )
+
+    // 4. Tiga pulsa cangkang gelombang suara bulat konsentris yang mengalir mengelilingi dummy head
+    if (animOn > 0.03f) {
+        val waveCount = 3
+        for (k in 0 until waveCount) {
+            val rawP = (timeSec * 0.42f + k.toFloat() / waveCount) % 1f
+            val p = if (rawP < 0f) rawP + 1f else rawP
+            // Mengembang halus dari dekat kepala (1.26) menuju kulit luar bola suara (2.16)
+            val rWave = 1.26f + p * 0.90f
+            val env = sin(p * PI.toFloat()).coerceAtLeast(0f).pow(0.78f) * animOn
+            if (env < 0.03f) continue
+
+            val waveColor = when {
+                monoAmt > 0.5f -> accent
+                k == 0 -> LeftChannelColor
+                k == 1 -> RightChannelColor
+                else -> accent
+            }
+            val tiltZ = when {
+                monoAmt > 0.5f -> 0f
+                k == 0 -> 0.42f * animHrtf
+                k == 1 -> -0.42f * animHrtf
+                else -> 0.14f * animHrtf
+            }
+            val spinDir = if (k % 2 == 0) 1f else -1f
+            scratch.projectSphereRing(
+                radius = rWave,
+                yOffset = -0.10f * sin(elevRad) * animHrtf * p,
+                tiltZ = tiltZ,
+                spinY = timeSec * 0.30f * spinDir + k * 1.1f,
+                camTilt = camTilt,
+                rippleAmp = (0.018f + 0.050f * beatPulse) * env,
+                rippleFreq = 6f,
+                ripplePhase = timeSec * 5.2f * spinDir + k * 2.1f,
+                cx = cx,
+                cy = cy,
+                scale = unitScale,
+            )
+            drawDepthFilteredRing(
+                scratch = scratch,
+                drawFrontHalf = drawFrontHalf,
+                radius = rWave,
+                color = waveColor,
+                baseAlpha = env * (0.58f + 0.24f * beatPulse),
+                strokeWidth = if (drawFrontHalf) (1.35f + 0.45f * beatPulse).dp.toPx() else 0.85.dp.toPx(),
+                glowWidth = if (drawFrontHalf) (4.2f + 1.4f * beatPulse).dp.toPx() else 0f,
+            )
+        }
+    }
+}
+
+/**
+ * Menggambar satu cincin 3D yang sudah diproyeksikan ke [DummyHead3DScratch.ringSx]/[ringSy]/[ringRz],
+ * dipisah ketat ke sisi belakang (z < 0) atau depan (z >= 0) tanpa alokasi Path baru.
+ */
+private fun DrawScope.drawDepthFilteredRing(
+    scratch: DummyHead3DScratch,
+    drawFrontHalf: Boolean,
+    radius: Float,
+    color: Color,
+    baseAlpha: Float,
+    strokeWidth: Float,
+    glowWidth: Float,
+) {
+    val alpha = (if (drawFrontHalf) baseAlpha else baseAlpha * 0.36f).coerceIn(0f, 0.94f)
+    if (alpha < 0.015f) return
+
+    val path = scratch.wavePath
+    val crestPath = scratch.waveCrestPath
+    path.reset()
+    crestPath.reset()
+
+    var penDown = false
+    var crestDown = false
+    var hasMain = false
+    var hasCrest = false
+    val crestThreshold = radius * 0.48f
+
+    for (i in 0 until DummyHead3DScratch.RING_SEGS) {
+        val z0 = scratch.ringRz[i]
+        val z1 = scratch.ringRz[i + 1]
+        val midZ = (z0 + z1) * 0.5f
+        val matchesPass = if (drawFrontHalf) midZ >= 0f else midZ < 0f
+
+        if (matchesPass) {
+            val x0 = scratch.ringSx[i]
+            val y0 = scratch.ringSy[i]
+            val x1 = scratch.ringSx[i + 1]
+            val y1 = scratch.ringSy[i + 1]
+            if (!penDown) {
+                path.moveTo(x0, y0)
+                penDown = true
+            }
+            path.lineTo(x1, y1)
+            hasMain = true
+
+            if (drawFrontHalf && midZ >= crestThreshold) {
+                if (!crestDown) {
+                    crestPath.moveTo(x0, y0)
+                    crestDown = true
+                }
+                crestPath.lineTo(x1, y1)
+                hasCrest = true
+            } else {
+                crestDown = false
+            }
+        } else {
+            penDown = false
+            crestDown = false
+        }
+    }
+
+    if (!hasMain) return
+
+    if (drawFrontHalf && glowWidth > 0f) {
+        drawPath(
+            path = path,
+            color = color.copy(alpha = (alpha * 0.24f).coerceAtMost(0.32f)),
+            style = Stroke(width = glowWidth, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+    drawPath(
+        path = path,
+        color = color.copy(alpha = alpha),
+        style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round),
+    )
+    if (drawFrontHalf && hasCrest) {
+        drawPath(
+            path = crestPath,
+            color = Color.White.copy(alpha = (alpha * 0.42f).coerceAtMost(0.48f)),
+            style = Stroke(width = strokeWidth * 0.72f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+}
+
+private fun DrawScope.draw3DDummyNeckAndShoulders(
+    scratch: DummyHead3DScratch,
+    unitScale: Float,
+    ink: Color,
+    accent: Color,
+    activeStereo: Float,
+    pulse: Float,
+) {
+    val lightX = scratch.headCenterSx - unitScale * 0.42f
+    val lightY = scratch.bustTopY + unitScale * 0.14f
+    val bustGradR = (unitScale * 1.45f).coerceAtLeast(1f)
+
+    // 1. Volume solid leher & bahu studio (matte anodized graphite)
+    drawPath(
+        path = scratch.bustSilhouettePath,
+        brush = Brush.radialGradient(
+            colorStops = arrayOf(
+                0.0f to Color(0xFF343D4F),
+                0.48f to Color(0xFF1E2431),
+                0.85f to Color(0xFF121620),
+                1.0f to Color(0xFF0A0D13),
+            ),
+            center = Offset(lightX, lightY),
+            radius = bustGradR,
+        ),
+    )
+
+    // 2. Kontur lintang 3D tipis pada leher & bahu (back-face culled)
+    val latRings = DummyHead3DScratch.BUST_LAT_RINGS
+    val meshPath = scratch.meshPath
+    val slices = DummyHead3DScratch.BUST_SLICES
+    for (ringIdx in latRings.indices) {
+        val r = latRings[ringIdx]
+        val base = r * slices
+        meshPath.reset()
+        var penDown = false
+        var hasSeg = false
+        for (s in 0 until slices) {
+            val i0 = base + s
+            val i1 = base + ((s + 1) % slices)
+            val avgNz = (scratch.bustRnz[i0] + scratch.bustRnz[i1]) * 0.5f
+            if (avgNz > 0.04f) {
+                if (!penDown) {
+                    meshPath.moveTo(scratch.bustSx[i0], scratch.bustSy[i0])
+                    penDown = true
+                }
+                meshPath.lineTo(scratch.bustSx[i1], scratch.bustSy[i1])
+                hasSeg = true
+            } else {
+                penDown = false
+            }
+        }
+        if (hasSeg) {
+            val isPedestal = r == DummyHead3DScratch.BUST_RINGS - 1
+            drawPath(
+                path = meshPath,
+                color = if (isPedestal) {
+                    accent.copy(alpha = 0.24f + 0.12f * activeStereo)
+                } else {
+                    ink.copy(alpha = 0.14f + 0.05f * pulse * activeStereo)
+                },
+                style = Stroke(width = if (isPedestal) 1.05.dp.toPx() else 0.72.dp.toPx(), cap = StrokeCap.Round),
+            )
+        }
+    }
+
+    // 3. Garis bujur 3D halus di bahu (6 meridian) agar rotasi bahu terbaca jelas
+    for (s in 0 until slices step 4) {
+        meshPath.reset()
+        var penDown = false
+        var hasSeg = false
+        for (r in 0 until DummyHead3DScratch.BUST_RINGS - 1) {
+            val i0 = r * slices + s
+            val i1 = (r + 1) * slices + s
+            val avgNz = (scratch.bustRnz[i0] + scratch.bustRnz[i1]) * 0.5f
+            if (avgNz > 0.10f) {
+                if (!penDown) {
+                    meshPath.moveTo(scratch.bustSx[i0], scratch.bustSy[i0])
+                    penDown = true
+                }
+                meshPath.lineTo(scratch.bustSx[i1], scratch.bustSy[i1])
+                hasSeg = true
+            } else {
+                penDown = false
+            }
+        }
+        if (hasSeg) {
+            drawPath(
+                path = meshPath,
+                color = ink.copy(alpha = 0.10f),
+                style = Stroke(width = 0.68.dp.toPx(), cap = StrokeCap.Round),
+            )
+        }
+    }
+
+    // 4. Rim highlight halus di tepi bahu
+    val y0 = scratch.bustTopY
+    val y1 = max(scratch.bustBotY, y0 + 1f)
+    drawPath(
+        path = scratch.bustSilhouettePath,
+        brush = Brush.verticalGradient(
+            colors = listOf(
+                ink.copy(alpha = 0.18f),
+                ink.copy(alpha = 0.34f + 0.08f * activeStereo),
+                ink.copy(alpha = 0.12f),
+            ),
+            startY = y0,
+            endY = y1,
+        ),
+        style = Stroke(width = 1.0.dp.toPx(), join = StrokeJoin.Round),
+    )
+}
+
+private fun DrawScope.draw3DDummyHeadShell(
+    scratch: DummyHead3DScratch,
+    unitScale: Float,
     ink: Color,
     accent: Color,
     activeStereo: Float,
     elevNorm: Float,
     pulse: Float,
 ) {
-    // 1. Bayangan lembut ambient occlusion di bawah kepala dummy
-    drawOval(
-        brush = Brush.radialGradient(
-            colors = listOf(Color.Black.copy(alpha = 0.52f), Color.Transparent),
-            center = Offset(head.x, head.y + 3.dp.toPx()),
-            radius = headRy * 1.48f,
-        ),
-        topLeft = Offset(head.x - headRx * 1.48f, head.y - headRy * 1.25f),
-        size = Size(headRx * 2.96f, headRy * 2.75f),
-    )
+    // 1. Volume solid kepala dummy ber-shading 3D key-light kiri-atas (Neumann KU-100 matte slate)
+    val keyX = scratch.headCenterSx - unitScale * 0.32f
+    val keyY = scratch.headCenterSy - unitScale * (0.34f + elevNorm * 0.20f)
+    val headGradR = (unitScale * 1.48f).coerceAtLeast(1f)
+    val crownBright = (0.30f + 0.12f * elevNorm.coerceAtLeast(0f) + 0.06f * pulse).coerceIn(0.22f, 0.46f)
 
-    // 2. Pinna telinga kiri & kanan dengan shading sculpted + kilau saat sinyal stereo aktif
-    val earFill = Color(0xFF1D222D)
-    val earStrokeColor = ink.copy(alpha = 0.36f + 0.14f * activeStereo)
-    drawPath(scratch.earLPath, color = earFill)
-    drawPath(scratch.earRPath, color = earFill)
-    if (activeStereo > 0.05f) {
-        drawPath(scratch.earLPath, color = LeftChannelColor.copy(alpha = (0.18f + 0.16f * pulse) * activeStereo))
-        drawPath(scratch.earRPath, color = RightChannelColor.copy(alpha = (0.18f + 0.16f * pulse) * activeStereo))
-    }
-    drawPath(scratch.earLPath, color = earStrokeColor, style = Stroke(width = 1.05.dp.toPx(), join = StrokeJoin.Round))
-    drawPath(scratch.earRPath, color = earStrokeColor, style = Stroke(width = 1.05.dp.toPx(), join = StrokeJoin.Round))
-    drawPath(scratch.innerEarLPath, color = ink.copy(alpha = 0.24f), style = Stroke(width = 0.85.dp.toPx(), cap = StrokeCap.Round))
-    drawPath(scratch.innerEarRPath, color = ink.copy(alpha = 0.24f), style = Stroke(width = 0.85.dp.toPx(), cap = StrokeCap.Round))
-
-    // 3. Shading kranial 3D halus (cahaya overhead bergeser mengikuti elevasi 3D)
-    val keyLightOffset = Offset(head.x, head.y - headRy * (0.28f + elevNorm * 0.22f))
-    val crownBright = (0.22f + 0.12f * elevNorm.coerceAtLeast(0f) + 0.06f * pulse).coerceIn(0.14f, 0.38f)
     drawPath(
-        path = scratch.headPath,
+        path = scratch.headSilhouettePath,
         brush = Brush.radialGradient(
             colorStops = arrayOf(
                 0.0f to Color.White.copy(alpha = crownBright),
-                0.42f to Color(0xFF282F3D),
-                0.82f to Color(0xFF161A23),
-                1.0f to Color(0xFF0E1117),
+                0.30f to Color(0xFF3E485C),
+                0.68f to Color(0xFF1F2634),
+                1.0f to Color(0xFF0E121A),
             ),
-            center = keyLightOffset,
-            radius = headRy * 1.45f,
+            center = Offset(keyX, keyY),
+            radius = headGradR,
         ),
     )
 
     // Pendaran binaural lembut di pelipis kiri & kanan saat stereo/HRTF aktif
     if (activeStereo > 0.05f) {
-        val spillR = headRx * 0.88f
+        val spillR = (unitScale * 0.64f).coerceAtLeast(1f)
+        val spillAlpha = (0.14f + 0.08f * pulse) * activeStereo
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(LeftChannelColor.copy(alpha = (0.18f + 0.10f * pulse) * activeStereo), Color.Transparent),
-                center = Offset(head.x - headRx * 0.72f, head.y - headRy * 0.06f),
+                colors = listOf(LeftChannelColor.copy(alpha = spillAlpha), Color.Transparent),
+                center = Offset(scratch.earLMicX, scratch.earLMicY),
                 radius = spillR,
             ),
             radius = spillR,
-            center = Offset(head.x - headRx * 0.72f, head.y - headRy * 0.06f),
+            center = Offset(scratch.earLMicX, scratch.earLMicY),
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(RightChannelColor.copy(alpha = (0.18f + 0.10f * pulse) * activeStereo), Color.Transparent),
-                center = Offset(head.x + headRx * 0.72f, head.y - headRy * 0.06f),
+                colors = listOf(RightChannelColor.copy(alpha = spillAlpha), Color.Transparent),
+                center = Offset(scratch.earRMicX, scratch.earRMicY),
                 radius = spillR,
             ),
             radius = spillR,
-            center = Offset(head.x + headRx * 0.72f, head.y - headRy * 0.06f),
+            center = Offset(scratch.earRMicX, scratch.earRMicY),
         )
     }
 
-    // 4. Garis meridian studio mikro di mahkota kepala (estetika dummy-head Neumann KU-100)
-    drawLine(
-        color = ink.copy(alpha = 0.09f),
-        start = Offset(head.x, head.y - headRy * 0.72f),
-        end = Offset(head.x, head.y + headRy * 0.72f),
-        strokeWidth = 0.75.dp.toPx(),
-        cap = StrokeCap.Round,
-    )
-    drawLine(
-        color = ink.copy(alpha = 0.08f),
-        start = Offset(head.x - headRx * 0.68f, head.y + headRy * 0.02f),
-        end = Offset(head.x + headRx * 0.68f, head.y + headRy * 0.02f),
-        strokeWidth = 0.75.dp.toPx(),
-        cap = StrokeCap.Round,
-    )
-
-    // 5. Specular rim tipis mengelilingi kontur kepala (terang di depan/dahi, lembut di belakang)
-    drawPath(
-        path = scratch.headPath,
-        brush = Brush.verticalGradient(
-            colors = listOf(
-                ink.copy(alpha = 0.56f + 0.14f * pulse),
-                ink.copy(alpha = 0.24f),
-                ink.copy(alpha = 0.12f),
-            ),
-            startY = head.y - headRy * 1.18f,
-            endY = head.y + headRy * 1.02f,
-        ),
-        style = Stroke(width = 1.15.dp.toPx(), join = StrokeJoin.Round),
-    )
-
-    // Titik mikrofon telinga (ear canal pickups L & R)
-    val earDotR = 2.1.dp.toPx() + 0.55.dp.toPx() * pulse * activeStereo
-    drawCircle(
-        color = if (activeStereo > 0.05f) LeftChannelColor.copy(alpha = 0.85f) else ink.copy(alpha = 0.45f),
-        radius = earDotR,
-        center = earL,
-    )
-    drawCircle(
-        color = if (activeStereo > 0.05f) RightChannelColor.copy(alpha = 0.85f) else ink.copy(alpha = 0.45f),
-        radius = earDotR,
-        center = earR,
-    )
-    if (elevNorm > 0.15f && activeStereo > 0.05f) {
-        drawCircle(
-            color = accent.copy(alpha = 0.28f * elevNorm * activeStereo),
-            radius = 3.2.dp.toPx(),
-            center = Offset(head.x, head.y - headRy * 0.15f),
-        )
-    }
-}
-
-/**
- * Gelombang akustik melingkar konsentris (spherical wavefront ripples):
- * Memancar dari speaker L/R dan membungkus kepala dummy dengan efek head-shadow
- * (sisi ipsilateral terang, sisi kontralateral di balik kepala lebih redup).
- */
-private fun DrawScope.drawSphericalWavefronts(
-    speaker: Offset,
-    head: Offset,
-    headRx: Float,
-    headRy: Float,
-    color: Color,
-    isLeftSpeaker: Boolean,
-    timeSec: Float,
-    beatPulse: Float,
-    intensity: Float,
-    hrtfWeight: Float,
-) {
-    val distToHead = hypot(head.x - speaker.x, head.y - speaker.y).coerceAtLeast(24f)
-    val bearingDeg = (atan2(head.y - speaker.y, head.x - speaker.x) * 180.0 / PI).toFloat()
-    val maxWaveR = distToHead + headRy * (1.25f + 0.45f * hrtfWeight)
-    val waveCount = 4
-
-    for (k in 0 until waveCount) {
-        val rawPhase = (timeSec * 0.62f + k.toFloat() / waveCount) % 1f
-        val p = if (rawPhase < 0f) rawPhase + 1f else rawPhase
-        val waveR = 8.dp.toPx() + p * maxWaveR
-        val envelope = sin(p * PI.toFloat()).pow(0.75f) * (1f - p * 0.35f) * intensity
-        if (envelope < 0.02f) continue
-
-        val waveBoost = 1f + beatPulse * 0.24f
-        val topLeft = Offset(speaker.x - waveR, speaker.y - waveR)
-        val arcSize = Size(waveR * 2f, waveR * 2f)
-
-        // Sisi ipsilateral (langsung menuju telinga sisi sama) — lebih terang & tajam
-        val ipsiStart = if (isLeftSpeaker) bearingDeg - 46f else bearingDeg - 8f
-        val ipsiSweep = 54f
-        // Sisi kontralateral (melintasi sisi berlawanan kepala — kena efek head-shadow lebih redup)
-        val contraStart = if (isLeftSpeaker) bearingDeg + 8f else bearingDeg - 52f
-        val contraSweep = 44f
-
-        val passedHead = waveR > distToHead - headRx * 0.4f
-        val shadowFactor = if (passedHead) 0.30f else 0.62f
-
-        // Glow lembut pada busur ipsilateral
-        drawArc(
-            color = color.copy(alpha = (envelope * 0.18f * waveBoost).coerceAtMost(0.38f)),
-            startAngle = ipsiStart,
-            sweepAngle = ipsiSweep,
-            useCenter = false,
-            topLeft = topLeft,
-            size = arcSize,
-            style = Stroke(width = 4.6.dp.toPx(), cap = StrokeCap.Round),
-        )
-        drawArc(
-            color = color.copy(alpha = (envelope * 0.72f * waveBoost).coerceAtMost(0.92f)),
-            startAngle = ipsiStart,
-            sweepAngle = ipsiSweep,
-            useCenter = false,
-            topLeft = topLeft,
-            size = arcSize,
-            style = Stroke(width = 1.55.dp.toPx(), cap = StrokeCap.Round),
-        )
-
-        // Busur kontralateral ter-redam (head-shadow diffraction)
-        drawArc(
-            color = color.copy(alpha = (envelope * 0.58f * shadowFactor * waveBoost).coerceAtMost(0.55f)),
-            startAngle = contraStart,
-            sweepAngle = contraSweep,
-            useCenter = false,
-            topLeft = topLeft,
-            size = arcSize,
-            style = Stroke(width = 1.05.dp.toPx(), cap = StrokeCap.Round),
-        )
-
-        // Gelombang konsentris yang melingkari / membungkus kepala saat tiba di sekitar kranial
-        if (hrtfWeight > 0.05f && waveR > distToHead - headRy * 0.85f && waveR < distToHead + headRy * 1.15f) {
-            val wrapProgress = ((waveR - (distToHead - headRy * 0.85f)) / (headRy * 2.0f)).coerceIn(0f, 1f)
-            val wrapEnv = sin(wrapProgress * PI.toFloat()) * hrtfWeight * intensity
-            val wrapR = headRy * (1.16f + wrapProgress * 0.48f)
-            val wrapStart = if (isLeftSpeaker) 138f else -42f
-            val wrapSweep = if (isLeftSpeaker) 118f else 118f
-            drawArc(
-                color = color.copy(alpha = (wrapEnv * 0.44f * waveBoost).coerceAtMost(0.60f)),
-                startAngle = wrapStart,
-                sweepAngle = wrapSweep,
-                useCenter = false,
-                topLeft = Offset(head.x - wrapR, head.y - wrapR),
-                size = Size(wrapR * 2f, wrapR * 2f),
-                style = Stroke(width = 1.35.dp.toPx(), cap = StrokeCap.Round),
-            )
-            // Cincin difraksi belakang kepala (head-shadowed tail)
-            val rearStart = if (isLeftSpeaker) 42f else 90f
-            drawArc(
-                color = color.copy(alpha = (wrapEnv * 0.16f).coerceAtMost(0.24f)),
-                startAngle = rearStart,
-                sweepAngle = 56f,
-                useCenter = false,
-                topLeft = Offset(head.x - wrapR, head.y - wrapR),
-                size = Size(wrapR * 2f, wrapR * 2f),
-                style = Stroke(width = 0.95.dp.toPx(), cap = StrokeCap.Round),
+    // 2. Garis lintang (latitude) 3D tipis pada permukaan kepala — back-face culled berdasarkan normal Z
+    val meshPath = scratch.meshPath
+    val slices = DummyHead3DScratch.HEAD_SLICES
+    val latRows = DummyHead3DScratch.HEAD_LAT_ROWS
+    for (idx in latRows.indices) {
+        val r = latRows[idx]
+        val base = r * slices
+        meshPath.reset()
+        var penDown = false
+        var hasSeg = false
+        for (s in 0 until slices) {
+            val i0 = base + s
+            val i1 = base + ((s + 1) % slices)
+            val avgNz = (scratch.headRnz[i0] + scratch.headRnz[i1]) * 0.5f
+            if (avgNz > 0.06f) {
+                if (!penDown) {
+                    meshPath.moveTo(scratch.headSx[i0], scratch.headSy[i0])
+                    penDown = true
+                }
+                meshPath.lineTo(scratch.headSx[i1], scratch.headSy[i1])
+                hasSeg = true
+            } else {
+                penDown = false
+            }
+        }
+        if (hasSeg) {
+            val isEyeLine = r == 7 || r == 9
+            drawPath(
+                path = meshPath,
+                color = ink.copy(alpha = if (isEyeLine) 0.19f else 0.12f),
+                style = Stroke(width = if (isEyeLine) 0.80.dp.toPx() else 0.65.dp.toPx(), cap = StrokeCap.Round),
             )
         }
     }
+
+    // 3. Garis bujur (longitude / meridian) 3D pada permukaan kepala — menampilkan rotasi 360° dramatis
+    for (s in 0 until slices step 2) {
+        meshPath.reset()
+        var penDown = false
+        var hasSeg = false
+        val isFaceCenterline = s == 0
+        val minNz = if (isFaceCenterline) -0.08f else 0.08f
+        for (r in 1 until DummyHead3DScratch.HEAD_RINGS - 1) {
+            val i0 = r * slices + s
+            val i1 = (r + 1) * slices + s
+            val avgNz = (scratch.headRnz[i0] + scratch.headRnz[i1]) * 0.5f
+            if (avgNz > minNz) {
+                if (!penDown) {
+                    meshPath.moveTo(scratch.headSx[i0], scratch.headSy[i0])
+                    penDown = true
+                }
+                meshPath.lineTo(scratch.headSx[i1], scratch.headSy[i1])
+                hasSeg = true
+            } else {
+                penDown = false
+            }
+        }
+        if (hasSeg) {
+            drawPath(
+                path = meshPath,
+                color = if (isFaceCenterline) {
+                    ink.copy(alpha = 0.28f + 0.08f * pulse)
+                } else {
+                    ink.copy(alpha = 0.12f)
+                },
+                style = Stroke(
+                    width = if (isFaceCenterline) 0.95.dp.toPx() else 0.65.dp.toPx(),
+                    cap = StrokeCap.Round,
+                ),
+            )
+        }
+    }
+
+    // 4. Landmark wajah minimalis: garis alis/cekungan mata 3D (hanya terlihat saat menghadap depan)
+    val browPath = scratch.browPath
+    browPath.reset()
+    var browDown = false
+    var hasBrow = false
+    for (i in 0 until DummyHead3DScratch.BROW_PTS) {
+        if (scratch.browRnz[i] > 0.12f) {
+            if (!browDown) {
+                browPath.moveTo(scratch.browSx[i], scratch.browSy[i])
+                browDown = true
+            } else {
+                browPath.lineTo(scratch.browSx[i], scratch.browSy[i])
+            }
+            hasBrow = true
+        } else {
+            browDown = false
+        }
+    }
+    if (hasBrow) {
+        drawPath(
+            path = browPath,
+            color = ink.copy(alpha = 0.30f + 0.08f * activeStereo),
+            style = Stroke(width = 1.05.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+
+    // 5. Landmark hidung 3D (batang + ujung hidung menonjol ke +Z agar arah hadap 100% terbaca)
+    val nosePath = scratch.nosePath
+    nosePath.reset()
+    var noseDown = false
+    var hasNose = false
+    for (i in 0 until DummyHead3DScratch.NOSE_PTS) {
+        if (scratch.noseRnz[i] > -0.18f) {
+            if (!noseDown) {
+                nosePath.moveTo(scratch.noseSx[i], scratch.noseSy[i])
+                noseDown = true
+            } else {
+                nosePath.lineTo(scratch.noseSx[i], scratch.noseSy[i])
+            }
+            hasNose = true
+        } else {
+            noseDown = false
+        }
+    }
+    if (hasNose) {
+        drawPath(
+            path = nosePath,
+            color = ink.copy(alpha = 0.56f + 0.14f * pulse),
+            style = Stroke(width = 1.35.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        // Highlight tipis di ujung hidung
+        val tipIdx = 5
+        if (scratch.noseRnz[tipIdx] > -0.10f) {
+            drawCircle(
+                color = ink.copy(alpha = 0.42f),
+                radius = 1.6.dp.toPx(),
+                center = Offset(scratch.noseSx[tipIdx], scratch.noseSy[tipIdx]),
+            )
+        }
+    }
+
+    // 6. Specular rim tepi kontur kepala 3D (terang di dahi/mahkota, lembut di dagu)
+    val y0 = scratch.headTopY
+    val y1 = max(scratch.headBotY, y0 + 1f)
+    drawPath(
+        path = scratch.headSilhouettePath,
+        brush = Brush.verticalGradient(
+            colors = listOf(
+                ink.copy(alpha = 0.62f + 0.14f * pulse),
+                accent.copy(alpha = 0.24f + 0.18f * activeStereo),
+                ink.copy(alpha = 0.18f),
+            ),
+            startY = y0,
+            endY = y1,
+        ),
+        style = Stroke(width = 1.25.dp.toPx(), join = StrokeJoin.Round),
+    )
 }
 
-private fun DrawScope.drawStudioMonitorSpeaker(
+private fun DrawScope.draw3DPinnaEar(
+    scratch: DummyHead3DScratch,
+    isLeft: Boolean,
+    color: Color,
+    ink: Color,
+    activeStereo: Float,
+    pulse: Float,
+) {
+    val sx = if (isLeft) scratch.earLSx else scratch.earRSx
+    val sy = if (isLeft) scratch.earLSy else scratch.earRSy
+    val inSx = if (isLeft) scratch.inEarLSx else scratch.inEarRSx
+    val inSy = if (isLeft) scratch.inEarLSy else scratch.inEarRSy
+    val micX = if (isLeft) scratch.earLMicX else scratch.earRMicX
+    val micY = if (isLeft) scratch.earLMicY else scratch.earRMicY
+    val micZ = if (isLeft) scratch.earLMicZ else scratch.earRMicZ
+    val persp = if (isLeft) scratch.earLPersp else scratch.earRPersp
+
+    val isFrontSide = micZ >= 0f
+    val depthAlpha = if (isFrontSide) 1.0f else 0.58f
+
+    val earPath = scratch.earPath
+    earPath.reset()
+    earPath.moveTo(sx[0], sy[0])
+    for (i in 1 until DummyHead3DScratch.EAR_PTS) {
+        earPath.lineTo(sx[i], sy[i])
+    }
+    earPath.close()
+
+    // Isi pinna telinga ber-shading gelap + kilau kanal binaural
+    drawPath(
+        path = earPath,
+        color = Color(0xFF1F2634).copy(alpha = depthAlpha),
+    )
+    if (activeStereo > 0.05f) {
+        drawPath(
+            path = earPath,
+            color = color.copy(alpha = (0.16f + 0.14f * pulse) * activeStereo * depthAlpha),
+        )
+    }
+    drawPath(
+        path = earPath,
+        color = ink.copy(alpha = (0.44f + 0.16f * activeStereo) * depthAlpha),
+        style = Stroke(width = (1.10f * persp).coerceIn(0.8f, 1.4f).dp.toPx(), join = StrokeJoin.Round),
+    )
+
+    // Lekukan antihelix dalam (hanya saat telinga menghadap cukup jelas ke kamera)
+    if (micZ > -0.25f) {
+        val innerPath = scratch.innerEarPath
+        innerPath.reset()
+        innerPath.moveTo(inSx[0], inSy[0])
+        for (i in 1 until DummyHead3DScratch.INNER_EAR_PTS) {
+            innerPath.lineTo(inSx[i], inSy[i])
+        }
+        drawPath(
+            path = innerPath,
+            color = ink.copy(alpha = 0.28f * depthAlpha),
+            style = Stroke(width = 0.85.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+
+    // Titik mikrofon binaural di dalam concha telinga yang berdenyut mengikuti beatPulse
+    val micCenter = Offset(micX, micY)
+    val glowR = (((6.2f + 2.6f * pulse) * persp).dp.toPx()).coerceAtLeast(1f)
+    if (activeStereo > 0.05f) {
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    color.copy(alpha = (0.50f + 0.25f * pulse) * activeStereo * depthAlpha),
+                    Color.Transparent,
+                ),
+                center = micCenter,
+                radius = glowR,
+            ),
+            radius = glowR,
+            center = micCenter,
+        )
+    }
+    val micDotR = ((2.1f + 0.65f * pulse * activeStereo) * persp).dp.toPx()
+    drawCircle(
+        color = if (activeStereo > 0.05f) color.copy(alpha = 0.92f * depthAlpha) else ink.copy(alpha = 0.50f * depthAlpha),
+        radius = micDotR,
+        center = micCenter,
+    )
+    if (isFrontSide && activeStereo > 0.1f) {
+        drawCircle(
+            color = ink.copy(alpha = 0.80f),
+            radius = micDotR * 0.42f,
+            center = micCenter,
+        )
+    }
+}
+
+private fun DrawScope.draw3DStudioSpeaker(
     pos: Offset,
     target: Offset,
     color: Color,
     alpha: Float,
     pulse: Float,
+    persp: Float,
 ) {
+    val scale = persp.coerceIn(0.74f, 1.24f)
     val angleDeg = (atan2(target.y - pos.y, target.x - pos.x) * 180.0 / PI).toFloat() - 90f
-    val glowR = 16.dp.toPx() + 4.dp.toPx() * pulse
+    val glowR = ((15.dp.toPx() + 4.dp.toPx() * pulse) * scale).coerceAtLeast(1f)
     drawCircle(
         brush = Brush.radialGradient(
-            colors = listOf(color.copy(alpha = (0.30f + 0.18f * pulse) * alpha), Color.Transparent),
+            colors = listOf(color.copy(alpha = (0.28f + 0.18f * pulse) * alpha), Color.Transparent),
             center = pos,
             radius = glowR,
         ),
@@ -1129,32 +2299,32 @@ private fun DrawScope.drawStudioMonitorSpeaker(
         center = pos,
     )
     rotate(degrees = angleDeg, pivot = pos) {
-        val bw = 13.dp.toPx()
-        val bh = 16.dp.toPx()
+        val bw = 12.dp.toPx() * scale
+        val bh = 15.dp.toPx() * scale
         drawRoundRect(
             color = Color(0xFF1A1F2B).copy(alpha = alpha),
             topLeft = Offset(pos.x - bw * 0.5f, pos.y - bh * 0.5f),
             size = Size(bw, bh),
-            cornerRadius = CornerRadius(3.8.dp.toPx()),
+            cornerRadius = CornerRadius(3.6.dp.toPx() * scale),
         )
         drawRoundRect(
             color = color.copy(alpha = (0.78f + 0.22f * pulse) * alpha),
             topLeft = Offset(pos.x - bw * 0.5f, pos.y - bh * 0.5f),
             size = Size(bw, bh),
-            cornerRadius = CornerRadius(3.8.dp.toPx()),
-            style = Stroke(width = 1.25.dp.toPx()),
+            cornerRadius = CornerRadius(3.6.dp.toPx() * scale),
+            style = Stroke(width = 1.2.dp.toPx() * scale),
         )
         // Driver baffle menghadap kepala (+Y setelah rotasi)
         drawLine(
             color = color.copy(alpha = alpha),
             start = Offset(pos.x - bw * 0.30f, pos.y + bh * 0.34f),
             end = Offset(pos.x + bw * 0.30f, pos.y + bh * 0.34f),
-            strokeWidth = 2.2.dp.toPx(),
+            strokeWidth = 2.0.dp.toPx() * scale,
             cap = StrokeCap.Round,
         )
         drawCircle(
-            color = Color.White.copy(alpha = (0.70f + 0.25f * pulse) * alpha),
-            radius = 2.0.dp.toPx(),
+            color = Color.White.copy(alpha = (0.72f + 0.24f * pulse) * alpha),
+            radius = 1.8.dp.toPx() * scale,
             center = Offset(pos.x, pos.y - bh * 0.08f),
         )
     }
@@ -1172,7 +2342,7 @@ private fun DrawScope.drawFlowDots(
         val p = ((t * 0.85f + k / 3f) % 1f).let { if (it < 0f) it + 1f else it }
         val px = from.x + (to.x - from.x) * p
         val py = from.y + (to.y - from.y) * p
-        drawCircle(color, (1.9f * weight).dp.toPx(), Offset(px, py))
+        drawCircle(color, (1.8f * weight).dp.toPx(), Offset(px, py))
     }
 }
 

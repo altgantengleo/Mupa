@@ -429,6 +429,11 @@ fun SearchScreen(
                         topTracks = uiState.artistTopTracks,
                         releases = uiState.artistReleases,
                         relatedArtists = uiState.artistRelated,
+                        monthlyListeners = uiState.openArtistMonthlyListeners,
+                        subscribers = uiState.openArtistSubscribers,
+                        deezerFanCount = uiState.openArtistFanCount,
+                        biography = uiState.openArtistBiography,
+                        bannerUrl = uiState.openArtistBannerUrl,
                         isLoading = uiState.isArtistLoading,
                         isFollowed = isArtistFollowed,
                         stripArtistName = stripArtistName,
@@ -739,54 +744,66 @@ private fun SearchMainResultsView(
                 }
             }
 
-            // 1 baris filter kompak: SearchScope (MupaAppleTonalPill) + pil toggle kaca SearchSmartFilter di sisi kanan saat mencari
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            // 1 baris filter kompak: sembunyikan saat idle (query kosong), muncul halus saat mengetik/mencari
+            AnimatedVisibility(
+                visible = rawUiState.query.isNotBlank(),
+                enter = expandVertically(
+                    animationSpec = MupaMotion.emphasizedTween(220),
+                    expandFrom = Alignment.Top,
+                ) + fadeIn(animationSpec = MupaMotion.standardTween(160)),
+                exit = shrinkVertically(
+                    animationSpec = MupaMotion.emphasizedTween(180),
+                    shrinkTowards = Alignment.Top,
+                ) + fadeOut(animationSpec = MupaMotion.standardTween(120)),
             ) {
-                MupaChipRow(modifier = Modifier.weight(1f)) {
-                    SearchScope.entries.forEach { scope ->
-                        MupaAppleTonalPill(
-                            label = scope.localizedLabel(),
-                            selected = uiState.activeScope == scope,
-                            onClick = { onSelectScope(scope) },
-                        )
-                    }
-                }
-                AnimatedVisibility(
-                    visible = rawUiState.query.isNotBlank() && rawUiState.source == AudioSourceType.STREAMING,
-                    enter = fadeIn(animationSpec = MupaMotion.standardTween(160)),
-                    exit = fadeOut(animationSpec = MupaMotion.standardTween(120)),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val nextFilter = when (rawUiState.smartFilter) {
-                        SearchSmartFilter.OFFICIAL_CLEAN -> SearchSmartFilter.ALL_VERSIONS
-                        SearchSmartFilter.ALL_VERSIONS -> SearchSmartFilter.REMIX_LIVE
-                        SearchSmartFilter.REMIX_LIVE -> SearchSmartFilter.OFFICIAL_CLEAN
+                    MupaChipRow(modifier = Modifier.weight(1f)) {
+                        SearchScope.entries.forEach { scope ->
+                            MupaAppleTonalPill(
+                                label = scope.localizedLabel(),
+                                selected = uiState.activeScope == scope,
+                                onClick = { onSelectScope(scope) },
+                            )
+                        }
                     }
-                    val isNonDefaultFilter = rawUiState.smartFilter != SearchSmartFilter.OFFICIAL_CLEAN
-                    MupaAppleGlassPill(
-                        minHeight = 36.dp,
-                        horizontalPadding = 11.dp,
-                        accentFill = if (isNonDefaultFilter) MaterialTheme.colorScheme.primary else null,
-                        onClick = { onSelectSmartFilter(nextFilter) },
+                    AnimatedVisibility(
+                        visible = rawUiState.source == AudioSourceType.STREAMING,
+                        enter = fadeIn(animationSpec = MupaMotion.standardTween(160)),
+                        exit = fadeOut(animationSpec = MupaMotion.standardTween(120)),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = mupaTr(
-                                id = "Ganti mode saringan pencarian",
-                                en = "Cycle search filter mode",
-                                zh = "切换搜索筛选模式",
-                            ),
-                            tint = if (isNonDefaultFilter) MupaPalette.LogoCharcoal else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = rawUiState.smartFilter.compactLabel(),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (isNonDefaultFilter) MupaPalette.LogoCharcoal else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                        )
+                        val nextFilter = when (rawUiState.smartFilter) {
+                            SearchSmartFilter.OFFICIAL_CLEAN -> SearchSmartFilter.ALL_VERSIONS
+                            SearchSmartFilter.ALL_VERSIONS -> SearchSmartFilter.REMIX_LIVE
+                            SearchSmartFilter.REMIX_LIVE -> SearchSmartFilter.OFFICIAL_CLEAN
+                        }
+                        val isNonDefaultFilter = rawUiState.smartFilter != SearchSmartFilter.OFFICIAL_CLEAN
+                        MupaAppleGlassPill(
+                            minHeight = 36.dp,
+                            horizontalPadding = 11.dp,
+                            accentFill = if (isNonDefaultFilter) MaterialTheme.colorScheme.primary else null,
+                            onClick = { onSelectSmartFilter(nextFilter) },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = mupaTr(
+                                    id = "Ganti mode saringan pencarian",
+                                    en = "Cycle search filter mode",
+                                    zh = "切换搜索筛选模式",
+                                ),
+                                tint = if (isNonDefaultFilter) MupaPalette.LogoCharcoal else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = rawUiState.smartFilter.compactLabel(),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (isNonDefaultFilter) MupaPalette.LogoCharcoal else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }

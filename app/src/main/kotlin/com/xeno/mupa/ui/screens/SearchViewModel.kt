@@ -207,6 +207,11 @@ data class SearchUiState(
     val artistTopTracks: List<Track> = emptyList(),
     val artistReleases: List<CatalogRelease> = emptyList(),
     val artistRelated: List<Artist> = emptyList(),
+    val openArtistMonthlyListeners: String? = null,
+    val openArtistSubscribers: String? = null,
+    val openArtistFanCount: Int = 0,
+    val openArtistBiography: String? = null,
+    val openArtistBannerUrl: String? = null,
     val isArtistLoading: Boolean = false,
     val openRelease: CatalogRelease? = null,
     val releaseTracks: List<Track> = emptyList(),
@@ -786,6 +791,11 @@ class SearchViewModel @Inject constructor(
                 artistTopTracks = emptyList(),
                 artistReleases = initialReleases,
                 artistRelated = emptyList(),
+                openArtistMonthlyListeners = null,
+                openArtistSubscribers = null,
+                openArtistFanCount = 0,
+                openArtistBiography = null,
+                openArtistBannerUrl = null,
                 isArtistLoading = true,
             )
         }
@@ -797,6 +807,11 @@ class SearchViewModel @Inject constructor(
                     artistTopTracks = profile.topTracks,
                     artistReleases = profile.releases.ifEmpty { initialReleases },
                     artistRelated = profile.relatedArtists,
+                    openArtistMonthlyListeners = profile.monthlyListenerCount,
+                    openArtistSubscribers = profile.subscriberCountText,
+                    openArtistFanCount = profile.deezerFanCount,
+                    openArtistBiography = profile.biography,
+                    openArtistBannerUrl = profile.bannerArtworkUrl,
                     isArtistLoading = false,
                 )
             }
@@ -850,6 +865,12 @@ class SearchViewModel @Inject constructor(
                     openArtist = null,
                     artistTopTracks = emptyList(),
                     artistReleases = emptyList(),
+                    artistRelated = emptyList(),
+                    openArtistMonthlyListeners = null,
+                    openArtistSubscribers = null,
+                    openArtistFanCount = 0,
+                    openArtistBiography = null,
+                    openArtistBannerUrl = null,
                     isArtistLoading = false,
                 )
                 else -> state

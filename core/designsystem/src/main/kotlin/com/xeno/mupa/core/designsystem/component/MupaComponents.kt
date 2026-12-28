@@ -815,6 +815,7 @@ fun MupaSourceSwitch(
     onSwitch: (AudioSourceType) -> Unit,
     modifier: Modifier = Modifier,
     onDarkOverlay: Boolean = false,
+    useBackdropGlass: Boolean = false,
 ) {
     val appearance = LocalMupaAppearance.current
     val isThermalSaver = LocalMupaThermalSaver.current
@@ -856,151 +857,170 @@ fun MupaSourceSwitch(
     val useLiquidThumb = appearance.glassStyle == GlassStyle.LIQUID_PLUS && !isThermalSaver
     val primaryColor = MaterialTheme.colorScheme.primary
 
-    Box(
-        modifier = modifier
-            .testTag("mupa_source_switch")
-            .clip(CircleShape)
-            .drawBehind {
-                val r = size.height / 2f
-                drawRoundRect(
-                    brush = Brush.verticalGradient(listOf(containerTop, containerBottom)),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
-                )
-                drawRoundRect(
-                    brush = Brush.verticalGradient(listOf(containerBorderTop, containerBorderBottom)),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
-                    style = Stroke(width = 0.65.dp.toPx()),
-                )
-            }
-            .pointerInput(travelPx) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val startX = down.position.x
-                    val startFraction = dragPhysics.value
-                    var didDrag = false
-                    var latestFraction = startFraction
-                    dragPhysics.onPressStart()
-
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                                ?: event.changes.firstOrNull()
-                                ?: break
-                            if (!change.pressed) {
-                                val targetSource = if (didDrag) {
-                                    if (latestFraction >= 0.5f) AudioSourceType.LOCAL else AudioSourceType.STREAMING
-                                } else {
-                                    val halfW = size.width / 2f
-                                    if (change.position.x >= halfW) AudioSourceType.LOCAL else AudioSourceType.STREAMING
-                                }
-                                val targetIdx = if (targetSource == AudioSourceType.STREAMING) 0f else 1f
-                                dragPhysics.onRelease(targetIdx)
-                                if (targetSource != latestActiveSource) {
-                                    haptics.tick()
-                                    latestOnSwitch(targetSource)
-                                }
-                                break
-                            }
-                            val dx = change.position.x - startX
-                            if (!didDrag && abs(dx) >= dragSlopPx) {
-                                didDrag = true
-                            }
-                            if (didDrag) {
-                                change.consume()
-                                latestFraction = (startFraction + dx / travelPx).coerceIn(0f, 1f)
-                                dragPhysics.onDragTo(latestFraction, change.uptimeMillis)
-                            }
-                        }
-                    } catch (_: Throwable) {
-                        dragPhysics.onRelease(if (latestActiveSource == AudioSourceType.STREAMING) 0f else 1f)
-                    }
-                }
-            }
-            .padding(3.dp),
-    ) {
-        // Draw-phase only (0 rekomposisi/frame di 120 Hz!) — pil kaca cair + gel-squish
+    val switchInner: @Composable () -> Unit = {
         Box(
             modifier = Modifier
-                .graphicsLayer {
-                    translationX = dragPhysics.value * travelPx
-                    scaleX = dragPhysics.squishedScaleX(maxStretch = 0.12f)
-                    scaleY = dragPhysics.squishedScaleY(maxSquish = 0.10f)
-                }
-                .size(width = 44.dp, height = 36.dp)
-                .clip(CircleShape)
-                .drawBehind {
-                    val pressP = dragPhysics.pressProgress
-                    if (useLiquidThumb && pressP > 0.02f) {
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.White.copy(alpha = (0.34f + 0.50f * (1f - pressP)).coerceIn(0f, 1f)),
-                                    0.45f to primaryColor.copy(alpha = (1f - pressP * 0.60f).coerceIn(0.36f, 1f)),
-                                    1.0f to Color(0xFFC6EEFF).copy(alpha = (0.28f + 0.40f * (1f - pressP)).coerceIn(0f, 1f)),
-                                ),
-                            ),
-                        )
-                        val strokePx = 1.dp.toPx()
-                        drawRoundRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = 0.85f * pressP),
-                                    primaryColor.copy(alpha = 0.35f * pressP),
-                                    Color(0xFFC6EEFF).copy(alpha = 0.45f * pressP),
-                                ),
-                            ),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f),
-                            style = Stroke(width = strokePx),
-                        )
-                    } else {
-                        drawRect(color = primaryColor)
-                    }
-                },
-        )
+                .pointerInput(travelPx) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startX = down.position.x
+                        val startFraction = dragPhysics.value
+                        var didDrag = false
+                        var latestFraction = startFraction
+                        dragPhysics.onPressStart()
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                    ?: event.changes.firstOrNull()
+                                    ?: break
+                                if (!change.pressed) {
+                                    val targetSource = if (didDrag) {
+                                        if (latestFraction >= 0.5f) AudioSourceType.LOCAL else AudioSourceType.STREAMING
+                                    } else {
+                                        val halfW = size.width / 2f
+                                        if (change.position.x >= halfW) AudioSourceType.LOCAL else AudioSourceType.STREAMING
+                                    }
+                                    val targetIdx = if (targetSource == AudioSourceType.STREAMING) 0f else 1f
+                                    dragPhysics.onRelease(targetIdx)
+                                    if (targetSource != latestActiveSource) {
+                                        haptics.tick()
+                                        latestOnSwitch(targetSource)
+                                    }
+                                    break
+                                }
+                                val dx = change.position.x - startX
+                                if (!didDrag && abs(dx) >= dragSlopPx) {
+                                    didDrag = true
+                                }
+                                if (didDrag) {
+                                    change.consume()
+                                    latestFraction = (startFraction + dx / travelPx).coerceIn(0f, 1f)
+                                    dragPhysics.onDragTo(latestFraction, change.uptimeMillis)
+                                }
+                            }
+                        } catch (_: Throwable) {
+                            dragPhysics.onRelease(if (latestActiveSource == AudioSourceType.STREAMING) 0f else 1f)
+                        }
+                    }
+                }
+                .padding(3.dp),
         ) {
-            val streamingDesc = com.xeno.mupa.core.designsystem.theme.mupaTr("Mode Streaming (Awan)", "Streaming Mode (Cloud)", "在线模式（云端）")
-            val localDesc = com.xeno.mupa.core.designsystem.theme.mupaTr("Mode Lokal (Ponsel)", "Local Mode (Device)", "本地模式（设备）")
-            val options = remember(streamingDesc, localDesc) {
-                listOf(
-                    AudioSourceType.STREAMING to Pair(Icons.Rounded.Cloud, streamingDesc),
-                    AudioSourceType.LOCAL to Pair(Icons.Rounded.Smartphone, localDesc),
-                )
-            }
-            options.forEach { (source, pair) ->
-                val isSelected = activeSource == source
-                val tint by animateColorAsState(
-                    targetValue = when {
-                        isSelected -> MupaPalette.LogoCharcoal
-                        onDarkOverlay -> MupaPalette.TextPrimary.copy(alpha = 0.78f)
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+            // Draw-phase only (0 rekomposisi/frame di 120 Hz!) — pil kaca cair + gel-squish
+            Box(
+                modifier = Modifier
+                    .graphicsLayer {
+                        translationX = dragPhysics.value * travelPx
+                        scaleX = dragPhysics.squishedScaleX(maxStretch = 0.12f)
+                        scaleY = dragPhysics.squishedScaleY(maxSquish = 0.10f)
+                    }
+                    .size(width = 44.dp, height = 36.dp)
+                    .clip(CircleShape)
+                    .drawBehind {
+                        val pressP = dragPhysics.pressProgress
+                        if (useLiquidThumb && pressP > 0.02f) {
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.0f to Color.White.copy(alpha = (0.34f + 0.50f * (1f - pressP)).coerceIn(0f, 1f)),
+                                        0.45f to primaryColor.copy(alpha = (1f - pressP * 0.60f).coerceIn(0.36f, 1f)),
+                                        1.0f to Color(0xFFC6EEFF).copy(alpha = (0.28f + 0.40f * (1f - pressP)).coerceIn(0f, 1f)),
+                                    ),
+                                ),
+                            )
+                            val strokePx = 1.dp.toPx()
+                            drawRoundRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.85f * pressP),
+                                        primaryColor.copy(alpha = 0.35f * pressP),
+                                        Color(0xFFC6EEFF).copy(alpha = 0.45f * pressP),
+                                    ),
+                                ),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f),
+                                style = Stroke(width = strokePx),
+                            )
+                        } else {
+                            drawRect(color = primaryColor)
+                        }
                     },
-                    animationSpec = MupaMotion.standardTween(160),
-                    label = "mupaSourceTint_${source.name}",
-                )
-                Box(
-                    modifier = Modifier
-                        .size(width = 44.dp, height = 36.dp)
-                        .clip(CircleShape)
-                        .semantics {
-                            role = Role.Tab
-                            selected = isSelected
-                            contentDescription = pair.second
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = pair.first,
-                        contentDescription = null,
-                        tint = tint,
-                        modifier = Modifier.size(19.dp),
+            )
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val streamingDesc = com.xeno.mupa.core.designsystem.theme.mupaTr("Mode Streaming (Awan)", "Streaming Mode (Cloud)", "在线模式（云端）")
+                val localDesc = com.xeno.mupa.core.designsystem.theme.mupaTr("Mode Lokal (Ponsel)", "Local Mode (Device)", "本地模式（设备）")
+                val options = remember(streamingDesc, localDesc) {
+                    listOf(
+                        AudioSourceType.STREAMING to Pair(Icons.Rounded.Cloud, streamingDesc),
+                        AudioSourceType.LOCAL to Pair(Icons.Rounded.Smartphone, localDesc),
                     )
                 }
+                options.forEach { (source, pair) ->
+                    val isSelected = activeSource == source
+                    val tint by animateColorAsState(
+                        targetValue = when {
+                            isSelected -> MupaPalette.LogoCharcoal
+                            onDarkOverlay -> MupaPalette.TextPrimary.copy(alpha = 0.86f)
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        animationSpec = MupaMotion.standardTween(160),
+                        label = "mupaSourceTint_${source.name}",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(width = 44.dp, height = 36.dp)
+                            .clip(CircleShape)
+                            .semantics {
+                                role = Role.Tab
+                                selected = isSelected
+                                contentDescription = pair.second
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = pair.first,
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
             }
+        }
+    }
+
+    if (useBackdropGlass) {
+        MupaGlassSurface(
+            modifier = modifier.testTag("mupa_source_switch"),
+            shape = CircleShape,
+            cornerRadiusDp = 21.dp,
+            interactive = true,
+        ) {
+            switchInner()
+        }
+    } else {
+        Box(
+            modifier = modifier
+                .testTag("mupa_source_switch")
+                .clip(CircleShape)
+                .drawBehind {
+                    val r = size.height / 2f
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(listOf(containerTop, containerBottom)),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
+                    )
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(listOf(containerBorderTop, containerBorderBottom)),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
+                        style = Stroke(width = 0.65.dp.toPx()),
+                    )
+                },
+        ) {
+            switchInner()
         }
     }
 }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,27 +48,33 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xeno.mupa.core.designsystem.component.MupaAppleActionButton
 import com.xeno.mupa.core.designsystem.component.MupaAppleCleanTokens
-import com.xeno.mupa.core.designsystem.component.MupaAppleLibraryCategoryRow
 import com.xeno.mupa.core.designsystem.component.MupaAppleSectionHeader
 import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
 import com.xeno.mupa.core.designsystem.component.MupaAppleTonalSurface
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaCollageCover
+import com.xeno.mupa.core.designsystem.component.MupaCoverCard
 import com.xeno.mupa.core.designsystem.component.MupaEmptyState
 import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
 import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
+import com.xeno.mupa.core.designsystem.component.MupaSectionHeader
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
+import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
+import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.mupaText
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.QueueSource
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
 import com.xeno.mupa.data.offline.OfflineArtistBucket
@@ -125,147 +133,816 @@ internal sealed interface LibraryRecentGridEntry {
 }
 
 /**
- * Halaman Root Pustaka — **Pure Apple Music Library**:
- * 1. Daftar Kategori Vertikal (`MupaAppleLibraryCategoryRow`):
- *    Playlist, Favorit, Unduhan, Artis, Album, Lagu (+ Folder saat mode Lokal/folder aktif).
- * 2. Seksi `Baru Ditambahkan` (`MupaAppleSectionHeader`) dengan Grid 2-Kolom sampul persegi besar borderless (`14.dp`).
+ * Halaman Root `Semua` (`LibraryFilterChip.ALL`) — **Hybrid Cepat Apple-Clean**:
+ * Akses langsung 1-ketuk tanpa ekstra tap sub-halaman:
+ * 1. Kartu **Favorit** cepat (borderless tonal editorial + aksen hati + tombol Putar cepat).
+ * 2. Ringkasan cepat **Unduhan Offline** (bila ada lagu unduhan / sedang mengunduh).
+ * 3. Seksi **Playlist Kamu** (termasuk Playlist Otomatis Offline `Favorit Offline` & `Unduhan Terbaru`
+ *    + toggle ON/OFF-nya saat mode Ponsel/Lokal atau memiliki lagu offline).
+ * 4. Seksi **Koleksi Tersimpan** (album & rilisan borderless `156.dp`, `MupaSectionHeader(..., showChevron = true)`).
+ * 5. Seksi **Baru Diputar** (shelf borderless `156.dp`) & **Baru Ditambahkan** (grid 2-kolom atau daftar borderless).
  */
-internal fun LazyListScope.libraryRootAppleMusicItems(
-    playlistsCount: Int,
-    favoritesCount: Int,
-    downloadsCount: Int,
-    artistsCount: Int,
-    albumsCount: Int,
-    songsCount: Int,
-    showFoldersCategory: Boolean,
-    foldersCount: Int,
+internal fun LazyListScope.libraryAllHybridItems(
+    uiState: LibraryUiState,
+    isGridView: Boolean,
+    stripArtistName: Boolean,
+    currentPlayingTrackId: String?,
+    favoriteTracks: List<Track>,
+    autoOfflineEnabled: Boolean,
+    libPrefsCtx: Context,
+    playlists: List<MupaUserPlaylist>,
+    savedPublicPlaylists: List<MupaSavedCollection>,
+    savedAlbums: List<MupaSavedCollection>,
+    derivedAlbums: List<Triple<String, String, List<Track>>>,
+    recentPlayedTracks: List<Track>,
+    recentAddedTracks: List<Track>,
     recentlyAddedEntries: List<LibraryRecentGridEntry>,
-    recentTracksPool: List<Track>,
     onSelectFilterChip: (LibraryFilterChip) -> Unit,
     onOpenCategory: (LibraryTileCategory) -> Unit,
     onOpenPlaylist: (String) -> Unit,
     onOpenSavedCollection: (MupaSavedCollection) -> Unit,
-    onPlayTrack: (List<Track>, Int) -> Unit,
+    onAddTracksToPlaylistClick: (String) -> Unit,
     onCreatePlaylistClick: () -> Unit,
+    onPlayTrack: (List<Track>, Int) -> Unit,
+    onTrackMore: (Track) -> Unit,
+    onPlayNext: (Track) -> Unit,
+    onAddToQueue: (Track) -> Unit,
 ) {
-    item(key = "lib_root_categories") {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            MupaAppleLibraryCategoryRow(
-                icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                title = mupaTr(id = "Playlist", en = "Playlists", zh = "歌单"),
-                count = playlistsCount,
-                showDivider = true,
-                onClick = { onSelectFilterChip(LibraryFilterChip.PLAYLISTS) },
+    // 1. Kartu Favorit Cepat (borderless tonal editorial + aksen hati + Putar cepat)
+    item(key = "lib_all_favorites_card") {
+        LibraryFavoriteQuickCard(
+            favoriteCount = favoriteTracks.size,
+            onOpenFavorites = { onOpenCategory(LibraryTileCategory.FAVORITES) },
+            onQuickPlay = if (favoriteTracks.isNotEmpty()) {
+                { onPlayTrack(favoriteTracks, 0) }
+            } else {
+                null
+            },
+        )
+    }
+
+    // 2. Ringkasan Cepat Unduhan Offline (hanya saat ada unduhan / proses unduh aktif)
+    if (uiState.offlineTracks.isNotEmpty() || uiState.activeDownloads.isNotEmpty()) {
+        item(key = "lib_all_downloads_banner") {
+            val mbStr = String.format(java.util.Locale.US, "%.1f MB", uiState.offlineTotalBytes / (1024.0 * 1024.0))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MupaAppleCleanTokens.TonalCardShape)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                mupaAppleTonalFill(),
+                            ),
+                        ),
+                    )
+                    .clickable { onSelectFilterChip(LibraryFilterChip.DOWNLOADS) }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DownloadDone,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = mupaTr(id = "Unduhan Offline", en = "Offline Downloads", zh = "离线下载"),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val baseInfo = mupaTr(
+                        id = "${uiState.offlineTracks.size} lagu · $mbStr · Siap tanpa internet",
+                        en = "${uiState.offlineTracks.size} songs · $mbStr · Ready offline",
+                        zh = "${uiState.offlineTracks.size} 首 · $mbStr · 可离线播放",
+                    )
+                    val activeInfo = if (uiState.activeDownloads.isNotEmpty()) {
+                        mupaTr(
+                            id = " · Mengunduh ${uiState.activeDownloads.size}",
+                            en = " · Downloading ${uiState.activeDownloads.size}",
+                            zh = " · 正在下载 ${uiState.activeDownloads.size}",
+                        )
+                    } else ""
+                    Text(
+                        text = "$baseInfo$activeInfo",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (uiState.offlineTracks.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                            .clickable { onPlayTrack(uiState.offlineTracks, 0) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = mupaTr(
+                                id = "Putar unduhan offline",
+                                en = "Play offline downloads",
+                                zh = "播放离线下载",
+                            ),
+                            tint = MupaPalette.LogoCharcoal,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Seksi Playlist Kamu (termasuk Playlist Otomatis Offline + toggle ON/OFF di mode Lokal/Offline)
+    val orderedPlaylists = playlists.sortedByDescending { it.isPinned }
+    val orderedSavedPlaylists = savedPublicPlaylists.sortedByDescending { it.isPinned }
+    val totalPlaylistsCount = orderedPlaylists.size + orderedSavedPlaylists.size
+
+    item(key = "lib_all_playlists_header") {
+        MupaSectionHeader(
+            title = mupaTr(id = "Playlist Kamu", en = "Your Playlists", zh = "你的歌单"),
+            showChevron = true,
+            modifier = Modifier
+                .padding(top = 4.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { onSelectFilterChip(LibraryFilterChip.PLAYLISTS) }
+                .padding(vertical = 2.dp),
+        )
+    }
+
+    if (uiState.activeSource == AudioSourceType.LOCAL || uiState.offlineTracks.isNotEmpty()) {
+        item(key = "lib_all_auto_offline_toggle") {
+            LibraryAutoOfflineToggleCard(
+                autoOfflineEnabled = autoOfflineEnabled,
+                onToggle = { enabled -> AutoOfflinePlaylistPrefs.setEnabled(libPrefsCtx, enabled) },
             )
-            MupaAppleLibraryCategoryRow(
-                icon = Icons.Rounded.Favorite,
-                title = mupaTr(id = "Favorit", en = "Favorites", zh = "收藏"),
-                count = favoritesCount,
-                showDivider = true,
-                onClick = { onOpenCategory(LibraryTileCategory.FAVORITES) },
+        }
+    }
+
+    if (totalPlaylistsCount == 0) {
+        item(key = "lib_all_playlists_cta") {
+            MupaAppleTonalSurface(
+                shape = MupaAppleCleanTokens.TonalCardShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onCreatePlaylistClick),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = mupaTr(id = "Buat Playlist Pertamamu", en = "Create Your First Playlist", zh = "创建你的第一个歌单"),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = mupaTr(
+                                id = "Susun lagu favorit atau impor dari link publik",
+                                en = "Organize favorite tracks or import from public links",
+                                zh = "整理喜爱的歌曲或从公开链接导入",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.48f),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+    } else if (isGridView) {
+        item(key = "lib_all_playlists_shelf") {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(
+                    items = orderedPlaylists.take(8),
+                    key = { pl -> "lib_all_pl_card_${pl.id}" },
+                ) { pl ->
+                    val isAutoPl = isAutoOfflinePlaylistId(pl.id)
+                    val subtitle = when {
+                        isAutoPl -> mupaTr(
+                            id = "Otomatis · ${pl.tracks.size} lagu",
+                            en = "Auto · ${pl.tracks.size} songs",
+                            zh = "自动 · ${pl.tracks.size} 首",
+                        )
+                        pl.isPinned -> mupaTr(
+                            id = "Disematkan · ${pl.tracks.size} lagu",
+                            en = "Pinned · ${pl.tracks.size} songs",
+                            zh = "已置顶 · ${pl.tracks.size} 首",
+                        )
+                        else -> mupaTr(
+                            id = "${pl.tracks.size} lagu",
+                            en = "${pl.tracks.size} songs",
+                            zh = "${pl.tracks.size} 首歌曲",
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .width(156.dp)
+                            .clip(MupaAppleCleanTokens.ShelfArtworkShape)
+                            .clickable { onOpenPlaylist(pl.id) },
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        if (!pl.customCoverPath.isNullOrBlank()) {
+                            MupaArtworkBox(
+                                artworkUrl = pl.customCoverPath,
+                                contentDescription = pl.name,
+                                size = 156.dp,
+                                shape = MupaAppleCleanTokens.ShelfArtworkShape,
+                            )
+                        } else {
+                            MupaCollageCover(
+                                artworkUrls = pl.tracks.map { it.artworkUrl },
+                                size = 156.dp,
+                                shape = MupaAppleCleanTokens.ShelfArtworkShape,
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = pl.name,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                items(
+                    items = orderedSavedPlaylists.take(4),
+                    key = { col -> "lib_all_saved_pl_card_${col.id}" },
+                ) { col ->
+                    MupaCoverCard(
+                        title = col.title,
+                        subtitle = col.subtitle.ifBlank {
+                            mupaTr(id = "Playlist Tersimpan", en = "Saved Playlist", zh = "已保存歌单")
+                        },
+                        artworkUrl = col.artworkUrl,
+                        size = 156.dp,
+                        onClick = { onOpenSavedCollection(col) },
+                    )
+                }
+            }
+        }
+    } else {
+        val previewUserPlaylists = orderedPlaylists.take(5)
+        val previewSavedPlaylists = orderedSavedPlaylists.take((6 - previewUserPlaylists.size).coerceAtLeast(0))
+        itemsIndexed(
+            items = previewUserPlaylists,
+            key = { _, pl -> "lib_all_pl_${pl.id}" },
+            contentType = { _, _ -> "lib_playlist" },
+        ) { idx, pl ->
+            LibraryPlaylistRowItem(
+                playlist = pl,
+                showDivider = idx < previewUserPlaylists.lastIndex || previewSavedPlaylists.isNotEmpty(),
+                onOpen = { onOpenPlaylist(pl.id) },
+                onAddSongs = { onAddTracksToPlaylistClick(pl.id) },
             )
-            MupaAppleLibraryCategoryRow(
-                icon = Icons.Rounded.DownloadDone,
-                title = mupaTr(id = "Unduhan", en = "Downloads", zh = "下载"),
-                count = downloadsCount,
-                showDivider = true,
-                onClick = { onSelectFilterChip(LibraryFilterChip.DOWNLOADS) },
+        }
+        itemsIndexed(
+            items = previewSavedPlaylists,
+            key = { _, col -> "lib_all_spl_${col.id}" },
+            contentType = { _, _ -> "lib_saved_playlist" },
+        ) { idx, col ->
+            LibrarySavedPlaylistRowItem(
+                collection = col,
+                showDivider = idx < previewSavedPlaylists.lastIndex,
+                onOpen = { onOpenSavedCollection(col) },
             )
-            MupaAppleLibraryCategoryRow(
-                icon = Icons.Rounded.Person,
-                title = mupaTr(id = "Artis", en = "Artists", zh = "艺人"),
-                count = artistsCount,
-                showDivider = true,
-                onClick = { onSelectFilterChip(LibraryFilterChip.ARTISTS) },
-            )
-            MupaAppleLibraryCategoryRow(
-                icon = Icons.Rounded.Album,
-                title = mupaTr(id = "Album", en = "Albums", zh = "专辑"),
-                count = albumsCount,
-                showDivider = true,
-                onClick = { onSelectFilterChip(LibraryFilterChip.ALBUMS) },
-            )
-            MupaAppleLibraryCategoryRow(
-                icon = Icons.Rounded.MusicNote,
-                title = mupaTr(id = "Lagu", en = "Songs", zh = "歌曲"),
-                count = songsCount,
-                showDivider = showFoldersCategory,
-                onClick = { onSelectFilterChip(LibraryFilterChip.SONGS) },
-            )
-            if (showFoldersCategory) {
-                MupaAppleLibraryCategoryRow(
-                    icon = Icons.Rounded.Folder,
-                    title = mupaTr(id = "Folder", en = "Folders", zh = "文件夹"),
-                    count = foldersCount,
-                    showDivider = false,
-                    onClick = { onSelectFilterChip(LibraryFilterChip.FOLDERS) },
+        }
+        val shownPlCount = previewUserPlaylists.size + previewSavedPlaylists.size
+        if (totalPlaylistsCount > shownPlCount) {
+            item(key = "lib_all_playlists_more") {
+                MupaAppleTonalPill(
+                    label = mupaTr(
+                        id = "Lihat semua ($totalPlaylistsCount)",
+                        en = "See all ($totalPlaylistsCount)",
+                        zh = "查看全部 ($totalPlaylistsCount)",
+                    ),
+                    selected = false,
+                    onClick = { onSelectFilterChip(LibraryFilterChip.PLAYLISTS) },
                 )
             }
         }
     }
 
-    item(key = "lib_recently_added_header") {
-        MupaAppleSectionHeader(
-            title = mupaTr(id = "Baru Ditambahkan", en = "Recently Added", zh = "最近添加"),
-            showChevron = recentlyAddedEntries.isNotEmpty(),
-            onClick = if (recentlyAddedEntries.isNotEmpty()) {
-                { onOpenCategory(LibraryTileCategory.RECENTLY_ADDED) }
-            } else {
-                null
-            },
-            modifier = Modifier.padding(top = 6.dp),
-        )
-    }
-
-    if (recentlyAddedEntries.isEmpty()) {
-        item(key = "lib_recently_added_empty") {
-            MupaEmptyState(
-                icon = Icons.Rounded.LibraryMusic,
-                title = mupaTr(id = "Belum ada koleksi terbaru", en = "Nothing added yet", zh = "暂无最近添加"),
-                subtitle = mupaTr(
-                    id = "Playlist, album, dan lagu yang kamu simpan atau tambahkan akan muncul di sini.",
-                    en = "Playlists, albums, and songs you save or add will appear here.",
-                    zh = "你保存或添加的歌单、专辑和歌曲会显示在这里。",
-                ),
-                actionLabel = mupaTr(id = "Buat Playlist", en = "Create Playlist", zh = "创建歌单"),
-                onAction = onCreatePlaylistClick,
+    // 4. Seksi Koleksi Tersimpan / Album (borderless 156.dp horizontal shelf)
+    val orderedSavedAlbums = savedAlbums.sortedByDescending { it.isPinned }
+    if (orderedSavedAlbums.isNotEmpty() || derivedAlbums.isNotEmpty()) {
+        item(key = "lib_all_saved_collections_header") {
+            MupaSectionHeader(
+                title = mupaTr(id = "Koleksi Tersimpan", en = "Saved Collections", zh = "已保存合集"),
+                showChevron = true,
+                modifier = Modifier
+                    .padding(top = 6.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onSelectFilterChip(LibraryFilterChip.ALBUMS) }
+                    .padding(vertical = 2.dp),
             )
         }
-    } else {
-        items(
-            items = recentlyAddedEntries.chunked(2),
-            key = { row -> "lib_rec_row_${row.first().key}" },
-            contentType = { "lib_recent_grid_row" },
-        ) { row ->
-            Row(
+        item(key = "lib_all_saved_collections_shelf") {
+            LazyRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                row.forEach { entry ->
-                    LibraryRecentGridTile(
-                        entry = entry,
-                        onClick = {
-                            when (entry) {
-                                is LibraryRecentGridEntry.UserPlaylistEntry -> onOpenPlaylist(entry.playlist.id)
-                                is LibraryRecentGridEntry.SavedCollectionEntry -> onOpenSavedCollection(entry.collection)
-                                is LibraryRecentGridEntry.AlbumEntry -> onPlayTrack(entry.tracks, 0)
-                                is LibraryRecentGridEntry.TrackEntry -> {
-                                    val idx = entry.indexInRecentPool.coerceIn(0, recentTracksPool.lastIndex.coerceAtLeast(0))
-                                    if (recentTracksPool.isNotEmpty()) {
-                                        onPlayTrack(recentTracksPool, idx)
-                                    } else {
-                                        onPlayTrack(listOf(entry.track), 0)
-                                    }
-                                }
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
+                items(
+                    items = orderedSavedAlbums.take(8),
+                    key = { col -> "lib_all_col_${col.id}" },
+                ) { col ->
+                    MupaCoverCard(
+                        title = col.title,
+                        subtitle = col.subtitle.ifBlank { localizeCollectionType(col.collectionType) },
+                        artworkUrl = col.artworkUrl,
+                        size = 156.dp,
+                        onClick = { onOpenSavedCollection(col) },
                     )
                 }
-                if (row.size == 1) {
-                    Spacer(modifier = Modifier.weight(1f))
+                items(
+                    items = derivedAlbums.take(8),
+                    key = { (albumTitle, artistName, _) -> "lib_all_alb_${albumTitle.lowercase()}_${artistName.lowercase()}" },
+                ) { (albumTitle, artistName, grpTracks) ->
+                    MupaCoverCard(
+                        title = albumTitle,
+                        subtitle = artistName,
+                        artworkUrl = grpTracks.firstNotNullOfOrNull { it.artworkUrl },
+                        size = 156.dp,
+                        onClick = { onPlayTrack(grpTracks, 0) },
+                    )
                 }
             }
+        }
+    }
+
+    // 5. Seksi Baru Diputar (borderless 156.dp horizontal shelf)
+    if (recentPlayedTracks.isNotEmpty()) {
+        item(key = "lib_all_recent_played_header") {
+            MupaSectionHeader(
+                title = mupaTr(id = "Baru Diputar", en = "Recently Played", zh = "最近播放"),
+                showChevron = true,
+                modifier = Modifier
+                    .padding(top = 6.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onOpenCategory(LibraryTileCategory.RECENTLY_PLAYED) }
+                    .padding(vertical = 2.dp),
+            )
+        }
+        item(key = "lib_all_recent_played_shelf") {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                itemsIndexed(
+                    items = recentPlayedTracks.take(12),
+                    key = { idx, tr -> "lib_all_rp_${idx}_${tr.id}" },
+                ) { idx, tr ->
+                    val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
+                    MupaCoverCard(
+                        title = disp.title,
+                        subtitle = disp.subtitle,
+                        artworkUrl = tr.artworkUrl,
+                        size = 156.dp,
+                        onClick = { onPlayTrack(recentPlayedTracks, idx) },
+                        onLongClick = { onTrackMore(tr) },
+                    )
+                }
+            }
+        }
+    }
+
+    // 6. Seksi Baru Ditambahkan (mendukung toggle Grid 2-Kolom vs List borderless ber-hairline)
+    if (recentAddedTracks.isNotEmpty() || recentlyAddedEntries.isNotEmpty()) {
+        item(key = "lib_recently_added_header") {
+            MupaSectionHeader(
+                title = mupaTr(id = "Baru Ditambahkan", en = "Recently Added", zh = "最近添加"),
+                showChevron = true,
+                modifier = Modifier
+                    .padding(top = 6.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onOpenCategory(LibraryTileCategory.RECENTLY_ADDED) }
+                    .padding(vertical = 2.dp),
+            )
+        }
+
+        if (isGridView && recentlyAddedEntries.isNotEmpty()) {
+            items(
+                items = recentlyAddedEntries.take(10).chunked(2),
+                key = { row -> "lib_rec_row_${row.first().key}" },
+                contentType = { "lib_recent_grid_row" },
+            ) { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    row.forEach { entry ->
+                        LibraryRecentGridTile(
+                            entry = entry,
+                            onClick = {
+                                when (entry) {
+                                    is LibraryRecentGridEntry.UserPlaylistEntry -> onOpenPlaylist(entry.playlist.id)
+                                    is LibraryRecentGridEntry.SavedCollectionEntry -> onOpenSavedCollection(entry.collection)
+                                    is LibraryRecentGridEntry.AlbumEntry -> onPlayTrack(entry.tracks, 0)
+                                    is LibraryRecentGridEntry.TrackEntry -> {
+                                        val idx = entry.indexInRecentPool.coerceIn(0, recentAddedTracks.lastIndex.coerceAtLeast(0))
+                                        if (recentAddedTracks.isNotEmpty()) {
+                                            onPlayTrack(recentAddedTracks, idx)
+                                        } else {
+                                            onPlayTrack(listOf(entry.track), 0)
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (row.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        } else {
+            val previewAdded = recentAddedTracks.take(8)
+            itemsIndexed(
+                items = previewAdded,
+                key = { _, tr -> "lib_all_added_${tr.id}" },
+                contentType = { _, _ -> "lib_track" },
+            ) { idx, tr ->
+                val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
+                MupaTrackRow(
+                    title = disp.title,
+                    subtitle = disp.subtitle,
+                    durationText = disp.durationText,
+                    artworkUrl = tr.artworkUrl,
+                    isPlaying = tr.id == currentPlayingTrackId,
+                    showHairlineDivider = idx < previewAdded.lastIndex,
+                    onClick = { onPlayTrack(recentAddedTracks, idx) },
+                    onMoreClick = { onTrackMore(tr) },
+                    onSwipePlayNext = { onPlayNext(tr) },
+                    onSwipeAddToQueue = { onAddToQueue(tr) },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Kartu Favorit cepat borderless tonal editorial untuk halaman `Semua` Pustaka.
+ * Ketuk kartu langsung buka daftar Favorit; tombol Putar cepat di kanan memutar Favorit 1-ketuk.
+ */
+@Composable
+private fun LibraryFavoriteQuickCard(
+    favoriteCount: Int,
+    onOpenFavorites: () -> Unit,
+    onQuickPlay: (() -> Unit)?,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MupaAppleCleanTokens.TonalCardShape)
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        Color(0xFFE11D48).copy(alpha = 0.16f),
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.11f),
+                        mupaAppleTonalFill(),
+                    ),
+                ),
+            )
+            .clickable(onClick = onOpenFavorites)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(52.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            Color(0xFFFB7185).copy(alpha = 0.28f),
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+                        ),
+                    ),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Favorite,
+                contentDescription = null,
+                tint = Color(0xFFFF4D6D),
+                modifier = Modifier.size(25.dp),
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = mupaTr(id = "Favorit", en = "Favorites", zh = "收藏"),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = if (favoriteCount > 0) {
+                    mupaTr(
+                        id = "$favoriteCount lagu tersimpan",
+                        en = "$favoriteCount saved songs",
+                        zh = "$favoriteCount 首收藏歌曲",
+                    )
+                } else {
+                    mupaTr(
+                        id = "Ketuk ikon hati pada lagu untuk menyimpan",
+                        en = "Tap the heart on any song to save it here",
+                        zh = "点击歌曲上的红心即可收藏于此",
+                    )
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (onQuickPlay != null) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+                    .clickable(onClick = onQuickPlay),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = mupaTr(id = "Putar Favorit", en = "Play Favorites", zh = "播放收藏"),
+                    tint = MupaPalette.LogoCharcoal,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        } else {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.52f),
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LibraryAutoOfflineToggleCard(
+    autoOfflineEnabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    MupaAppleTonalSurface(
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onToggle(!autoOfflineEnabled) },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = mupaTr(id = "Playlist Otomatis Offline", en = "Auto Offline Playlists", zh = "自动离线歌单"),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = mupaTr(
+                        id = "Favorit Offline & Unduhan Terbaru otomatis",
+                        en = "Auto Offline Favorites & Recent Downloads",
+                        zh = "自动生成离线收藏与最近下载",
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Switch(
+                checked = autoOfflineEnabled,
+                onCheckedChange = onToggle,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LibraryPlaylistRowItem(
+    playlist: MupaUserPlaylist,
+    showDivider: Boolean,
+    onOpen: () -> Unit,
+    onAddSongs: () -> Unit,
+) {
+    val isAutoPl = isAutoOfflinePlaylistId(playlist.id)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onOpen)
+                .padding(horizontal = 4.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (!playlist.customCoverPath.isNullOrBlank()) {
+                MupaArtworkBox(
+                    artworkUrl = playlist.customCoverPath,
+                    contentDescription = playlist.name,
+                    size = 56.dp,
+                    shape = RoundedCornerShape(10.dp),
+                )
+            } else {
+                MupaCollageCover(
+                    artworkUrls = playlist.tracks.map { it.artworkUrl },
+                    size = 56.dp,
+                    shape = RoundedCornerShape(10.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = playlist.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = when {
+                        isAutoPl -> mupaTr(
+                            id = "Otomatis · ${playlist.tracks.size} lagu",
+                            en = "Auto · ${playlist.tracks.size} songs",
+                            zh = "自动 · ${playlist.tracks.size} 首歌曲",
+                        )
+                        playlist.isPinned -> mupaTr(
+                            id = "Disematkan · ${playlist.tracks.size} lagu",
+                            en = "Pinned · ${playlist.tracks.size} songs",
+                            zh = "已置顶 · ${playlist.tracks.size} 首歌曲",
+                        )
+                        else -> mupaTr(
+                            id = "Playlist · ${playlist.tracks.size} lagu",
+                            en = "Playlist · ${playlist.tracks.size} songs",
+                            zh = "歌单 · ${playlist.tracks.size} 首歌曲",
+                        )
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!isAutoPl) {
+                IconButton(
+                    onClick = onAddSongs,
+                    modifier = Modifier.size(38.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = mupaTr(
+                            id = "Tambah lagu ke ${playlist.name}",
+                            en = "Add songs to ${playlist.name}",
+                            zh = "向 ${playlist.name} 添加歌曲",
+                        ),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.48f),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        if (showDivider) {
+            MupaHairlineDivider(startIndent = 72.dp)
+        }
+    }
+}
+
+@Composable
+private fun LibrarySavedPlaylistRowItem(
+    collection: MupaSavedCollection,
+    showDivider: Boolean,
+    onOpen: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onOpen)
+                .padding(horizontal = 4.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            MupaArtworkBox(
+                artworkUrl = collection.artworkUrl,
+                contentDescription = collection.title,
+                size = 56.dp,
+                shape = RoundedCornerShape(10.dp),
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = collection.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (collection.isPinned) {
+                        mupaTr(
+                            id = "Disematkan · Playlist Tersimpan · ${collection.subtitle}",
+                            en = "Pinned · Saved Playlist · ${collection.subtitle}",
+                            zh = "已置顶 · 已保存歌单 · ${collection.subtitle}",
+                        )
+                    } else {
+                        mupaTr(
+                            id = "Playlist Tersimpan · ${collection.subtitle}",
+                            en = "Saved Playlist · ${collection.subtitle}",
+                            zh = "已保存歌单 · ${collection.subtitle}",
+                        )
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.48f),
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        if (showDivider) {
+            MupaHairlineDivider(startIndent = 72.dp)
         }
     }
 }
@@ -539,6 +1216,7 @@ internal fun LazyListScope.libraryFoldersSectionItems(
 
 internal fun LazyListScope.libraryPinnedAndPlaylistsItems(
     tabFilter: LibraryFilterChip,
+    isGridView: Boolean,
     activeSource: AudioSourceType,
     hasOfflineTracks: Boolean,
     inlineQ: String,
@@ -578,49 +1256,10 @@ internal fun LazyListScope.libraryPinnedAndPlaylistsItems(
 
     if (showOnPlaylistsSubPage && (activeSource == AudioSourceType.LOCAL || hasOfflineTracks)) {
         item(key = "lib_auto_offline_toggle_pl_tab") {
-            MupaAppleTonalSurface(
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        AutoOfflinePlaylistPrefs.setEnabled(libPrefsCtx, !autoOfflineEnabled)
-                    },
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = mupaTr(id = "Playlist Otomatis Offline", en = "Auto Offline Playlists", zh = "自动离线歌单"),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = mupaTr(
-                                id = "Favorit Offline & Unduhan Terbaru otomatis",
-                                en = "Auto Offline Favorites & Recent Downloads",
-                                zh = "自动生成离线收藏与最近下载",
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Switch(
-                        checked = autoOfflineEnabled,
-                        onCheckedChange = { enabled ->
-                            AutoOfflinePlaylistPrefs.setEnabled(libPrefsCtx, enabled)
-                        },
-                    )
-                }
-            }
+            LibraryAutoOfflineToggleCard(
+                autoOfflineEnabled = autoOfflineEnabled,
+                onToggle = { enabled -> AutoOfflinePlaylistPrefs.setEnabled(libPrefsCtx, enabled) },
+            )
         }
     }
 
@@ -656,166 +1295,69 @@ internal fun LazyListScope.libraryPinnedAndPlaylistsItems(
         if (showOnRootSearch && (filteredPlaylists.isNotEmpty() || filteredSavedPublicPlaylists.isNotEmpty())) {
             item(key = "lib_search_pl_header") {
                 MupaAppleSectionHeader(
-                    title = mupaTr(id = "Playlist", en = "Playlists", zh = "歌单"),
+                    title = mupaTr(id = "Playlist Kamu", en = "Your Playlists", zh = "你的歌单"),
                 )
             }
         }
         val orderedPlaylists = filteredPlaylists.sortedByDescending { it.isPinned }
-        if (orderedPlaylists.isNotEmpty()) {
-            itemsIndexed(
-                items = orderedPlaylists,
-                key = { _, pl -> "lib_pl_${pl.id}" },
-                contentType = { _, _ -> "lib_playlist" },
-            ) { idx, pl ->
-                val isAutoPl = isAutoOfflinePlaylistId(pl.id)
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onOpenPlaylist(pl.id) }
-                            .padding(horizontal = 4.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        if (!pl.customCoverPath.isNullOrBlank()) {
-                            MupaArtworkBox(
-                                artworkUrl = pl.customCoverPath,
-                                contentDescription = pl.name,
-                                size = 56.dp,
-                                shape = RoundedCornerShape(10.dp),
-                            )
-                        } else {
-                            MupaCollageCover(
-                                artworkUrls = pl.tracks.map { it.artworkUrl },
-                                size = 56.dp,
-                                shape = RoundedCornerShape(10.dp),
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = pl.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = when {
-                                    isAutoPl -> mupaTr(
-                                        id = "Otomatis · ${pl.tracks.size} lagu",
-                                        en = "Auto · ${pl.tracks.size} songs",
-                                        zh = "自动 · ${pl.tracks.size} 首歌曲",
-                                    )
-                                    pl.isPinned -> mupaTr(
-                                        id = "Disematkan · ${pl.tracks.size} lagu",
-                                        en = "Pinned · ${pl.tracks.size} songs",
-                                        zh = "已置顶 · ${pl.tracks.size} 首歌曲",
-                                    )
-                                    else -> mupaTr(
-                                        id = "Playlist · ${pl.tracks.size} lagu",
-                                        en = "Playlist · ${pl.tracks.size} songs",
-                                        zh = "歌单 · ${pl.tracks.size} 首歌曲",
-                                    )
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        if (!isAutoPl) {
-                            IconButton(
-                                onClick = { onAddTracksToPlaylistClick(pl.id) },
-                                modifier = Modifier.size(38.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = mupaTr(
-                                        id = "Tambah lagu ke ${pl.name}",
-                                        en = "Add songs to ${pl.name}",
-                                        zh = "向 ${pl.name} 添加歌曲",
-                                    ),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        } else {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.48f),
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+        val orderedSavedPlaylists = filteredSavedPublicPlaylists.sortedByDescending { it.isPinned }
+
+        if (showOnPlaylistsSubPage && isGridView) {
+            val gridEntries = buildList<LibraryRecentGridEntry> {
+                orderedPlaylists.forEach { add(LibraryRecentGridEntry.UserPlaylistEntry(it)) }
+                orderedSavedPlaylists.forEach { add(LibraryRecentGridEntry.SavedCollectionEntry(it)) }
+            }
+            items(
+                items = gridEntries.chunked(2),
+                key = { row -> "lib_pl_grid_${row.first().key}" },
+                contentType = { "lib_playlist_grid_row" },
+            ) { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    row.forEach { entry ->
+                        LibraryRecentGridTile(
+                            entry = entry,
+                            onClick = {
+                                when (entry) {
+                                    is LibraryRecentGridEntry.UserPlaylistEntry -> onOpenPlaylist(entry.playlist.id)
+                                    is LibraryRecentGridEntry.SavedCollectionEntry -> onOpenSavedCollection(entry.collection)
+                                    else -> Unit
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
-                    if (idx < orderedPlaylists.lastIndex || filteredSavedPublicPlaylists.isNotEmpty()) {
-                        MupaHairlineDivider(startIndent = 72.dp)
-                    }
+                    if (row.size == 1) Spacer(modifier = Modifier.weight(1f))
                 }
             }
-        }
-        val orderedSavedPlaylists = filteredSavedPublicPlaylists.sortedByDescending { it.isPinned }
-        if (orderedSavedPlaylists.isNotEmpty()) {
-            itemsIndexed(
-                items = orderedSavedPlaylists,
-                key = { _, col -> "lib_saved_pl_${col.id}" },
-                contentType = { _, _ -> "lib_saved_playlist" },
-            ) { idx, col ->
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onOpenSavedCollection(col) }
-                            .padding(horizontal = 4.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        MupaArtworkBox(
-                            artworkUrl = col.artworkUrl,
-                            contentDescription = col.title,
-                            size = 56.dp,
-                            shape = RoundedCornerShape(10.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = col.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = if (col.isPinned) {
-                                    mupaTr(
-                                        id = "Disematkan · Playlist Tersimpan · ${col.subtitle}",
-                                        en = "Pinned · Saved Playlist · ${col.subtitle}",
-                                        zh = "已置顶 · 已保存歌单 · ${col.subtitle}",
-                                    )
-                                } else {
-                                    mupaTr(
-                                        id = "Playlist Tersimpan · ${col.subtitle}",
-                                        en = "Saved Playlist · ${col.subtitle}",
-                                        zh = "已保存歌单 · ${col.subtitle}",
-                                    )
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.48f),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    if (idx < orderedSavedPlaylists.lastIndex) {
-                        MupaHairlineDivider(startIndent = 72.dp)
-                    }
+        } else {
+            if (orderedPlaylists.isNotEmpty()) {
+                itemsIndexed(
+                    items = orderedPlaylists,
+                    key = { _, pl -> "lib_pl_${pl.id}" },
+                    contentType = { _, _ -> "lib_playlist" },
+                ) { idx, pl ->
+                    LibraryPlaylistRowItem(
+                        playlist = pl,
+                        showDivider = idx < orderedPlaylists.lastIndex || orderedSavedPlaylists.isNotEmpty(),
+                        onOpen = { onOpenPlaylist(pl.id) },
+                        onAddSongs = { onAddTracksToPlaylistClick(pl.id) },
+                    )
+                }
+            }
+            if (orderedSavedPlaylists.isNotEmpty()) {
+                itemsIndexed(
+                    items = orderedSavedPlaylists,
+                    key = { _, col -> "lib_saved_pl_${col.id}" },
+                    contentType = { _, _ -> "lib_saved_playlist" },
+                ) { idx, col ->
+                    LibrarySavedPlaylistRowItem(
+                        collection = col,
+                        showDivider = idx < orderedSavedPlaylists.lastIndex,
+                        onOpen = { onOpenSavedCollection(col) },
+                    )
                 }
             }
         }
@@ -1115,6 +1657,7 @@ internal fun LazyListScope.libraryAlbumsAndSongsItems(
     onOpenSavedCollection: (MupaSavedCollection) -> Unit,
     onClearInlineSearch: () -> Unit,
     onPlayTrack: (List<Track>, Int) -> Unit,
+    onPlayShuffled: ((List<Track>, QueueSource) -> Unit)? = null,
     onTrackMore: (Track) -> Unit,
     onPlayNext: (Track) -> Unit,
     onAddToQueue: (Track) -> Unit,
@@ -1395,6 +1938,40 @@ internal fun LazyListScope.libraryAlbumsAndSongsItems(
                     title = mupaTr(id = "Lagu", en = "Songs", zh = "歌曲"),
                     modifier = Modifier.padding(top = 4.dp),
                 )
+            }
+        }
+        if (tabFilter == LibraryFilterChip.SONGS && filteredTracks.isNotEmpty()) {
+            item(key = "lib_songs_play_actions") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    MupaAppleActionButton(
+                        text = mupaTr(id = "Putar", en = "Play", zh = "播放"),
+                        icon = Icons.Rounded.PlayArrow,
+                        filledPrimary = true,
+                        onClick = { onPlayTrack(filteredTracks, 0) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    MupaAppleActionButton(
+                        text = mupaTr(id = "Acak", en = "Shuffle", zh = "随机"),
+                        icon = Icons.Rounded.Shuffle,
+                        filledPrimary = false,
+                        onClick = {
+                            val src = if (uiState.activeSource == AudioSourceType.LOCAL) {
+                                QueueSource.Local("Lagu Lokal")
+                            } else {
+                                QueueSource.PlaylistOrAlbum("library_songs", "Pustaka")
+                            }
+                            if (onPlayShuffled != null) {
+                                onPlayShuffled(filteredTracks, src)
+                            } else {
+                                onPlayTrack(filteredTracks.shuffled(), 0)
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
         if (filteredTracks.isEmpty()) {

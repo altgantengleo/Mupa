@@ -536,6 +536,95 @@ fun MupaAppleLibraryCategoryRow(
 }
 
 /**
+ * Kapsul kaca NYATA berbasis [MupaGlassSurface] (AGSL Optical Liquid Glass / Crystal Glass v2.1 Fine-Tuner / Solid):
+ * Pakai di atas container yang menyediakan `LocalMupaBackdropState` lokal (mis. Hero Beranda & Hero Artis)
+ * agar refraksi & frost 100% identik dengan Floating Bottom Nav Bar & Mini-Player.
+ */
+@Composable
+fun MupaRealGlassPill(
+    modifier: Modifier = Modifier,
+    minHeight: Dp = 44.dp,
+    horizontalPadding: Dp = 18.dp,
+    interactive: Boolean = true,
+    onClick: (() -> Unit)? = null,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val clickMod = if (onClick != null) {
+        Modifier
+            .mupaTactilePress(interaction, pressedScale = 0.955f)
+            .clickable(
+                interactionSource = interaction,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            )
+    } else {
+        Modifier
+    }
+    MupaGlassSurface(
+        modifier = modifier
+            .heightIn(min = minHeight)
+            .then(clickMod),
+        shape = CircleShape,
+        cornerRadiusDp = minHeight / 2f,
+        interactive = interactive,
+    ) {
+        Row(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = horizontalPadding, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            content = content,
+        )
+    }
+}
+
+/**
+ * Tombol ikon bundar kaca NYATA berbasis [MupaGlassSurface] (AGSL Liquid / Crystal / Solid)
+ * untuk kontrol melayang di atas foto Hero (Beranda / Detail Artis).
+ */
+@Composable
+fun MupaRealGlassIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 44.dp,
+    iconSize: Dp = 20.dp,
+    tint: Color = Color.White,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    MupaGlassSurface(
+        modifier = modifier
+            .size(size)
+            .mupaTactilePress(interaction, pressedScale = 0.93f)
+            .semantics {
+                this.contentDescription = contentDescription
+                role = Role.Button
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                onClick = onClick,
+            ),
+        shape = CircleShape,
+        cornerRadiusDp = size / 2f,
+        interactive = true,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .size(iconSize),
+        )
+    }
+}
+
+/**
  * Tombol aksi lebar penuh sejajar gaya Apple Music Detail (`Putar` & `Acak`).
  */
 @Composable

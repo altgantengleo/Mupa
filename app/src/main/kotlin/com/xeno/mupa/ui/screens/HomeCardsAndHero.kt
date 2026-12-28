@@ -1,6 +1,7 @@
 package com.xeno.mupa.ui.screens
 
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -62,6 +63,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -87,6 +89,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -110,9 +113,13 @@ import com.xeno.mupa.core.designsystem.component.MupaAppleCleanTokens
 import com.xeno.mupa.core.designsystem.component.MupaAppleGlassPill
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
+import com.xeno.mupa.core.designsystem.component.MupaRealGlassIconButton
+import com.xeno.mupa.core.designsystem.component.MupaRealGlassPill
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
+import com.xeno.mupa.core.designsystem.component.mupaBackdropSource
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
+import com.xeno.mupa.core.designsystem.component.rememberMupaBackdropState
 import com.xeno.mupa.core.designsystem.component.MupaChipRow
 import com.xeno.mupa.core.designsystem.component.MupaCoverCard
 import com.xeno.mupa.core.designsystem.component.MupaCoverCardSkeleton
@@ -129,7 +136,9 @@ import com.xeno.mupa.core.designsystem.component.MupaSourceSwitch
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
 import com.xeno.mupa.core.designsystem.component.UltraDynamicBackground
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
+import com.xeno.mupa.core.designsystem.theme.LocalMupaBackdropState
 import com.xeno.mupa.core.designsystem.theme.LocalMupaLanguage
+import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
@@ -143,6 +152,7 @@ import com.xeno.mupa.core.domain.MusicSource
 import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.Playlist
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
@@ -566,9 +576,17 @@ internal fun HomeEdgeToEdgeHeroCarousel(
 ) {
     val context = LocalContext.current
     val appearance = LocalMupaAppearance.current
+    val isThermalSaver = LocalMupaThermalSaver.current
+    val isHardwareAccel = LocalView.current.isHardwareAccelerated
     val density = LocalDensity.current
     val haptics = LocalMupaHaptics.current
     val bgColor = MaterialTheme.colorScheme.background
+    val heroBackdrop = rememberMupaBackdropState()
+    val heroBackdropActive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        isHardwareAccel &&
+        appearance.shouldUseBlurEffect &&
+        appearance.glassStyle != GlassStyle.SOLID &&
+        !isThermalSaver
     val pagerState = rememberPagerState(pageCount = { pages.size })
     val extractedPalettes = remember { mutableStateMapOf<String, UltraDynamicPalette>() }
     val heroScope = rememberCoroutineScope()
@@ -769,415 +787,426 @@ internal fun HomeEdgeToEdgeHeroCarousel(
             Modifier
         }
 
-        HorizontalPager(
-            state = pagerState,
-            userScrollEnabled = pages.size > 1,
+        // Lapisan latar belakang Hero (foto sampul + glow + scrim) yang direkam oleh heroBackdrop lokal.
+        // Tombol overlay kaca diletakkan sebagai SIBLING di luar Box ini agar 0 siklus self-capture.
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(heroSwipeModifier)
-                .testTag("mupa_home_hero_pager"),
-        ) { pageIdx ->
-            val page = pages[pageIdx]
-            val heroBottomBg = if (appearance.isOledMode) Color.Black else bgColor
-            val silkyEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
-
-            // Deck 2-lapis Wait-for-Ready + Handoff 0ms dari geseran jari:
-            LaunchedEffect(page.id, page.artworkUrl) {
-                val activeIncoming = incomingHeroPageState
-                if (activeIncoming != null && activeIncoming.id == page.id) {
-                    // Handoff dari jari sedang berjalan menuju halaman ini — jangan reset animasi!
-                    incomingHeroPageState = page
-                } else if (page.id == settledHeroPageState.id && page.artworkUrl == settledHeroPageState.artworkUrl) {
-                    settledHeroPageState = page
-                    incomingHeroPageState = null
-                } else {
-                    val startP = heroSwipeStartProgress
-                    heroSwipeStartProgress = 0f
-                    incomingHeroPageState = page
-                    incomingHeroReadyState = page.artworkUrl.isNullOrBlank() || page.artworkUrl == settledHeroPageState.artworkUrl
-                    heroCoverAnim.snapTo(startP)
-                }
-            }
-
-            LaunchedEffect(incomingHeroPageState?.id, incomingHeroReadyState) {
-                val target = incomingHeroPageState
-                if (target != null && incomingHeroReadyState) {
-                    val startP = heroSwipeStartProgress.coerceIn(0f, 0.92f)
-                    heroSwipeStartProgress = 0f
-                    if (startP > 0f) heroCoverAnim.snapTo(startP)
-                    heroCoverAnim.animateTo(
-                        targetValue = 1f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
-                    )
-                    settledHeroPageState = target
-                    incomingHeroPageState = null
-                    heroCoverAnim.snapTo(1f)
-                }
-            }
-
-            // Transisi teks 1-lapis sekuensial (tanpa tumpukan 2 judul putih bersamaan & tanpa lompatan tinggi SizeTransform!)
-            var displayedTextPage by remember { mutableStateOf(page) }
-            val heroTextAlpha = remember { Animatable(1f) }
-            val heroTextSlidePx = remember { Animatable(0f) }
-            val textOutPx = with(density) { 14.dp.toPx() }
-            val textInPx = with(density) { 20.dp.toPx() }
-
-            LaunchedEffect(page.id, page.title, page.subtitle) {
-                if (page.id == displayedTextPage.id) {
-                    displayedTextPage = page
-                } else {
-                    val dir = heroTransitionDir.toFloat()
-                    coroutineScope {
-                        launch {
-                            heroTextAlpha.animateTo(0f, tween(durationMillis = 85))
-                        }
-                        launch {
-                            heroTextSlidePx.animateTo(-textOutPx * dir, tween(durationMillis = 85))
-                        }
-                    }
-                    displayedTextPage = page
-                    heroTextSlidePx.snapTo(textInPx * dir)
-                    coroutineScope {
-                        launch {
-                            heroTextAlpha.animateTo(1f, tween(durationMillis = 220, easing = silkyEase))
-                        }
-                        launch {
-                            heroTextSlidePx.animateTo(0f, tween(durationMillis = 240, easing = silkyEase))
-                        }
-                    }
-                }
-            }
-
-            Box(
+                .mupaBackdropSource(state = heroBackdrop, active = heroBackdropActive),
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = pages.size > 1,
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(heroBottomBg),
-            ) {
-                val incoming = incomingHeroPageState
-                val rightHeroArtUrl = if (incoming != null && heroTransitionDir > 0) incoming.artworkUrl else nextHeroTrack?.artworkUrl
-                val rightHeroTrackId = if (incoming != null && heroTransitionDir > 0) incoming.trackId else nextHeroTrack?.id
-                val leftHeroArtUrl = if (incoming != null && heroTransitionDir < 0) incoming.artworkUrl else prevHeroTrack?.artworkUrl
-                val leftHeroTrackId = if (incoming != null && heroTransitionDir < 0) incoming.trackId else prevHeroTrack?.id
+                    .then(heroSwipeModifier)
+                    .testTag("mupa_home_hero_pager"),
+            ) { pageIdx ->
+                val page = pages[pageIdx]
+                val heroBottomBg = if (appearance.isOledMode) Color.Black else bgColor
 
-                // Lapis 1 (Dasar): Sampul aktif — membaca drag sinkron & spring HANYA di graphicsLayer (0ms lag, 120fps)
+                // Deck 2-lapis Wait-for-Ready + Handoff 0ms dari geseran jari:
+                LaunchedEffect(page.id, page.artworkUrl) {
+                    val activeIncoming = incomingHeroPageState
+                    if (activeIncoming != null && activeIncoming.id == page.id) {
+                        // Handoff dari jari sedang berjalan menuju halaman ini — jangan reset animasi!
+                        incomingHeroPageState = page
+                    } else if (page.id == settledHeroPageState.id && page.artworkUrl == settledHeroPageState.artworkUrl) {
+                        settledHeroPageState = page
+                        incomingHeroPageState = null
+                    } else {
+                        val startP = heroSwipeStartProgress
+                        heroSwipeStartProgress = 0f
+                        incomingHeroPageState = page
+                        incomingHeroReadyState = page.artworkUrl.isNullOrBlank() || page.artworkUrl == settledHeroPageState.artworkUrl
+                        heroCoverAnim.snapTo(startP)
+                    }
+                }
+
+                LaunchedEffect(incomingHeroPageState?.id, incomingHeroReadyState) {
+                    val target = incomingHeroPageState
+                    if (target != null && incomingHeroReadyState) {
+                        val startP = heroSwipeStartProgress.coerceIn(0f, 0.92f)
+                        heroSwipeStartProgress = 0f
+                        if (startP > 0f) heroCoverAnim.snapTo(startP)
+                        heroCoverAnim.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                        )
+                        settledHeroPageState = target
+                        incomingHeroPageState = null
+                        heroCoverAnim.snapTo(1f)
+                    }
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer {
-                            translationY = scrollOffsetProvider() * 0.5f
-                            val slideActive = incomingHeroPageState != null && incomingHeroReadyState
-                            val baseOffset = if (slideActive) {
-                                -heroCoverAnim.value * heroWidthPx * heroTransitionDir.toFloat()
-                            } else {
-                                val d = if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value
-                                val hasNeighbor = (d < 0f && !rightHeroArtUrl.isNullOrBlank()) || (d > 0f && !leftHeroArtUrl.isNullOrBlank())
-                                if (hasNeighbor) d else d * 0.25f
-                            }
-                            translationX = baseOffset
-                        },
+                        .background(heroBottomBg),
                 ) {
-                    val baseArt = settledHeroPageState.artworkUrl
-                    if (!baseArt.isNullOrBlank()) {
-                        val dataModel: Any = if (baseArt.startsWith("/")) File(baseArt) else baseArt
-                        val cacheKey = settledHeroPageState.trackId?.let { "mupa_cover_$it" }
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(dataModel)
-                                .size(768)
-                                .apply {
-                                    if (cacheKey != null) {
-                                        memoryCacheKey(cacheKey)
-                                        placeholderMemoryCacheKey(cacheKey)
-                                    }
+                    val incoming = incomingHeroPageState
+                    val rightHeroArtUrl = if (incoming != null && heroTransitionDir > 0) incoming.artworkUrl else nextHeroTrack?.artworkUrl
+                    val rightHeroTrackId = if (incoming != null && heroTransitionDir > 0) incoming.trackId else nextHeroTrack?.id
+                    val leftHeroArtUrl = if (incoming != null && heroTransitionDir < 0) incoming.artworkUrl else prevHeroTrack?.artworkUrl
+                    val leftHeroTrackId = if (incoming != null && heroTransitionDir < 0) incoming.trackId else prevHeroTrack?.id
+
+                    // Lapis 1 (Dasar): Sampul aktif — membaca drag sinkron & spring HANYA di graphicsLayer (0ms lag, 120fps)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                translationY = scrollOffsetProvider() * 0.5f
+                                val slideActive = incomingHeroPageState != null && incomingHeroReadyState
+                                val baseOffset = if (slideActive) {
+                                    -heroCoverAnim.value * heroWidthPx * heroTransitionDir.toFloat()
+                                } else {
+                                    val d = if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value
+                                    val hasNeighbor = (d < 0f && !rightHeroArtUrl.isNullOrBlank()) || (d > 0f && !leftHeroArtUrl.isNullOrBlank())
+                                    if (hasNeighbor) d else d * 0.25f
                                 }
-                                .crossfade(false)
-                                .build(),
-                            contentDescription = settledHeroPageState.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
+                                translationX = baseOffset
+                            },
+                    ) {
+                        val baseArt = settledHeroPageState.artworkUrl
+                        if (!baseArt.isNullOrBlank()) {
+                            val dataModel: Any = if (baseArt.startsWith("/")) File(baseArt) else baseArt
+                            val cacheKey = settledHeroPageState.trackId?.let { "mupa_cover_$it" }
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(dataModel)
+                                    .size(768)
+                                    .apply {
+                                        if (cacheKey != null) {
+                                            memoryCacheKey(cacheKey)
+                                            placeholderMemoryCacheKey(cacheKey)
+                                        }
+                                    }
+                                    .crossfade(false)
+                                    .build(),
+                                contentDescription = settledHeroPageState.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MusicNote,
+                                    contentDescription = null,
+                                    tint = MupaPalette.TextPrimary.copy(alpha = 0.14f),
+                                    modifier = Modifier.size(96.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    // Lapis 2 (Preview Kanan / Next): langsung muncul mengikuti jari 1:1 tanpa jeda saat Hero digeser ke kiri!
+                    if (!rightHeroArtUrl.isNullOrBlank()) {
                         Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    translationY = scrollOffsetProvider() * 0.5f
+                                    val slideActive = incomingHeroPageState != null && incomingHeroReadyState && heroTransitionDir > 0
+                                    val baseOffset = if (slideActive) {
+                                        -heroCoverAnim.value * heroWidthPx
+                                    } else {
+                                        (if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value).coerceAtMost(0f)
+                                    }
+                                    alpha = if (baseOffset < -0.5f || slideActive) 1f else 0f
+                                    translationX = baseOffset + heroWidthPx
+                                },
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MusicNote,
+                            val dataModel: Any = if (rightHeroArtUrl.startsWith("/")) File(rightHeroArtUrl) else rightHeroArtUrl
+                            val cacheKey = rightHeroTrackId?.let { "mupa_cover_$it" }
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(dataModel)
+                                    .size(768)
+                                    .apply {
+                                        if (cacheKey != null) {
+                                            memoryCacheKey(cacheKey)
+                                            placeholderMemoryCacheKey(cacheKey)
+                                        }
+                                    }
+                                    .crossfade(false)
+                                    .build(),
                                 contentDescription = null,
-                                tint = MupaPalette.TextPrimary.copy(alpha = 0.14f),
-                                modifier = Modifier.size(96.dp),
+                                contentScale = ContentScale.Crop,
+                                onSuccess = {
+                                    if (incoming != null && incoming.trackId == rightHeroTrackId) {
+                                        incomingHeroReadyState = true
+                                    }
+                                },
+                                onError = {
+                                    if (incoming != null && incoming.trackId == rightHeroTrackId) {
+                                        incomingHeroReadyState = true
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize(),
                             )
                         }
                     }
-                }
 
-                // Lapis 2 (Preview Kanan / Next): langsung muncul mengikuti jari 1:1 tanpa jeda saat Hero digeser ke kiri!
-                if (!rightHeroArtUrl.isNullOrBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                translationY = scrollOffsetProvider() * 0.5f
-                                val slideActive = incomingHeroPageState != null && incomingHeroReadyState && heroTransitionDir > 0
-                                val baseOffset = if (slideActive) {
-                                    -heroCoverAnim.value * heroWidthPx
-                                } else {
-                                    (if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value).coerceAtMost(0f)
-                                }
-                                alpha = if (baseOffset < -0.5f || slideActive) 1f else 0f
-                                translationX = baseOffset + heroWidthPx
-                            },
-                    ) {
-                        val dataModel: Any = if (rightHeroArtUrl.startsWith("/")) File(rightHeroArtUrl) else rightHeroArtUrl
-                        val cacheKey = rightHeroTrackId?.let { "mupa_cover_$it" }
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(dataModel)
-                                .size(768)
-                                .apply {
-                                    if (cacheKey != null) {
-                                        memoryCacheKey(cacheKey)
-                                        placeholderMemoryCacheKey(cacheKey)
+                    // Lapis 3 (Preview Kiri / Prev): langsung muncul mengikuti jari 1:1 tanpa jeda saat Hero digeser ke kanan!
+                    if (!leftHeroArtUrl.isNullOrBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    translationY = scrollOffsetProvider() * 0.5f
+                                    val slideActive = incomingHeroPageState != null && incomingHeroReadyState && heroTransitionDir < 0
+                                    val baseOffset = if (slideActive) {
+                                        heroCoverAnim.value * heroWidthPx
+                                    } else {
+                                        (if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value).coerceAtLeast(0f)
                                     }
-                                }
-                                .crossfade(false)
-                                .build(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            onSuccess = {
-                                if (incoming != null && incoming.trackId == rightHeroTrackId) {
-                                    incomingHeroReadyState = true
-                                }
-                            },
-                            onError = {
-                                if (incoming != null && incoming.trackId == rightHeroTrackId) {
-                                    incomingHeroReadyState = true
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
-
-                // Lapis 3 (Preview Kiri / Prev): langsung muncul mengikuti jari 1:1 tanpa jeda saat Hero digeser ke kanan!
-                if (!leftHeroArtUrl.isNullOrBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                translationY = scrollOffsetProvider() * 0.5f
-                                val slideActive = incomingHeroPageState != null && incomingHeroReadyState && heroTransitionDir < 0
-                                val baseOffset = if (slideActive) {
-                                    heroCoverAnim.value * heroWidthPx
-                                } else {
-                                    (if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value).coerceAtLeast(0f)
-                                }
-                                alpha = if (baseOffset > 0.5f || slideActive) 1f else 0f
-                                translationX = baseOffset - heroWidthPx
-                            },
-                    ) {
-                        val dataModel: Any = if (leftHeroArtUrl.startsWith("/")) File(leftHeroArtUrl) else leftHeroArtUrl
-                        val cacheKey = leftHeroTrackId?.let { "mupa_cover_$it" }
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(dataModel)
-                                .size(768)
-                                .apply {
-                                    if (cacheKey != null) {
-                                        memoryCacheKey(cacheKey)
-                                        placeholderMemoryCacheKey(cacheKey)
-                                    }
-                                }
-                                .crossfade(false)
-                                .build(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            onSuccess = {
-                                if (incoming != null && incoming.trackId == leftHeroTrackId) {
-                                    incomingHeroReadyState = true
-                                }
-                            },
-                            onError = {
-                                if (incoming != null && incoming.trackId == leftHeroTrackId) {
-                                    incomingHeroReadyState = true
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
-
-                // Glow Ultra Dynamic halus (statis di luar layer cover)
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = if (appearance.isOledMode) 0.22f else 0.28f },
-                ) {
-                    UltraDynamicBackground(
-                        palette = activeHeroPalette,
-                        headerOnly = true,
-                    )
-                }
-
-                // Scrim status bar di atas + gradasi berlapis rapat ke heroBottomBg di bawah
-                // sehingga area dekat bar Mood (Untukmu, Santai, Energi, Viral) 100% bebas kilatan putih
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to Color.Black.copy(alpha = 0.60f),
-                                0.20f to Color.Black.copy(alpha = 0.22f),
-                                0.46f to heroBottomBg.copy(alpha = 0.52f),
-                                0.70f to heroBottomBg.copy(alpha = 0.90f),
-                                0.86f to heroBottomBg.copy(alpha = 0.98f),
-                                1.0f to heroBottomBg,
-                            ),
-                        ),
-                )
-
-                // Konten kiri-bawah Hero: sapaan, kicker berjarak, judul 32/36 Bold, subjudul 14, Putar + Racik ulang
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .padding(
-                            start = MupaSpacing.ScreenHorizontal,
-                            end = MupaSpacing.ScreenHorizontal,
-                            bottom = 20.dp,
-                        ),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = greeting,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MupaPalette.TextPrimary.copy(alpha = 0.78f),
-                        maxLines = 1,
-                        modifier = Modifier.graphicsLayer {
-                            val d = if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value
-                            val dragFrac = (abs(d) / heroWidthPx).coerceIn(0f, 1f)
-                            alpha = (1f - 0.55f * dragFrac).coerceIn(0.25f, 1f)
-                            translationX = d * 0.65f + heroTextSlidePx.value * 0.65f
-                        },
-                    )
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .graphicsLayer {
-                                val d = if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value
-                                val dragFrac = (abs(d) / heroWidthPx).coerceIn(0f, 1f)
-                                alpha = heroTextAlpha.value * (1f - 0.55f * dragFrac).coerceIn(0.25f, 1f)
-                                translationX = heroTextSlidePx.value + d * 0.65f
-                            },
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = displayedTextPage.kicker,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                letterSpacing = 1.6.sp,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            color = activeHeroPalette.onAccent,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = displayedTextPage.title,
-                            style = MaterialTheme.typography.displaySmall.copy(
-                                fontSize = 32.sp,
-                                lineHeight = 36.sp,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            color = MupaPalette.TextPrimary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = displayedTextPage.subtitle,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                            color = MupaPalette.TextSecondary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    alpha = if (baseOffset > 0.5f || slideActive) 1f else 0f
+                                    translationX = baseOffset - heroWidthPx
+                                },
                         ) {
-                            MupaAppleGlassPill(
-                                onDarkOverlay = true,
-                                minHeight = 46.dp,
-                                horizontalPadding = 20.dp,
-                                onClick = { onPlayPage(page) },
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(21.dp),
-                                )
-                                Text(
-                                    text = mupaTr(id = "Putar", en = "Play", zh = "播放"),
-                                    style = MaterialTheme.typography.titleSmall.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 15.sp,
-                                    ),
-                                    color = Color.White,
-                                    maxLines = 1,
-                                )
-                            }
-                            if (page.canReshuffle) {
-                                MupaGlassIconButton(
-                                    icon = Icons.Rounded.Refresh,
-                                    contentDescription = mupaTr(
-                                        id = "Racik ulang Mix Mupa",
-                                        en = "Remix Mupa Mix",
-                                        zh = "重新生成 Mupa 混音",
-                                    ),
-                                    onClick = onReshuffleMix,
-                                    size = 46.dp,
-                                    iconSize = 21.dp,
-                                    onDarkOverlay = true,
-                                )
-                            }
+                            val dataModel: Any = if (leftHeroArtUrl.startsWith("/")) File(leftHeroArtUrl) else leftHeroArtUrl
+                            val cacheKey = leftHeroTrackId?.let { "mupa_cover_$it" }
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(dataModel)
+                                    .size(768)
+                                    .apply {
+                                        if (cacheKey != null) {
+                                            memoryCacheKey(cacheKey)
+                                            placeholderMemoryCacheKey(cacheKey)
+                                        }
+                                    }
+                                    .crossfade(false)
+                                    .build(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                onSuccess = {
+                                    if (incoming != null && incoming.trackId == leftHeroTrackId) {
+                                        incomingHeroReadyState = true
+                                    }
+                                },
+                                onError = {
+                                    if (incoming != null && incoming.trackId == leftHeroTrackId) {
+                                        incomingHeroReadyState = true
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
                         }
+                    }
 
-                        // Spacer kanan untuk titik paginasi yang melayang di sudut kanan-bawah
-                        Spacer(modifier = Modifier.width(56.dp))
+                    // Glow Ultra Dynamic halus (statis di luar layer cover)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = if (appearance.isOledMode) 0.22f else 0.28f },
+                    ) {
+                        UltraDynamicBackground(
+                            palette = activeHeroPalette,
+                            headerOnly = true,
+                        )
+                    }
+
+                    // Scrim status bar di atas + gradasi berlapis rapat ke heroBottomBg di bawah
+                    // sehingga area dekat bar Mood (Untukmu, Santai, Energi, Viral) 100% bebas kilatan putih
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.0f to Color.Black.copy(alpha = 0.60f),
+                                    0.20f to Color.Black.copy(alpha = 0.22f),
+                                    0.46f to heroBottomBg.copy(alpha = 0.52f),
+                                    0.70f to heroBottomBg.copy(alpha = 0.90f),
+                                    0.86f to heroBottomBg.copy(alpha = 0.98f),
+                                    1.0f to heroBottomBg,
+                                ),
+                            ),
+                    )
+                }
+            }
+        }
+
+        // Transisi teks 1-lapis sekuensial di luar backdrop capture agar tombol kaca membiaskan foto Hero secara NYATA
+        val silkyEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+        var displayedTextPage by remember { mutableStateOf(activePage) }
+        val heroTextAlpha = remember { Animatable(1f) }
+        val heroTextSlidePx = remember { Animatable(0f) }
+        val textOutPx = with(density) { 14.dp.toPx() }
+        val textInPx = with(density) { 20.dp.toPx() }
+
+        LaunchedEffect(activePage.id, activePage.title, activePage.subtitle) {
+            if (activePage.id == displayedTextPage.id) {
+                displayedTextPage = activePage
+            } else {
+                val dir = heroTransitionDir.toFloat()
+                coroutineScope {
+                    launch {
+                        heroTextAlpha.animateTo(0f, tween(durationMillis = 85))
+                    }
+                    launch {
+                        heroTextSlidePx.animateTo(-textOutPx * dir, tween(durationMillis = 85))
+                    }
+                }
+                displayedTextPage = activePage
+                heroTextSlidePx.snapTo(textInPx * dir)
+                coroutineScope {
+                    launch {
+                        heroTextAlpha.animateTo(1f, tween(durationMillis = 220, easing = silkyEase))
+                    }
+                    launch {
+                        heroTextSlidePx.animateTo(0f, tween(durationMillis = 240, easing = silkyEase))
                     }
                 }
             }
         }
 
-        // Bar atas tetap di dalam Hero: logo glyph kiri-atas + MupaSourceSwitch kanan-atas
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .padding(
-                    start = MupaSpacing.ScreenHorizontal,
-                    end = MupaSpacing.ScreenHorizontal,
-                    top = topInset + 12.dp,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            MupaLogoGlyph(size = 28.dp)
-            MupaSourceSwitch(
-                activeSource = activeSource,
-                onSwitch = { onSwitchSource?.invoke(it) },
-                onDarkOverlay = true,
-            )
+        // Lapisan kontrol overlay Hero dengan LocalMupaBackdropState -> heroBackdrop (AGSL Liquid / Crystal / Solid nyata!)
+        CompositionLocalProvider(LocalMupaBackdropState provides heroBackdrop) {
+            // Konten kiri-bawah Hero: sapaan, kicker berjarak, judul 32/36 Bold, subjudul 14, Putar + Racik ulang kaca nyata
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(
+                        start = MupaSpacing.ScreenHorizontal,
+                        end = MupaSpacing.ScreenHorizontal,
+                        bottom = 20.dp,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = greeting,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MupaPalette.TextPrimary.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    modifier = Modifier.graphicsLayer {
+                        val d = if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value
+                        val dragFrac = (abs(d) / heroWidthPx).coerceIn(0f, 1f)
+                        alpha = (1f - 0.55f * dragFrac).coerceIn(0.25f, 1f)
+                        translationX = d * 0.65f + heroTextSlidePx.value * 0.65f
+                    },
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            val d = if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value
+                            val dragFrac = (abs(d) / heroWidthPx).coerceIn(0f, 1f)
+                            alpha = heroTextAlpha.value * (1f - 0.55f * dragFrac).coerceIn(0.25f, 1f)
+                            translationX = heroTextSlidePx.value + d * 0.65f
+                        },
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = displayedTextPage.kicker,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            letterSpacing = 1.6.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = activeHeroPalette.onAccent,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = displayedTextPage.title,
+                        style = MaterialTheme.typography.displaySmall.copy(
+                            fontSize = 32.sp,
+                            lineHeight = 36.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = MupaPalette.TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = displayedTextPage.subtitle,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                        color = MupaPalette.TextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        MupaRealGlassPill(
+                            minHeight = 46.dp,
+                            horizontalPadding = 22.dp,
+                            onClick = { onPlayPage(activePage) },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(21.dp),
+                            )
+                            Text(
+                                text = mupaTr(id = "Putar", en = "Play", zh = "播放"),
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                ),
+                                color = Color.White,
+                                maxLines = 1,
+                            )
+                        }
+                        if (activePage.canReshuffle) {
+                            MupaRealGlassIconButton(
+                                icon = Icons.Rounded.Refresh,
+                                contentDescription = mupaTr(
+                                    id = "Racik ulang Mix Mupa",
+                                    en = "Remix Mupa Mix",
+                                    zh = "重新生成 Mupa 混音",
+                                ),
+                                onClick = onReshuffleMix,
+                                size = 46.dp,
+                                iconSize = 21.dp,
+                                tint = Color.White,
+                            )
+                        }
+                    }
+
+                    // Spacer kanan untuk titik paginasi yang melayang di sudut kanan-bawah
+                    Spacer(modifier = Modifier.width(56.dp))
+                }
+            }
+
+            // Bar atas tetap di dalam Hero: logo glyph kiri-atas + MupaSourceSwitch kanan-atas (Real Backdrop Glass!)
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(
+                        start = MupaSpacing.ScreenHorizontal,
+                        end = MupaSpacing.ScreenHorizontal,
+                        top = topInset + 12.dp,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                MupaLogoGlyph(size = 28.dp)
+                MupaSourceSwitch(
+                    activeSource = activeSource,
+                    onSwitch = { onSwitchSource?.invoke(it) },
+                    onDarkOverlay = true,
+                    useBackdropGlass = true,
+                )
+            }
         }
 
         // Titik paginasi kanan-bawah (hanya saat > 1 halaman)

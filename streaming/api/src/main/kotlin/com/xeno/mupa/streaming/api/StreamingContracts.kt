@@ -71,6 +71,16 @@ interface StreamingAudioProvider {
     ): Result<ResolvedStream> = resolveAudio(request)
 }
 
+/**
+ * Ringkasan statistik & biografi resmi halaman artis (v8.3.0 — YouTube Music browse / Deezer).
+ */
+data class ArtistOverviewStats(
+    val monthlyListenersText: String? = null,
+    val subscriberCountText: String? = null,
+    val biography: String? = null,
+    val bannerUrl: String? = null,
+)
+
 interface StreamingCatalogProvider {
     val providerId: String
     val catalogPriority: Int get() = 20
@@ -78,6 +88,7 @@ interface StreamingCatalogProvider {
     suspend fun searchArtists(query: String, limit: Int = 16): Result<List<Artist>>
     suspend fun getArtistTopTracks(artistId: String, artistName: String): Result<List<Track>>
     suspend fun getTrendingArtists(limit: Int = 24): Result<List<Artist>> = Result.success(emptyList())
+    suspend fun getArtistOverview(artistId: String, artistName: String): ArtistOverviewStats? = null
 }
 
 /** Alias eksplisit pemisahan kapabilitas Fase 2T. */

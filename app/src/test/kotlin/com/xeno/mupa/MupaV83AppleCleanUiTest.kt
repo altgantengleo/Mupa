@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import com.xeno.mupa.core.designsystem.component.MupaAppleActionButton
 import com.xeno.mupa.core.designsystem.component.MupaAppleLargeTitle
@@ -31,6 +32,7 @@ import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.playback.fx.MupaSpatialConfig
 import com.xeno.mupa.playback.fx.MupaSpatialMode
+import com.xeno.mupa.streaming.innertube.InnerTubeParser
 import com.xeno.mupa.ui.screens.LibraryFilterChip
 import com.xeno.mupa.ui.screens.LibraryScreen
 import com.xeno.mupa.ui.screens.LibraryUiState
@@ -97,15 +99,49 @@ class MupaV83AppleCleanUiTest {
         composeRule.onNodeWithText("Playlist").assertIsDisplayed()
         composeRule.onNodeWithText("Favorit").assertIsDisplayed()
         composeRule.onNodeWithText("Unduhan").assertIsDisplayed()
-        composeRule.onNodeWithText("Artis").assertIsDisplayed()
-        composeRule.onNodeWithText("Album").assertIsDisplayed()
-        composeRule.onNodeWithText("Lagu").assertIsDisplayed()
+        composeRule.onNodeWithText("Artis").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Album").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Lagu").performScrollTo().assertIsDisplayed()
 
-        // Tap vertical category Playlist -> navigates to PLAYLISTS sub-page with < Pustaka back pill
-        composeRule.onNodeWithText("Playlist").performClick()
+        // Tap horizontal hybrid chip Playlist -> switches directly to PLAYLISTS tab
+        composeRule.onNodeWithText("Playlist").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(LibraryFilterChip.PLAYLISTS, filterState)
         composeRule.onAllNodesWithText("Pustaka").onFirst().assertIsDisplayed()
+    }
+
+    @Test
+    fun innerTubeParserExtractsMonthlyListenersSubscribersBioAndBanner() {
+        val sampleJson = """
+            {
+              "header": {
+                "musicImmersiveHeaderRenderer": {
+                  "title": { "runs": [ { "text": "Tulus" } ] },
+                  "monthlyListenerCount": { "runs": [ { "text": "14,2 jt pendengar bulanan" } ] },
+                  "description": { "runs": [ { "text": "Penyanyi dan penulis lagu Indonesia." } ] },
+                  "subscriptionButton": {
+                    "subscribeButtonRenderer": {
+                      "longSubscriberCountText": { "runs": [ { "text": "3,9 jt subscriber" } ] }
+                    }
+                  },
+                  "thumbnail": {
+                    "musicThumbnailRenderer": {
+                      "thumbnail": {
+                        "thumbnails": [
+                          { "url": "https://lh3.googleusercontent.com/demo=w544-h544-l90-rj" }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val parsed = InnerTubeParser.parseArtistBrowseOverview(sampleJson)
+        assertEquals("14,2 jt pendengar bulanan", parsed?.monthlyListenersText)
+        assertEquals("3,9 jt subscriber", parsed?.subscriberCountText)
+        assertEquals("Penyanyi dan penulis lagu Indonesia.", parsed?.biography)
+        assertEquals("https://lh3.googleusercontent.com/demo=w1200-h675-p-l90-rj", parsed?.bannerUrl)
     }
 
     @Test

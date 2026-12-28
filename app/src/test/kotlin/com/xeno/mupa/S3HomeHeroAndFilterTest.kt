@@ -226,7 +226,10 @@ class S3HomeHeroAndFilterTest {
                         .background(MaterialTheme.colorScheme.background),
                 ) {
                     SearchScreen(
-                        uiState = SearchUiState(source = AudioSourceType.STREAMING),
+                        uiState = SearchUiState(
+                            query = "tulus",
+                            source = AudioSourceType.STREAMING,
+                        ),
                         stripArtistName = true,
                         currentPlayingTrackId = null,
                         contentPadding = PaddingValues(top = 28.dp, bottom = 120.dp),

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -34,6 +35,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -79,6 +81,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -92,6 +95,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -99,6 +103,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -107,28 +112,38 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.xeno.mupa.core.designsystem.component.MupaAppleActionButton
 import com.xeno.mupa.core.designsystem.component.MupaAppleCleanTokens
+import com.xeno.mupa.core.designsystem.component.MupaAppleSectionHeader
 import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
 import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
+import com.xeno.mupa.core.designsystem.component.MupaRealGlassIconButton
+import com.xeno.mupa.core.designsystem.component.MupaRealGlassPill
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
+import com.xeno.mupa.core.designsystem.component.mupaBackdropSource
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
+import com.xeno.mupa.core.designsystem.component.rememberMupaBackdropState
 import com.xeno.mupa.core.designsystem.component.MupaChipRow
 import com.xeno.mupa.core.designsystem.component.MupaEmptyState
 import com.xeno.mupa.core.designsystem.component.MupaErrorState
@@ -147,15 +162,20 @@ import com.xeno.mupa.core.designsystem.component.MupaTrackContextSheet
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
 import com.xeno.mupa.core.designsystem.component.MupaTrackRowSkeleton
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
+import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
+import com.xeno.mupa.core.designsystem.theme.LocalMupaBackdropState
+import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaSpacing
+import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.domain.MusicSource
 import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.MupaSearchRegionConfig
 import com.xeno.mupa.core.model.QueueSource
 import com.xeno.mupa.core.model.SearchRegion
@@ -544,10 +564,11 @@ internal fun ModeMaxSearchFooterCard(
 internal fun ReleaseCardCompact(
     release: CatalogRelease,
     onClick: () -> Unit,
+    cardWidth: Dp = 152.dp,
 ) {
     Column(
         modifier = Modifier
-            .width(152.dp)
+            .width(cardWidth)
             .clickable(onClick = onClick)
             .padding(bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -555,7 +576,7 @@ internal fun ReleaseCardCompact(
         MupaArtworkBox(
             artworkUrl = release.artworkUrl,
             contentDescription = release.title,
-            size = 152.dp,
+            size = cardWidth,
             shape = MupaAppleCleanTokens.ShelfArtworkShape,
         )
         Column(
@@ -734,6 +755,69 @@ internal fun ReleaseListRow(
     }
 }
 
+private fun formatCompactDecimal(value: Double, useComma: Boolean): String {
+    val rounded = (value * 10.0).toInt() / 10.0
+    val isWhole = rounded == rounded.toInt().toDouble()
+    val raw = if (isWhole) {
+        rounded.toInt().toString()
+    } else {
+        String.format(java.util.Locale.US, "%.1f", rounded)
+    }
+    return if (useComma) raw.replace('.', ',') else raw
+}
+
+@Composable
+private fun formatCompactAudience(fanCount: Int): String = when {
+    fanCount >= 1_000_000 -> {
+        val m = fanCount / 1_000_000.0
+        val wan = fanCount / 10_000.0
+        mupaTr(
+            id = "${formatCompactDecimal(m, useComma = true)} jt penggemar",
+            en = "${formatCompactDecimal(m, useComma = false)}M fans",
+            zh = "${formatCompactDecimal(wan, useComma = false)}万 粉丝",
+        )
+    }
+    fanCount >= 10_000 -> {
+        val k = fanCount / 1_000.0
+        val wan = fanCount / 10_000.0
+        mupaTr(
+            id = "${formatCompactDecimal(k, useComma = true)} rb penggemar",
+            en = "${formatCompactDecimal(k, useComma = false)}K fans",
+            zh = "${formatCompactDecimal(wan, useComma = false)}万 粉丝",
+        )
+    }
+    fanCount >= 1_000 -> {
+        val k = fanCount / 1_000.0
+        mupaTr(
+            id = "${formatCompactDecimal(k, useComma = true)} rb penggemar",
+            en = "${formatCompactDecimal(k, useComma = false)}K fans",
+            zh = "$fanCount 粉丝",
+        )
+    }
+    else -> mupaTr(
+        id = "$fanCount penggemar",
+        en = "$fanCount fans",
+        zh = "$fanCount 粉丝",
+    )
+}
+
+@Composable
+private fun buildArtistAudienceSummary(
+    monthlyListeners: String?,
+    subscribers: String?,
+    deezerFanCount: Int,
+): String? {
+    val parts = buildList {
+        monthlyListeners?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+        subscribers?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+    }
+    return when {
+        parts.isNotEmpty() -> parts.joinToString(" · ")
+        deezerFanCount > 0 -> formatCompactAudience(deezerFanCount)
+        else -> null
+    }
+}
+
 @Composable
 internal fun SearchArtistDetailView(
     artist: Artist,
@@ -753,11 +837,28 @@ internal fun SearchArtistDetailView(
     onPlayTrack: (List<Track>, Int) -> Unit,
     onPlayShuffled: (List<Track>) -> Unit,
     onTrackMore: (Track) -> Unit,
+    monthlyListeners: String? = null,
+    subscribers: String? = null,
+    deezerFanCount: Int = 0,
+    biography: String? = null,
+    bannerUrl: String? = null,
 ) {
     val context = LocalContext.current
+    val appearance = LocalMupaAppearance.current
+    val isThermalSaver = LocalMupaThermalSaver.current
+    val isHardwareAccel = LocalView.current.isHardwareAccelerated
     val bgColor = MaterialTheme.colorScheme.background
+    val topPadding = contentPadding.calculateTopPadding()
+    val artistHeroBackdrop = rememberMupaBackdropState()
+    val artistBackdropActive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        isHardwareAccel &&
+        appearance.shouldUseBlurEffect &&
+        appearance.glassStyle != GlassStyle.SOLID &&
+        !isThermalSaver
+
     var showAllTracks by remember(artist.id) { mutableStateOf(false) }
     var releaseFilter by remember(artist.id) { mutableStateOf(0) } // 0=Semua, 1=Album, 2=Single/EP
+    var bioExpanded by remember(artist.id) { mutableStateOf(false) }
 
     val filteredReleases = remember(releases, releaseFilter) {
         when (releaseFilter) {
@@ -767,6 +868,14 @@ internal fun SearchArtistDetailView(
         }
     }
     val visibleTracks = if (showAllTracks) topTracks else topTracks.take(5)
+    val audienceSummary = buildArtistAudienceSummary(
+        monthlyListeners = monthlyListeners,
+        subscribers = subscribers,
+        deezerFanCount = deezerFanCount,
+    )
+    val cleanBiography = biography?.trim()?.takeIf { it.isNotEmpty() }
+    val showAboutSection = cleanBiography != null || audienceSummary != null
+    val heroArtworkUrl = bannerUrl?.trim()?.takeIf { it.isNotEmpty() } ?: artist.artworkUrl
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -776,172 +885,261 @@ internal fun SearchArtistDetailView(
             top = 0.dp,
             bottom = contentPadding.calculateBottomPadding(),
         ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Full-Bleed Editorial Artist Hero Banner
+        // 1. Flagship Full-Bleed Immersive Artist Hero Banner (365dp + topPadding) dengan Real Backdrop Glass lokal
         item(key = "artist_detail_hero") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(290.dp + contentPadding.calculateTopPadding()),
+                    .height(365.dp + topPadding),
             ) {
-                if (!artist.artworkUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(artist.artworkUrl)
-                            .size(640)
-                            .crossfade(220)
-                            .build(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
+                // Background capture layer — HANYA foto banner + scrim sinematik (0 siklus self-capture!)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .mupaBackdropSource(state = artistHeroBackdrop, active = artistBackdropActive),
+                ) {
+                    if (!heroArtworkUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(heroArtworkUrl)
+                                .size(1080)
+                                .crossfade(240)
+                                .build(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.42f),
+                                            MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            bgColor,
+                                        ),
+                                    ),
+                                ),
+                        )
+                    }
+
+                    // Scrim editorial sinematik: biarkan atas & tengah foto tetap cerah bernapas, gelap halus di bawah
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), bgColor),
+                                    0.00f to Color.Black.copy(alpha = 0.42f),
+                                    0.18f to Color.Black.copy(alpha = 0.08f),
+                                    0.46f to Color.Black.copy(alpha = 0.16f),
+                                    0.72f to bgColor.copy(alpha = 0.72f),
+                                    0.90f to bgColor.copy(alpha = 0.94f),
+                                    1.00f to bgColor,
                                 ),
                             ),
                     )
                 }
 
-                // Scrim gradasi Editorial menuju latar gelap
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to Color.Black.copy(alpha = 0.52f),
-                                0.38f to bgColor.copy(alpha = 0.45f),
-                                0.78f to bgColor.copy(alpha = 0.92f),
-                                1.0f to bgColor,
+                // Overlay layer SIBLING di luar mupaBackdropSource -> AGSL Liquid / Crystal / Solid nyata!
+                CompositionLocalProvider(LocalMupaBackdropState provides artistHeroBackdrop) {
+                    // Bar atas: tombol kembali kaca kiri atas + unduh semua kaca kanan atas
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .padding(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = topPadding + 8.dp,
                             ),
-                        ),
-                )
-
-                // Tombol kembali kaca mengambang di kiri atas
-                MupaGlassIconButton(
-                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = mupaTr(id = "Kembali ke pencarian", en = "Back to search", zh = "返回搜索"),
-                    onClick = onBack,
-                    size = 42.dp,
-                    iconSize = 20.dp,
-                    onDarkOverlay = true,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(start = 14.dp, top = contentPadding.calculateTopPadding() + 6.dp),
-                )
-
-                // Identitas Artis & Tombol Aksi di bawah banner
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .padding(horizontal = MupaSpacing.ScreenHorizontal, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        MupaArtworkBox(
-                            artworkUrl = artist.artworkUrl,
-                            contentDescription = artist.name,
-                            size = 76.dp,
-                            shape = CircleShape,
-                        )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Text(
-                                text = mupaTr(id = "KATALOG RESMI", en = "OFFICIAL CATALOG", zh = "官方曲库"),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Text(
-                                text = artist.name,
-                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MupaPalette.LogoCream,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = if (isLoading) {
-                                    mupaTr(
-                                        id = "Memuat diskografi resmi...",
-                                        en = "Loading official discography...",
-                                        zh = "正在加载官方作品集...",
-                                    )
-                                } else {
-                                    mupaTr(
-                                        id = "${topTracks.size} lagu populer · ${releases.size} rilisan",
-                                        en = "${topTracks.size} popular songs · ${releases.size} releases",
-                                        zh = "${topTracks.size} 首热门歌曲 · ${releases.size} 张发行",
-                                    )
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MupaPalette.LogoCream.copy(alpha = 0.75f),
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (topTracks.isNotEmpty()) {
-                            MupaPrimaryButton(
-                                text = mupaTr(id = "Putar", en = "Play", zh = "播放"),
-                                icon = Icons.Rounded.PlayArrow,
-                                onClick = { onPlayTrack(topTracks, 0) },
-                                modifier = Modifier.weight(1f),
-                            )
-                            MupaSecondaryButton(
-                                text = mupaTr(id = "Acak", en = "Shuffle", zh = "随机"),
-                                icon = Icons.Rounded.Shuffle,
-                                onClick = { onPlayShuffled(topTracks) },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        MupaAppleTonalPill(
-                            label = if (isFollowed) {
-                                mupaTr(id = "Diikuti", en = "Following", zh = "已关注")
-                            } else {
-                                mupaTr(id = "Ikuti", en = "Follow", zh = "关注")
-                            },
-                            selected = isFollowed,
-                            leadingIcon = if (isFollowed) Icons.Rounded.Check else Icons.Rounded.FavoriteBorder,
-                            onClick = onToggleFollow,
+                        MupaRealGlassIconButton(
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = mupaTr(id = "Kembali ke pencarian", en = "Back to search", zh = "返回搜索"),
+                            onClick = onBack,
+                            size = 44.dp,
+                            iconSize = 20.dp,
+                            tint = Color.White,
                         )
                         if (topTracks.isNotEmpty()) {
-                            MupaGlassIconButton(
-                                icon = Icons.Rounded.DownloadForOffline,
+                            MupaRealGlassIconButton(
+                                icon = Icons.Rounded.Download,
                                 contentDescription = mupaTr(
                                     id = "Unduh semua lagu ${artist.name}",
                                     en = "Download all ${artist.name} songs",
                                     zh = "下载 ${artist.name} 的全部歌曲",
                                 ),
                                 onClick = onDownloadAll,
-                                size = 40.dp,
+                                size = 44.dp,
                                 iconSize = 20.dp,
-                                onDarkOverlay = true,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = Color.White,
                             )
+                        }
+                    }
+
+                    // Identitas Flagship + Live Audience Stats + Baris Aksi Kaca Nyata di bawah banner
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .padding(horizontal = MupaSpacing.ScreenHorizontal, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier.shadow(
+                                    elevation = 10.dp,
+                                    shape = CircleShape,
+                                    clip = false,
+                                ),
+                            ) {
+                                MupaArtworkBox(
+                                    artworkUrl = artist.artworkUrl,
+                                    contentDescription = artist.name,
+                                    size = 64.dp,
+                                    shape = CircleShape,
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Verified,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = mupaTr(id = "KATALOG RESMI", en = "OFFICIAL CATALOG", zh = "官方曲库"),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 1.0.sp,
+                                        ),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                    )
+                                }
+                                Text(
+                                    text = artist.name,
+                                    style = MaterialTheme.typography.displaySmall.copy(
+                                        fontSize = 34.sp,
+                                        lineHeight = 38.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = (-0.8).sp,
+                                    ),
+                                    color = Color.White,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val statsText = when {
+                                    audienceSummary != null -> audienceSummary
+                                    isLoading -> mupaTr(
+                                        id = "Memuat profil & statistik...",
+                                        en = "Loading profile & stats...",
+                                        zh = "正在加载艺人资料与数据...",
+                                    )
+                                    else -> mupaTr(
+                                        id = "${topTracks.size} lagu populer · ${releases.size} rilisan",
+                                        en = "${topTracks.size} popular songs · ${releases.size} releases",
+                                        zh = "${topTracks.size} 首热门歌曲 · ${releases.size} 张发行",
+                                    )
+                                }
+                                Text(
+                                    text = statsText,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                                    ),
+                                    color = Color.White.copy(alpha = 0.86f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        // Baris Aksi Kaca Nyata: Putar (solid primary) · Acak (Real Glass) · Ikuti/Mengikuti (Real Glass)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (topTracks.isNotEmpty()) {
+                                MupaAppleActionButton(
+                                    text = mupaTr(id = "Putar", en = "Play", zh = "播放"),
+                                    icon = Icons.Rounded.PlayArrow,
+                                    filledPrimary = true,
+                                    onClick = { onPlayTrack(topTracks, 0) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                MupaRealGlassPill(
+                                    minHeight = 48.dp,
+                                    horizontalPadding = 14.dp,
+                                    onClick = { onPlayShuffled(topTracks) },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Shuffle,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = mupaTr(id = "Acak", en = "Shuffle", zh = "随机"),
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            MupaRealGlassPill(
+                                minHeight = 48.dp,
+                                horizontalPadding = 14.dp,
+                                onClick = onToggleFollow,
+                            ) {
+                                Icon(
+                                    imageVector = if (isFollowed) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = null,
+                                    tint = if (isFollowed) MaterialTheme.colorScheme.primary else Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = if (isFollowed) {
+                                        mupaTr(id = "Mengikuti", en = "Following", zh = "已关注")
+                                    } else {
+                                        mupaTr(id = "Ikuti", en = "Follow", zh = "关注")
+                                    },
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = if (isFollowed) MaterialTheme.colorScheme.primary else Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Lagu Populer (5 teratas + tombol Lihat Semua)
+        // 2. Seksi Lagu Populer (Top Songs) dengan peringkat editorial tabular-nums & hairline 0.5dp
         item(key = "artist_songs_header") {
-            MupaSectionHeader(
-                title = mupaTr(id = "Lagu Populer", en = "Popular Songs", zh = "热门歌曲"),
+            MupaAppleSectionHeader(
+                title = mupaTr(id = "Lagu Populer", en = "Top Songs", zh = "热门歌曲"),
                 subtitle = if (isLoading && topTracks.isEmpty()) {
                     mupaTr(id = "Memuat lagu...", en = "Loading songs...", zh = "正在加载歌曲...")
                 } else {
@@ -951,16 +1149,17 @@ internal fun SearchArtistDetailView(
                         zh = "${topTracks.size} 首官方歌曲",
                     )
                 },
+                showChevron = topTracks.size > 5,
                 actionText = if (topTracks.size > 5) {
                     if (showAllTracks) {
-                        mupaTr(id = "Ringkas", en = "Show less", zh = "收起")
+                        mupaTr(id = "Tampilkan lebih sedikit", en = "Show less", zh = "收起")
                     } else {
                         mupaTr(id = "Lihat semua", en = "See all", zh = "查看全部")
                     }
                 } else {
                     null
                 },
-                onActionClick = if (topTracks.size > 5) {
+                onClick = if (topTracks.size > 5) {
                     { showAllTracks = !showAllTracks }
                 } else {
                     null
@@ -995,32 +1194,131 @@ internal fun SearchArtistDetailView(
                 key = { _, track -> "art_trk_${track.id}" },
             ) { idx, track ->
                 val display = TrackDisplayRules.formatTrack(track, stripArtistName)
+                val rank = idx + 1
                 Column(modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal)) {
-                    MupaRankedTrackRow(
-                        rank = idx + 1,
-                        title = display.title,
-                        subtitle = display.subtitle,
-                        artworkUrl = track.artworkUrl,
-                        trailingMeta = display.durationText,
-                        isPlaying = track.id == currentPlayingTrackId,
-                        onClick = { onPlayTrack(topTracks, idx) },
-                        onMoreClick = { onTrackMore(track) },
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 60.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onPlayTrack(topTracks, idx) }
+                            .padding(vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "$rank",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = if (rank <= 3) FontWeight.Bold else FontWeight.Medium,
+                                fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                                fontSize = if (rank <= 3) 15.sp else 14.sp,
+                            ),
+                            color = if (rank <= 3) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                            },
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.width(22.dp),
+                        )
+                        MupaArtworkBox(
+                            artworkUrl = track.artworkUrl,
+                            contentDescription = display.title,
+                            size = 46.dp,
+                            shape = MupaAppleCleanTokens.RowArtworkShape,
+                            iconSize = 18.dp,
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = display.title,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (track.id == currentPlayingTrackId) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = display.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        val durText = display.durationText
+                        if (!durText.isNullOrBlank()) {
+                            Text(
+                                text = durText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.80f),
+                                maxLines = 1,
+                            )
+                        }
+                        IconButton(
+                            onClick = { onTrackMore(track) },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = mupaTr(
+                                    id = "Opsi ${display.title}",
+                                    en = "Options for ${display.title}",
+                                    zh = "${display.title} 的选项",
+                                ),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                     if (idx < visibleTracks.lastIndex) {
-                        MupaHairlineDivider(startIndent = 86.dp)
+                        MupaHairlineDivider(startIndent = 88.dp)
+                    }
+                }
+            }
+            if (topTracks.size > 5) {
+                item(key = "artist_songs_toggle_more") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = MupaSpacing.ScreenHorizontal),
+                        horizontalArrangement = Arrangement.Start,
+                    ) {
+                        MupaAppleTonalPill(
+                            label = if (showAllTracks) {
+                                mupaTr(id = "Tampilkan lebih sedikit", en = "Show less", zh = "收起")
+                            } else {
+                                mupaTr(
+                                    id = "Lihat semua (${topTracks.size})",
+                                    en = "See all (${topTracks.size})",
+                                    zh = "查看全部 (${topTracks.size})",
+                                )
+                            },
+                            selected = false,
+                            onClick = { showAllTracks = !showAllTracks },
+                        )
                     }
                 }
             }
         }
 
-        // Diskografi dengan filter Semua · Album · Single & EP
+        // 3. Seksi Diskografi (Album, EP & Single) dengan kartu besar 160dp borderless
         if (releases.isNotEmpty()) {
             item(key = "artist_releases_header") {
                 Column(
-                    modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal, vertical = 4.dp),
+                    modifier = Modifier
+                        .padding(horizontal = MupaSpacing.ScreenHorizontal)
+                        .padding(top = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    MupaSectionHeader(
+                    MupaAppleSectionHeader(
                         title = mupaTr(id = "Diskografi", en = "Discography", zh = "音乐作品"),
                         subtitle = mupaTr(
                             id = "${releases.size} album, EP & single resmi",
@@ -1047,7 +1345,7 @@ internal fun SearchArtistDetailView(
             item(key = "artist_releases_row") {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     items(
                         items = filteredReleases.ifEmpty { releases },
@@ -1055,6 +1353,7 @@ internal fun SearchArtistDetailView(
                     ) { rel ->
                         ReleaseCardCompact(
                             release = rel,
+                            cardWidth = 160.dp,
                             onClick = { onOpenRelease(rel) },
                         )
                     }
@@ -1062,34 +1361,204 @@ internal fun SearchArtistDetailView(
             }
         }
 
+        // 4. Seksi "Tentang Artis" (Biografi Resmi & Statistik Spotlight)
+        if (showAboutSection) {
+            item(key = "artist_about_section") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = MupaSpacing.ScreenHorizontal)
+                        .padding(top = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    MupaAppleSectionHeader(
+                        title = mupaTr(id = "Tentang Artis", en = "About Artist", zh = "关于艺人"),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(mupaAppleTonalFill())
+                            .animateContentSize(animationSpec = MupaMotion.emphasizedTween(240))
+                            .clickable(enabled = cleanBiography != null) { bioExpanded = !bioExpanded },
+                    ) {
+                        // Latar foto artis lembut di belakang kartu Tentang Artis
+                        if (!artist.artworkUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(artist.artworkUrl)
+                                    .size(512)
+                                    .crossfade(200)
+                                    .build(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                alpha = 0.16f,
+                                modifier = Modifier.matchParentSize(),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color.Transparent,
+                                                bgColor.copy(alpha = 0.58f),
+                                                bgColor.copy(alpha = 0.84f),
+                                            ),
+                                        ),
+                                    ),
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                MupaArtworkBox(
+                                    artworkUrl = artist.artworkUrl,
+                                    contentDescription = artist.name,
+                                    size = 52.dp,
+                                    shape = CircleShape,
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    val primaryStat = monthlyListeners?.trim()?.takeIf { it.isNotEmpty() }
+                                        ?: subscribers?.trim()?.takeIf { it.isNotEmpty() }
+                                        ?: if (deezerFanCount > 0) formatCompactAudience(deezerFanCount) else null
+                                    val secondaryStat = if (
+                                        !monthlyListeners.isNullOrBlank() &&
+                                        !subscribers.isNullOrBlank()
+                                    ) {
+                                        subscribers.trim()
+                                    } else {
+                                        null
+                                    }
+                                    if (primaryStat != null) {
+                                        Text(
+                                            text = primaryStat,
+                                            style = MaterialTheme.typography.titleLarge.copy(
+                                                fontSize = 20.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    } else {
+                                        Text(
+                                            text = artist.name,
+                                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (secondaryStat != null) {
+                                        Text(
+                                            text = secondaryStat,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontWeight = FontWeight.Medium,
+                                                fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                                            ),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (cleanBiography != null) {
+                                Text(
+                                    text = cleanBiography,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        lineHeight = 21.sp,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f),
+                                    maxLines = if (bioExpanded) Int.MAX_VALUE else 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (bioExpanded) {
+                                        mupaTr(id = "Lebih sedikit", en = "Less", zh = "收起")
+                                    } else {
+                                        mupaTr(id = "Selengkapnya", en = "More", zh = "展开")
+                                    },
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Seksi Artis Serupa ("Penggemar Juga Mendengarkan") dengan avatar lingkaran besar 106dp borderless
         if (relatedArtists.isNotEmpty()) {
             item(key = "artist_related_header") {
-                MupaSectionHeader(
-                    title = mupaTr(id = "Artis Serupa", en = "Similar Artists", zh = "相似艺人"),
+                MupaAppleSectionHeader(
+                    title = mupaTr(
+                        id = "Penggemar Juga Mendengarkan",
+                        en = "Fans Also Like",
+                        zh = "听众也在听",
+                    ),
                     subtitle = mupaTr(
-                        id = "Penggemar ${artist.name} juga mendengarkan",
-                        en = "Fans of ${artist.name} also listen to",
-                        zh = "${artist.name} 的听众也在听",
+                        id = "Artis serupa dengan ${artist.name}",
+                        en = "Similar to ${artist.name}",
+                        zh = "与 ${artist.name} 相似的艺人",
                     ),
                     showChevron = true,
                     modifier = Modifier
                         .padding(horizontal = MupaSpacing.ScreenHorizontal)
-                        .padding(top = 8.dp),
+                        .padding(top = 6.dp),
                 )
             }
             item(key = "artist_related_row") {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     items(
                         items = relatedArtists,
                         key = { "rel_art_${it.id}" },
                     ) { relArtist ->
-                        ArtistAvatarTile(
-                            artist = relArtist,
-                            onClick = { onOpenRelatedArtist(relArtist) },
-                        )
+                        Column(
+                            modifier = Modifier
+                                .width(114.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onOpenRelatedArtist(relArtist) }
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            MupaArtworkBox(
+                                artworkUrl = relArtist.artworkUrl,
+                                contentDescription = relArtist.name,
+                                size = 106.dp,
+                                shape = CircleShape,
+                            )
+                            Text(
+                                text = relArtist.name,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
