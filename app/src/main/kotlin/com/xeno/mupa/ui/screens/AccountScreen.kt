@@ -40,6 +40,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.Bolt
@@ -93,8 +94,11 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -110,7 +114,16 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.xeno.mupa.BuildConfig
 import java.io.File
+import com.xeno.mupa.core.designsystem.component.MupaAppleCleanTokens
+import com.xeno.mupa.core.designsystem.component.MupaAppleLargeTitle
+import com.xeno.mupa.core.designsystem.component.MupaAppleSectionHeader
+import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
+import com.xeno.mupa.core.designsystem.component.MupaAppleTonalSurface
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
+import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
+import com.xeno.mupa.core.designsystem.component.MupaVerticalHairline
+import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
 import com.xeno.mupa.core.designsystem.component.MupaBrandMark
 import com.xeno.mupa.core.designsystem.component.MupaFilterChip
@@ -148,6 +161,7 @@ import com.xeno.mupa.core.model.UserPreferences
 import com.xeno.mupa.data.stats.ListeningStatsSnapshot
 import com.xeno.mupa.performance.FlagshipHardwareProfile
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -409,54 +423,82 @@ fun AccountScreen(
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        // 1. Header Akun + Tombol Pengaturan
+        // 1. Header Akun — iOS 26 Large Title + tombol kaca bulat Edit & Pengaturan
         item(key = "acc_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
+                MupaAppleLargeTitle(
                     text = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current.accountTitle,
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f),
                 )
-                IconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("account_settings_gear"),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
+                    MupaGlassIconButton(
+                        icon = Icons.Rounded.Edit,
+                        contentDescription = mupaTr(id = "Ubah profil", en = "Edit profile", zh = "编辑资料"),
+                        onClick = {
+                            draftName = preferences.profileDisplayName
+                            draftAccent = preferences.profileAccentIndex
+                            showEditProfileDialog = true
+                        },
+                        size = 40.dp,
+                        iconSize = 18.dp,
+                    )
+                    MupaGlassIconButton(
+                        icon = Icons.Rounded.Settings,
                         contentDescription = mupaTr(id = "Buka Pengaturan", en = "Open Settings", zh = "打开设置"),
-                        tint = MaterialTheme.colorScheme.onBackground,
+                        onClick = onOpenSettings,
+                        size = 40.dp,
+                        iconSize = 20.dp,
+                        modifier = Modifier.testTag("account_settings_gear"),
                     )
                 }
             }
         }
 
-        // 2. Kartu Identitas Profil Mupa Personal (Editorial Matte/Glass bersih, tanpa gradien mencolok)
+        // 2. Identitas Profil Editorial — Borderless, avatar besar ber-halo aksen tipis, nama & bio lega
         item(key = "acc_profile_card") {
+            val haloBrush = remember(accentPair) {
+                Brush.sweepGradient(
+                    listOf(
+                        accentPair.first.copy(alpha = 0.85f),
+                        accentPair.second.copy(alpha = 0.72f),
+                        accentPair.first.copy(alpha = 0.35f),
+                        accentPair.first.copy(alpha = 0.85f),
+                    ),
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .mupaThemeCardSurface(shape = MupaRadii.ArtworkLarge)
+                    .clip(RoundedCornerShape(18.dp))
                     .clickable {
                         draftName = preferences.profileDisplayName
                         draftAccent = preferences.profileAccentIndex
                         showEditProfileDialog = true
                     }
-                    .padding(16.dp),
+                    .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(60.dp)
+                        .size(78.dp)
+                        .drawBehind {
+                            drawCircle(
+                                brush = haloBrush,
+                                radius = size.minDimension / 2f - 1.dp.toPx(),
+                                style = Stroke(width = 1.6.dp.toPx()),
+                            )
+                        }
+                        .padding(4.dp)
                         .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(accentPair.first, accentPair.second)))
-                        .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape),
+                        .background(Brush.linearGradient(listOf(accentPair.first, accentPair.second))),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (avatarFile != null) {
@@ -477,19 +519,22 @@ fun AccountScreen(
                     } else {
                         Text(
                             text = initials,
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                             color = MupaPalette.LogoCharcoal,
                         )
                     }
                 }
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         text = preferences.profileDisplayName,
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.4).sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -533,37 +578,160 @@ fun AccountScreen(
                                 en = "$personaLabel · Peak $peakTime",
                                 zh = "$personaLabel · 高峰 $peakTime",
                             ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = accentPair.first.copy(alpha = 0.90f),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = accentPair.first.copy(alpha = 0.92f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = mupaTr(id = "Ubah profil", en = "Edit profile", zh = "编辑资料"),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
             }
         }
 
-        // 2.5. Mupa Wrapped 3.3 Holographic Banner Card + v3.8 3D Spatial Press Tilt
+        // 2.2. Statistik 1-Baris Editorial (100% borderless, tabular-nums 24sp Bold + MupaVerticalHairline 0.5dp)
+        item(key = "acc_stats") {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                MupaHairlineDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    EditorialStatColumn(
+                        value = "$totalTracksCount",
+                        label = sourceTracksLabel,
+                        modifier = Modifier.weight(1f),
+                    )
+                    MupaVerticalHairline(height = 34.dp)
+                    EditorialStatColumn(
+                        value = "$favoriteTracksCount",
+                        label = mupaTr(id = "Favorit", en = "Favorites", zh = "收藏"),
+                        modifier = Modifier.weight(1f),
+                    )
+                    MupaVerticalHairline(height = 34.dp)
+                    EditorialStatColumn(
+                        value = "${followedArtists.size}",
+                        label = mupaTr(id = "Artis Diikuti", en = "Following", zh = "已关注"),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                MupaHairlineDivider()
+            }
+        }
+
+        // 2.5. Kilas Balik (Mupa Wrapped) — Kartu Editorial Gradien/Kaca Halus Tanpa Border Kasar
         item(key = "acc_mupa_wrapped_banner") {
+            val year = remember { Calendar.getInstance().get(Calendar.YEAR) }
+            val primary = MaterialTheme.colorScheme.primary
+            val secondary = MaterialTheme.colorScheme.secondary
+            val wrappedShape = RoundedCornerShape(22.dp)
             Box(modifier = Modifier.fillMaxWidth().mupaPress3D(maxTiltDeg = 4.5f)) {
-                com.xeno.mupa.ui.wrapped.MupaWrappedBannerCard(
-                    stats = listeningStats,
-                    onOpenWrapped = { showMupaWrappedStory = true },
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(wrappedShape)
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    primary.copy(alpha = 0.24f),
+                                    secondary.copy(alpha = 0.16f),
+                                    mupaAppleTonalFill(strong = true),
+                                ),
+                            ),
+                        )
+                        .drawBehind {
+                            val r = 22.dp.toPx()
+                            drawRoundRect(
+                                brush = Brush.verticalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.20f),
+                                        Color.White.copy(alpha = 0.02f),
+                                    ),
+                                ),
+                                cornerRadius = CornerRadius(r, r),
+                                style = Stroke(width = 0.6.dp.toPx()),
+                            )
+                        }
+                        .clickable { showMupaWrappedStory = true }
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(
+                            text = mupaTr(
+                                id = "KILAS BALIK · $year",
+                                en = "REPLAY · $year",
+                                zh = "年度回顾 · $year",
+                            ),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.2.sp,
+                                fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                            ),
+                            color = primary,
+                        )
+                        Text(
+                            text = mupaTr(
+                                id = "Struk & Rekap Musikmu",
+                                en = "Your Music Replay & Receipt",
+                                zh = "你的音乐小票与回顾",
+                            ),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = if (listeningStats.totalPlays > 0) {
+                                val topName = listeningStats.topArtists.firstOrNull()?.artistName
+                                if (topName != null) {
+                                    mupaTr(
+                                        id = "${listeningStats.totalMinutes} menit · $topName",
+                                        en = "${listeningStats.totalMinutes} min · $topName",
+                                        zh = "${listeningStats.totalMinutes} 分钟 · $topName",
+                                    )
+                                } else {
+                                    mupaTr(
+                                        id = "${listeningStats.totalMinutes} menit · ${listeningStats.totalPlays} putar",
+                                        en = "${listeningStats.totalMinutes} min · ${listeningStats.totalPlays} plays",
+                                        zh = "${listeningStats.totalMinutes} 分钟 · ${listeningStats.totalPlays} 次播放",
+                                    )
+                                }
+                            } else {
+                                mupaTr(
+                                    id = "Riwayat lokal, top lagu, ritme jam & struk audio",
+                                    en = "Local history, top tracks, hourly rhythm & audio receipt",
+                                    zh = "本地记录、热门歌曲、听歌节律与音乐小票",
+                                )
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(primary),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = mupaTr(id = "Buka Kilas Balik", en = "Open Replay", zh = "打开年度回顾"),
+                            tint = MupaPalette.LogoCharcoal,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
             }
         }
 
@@ -572,11 +740,10 @@ fun AccountScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(MupaRadii.Card)
-                        .background(MaterialTheme.colorScheme.surfaceContainer)
-                        .border(1.dp, Color(0xFF34D399).copy(alpha = 0.35f), MupaRadii.Card)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xFF34D399).copy(alpha = 0.10f))
                         .clickable { MupaAdminBridge.openPonAdmin(context) }
-                        .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                        .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -628,71 +795,33 @@ fun AccountScreen(
             }
         }
 
-        // 3. 3 StatTile konsisten dengan sumber aktif
-        item(key = "acc_stats") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                MupaStatTile(
-                    label = sourceTracksLabel,
-                    value = "$totalTracksCount",
-                    modifier = Modifier.weight(1f),
-                )
-                MupaStatTile(
-                    label = mupaTr(id = "Favorit", en = "Favorites", zh = "收藏"),
-                    value = "$favoriteTracksCount",
-                    modifier = Modifier.weight(1f),
-                )
-                MupaStatTile(
-                    label = mupaTr(id = "Artis Diikuti", en = "Following", zh = "已关注"),
-                    value = "${followedArtists.size}",
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-
-        // 4. Kartu Aktivitas Minggu Ini (Grafik Batang 7 Hari + Streak)
+        // 4. Grafik Minggu Ini — Apple Editorial Header + permukaan tonal lembut borderless
         item(key = "acc_weekly_chart") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(MupaRadii.Card)
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Card)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = mupaTr(id = "Minggu Ini", en = "This Week", zh = "本周"),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = if (listeningStats.weeklyMinutes > 0) {
-                                mupaTr(
-                                    id = "${listeningStats.weeklyMinutes} menit mendengarkan · ${listeningStats.totalPlays} putar",
-                                    en = "${listeningStats.weeklyMinutes} min listened · ${listeningStats.totalPlays} plays",
-                                    zh = "收听 ${listeningStats.weeklyMinutes} 分钟 · ${listeningStats.totalPlays} 次播放",
-                                )
-                            } else {
-                                mupaTr(
-                                    id = "Mulai putar lagu untuk melihat grafik mendengarkanmu",
-                                    en = "Play songs to see your listening chart",
-                                    zh = "开始播放歌曲即可查看收听曲线",
-                                )
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    MupaAppleSectionHeader(
+                        title = mupaTr(id = "Minggu Ini", en = "This Week", zh = "本周"),
+                        subtitle = if (listeningStats.weeklyMinutes > 0) {
+                            mupaTr(
+                                id = "${listeningStats.weeklyMinutes} menit mendengarkan · ${listeningStats.totalPlays} putar",
+                                en = "${listeningStats.weeklyMinutes} min listened · ${listeningStats.totalPlays} plays",
+                                zh = "收听 ${listeningStats.weeklyMinutes} 分钟 · ${listeningStats.totalPlays} 次播放",
+                            )
+                        } else {
+                            mupaTr(
+                                id = "Mulai putar lagu untuk melihat grafik mendengarkanmu",
+                                en = "Play songs to see your listening chart",
+                                zh = "开始播放歌曲即可查看收听曲线",
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
                     if (listeningStats.streakDays > 0) {
+                        Spacer(modifier = Modifier.width(8.dp))
                         Row(
                             modifier = Modifier
                                 .clip(MupaRadii.Pill)
@@ -726,32 +855,32 @@ fun AccountScreen(
                 if (listeningStats.dailyMinutesLast7Days.isNotEmpty()) {
                     val todayIdx = listeningStats.dailyMinutesLast7Days.indexOfFirst { it.isToday }
                         .takeIf { it >= 0 } ?: (listeningStats.dailyMinutesLast7Days.lastIndex)
-                    MupaWeeklyBarChart(
-                        dayLabels = listeningStats.dailyMinutesLast7Days.map { it.dayLabel },
-                        dayMinutes = listeningStats.dailyMinutesLast7Days.map { it.minutes },
-                        todayIndex = todayIdx,
-                    )
+                    MupaAppleTonalSurface(
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+                            MupaWeeklyBarChart(
+                                dayLabels = listeningStats.dailyMinutesLast7Days.map { it.dayLabel },
+                                dayMinutes = listeningStats.dailyMinutesLast7Days.map { it.minutes },
+                                todayIndex = todayIdx,
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // 5. Top Lagu yang Paling Sering Diputar (maks 3 baris)
+        // 5. Top Lagu yang Paling Sering Diputar — Borderless + MupaHairlineDivider(startIndent = 64.dp)
         if (listeningStats.topTracks.isNotEmpty()) {
             item(key = "acc_top_tracks") {
                 val topList = listeningStats.topTracks.take(3)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MupaSectionHeader(
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MupaAppleSectionHeader(
                         title = mupaTr(id = "Sering Kamu Putar", en = "Most Played", zh = "最常播放"),
                         subtitle = mupaTr(id = "Berdasarkan riwayat di perangkat ini", en = "Based on history on this device", zh = "基于本机播放记录"),
                     )
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(MupaRadii.Card)
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Card)
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                    ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         val tracksOnly = topList.map { it.track }
                         topList.forEachIndexed { idx, stat ->
                             MupaRankedTrackRow(
@@ -762,6 +891,9 @@ fun AccountScreen(
                                 trailingMeta = "${stat.playCount}×",
                                 onClick = { onPlayTrack(tracksOnly, idx) },
                             )
+                            if (idx < topList.lastIndex) {
+                                MupaHairlineDivider(startIndent = 64.dp)
+                            }
                         }
                     }
                 }
@@ -771,7 +903,7 @@ fun AccountScreen(
         // 7. Artis Favorit (Avatar Bulat Horizontal + tombol "Atur")
         item(key = "acc_artists") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                MupaSectionHeader(
+                MupaAppleSectionHeader(
                     title = mupaTr(id = "Artis Disukai", en = "Favorite Artists", zh = "喜爱的歌手"),
                     subtitle = mupaTr(
                         id = "Pilihan utama (maks. 8) · Memengaruhi racikan Beranda & radio",
@@ -779,7 +911,7 @@ fun AccountScreen(
                         zh = "精选最多 8 位 · 影响首页推荐与电台",
                     ),
                     actionText = mupaTr(id = "Atur", en = "Edit", zh = "管理"),
-                    onActionClick = onEditFavoriteArtists,
+                    onClick = onEditFavoriteArtists,
                 )
                 if (favoriteArtists.isEmpty()) {
                     Text(
@@ -834,7 +966,7 @@ fun AccountScreen(
         // 7B. Artis Diikuti (terpisah dari Artis Disukai — TANPA BATAS!)
         item(key = "acc_followed_artists") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                MupaSectionHeader(
+                MupaAppleSectionHeader(
                     title = mupaTr(id = "Artis Diikuti", en = "Followed Artists", zh = "关注的歌手"),
                     subtitle = if (followedArtists.isEmpty()) {
                         mupaTr(
@@ -902,18 +1034,18 @@ fun AccountScreen(
 
         // 8. Pintasan Cepat (Equalizer, Pengaturan, Atribusi) + Footer Versi
         item(key = "acc_quick_shortcuts") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    MupaFilterChip(
+                    MupaAppleTonalPill(
                         label = mupaTr(id = "Equalizer", en = "Equalizer", zh = "均衡器"),
                         selected = false,
                         leadingIcon = Icons.Rounded.Equalizer,
                         onClick = onOpenEqualizer,
                     )
-                    MupaFilterChip(
+                    MupaAppleTonalPill(
                         label = mupaTr(id = "Atribusi & Lisensi", en = "Attribution & Licenses", zh = "致谢与许可"),
                         selected = false,
                         leadingIcon = Icons.Rounded.Gavel,
@@ -921,58 +1053,60 @@ fun AccountScreen(
                     )
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("account_settings_row")
-                        .clip(MupaRadii.Card)
-                        .background(MaterialTheme.colorScheme.surfaceContainer)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Card)
-                        .clickable(onClick = onOpenSettings)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                MupaAppleTonalSurface(
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                        contentAlignment = Alignment.Center,
+                            .fillMaxWidth()
+                            .testTag("account_settings_row")
+                            .clickable(onClick = onOpenSettings)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = mupaTr(id = "Pengaturan Lengkap", en = "All Settings", zh = "全部设置"),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = mupaTr(
+                                    id = "Tampilan, Splash Screen, crossfade, pustaka & cadangan",
+                                    en = "Appearance, Splash Screen, crossfade, library & backup",
+                                    zh = "外观、启动页、淡入淡出、音乐库与备份",
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Icon(
-                            imageVector = Icons.Rounded.Settings,
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.60f),
                         )
                     }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = mupaTr(id = "Pengaturan Lengkap", en = "All Settings", zh = "全部设置"),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = mupaTr(
-                                id = "Tampilan, Splash Screen, crossfade, pustaka & cadangan",
-                                en = "Appearance, Splash Screen, crossfade, library & backup",
-                                zh = "外观、启动页、淡入淡出、音乐库与备份",
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
 
                 Row(
@@ -992,5 +1126,37 @@ fun AccountScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun EditorialStatColumn(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.padding(horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.headlineSmall.copy(
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                letterSpacing = (-0.5).sp,
+            ),
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

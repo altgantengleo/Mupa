@@ -1,0 +1,586 @@
+package com.xeno.mupa.core.designsystem.component
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
+import com.xeno.mupa.core.designsystem.theme.MupaMotion
+import com.xeno.mupa.core.designsystem.theme.MupaPalette
+import com.xeno.mupa.core.designsystem.theme.PlusJakartaSansFontFamily
+import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
+
+/**
+ * Single source of truth untuk bahasa desain Mupa v8.3.0:
+ * **iOS 26 / Apple Music Ultra-Clean** (borderless, hairline inset 0.5.dp,
+ * blok tonal lembut 5–7%, kapsul kaca bening specular, Large Titles & heading editorial).
+ */
+object MupaAppleCleanTokens {
+    val HairlineWidth: Dp = 0.5.dp
+    const val HairlineAlpha: Float = 0.09f
+    const val TonalSurfaceAlpha: Float = 0.065f
+    const val TonalSurfaceOledAlpha: Float = 0.085f
+    const val TonalSurfaceStrongAlpha: Float = 0.115f
+
+    val ShelfArtworkSize: Dp = 158.dp
+    val ShelfArtworkShape: Shape = RoundedCornerShape(14.dp)
+    val RowArtworkShape: Shape = RoundedCornerShape(8.dp)
+    val DetailArtworkSize: Dp = 232.dp
+    val DetailArtworkShape: Shape = RoundedCornerShape(16.dp)
+    val TonalCardShape: Shape = RoundedCornerShape(18.dp)
+    val ActionPillShape: Shape = RoundedCornerShape(14.dp)
+
+    val LargeTitleStyle = TextStyle(
+        fontFamily = PlusJakartaSansFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 34.sp,
+        lineHeight = 40.sp,
+        letterSpacing = (-0.9).sp,
+    )
+
+    val SectionTitleStyle = TextStyle(
+        fontFamily = PlusJakartaSansFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
+        letterSpacing = (-0.4).sp,
+    )
+
+    val CategoryRowTitleStyle = TextStyle(
+        fontFamily = PlusJakartaSansFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 18.sp,
+        lineHeight = 24.sp,
+        letterSpacing = (-0.2).sp,
+    )
+}
+
+/** Warna isi blok tonal lembut borderless (adaptif OLED). */
+@Composable
+fun mupaAppleTonalFill(strong: Boolean = false): Color {
+    val isOled = LocalMupaAppearance.current.isOledMode
+    val alpha = when {
+        strong -> MupaAppleCleanTokens.TonalSurfaceStrongAlpha
+        isOled -> MupaAppleCleanTokens.TonalSurfaceOledAlpha
+        else -> MupaAppleCleanTokens.TonalSurfaceAlpha
+    }
+    return MaterialTheme.colorScheme.onSurface.copy(alpha = alpha)
+}
+
+/** Hairline divider horizontal sangat tipis `0.5.dp` dengan dukungan inset sejajar teks. */
+@Composable
+fun MupaHairlineDivider(
+    modifier: Modifier = Modifier,
+    startIndent: Dp = 0.dp,
+    endIndent: Dp = 0.dp,
+    color: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = MupaAppleCleanTokens.HairlineAlpha),
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = startIndent, end = endIndent)
+            .height(MupaAppleCleanTokens.HairlineWidth)
+            .background(color),
+    )
+}
+
+/** Garis pemisah vertikal editorial `0.5.dp` (mis. untuk baris statistik 1-baris Akun). */
+@Composable
+fun MupaVerticalHairline(
+    modifier: Modifier = Modifier,
+    height: Dp = 28.dp,
+    color: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+) {
+    Box(
+        modifier = modifier
+            .width(MupaAppleCleanTokens.HairlineWidth)
+            .height(height)
+            .background(color),
+    )
+}
+
+/** iOS Large Title `34.sp Bold` dengan tracking ketat dan subjudul opsional. */
+@Composable
+fun MupaAppleLargeTitle(
+    text: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    color: Color = MaterialTheme.colorScheme.onBackground,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = text,
+            style = MupaAppleCleanTokens.LargeTitleStyle,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (!subtitle.isNullOrBlank()) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** Heading seksi editorial `22.sp Bold` ala Apple Music dengan chevron `>` opsional. */
+@Composable
+fun MupaAppleSectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    showChevron: Boolean = false,
+    actionText: String? = null,
+    onClick: (() -> Unit)? = null,
+) {
+    val rowMod = if (onClick != null && actionText == null) {
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp)
+    } else {
+        modifier.fillMaxWidth()
+    }
+    Row(
+        modifier = rowMod,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MupaAppleCleanTokens.SectionTitleStyle,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (showChevron) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (actionText != null && onClick != null) {
+            MupaTextButton(text = actionText, onClick = onClick)
+        }
+    }
+}
+
+/**
+ * Kapsul kaca bening iOS 26 (zero-border kasar; kilau specular 0.65.dp di sisi atas
+ * + isian kaca translusen yang tetap terbaca di atas hero gelap maupun latar biasa).
+ */
+@Composable
+fun MupaAppleGlassPill(
+    modifier: Modifier = Modifier,
+    onDarkOverlay: Boolean = false,
+    accentFill: Color? = null,
+    minHeight: Dp = 38.dp,
+    horizontalPadding: Dp = 14.dp,
+    onClick: (() -> Unit)? = null,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val fillTop = when {
+        accentFill != null -> accentFill.copy(alpha = 0.96f)
+        onDarkOverlay -> Color.White.copy(alpha = 0.22f)
+        else -> onSurface.copy(alpha = 0.095f)
+    }
+    val fillBottom = when {
+        accentFill != null -> accentFill.copy(alpha = 0.86f)
+        onDarkOverlay -> Color.White.copy(alpha = 0.11f)
+        else -> onSurface.copy(alpha = 0.055f)
+    }
+    val rimTop = when {
+        accentFill != null -> Color.White.copy(alpha = 0.42f)
+        onDarkOverlay -> Color.White.copy(alpha = 0.44f)
+        else -> Color.White.copy(alpha = 0.20f)
+    }
+    val rimBottom = when {
+        onDarkOverlay -> Color.White.copy(alpha = 0.08f)
+        else -> Color.White.copy(alpha = 0.04f)
+    }
+
+    val clickableMod = if (onClick != null) {
+        Modifier
+            .mupaTactilePress(interaction, pressedScale = 0.955f)
+            .clickable(
+                interactionSource = interaction,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            )
+    } else {
+        Modifier
+    }
+
+    Row(
+        modifier = modifier
+            .heightIn(min = minHeight)
+            .clip(CircleShape)
+            .drawBehind {
+                val r = size.height / 2f
+                drawRoundRect(
+                    brush = Brush.verticalGradient(listOf(fillTop, fillBottom)),
+                    cornerRadius = CornerRadius(r, r),
+                )
+                drawRoundRect(
+                    brush = Brush.verticalGradient(listOf(rimTop, rimBottom)),
+                    cornerRadius = CornerRadius(r, r),
+                    style = Stroke(width = 0.65.dp.toPx()),
+                )
+            }
+            .then(clickableMod)
+            .padding(horizontal = horizontalPadding, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        content = content,
+    )
+}
+
+/**
+ * Tombol ikon melingkar kaca iOS 26 (`Box` + `CircleShape`, bukan `IconButton` M3 agar rapi di header padat).
+ */
+@Composable
+fun MupaGlassIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 38.dp,
+    iconSize: Dp = 19.dp,
+    onDarkOverlay: Boolean = false,
+    active: Boolean = false,
+    tint: Color = when {
+        active -> MupaPalette.LogoCharcoal
+        onDarkOverlay -> Color.White
+        else -> MaterialTheme.colorScheme.onSurface
+    },
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val primary = MaterialTheme.colorScheme.primary
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val fillTop by animateColorAsState(
+        targetValue = when {
+            active -> primary
+            onDarkOverlay -> Color.White.copy(alpha = 0.22f)
+            else -> onSurface.copy(alpha = 0.095f)
+        },
+        animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs),
+        label = "glassIconFillTop",
+    )
+    val fillBottom by animateColorAsState(
+        targetValue = when {
+            active -> primary.copy(alpha = 0.88f)
+            onDarkOverlay -> Color.White.copy(alpha = 0.11f)
+            else -> onSurface.copy(alpha = 0.055f)
+        },
+        animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs),
+        label = "glassIconFillBottom",
+    )
+    val rimTop = when {
+        active -> Color.White.copy(alpha = 0.45f)
+        onDarkOverlay -> Color.White.copy(alpha = 0.44f)
+        else -> Color.White.copy(alpha = 0.20f)
+    }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .mupaTactilePress(interaction, pressedScale = 0.93f)
+            .clip(CircleShape)
+            .drawBehind {
+                val r = size.toPx() / 2f
+                drawCircle(
+                    brush = Brush.verticalGradient(listOf(fillTop, fillBottom)),
+                    radius = r,
+                )
+                drawCircle(
+                    brush = Brush.verticalGradient(listOf(rimTop, Color.White.copy(alpha = 0.04f))),
+                    radius = r - 0.35.dp.toPx(),
+                    style = Stroke(width = 0.65.dp.toPx()),
+                )
+            }
+            .semantics {
+                this.contentDescription = contentDescription
+                role = Role.Button
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+/** Pil chip tonal borderless iOS 26 (untuk mood Beranda & filter 1-baris Cari). */
+@Composable
+fun MupaAppleTonalPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+) {
+    val unselectedBg = mupaAppleTonalFill()
+    val bg by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else unselectedBg,
+        animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs),
+        label = "applePillBg_$label",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) MupaPalette.LogoCharcoal else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+        animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs),
+        label = "applePillFg_$label",
+    )
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier = modifier
+            .heightIn(min = 36.dp)
+            .mupaTactilePress(interaction, pressedScale = 0.955f)
+            .clip(CircleShape)
+            .background(bg)
+            .semantics { this.selected = selected }
+            .clickable(
+                interactionSource = interaction,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                role = Role.Checkbox,
+                onClick = onClick,
+            )
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(15.dp),
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            ),
+            color = fg,
+            maxLines = 1,
+        )
+    }
+}
+
+/** Kontainer blok tonal borderless lembut iOS 26 (tanpa outline `1.dp` kasar). */
+@Composable
+fun MupaAppleTonalSurface(
+    modifier: Modifier = Modifier,
+    shape: Shape = MupaAppleCleanTokens.TonalCardShape,
+    strong: Boolean = false,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(mupaAppleTonalFill(strong = strong)),
+        content = content,
+    )
+}
+
+/**
+ * Baris kategori vertikal Pure Apple Music Library:
+ * Ikon aksen `24.dp` + label `18.sp Medium` + angka hitungan tabular halus + chevron `>` + inset hairline `0.5.dp`.
+ */
+@Composable
+fun MupaAppleLibraryCategoryRow(
+    icon: ImageVector,
+    title: String,
+    count: Int?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showDivider: Boolean = true,
+    iconTint: Color = MaterialTheme.colorScheme.primary,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .mupaTactilePress(interaction, pressedScale = 0.988f)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = androidx.compose.foundation.LocalIndication.current,
+                    role = Role.Button,
+                    onClick = onClick,
+                )
+                .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(24.dp),
+            )
+            Text(
+                text = title,
+                style = MupaAppleCleanTokens.CategoryRowTitleStyle,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (count != null && count > 0) {
+                Text(
+                    text = count.toString(),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    maxLines = 1,
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.48f),
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        if (showDivider) {
+            MupaHairlineDivider(startIndent = 38.dp)
+        }
+    }
+}
+
+/**
+ * Tombol aksi lebar penuh sejajar gaya Apple Music Detail (`Putar` & `Acak`).
+ */
+@Composable
+fun MupaAppleActionButton(
+    text: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    filledPrimary: Boolean = false,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val bg = if (filledPrimary) MaterialTheme.colorScheme.primary else mupaAppleTonalFill(strong = true)
+    val fg = if (filledPrimary) MupaPalette.LogoCharcoal else MaterialTheme.colorScheme.primary
+    Row(
+        modifier = modifier
+            .height(48.dp)
+            .mupaTactilePress(interaction, pressedScale = 0.965f)
+            .clip(MupaAppleCleanTokens.ActionPillShape)
+            .background(bg)
+            .clickable(
+                interactionSource = interaction,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = fg,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+            ),
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}

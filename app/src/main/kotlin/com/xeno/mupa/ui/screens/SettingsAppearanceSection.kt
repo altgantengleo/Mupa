@@ -117,6 +117,8 @@ import coil3.request.crossfade
 import com.xeno.mupa.BuildConfig
 import java.io.File
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
+import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
 import com.xeno.mupa.core.designsystem.component.MupaBrandMark
 import com.xeno.mupa.core.designsystem.component.MupaFilterChip
@@ -203,14 +205,8 @@ internal fun LazyListScope.settingsAppearanceItems(
                                     .weight(1f)
                                     .clip(MupaRadii.Pill)
                                     .background(
-                                        if (selected) themePrimary.copy(alpha = 0.22f)
-                                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
-                                    )
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (selected) themePrimary.copy(alpha = 0.60f)
-                                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                                        shape = MupaRadii.Pill,
+                                        if (selected) themePrimary
+                                        else mupaAppleTonalFill(),
                                     )
                                     .clickable { onAppLanguageChange(lang) }
                                     .padding(vertical = 10.dp),
@@ -221,7 +217,7 @@ internal fun LazyListScope.settingsAppearanceItems(
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     ),
-                                    color = if (selected) themePrimary else MaterialTheme.colorScheme.onSurface,
+                                    color = if (selected) MupaPalette.LogoCharcoal else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                 )
                             }
@@ -466,19 +462,10 @@ internal fun LazyListScope.settingsAppearanceItems(
                                         .clip(tileShape)
                                         .background(
                                             if (isIconSelected) {
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
                                             } else {
-                                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
+                                                mupaAppleTonalFill()
                                             },
-                                        )
-                                        .border(
-                                            width = if (isIconSelected) 1.5.dp else 1.dp,
-                                            color = if (isIconSelected) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.outlineVariant
-                                            },
-                                            shape = tileShape,
                                         )
                                         .clickable { onAppIconStyleChange(iconStyle) }
                                         .padding(vertical = 10.dp, horizontal = 6.dp),
@@ -583,7 +570,7 @@ internal fun LazyListScope.settingsAppearanceItems(
                         )
                     }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 // Gaya Pemutar Penuh: Mupa Aura (gaya khas Mupa) vs Full Bleed (sampul penuh tepi-ke-tepi)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -616,7 +603,7 @@ internal fun LazyListScope.settingsAppearanceItems(
                         },
                     )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 // Gaya Top Sheet / Bilah Status atas: Fade Hitam vs Blur
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -653,7 +640,7 @@ internal fun LazyListScope.settingsAppearanceItems(
                         },
                     )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 MupaSettingRow(
                     title = "Ultra Dynamic",
@@ -666,7 +653,7 @@ internal fun LazyListScope.settingsAppearanceItems(
                     onCheckedChange = onUltraDynamicChange,
                     enabled = true,
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 MupaSettingRow(
                     title = mupaTr("Mode OLED", "OLED Mode", "OLED 纯黑模式"),
@@ -678,7 +665,7 @@ internal fun LazyListScope.settingsAppearanceItems(
                     checked = preferences.isOledMode,
                     onCheckedChange = onOledModeChange,
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 MupaSettingRow(
                     title = mupaTr("Mode Performa", "Performance Mode", "性能模式"),
@@ -690,7 +677,7 @@ internal fun LazyListScope.settingsAppearanceItems(
                     checked = preferences.isPerformanceMode,
                     onCheckedChange = onPerformanceModeChange,
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 MupaSettingRow(
                     title = "Splash Screen",
@@ -702,7 +689,7 @@ internal fun LazyListScope.settingsAppearanceItems(
                     checked = preferences.splashScreenEnabled,
                     onCheckedChange = onSplashScreenEnabledChange,
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 val widgetCtx = LocalContext.current
                 var widgetPinFeedback by remember { mutableStateOf<String?>(null) }
@@ -742,7 +729,6 @@ internal fun LazyListScope.settingsAppearanceItems(
                                     .weight(1f)
                                     .clip(MupaRadii.Pill)
                                     .background(themePrimaryTint)
-                                    .border(1.dp, themePrimary.copy(alpha = 0.30f), MupaRadii.Pill)
                                     .clickable {
                                         val ok = com.xeno.mupa.widget.MupaWidgetUpdater.requestPinWidget(widgetCtx, size)
                                         widgetPinFeedback = if (ok) {
@@ -772,7 +758,7 @@ internal fun LazyListScope.settingsAppearanceItems(
                         }
                     }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 // v5.1.0: Apple Music Animated Artwork toggle
                 run {
@@ -820,13 +806,8 @@ private fun CrystalGlassFineTunerPanel(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 6.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f))
-            .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                shape = RoundedCornerShape(14.dp),
-            )
+            .clip(RoundedCornerShape(16.dp))
+            .background(mupaAppleTonalFill(strong = true))
             .padding(horizontal = 12.dp, vertical = 12.dp)
             .testTag("crystal_glass_fine_tuner_panel"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -879,12 +860,7 @@ private fun CrystalGlassFineTunerPanel(
             Box(
                 modifier = Modifier
                     .clip(MupaRadii.Pill)
-                    .background(if (isModified) themePrimaryTint else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
-                    .border(
-                        width = 1.dp,
-                        color = if (isModified) themePrimary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                        shape = MupaRadii.Pill,
-                    )
+                    .background(if (isModified) themePrimaryTint else mupaAppleTonalFill())
                     .clickable(enabled = isModified) {
                         haptics.tick()
                         draftFrost = 0.50f

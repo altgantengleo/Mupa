@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,17 +13,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudSync
@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,29 +53,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.xeno.mupa.core.designsystem.component.MupaAppleActionButton
+import com.xeno.mupa.core.designsystem.component.MupaAppleGlassPill
+import com.xeno.mupa.core.designsystem.component.MupaAppleLargeTitle
+import com.xeno.mupa.core.designsystem.component.MupaAppleTonalSurface
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
-import com.xeno.mupa.core.designsystem.component.MupaChipRow
+import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
 import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
-import com.xeno.mupa.core.designsystem.component.MupaSecondaryButton
-import com.xeno.mupa.core.designsystem.component.MupaSegmentedTabs
 import com.xeno.mupa.core.designsystem.component.MupaSourceSwitch
 import com.xeno.mupa.core.designsystem.component.MupaTextButton
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
+import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.theme.LocalMupaStrings
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
@@ -83,7 +80,6 @@ import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
 import com.xeno.mupa.data.local.LocalImportProgress
-import com.xeno.mupa.data.offline.OfflineArtistGrouping
 import com.xeno.mupa.data.playlists.MupaSavedCollection
 
 @Composable
@@ -121,26 +117,119 @@ internal fun localizeCollectionType(type: String): String = when (type.lowercase
     else -> type
 }
 
+/**
+ * Kapsul pencarian tonal lembut borderless iOS 26 (dipakai di Header Pustaka, Sub-halaman, Favorit & Unduhan).
+ */
+@Composable
+internal fun LibraryAppleTonalSearchCapsule(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
+    onClose: (() -> Unit)? = null,
+) {
+    val fieldMod = if (focusRequester != null) {
+        modifier
+            .fillMaxWidth()
+            .focusRequester(focusRequester)
+    } else {
+        modifier.fillMaxWidth()
+    }
+    BasicTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        modifier = fieldMod,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(
+            color = MaterialTheme.colorScheme.onSurface,
+        ),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { }),
+        decorationBox = { inner ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .clip(CircleShape)
+                    .background(mupaAppleTonalFill(strong = true))
+                    .padding(
+                        start = if (onClose != null) 4.dp else 14.dp,
+                        end = if (query.isNotEmpty()) 4.dp else 14.dp,
+                    ),
+            ) {
+                if (onClose != null) {
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = mupaTr(id = "Tutup pencarian", en = "Close search", zh = "关闭搜索"),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    inner()
+                }
+                if (query.isNotEmpty()) {
+                    IconButton(
+                        onClick = { onQueryChange("") },
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = mupaTr(id = "Hapus kata kunci", en = "Clear query", zh = "清除关键词"),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        },
+    )
+}
+
+/**
+ * Header Root Pustaka bergaya iOS 26 / Pure Apple Music (tetap berada di dalam LazyColumn agar ikut scroll alami).
+ * - Baris atas: MupaSourceSwitch + tombol kaca bulat iOS 26 (Cari inline, Spotify Sync bila streaming, `+` Buat Playlist).
+ * - Baris judul: MupaAppleLargeTitle ("Pustaka").
+ * - Tanpa baris chip horizontal panjang di halaman root.
+ */
 @Composable
 internal fun LibraryHeaderSection(
     uiState: LibraryUiState,
-    isOled: Boolean,
     isInlineSearchOpen: Boolean,
     inlineSearchQuery: String,
     searchFocusRequester: FocusRequester,
     showSpotifyHeaderBtn: Boolean,
-    showLibraryContent: Boolean,
-    visibleChips: List<LibraryFilterChip>,
-    effectiveActiveFilter: LibraryFilterChip,
-    isGridView: Boolean,
     onToggleInlineSearch: () -> Unit,
     onInlineSearchQueryChange: (String) -> Unit,
     onCloseInlineSearch: () -> Unit,
     onOpenSpotifyImport: () -> Unit,
     onCreatePlaylistClick: () -> Unit,
     onSwitchSource: (AudioSourceType) -> Unit,
-    onSelectFilterChip: (LibraryFilterChip) -> Unit,
-    onToggleGridView: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -149,98 +238,46 @@ internal fun LibraryHeaderSection(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = LocalMupaStrings.current.libraryTitle,
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+            MupaSourceSwitch(
+                activeSource = uiState.activeSource,
+                onSwitch = onSwitchSource,
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isInlineSearchOpen) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                        )
-                        .border(
-                            1.dp,
-                            if (isInlineSearchOpen) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant
-                            },
-                            CircleShape,
-                        )
-                        .clickable(onClick = onToggleInlineSearch),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = if (isInlineSearchOpen) {
-                            mupaTr(id = "Tutup pencarian pustaka", en = "Close library search", zh = "关闭曲库搜索")
-                        } else {
-                            mupaTr(id = "Cari di pustaka", en = "Search library", zh = "搜索曲库")
-                        },
-                        tint = if (isInlineSearchOpen) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+                MupaGlassIconButton(
+                    icon = Icons.Rounded.Search,
+                    contentDescription = if (isInlineSearchOpen) {
+                        mupaTr(id = "Tutup pencarian pustaka", en = "Close library search", zh = "关闭曲库搜索")
+                    } else {
+                        mupaTr(id = "Cari di pustaka", en = "Search library", zh = "搜索曲库")
+                    },
+                    active = isInlineSearchOpen,
+                    onClick = onToggleInlineSearch,
+                )
                 if (uiState.activeSource == AudioSourceType.STREAMING && showSpotifyHeaderBtn) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF1DB954).copy(alpha = 0.14f))
-                            .border(1.dp, Color(0xFF34D399).copy(alpha = 0.42f), CircleShape)
-                            .clickable(onClick = onOpenSpotifyImport),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CloudSync,
-                            contentDescription = mupaTr(id = "Impor dari Spotify", en = "Import from Spotify", zh = "从 Spotify 导入"),
-                            tint = Color(0xFF34D399),
-                            modifier = Modifier.size(18.dp).offset(x = (-0.75).dp),
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                        .clickable(onClick = onCreatePlaylistClick),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = mupaTr(id = "Buat playlist baru", en = "Create new playlist", zh = "创建新歌单"),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(18.dp),
+                    MupaGlassIconButton(
+                        icon = Icons.Rounded.CloudSync,
+                        contentDescription = mupaTr(id = "Impor dari Spotify", en = "Import from Spotify", zh = "从 Spotify 导入"),
+                        tint = Color(0xFF34D399),
+                        onClick = onOpenSpotifyImport,
                     )
                 }
-                MupaSourceSwitch(
-                    activeSource = uiState.activeSource,
-                    onSwitch = onSwitchSource,
+                MupaGlassIconButton(
+                    icon = Icons.Rounded.Add,
+                    contentDescription = mupaTr(id = "Buat playlist baru", en = "Create new playlist", zh = "创建新歌单"),
+                    onClick = onCreatePlaylistClick,
                 )
             }
         }
+
+        MupaAppleLargeTitle(
+            text = LocalMupaStrings.current.libraryTitle,
+            modifier = Modifier.fillMaxWidth(),
+        )
 
         AnimatedVisibility(
             visible = isInlineSearchOpen,
@@ -253,209 +290,176 @@ internal fun LibraryHeaderSection(
                 shrinkTowards = Alignment.Top,
             ) + fadeOut(animationSpec = MupaMotion.standardTween(140)),
         ) {
-            BasicTextField(
-                value = inlineSearchQuery,
-                onValueChange = onInlineSearchQueryChange,
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(searchFocusRequester),
-                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                    color = MaterialTheme.colorScheme.onSurface,
-                ),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { }),
-                decorationBox = { inner ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 44.dp)
-                            .clip(MupaRadii.Pill)
-                            .background(
-                                if (isOled) Color(0xFF0E0E13) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            )
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
-                            .padding(start = 4.dp, end = if (inlineSearchQuery.isNotEmpty()) 4.dp else 14.dp),
-                    ) {
-                        IconButton(
-                            onClick = onCloseInlineSearch,
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = mupaTr(id = "Tutup pencarian", en = "Close search", zh = "关闭搜索"),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
-                        Box(modifier = Modifier.weight(1f)) {
-                            if (inlineSearchQuery.isEmpty()) {
-                                Text(
-                                    text = LocalMupaStrings.current.libraryInlineSearchPlaceholder,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            inner()
-                        }
-                        if (inlineSearchQuery.isNotEmpty()) {
-                            IconButton(
-                                onClick = { onInlineSearchQueryChange("") },
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = mupaTr(id = "Hapus kata kunci", en = "Clear query", zh = "清除关键词"),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
-                },
+            LibraryAppleTonalSearchCapsule(
+                query = inlineSearchQuery,
+                onQueryChange = onInlineSearchQueryChange,
+                placeholder = LocalMupaStrings.current.libraryInlineSearchPlaceholder,
+                focusRequester = searchFocusRequester,
+                onClose = onCloseInlineSearch,
             )
         }
+    }
+}
 
-        if (showLibraryContent) {
-            val folderCount = uiState.connectedFolders.size +
-                if (uiState.localTracksByFolder[OfflineArtistGrouping.SINGLE_IMPORTS_FOLDER_KEY]?.isNotEmpty() == true) 1 else 0
-            val chipLabels = visibleChips.map { chip ->
-                when (chip) {
-                    LibraryFilterChip.DOWNLOADS -> when {
-                        uiState.activeDownloads.isNotEmpty() -> mupaTr(
-                            id = "Unduhan · ↓${uiState.activeDownloads.size}",
-                            en = "Downloads · ↓${uiState.activeDownloads.size}",
-                            zh = "下载 · ↓${uiState.activeDownloads.size}",
-                        )
-                        uiState.offlineTracks.isNotEmpty() -> mupaTr(
-                            id = "Unduhan (${uiState.offlineTracks.size})",
-                            en = "Downloads (${uiState.offlineTracks.size})",
-                            zh = "下载 (${uiState.offlineTracks.size})",
-                        )
-                        else -> chip.localizedLabel()
-                    }
-                    LibraryFilterChip.FOLDERS -> if (folderCount > 0) {
-                        mupaTr(id = "Folder ($folderCount)", en = "Folders ($folderCount)", zh = "文件夹 ($folderCount)")
-                    } else {
-                        chip.localizedLabel()
-                    }
-                    else -> chip.localizedLabel()
-                }
+/**
+ * Header Sub-halaman Kategori Pustaka (Playlist, Unduhan, Artis, Album, Lagu, Folder).
+ * Menampilkan tombol `< Pustaka` kaca iOS 26, aksi relevan (cari inline, sortir, grid/list, +), & Large Title kategori.
+ */
+@Composable
+internal fun LibrarySubPageHeaderSection(
+    tabFilter: LibraryFilterChip,
+    subtitle: String,
+    isInlineSearchOpen: Boolean,
+    inlineSearchQuery: String,
+    searchFocusRequester: FocusRequester,
+    isGridView: Boolean,
+    favoritesOnlyInList: Boolean,
+    onBackToRoot: () -> Unit,
+    onToggleInlineSearch: () -> Unit,
+    onInlineSearchQueryChange: (String) -> Unit,
+    onCloseInlineSearch: () -> Unit,
+    onOpenFilterSheet: () -> Unit,
+    onToggleGridView: () -> Unit,
+    onCreatePlaylistClick: () -> Unit,
+) {
+    val supportsGrid = tabFilter == LibraryFilterChip.ARTISTS || tabFilter == LibraryFilterChip.ALBUMS
+    val supportsSort = tabFilter != LibraryFilterChip.FOLDERS
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            MupaAppleGlassPill(
+                minHeight = 36.dp,
+                horizontalPadding = 12.dp,
+                onClick = onBackToRoot,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                    contentDescription = mupaTr(id = "Kembali ke Pustaka", en = "Back to Library", zh = "返回曲库"),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = LocalMupaStrings.current.libraryTitle,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                )
             }
+
             Row(
-                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                MupaChipRow(
-                    modifier = Modifier
-                        .weight(1f)
-                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                        .drawWithContent {
-                            drawContent()
-                            val fadePx = 28.dp.toPx().coerceAtMost(size.width * 0.25f)
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(Color.Black, Color.Transparent),
-                                    startX = size.width - fadePx,
-                                    endX = size.width,
-                                ),
-                                topLeft = Offset(size.width - fadePx, 0f),
-                                size = Size(fadePx, size.height),
-                                blendMode = BlendMode.DstIn,
-                            )
-                        },
-                ) {
-                    MupaSegmentedTabs(
-                        items = chipLabels,
-                        selectedIndex = visibleChips.indexOf(effectiveActiveFilter).coerceAtLeast(0),
-                        onSelect = { idx ->
-                            visibleChips.getOrNull(idx)?.let(onSelectFilterChip)
-                        },
-                        minimal = true,
+                MupaGlassIconButton(
+                    icon = Icons.Rounded.Search,
+                    contentDescription = if (isInlineSearchOpen) {
+                        mupaTr(id = "Tutup pencarian pustaka", en = "Close library search", zh = "关闭曲库搜索")
+                    } else {
+                        mupaTr(id = "Cari di pustaka", en = "Search library", zh = "搜索曲库")
+                    },
+                    active = isInlineSearchOpen,
+                    onClick = onToggleInlineSearch,
+                )
+                if (supportsSort) {
+                    MupaGlassIconButton(
+                        icon = Icons.Rounded.Tune,
+                        contentDescription = mupaTr(id = "Urutkan & Filter", en = "Sort & Filter", zh = "排序与筛选"),
+                        active = favoritesOnlyInList,
+                        onClick = onOpenFilterSheet,
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isGridView) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                        )
-                        .border(
-                            1.dp,
-                            if (isGridView) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant
-                            },
-                            CircleShape,
-                        )
-                        .clickable(onClick = onToggleGridView),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (isGridView) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
+                if (supportsGrid) {
+                    MupaGlassIconButton(
+                        icon = if (isGridView) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
                         contentDescription = if (isGridView) {
                             mupaTr(id = "Tampilan daftar", en = "List view", zh = "列表视图")
                         } else {
                             mupaTr(id = "Tampilan grid", en = "Grid view", zh = "网格视图")
                         },
-                        tint = if (isGridView) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(18.dp),
+                        active = isGridView,
+                        onClick = onToggleGridView,
+                    )
+                }
+                if (tabFilter == LibraryFilterChip.PLAYLISTS) {
+                    MupaGlassIconButton(
+                        icon = Icons.Rounded.Add,
+                        contentDescription = mupaTr(id = "Buat playlist baru", en = "Create new playlist", zh = "创建新歌单"),
+                        onClick = onCreatePlaylistClick,
                     )
                 }
             }
+        }
+
+        MupaAppleLargeTitle(
+            text = tabFilter.localizedLabel(),
+            subtitle = subtitle,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        AnimatedVisibility(
+            visible = isInlineSearchOpen,
+            enter = expandVertically(
+                animationSpec = MupaMotion.emphasizedTween(240),
+                expandFrom = Alignment.Top,
+            ) + fadeIn(animationSpec = MupaMotion.standardTween(160)),
+            exit = shrinkVertically(
+                animationSpec = MupaMotion.emphasizedTween(200),
+                shrinkTowards = Alignment.Top,
+            ) + fadeOut(animationSpec = MupaMotion.standardTween(140)),
+        ) {
+            LibraryAppleTonalSearchCapsule(
+                query = inlineSearchQuery,
+                onQueryChange = onInlineSearchQueryChange,
+                placeholder = LocalMupaStrings.current.libraryInlineSearchPlaceholder,
+                focusRequester = searchFocusRequester,
+                onClose = onCloseInlineSearch,
+            )
         }
     }
 }
 
 @Composable
 internal fun LibraryImportStatusCard(importProgress: LocalImportProgress) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MupaRadii.ArtworkMedium)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.ArtworkMedium)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    MupaAppleTonalSurface(
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        if (importProgress.isRunning) {
-            val total = importProgress.total.coerceAtLeast(1)
-            Text(
-                text = mupaTr(
-                    id = "Mengimpor lagu lokal (${importProgress.processed}/$total)...",
-                    en = "Importing local songs (${importProgress.processed}/$total)...",
-                    zh = "正在导入本地歌曲 (${importProgress.processed}/$total)...",
-                ),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            LinearProgressIndicator(
-                progress = { importProgress.processed.toFloat() / total.toFloat() },
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        } else if (!importProgress.message.isNullOrBlank()) {
-            Text(
-                text = importProgress.message,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (importProgress.isRunning) {
+                val total = importProgress.total.coerceAtLeast(1)
+                Text(
+                    text = mupaTr(
+                        id = "Mengimpor lagu lokal (${importProgress.processed}/$total)...",
+                        en = "Importing local songs (${importProgress.processed}/$total)...",
+                        zh = "正在导入本地歌曲 (${importProgress.processed}/$total)...",
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                LinearProgressIndicator(
+                    progress = { importProgress.processed.toFloat() / total.toFloat() },
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = mupaAppleTonalFill(strong = true),
+                    modifier = Modifier.fillMaxWidth().clip(CircleShape),
+                )
+            } else if (!importProgress.message.isNullOrBlank()) {
+                Text(
+                    text = importProgress.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -570,40 +574,43 @@ internal fun LibraryNewPlaylistDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (activeSource == AudioSourceType.STREAMING) {
-                    Row(
+                    MupaAppleTonalSurface(
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(MupaRadii.ArtworkSmall)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.ArtworkSmall)
-                            .clickable(onClick = onOpenLinkImport)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            .clickable(onClick = onOpenLinkImport),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Link,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = mupaTr(
-                                    id = "Impor dari Link Publik",
-                                    en = "Import from Public Link",
-                                    zh = "从公开链接导入",
-                                ),
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurface,
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Link,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
                             )
-                            Text(
-                                text = "Spotify, Apple Music, Deezer, YTM, SoundCloud",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = mupaTr(
+                                        id = "Impor dari Link Publik",
+                                        en = "Import from Public Link",
+                                        zh = "从公开链接导入",
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Spotify, Apple Music, Deezer, YTM, SoundCloud",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
@@ -694,7 +701,7 @@ internal fun LibrarySavedCollectionSheet(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -703,8 +710,8 @@ internal fun LibrarySavedCollectionSheet(
                 MupaArtworkBox(
                     artworkUrl = saved.artworkUrl,
                     contentDescription = saved.title,
-                    size = 68.dp,
-                    shape = MupaRadii.ArtworkMedium,
+                    size = 72.dp,
+                    shape = RoundedCornerShape(14.dp),
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
@@ -733,91 +740,79 @@ internal fun LibrarySavedCollectionSheet(
                         )
                     }
                 }
-                IconButton(onClick = onTogglePin) {
-                    Icon(
-                        imageVector = Icons.Rounded.PushPin,
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MupaGlassIconButton(
+                        icon = Icons.Rounded.PushPin,
                         contentDescription = if (saved.isPinned) {
                             mupaTr(id = "Lepas pin", en = "Unpin", zh = "取消置顶")
                         } else {
                             mupaTr(id = "Sematkan ke puncak", en = "Pin to top", zh = "置顶")
                         },
-                        tint = if (saved.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        active = saved.isPinned,
+                        onClick = onTogglePin,
                     )
-                }
-                IconButton(
-                    onClick = {
-                        onRemove()
-                        onDismiss()
-                    },
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
+                    MupaGlassIconButton(
+                        icon = Icons.Rounded.DeleteOutline,
                         contentDescription = mupaTr(id = "Hapus dari simpanan", en = "Remove from saved", zh = "取消保存"),
                         tint = MaterialTheme.colorScheme.error,
+                        onClick = {
+                            onRemove()
+                            onDismiss()
+                        },
                     )
                 }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                MupaPrimaryButton(
+                MupaAppleActionButton(
                     text = mupaTr(id = "Putar", en = "Play", zh = "播放"),
                     icon = Icons.Rounded.PlayArrow,
+                    filledPrimary = true,
                     onClick = {
                         if (saved.tracks.isNotEmpty()) onPlayTrack(saved.tracks, 0)
                         onDismiss()
                     },
                     modifier = Modifier.weight(1f),
                 )
-                MupaSecondaryButton(
+                MupaAppleActionButton(
                     text = mupaTr(id = "Acak", en = "Shuffle", zh = "随机"),
                     icon = Icons.Rounded.Shuffle,
+                    filledPrimary = false,
                     onClick = {
                         if (saved.tracks.isNotEmpty()) onPlayTrack(saved.tracks.shuffled(), 0)
                         onDismiss()
                     },
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(
+                MupaGlassIconButton(
+                    icon = Icons.Rounded.DownloadForOffline,
+                    contentDescription = mupaTr(id = "Unduh semua", en = "Download all", zh = "全部下载"),
+                    tint = MaterialTheme.colorScheme.primary,
+                    size = 44.dp,
                     onClick = { onDownloadTracks(saved.tracks) },
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DownloadForOffline,
-                        contentDescription = mupaTr(id = "Unduh semua", en = "Download all", zh = "全部下载"),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
+                )
                 if (saved.isPublicPlaylist) {
-                    IconButton(
+                    MupaGlassIconButton(
+                        icon = Icons.Rounded.ContentCopy,
+                        contentDescription = mupaTr(
+                            id = "Salin ke Playlist Saya",
+                            en = "Copy to My Playlists",
+                            zh = "复制到我的歌单",
+                        ),
+                        size = 44.dp,
                         onClick = {
                             onClone()
                             onDismiss()
                         },
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
-                            contentDescription = mupaTr(
-                                id = "Salin ke Playlist Saya",
-                                en = "Copy to My Playlists",
-                                zh = "复制到我的歌单",
-                            ),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                    )
                 }
             }
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
                 itemsIndexed(
                     items = saved.tracks,
@@ -830,6 +825,7 @@ internal fun LibrarySavedCollectionSheet(
                         durationText = disp.durationText,
                         artworkUrl = tr.artworkUrl ?: saved.artworkUrl,
                         isPlaying = tr.id == currentPlayingTrackId,
+                        showHairlineDivider = idx < saved.tracks.lastIndex,
                         onClick = {
                             onPlayTrack(saved.tracks, idx)
                             onDismiss()

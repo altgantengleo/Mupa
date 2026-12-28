@@ -112,6 +112,7 @@ import coil3.request.crossfade
 import com.xeno.mupa.BuildConfig
 import java.io.File
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
 import com.xeno.mupa.core.designsystem.component.MupaBrandMark
 import com.xeno.mupa.core.designsystem.component.MupaFilterChip
@@ -248,7 +249,7 @@ internal fun LazyListScope.settingsPlaybackAndHapticItems(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 MupaSettingRow(
                     title = "Super Crossfade",
@@ -307,7 +308,7 @@ internal fun LazyListScope.settingsPlaybackAndHapticItems(
                         )
                     }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 // Android 16 Live Update / HyperOS 3.0 Super Island Lyrics (v4.7.1)
                 run {
@@ -463,7 +464,7 @@ internal fun LazyListScope.settingsPlaybackAndHapticItems(
                         }
                     }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 // v5.1.0: SponsorBlock auto-skip non-musik MV YouTube
                 run {
@@ -485,7 +486,7 @@ internal fun LazyListScope.settingsPlaybackAndHapticItems(
                         },
                     )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 // Audio Lossless FLAC Opt-In (v4.7.0 — default OFF, fallback instan ke standar)
                 run {
@@ -600,7 +601,7 @@ internal fun LazyListScope.settingsPlaybackAndHapticItems(
                         }
                     }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 // Sensitivitas seret turun pemutar penuh ke Mini Player (0 = Rendah/Aman, 1 = Sedang, 2 = Cepat)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -625,7 +626,7 @@ internal fun LazyListScope.settingsPlaybackAndHapticItems(
                         onSelect = onPlayerSwipeSensitivityChange,
                     )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 SettingsActionRow(
                     icon = Icons.Rounded.Equalizer,
@@ -640,7 +641,7 @@ internal fun LazyListScope.settingsPlaybackAndHapticItems(
                         )
                     },
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 run {
                     val diagScope = rememberCoroutineScope()
@@ -680,7 +681,7 @@ internal fun LazyListScope.settingsPlaybackAndHapticItems(
                         },
                     )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 SettingsActionRow(
                     icon = Icons.Rounded.DeleteSweep,
@@ -719,7 +720,7 @@ internal fun LazyListScope.settingsPlaybackAndHapticItems(
                         }
                     },
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 Column(
                     modifier = Modifier.padding(vertical = 4.dp),
@@ -813,7 +814,7 @@ internal fun LazyListScope.settingsPlaybackAndHapticItems(
                 }
 
                 if (preferences.hapticEnabled) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    MupaHairlineDivider(startIndent = 16.dp)
                     Column(
                         modifier = Modifier.padding(vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -837,7 +838,6 @@ internal fun LazyListScope.settingsPlaybackAndHapticItems(
                                         .weight(1f)
                                         .clip(MupaRadii.Pill)
                                         .background(themePrimaryTint)
-                                        .border(1.dp, themePrimary.copy(alpha = 0.30f), MupaRadii.Pill)
                                         .clickable { trigger() }
                                         .padding(vertical = 8.dp),
                                     contentAlignment = Alignment.Center,

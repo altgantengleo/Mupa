@@ -112,6 +112,8 @@ import coil3.request.crossfade
 import com.xeno.mupa.BuildConfig
 import java.io.File
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
+import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
 import com.xeno.mupa.core.designsystem.component.MupaBrandMark
 import com.xeno.mupa.core.designsystem.component.MupaFilterChip
@@ -217,36 +219,25 @@ internal fun LazyListScope.settingsEngineItems(
                     }
                 }
 
+                val engineTonalFill = mupaAppleTonalFill()
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(MupaRadii.Card)
+                        .clip(RoundedCornerShape(20.dp))
                         .background(
                             if (isEngineOn) {
                                 Brush.linearGradient(
                                     colors = listOf(
-                                        themePrimary.copy(alpha = if (isOverdriveOn) 0.24f else 0.16f),
-                                        MaterialTheme.colorScheme.surfaceContainer,
-                                        MaterialTheme.colorScheme.tertiary.copy(alpha = if (isOverdriveOn) 0.16f else 0.10f),
+                                        themePrimary.copy(alpha = if (isOverdriveOn) 0.22f else 0.14f),
+                                        engineTonalFill,
+                                        MaterialTheme.colorScheme.tertiary.copy(alpha = if (isOverdriveOn) 0.14f else 0.08f),
                                     ),
                                 )
                             } else {
                                 Brush.linearGradient(
-                                    colors = listOf(
-                                        MaterialTheme.colorScheme.surfaceContainer,
-                                        MaterialTheme.colorScheme.surfaceContainer,
-                                    ),
+                                    colors = listOf(engineTonalFill, engineTonalFill),
                                 )
                             },
-                        )
-                        .border(
-                            width = if (isEngineOn) 1.25.dp else 1.dp,
-                            color = if (isEngineOn) {
-                                themePrimary.copy(alpha = if (isOverdriveOn) 0.65f else 0.45f)
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant
-                            },
-                            shape = MupaRadii.Card,
                         )
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -300,7 +291,7 @@ internal fun LazyListScope.settingsEngineItems(
                         }
                     }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    MupaHairlineDivider(startIndent = 16.dp)
 
                     MupaSettingRow(
                         title = "MupaEngine",
@@ -433,14 +424,13 @@ internal fun LazyListScope.settingsEngineItems(
 
                     // Panel Pengaturan Flagship Tambahan (terbuka via kode FLAGSHIPMUPA, bisa ON/OFF atau Hapus)
                     if (preferences.secretFlagshipUnlocked) {
-                        HorizontalDivider(color = themePrimary.copy(alpha = 0.35f))
+                        MupaHairlineDivider(startIndent = 16.dp, color = themePrimary.copy(alpha = 0.28f))
 
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
-                                .border(1.dp, themePrimary.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(mupaAppleTonalFill(strong = true))
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -485,7 +475,7 @@ internal fun LazyListScope.settingsEngineItems(
                             )
 
                             if (preferences.secretFlagshipActive && isEngineOn) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                MupaHairlineDivider(startIndent = 16.dp)
                                 MupaSettingRow(
                                     title = mupaTr("Pre-Buffer 384 KB & 3× Prefetch", "384 KB Pre-Buffer & 3× Prefetch", "384 KB 预缓冲与 3× 预取"),
                                     subtitle = mupaTr(
@@ -503,7 +493,7 @@ internal fun LazyListScope.settingsEngineItems(
                                         )
                                     },
                                 )
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                MupaHairlineDivider(startIndent = 16.dp)
                                 MupaSettingRow(
                                     title = mupaTr("Zero-Crossfade 0ms & RAM 26%", "Zero-Crossfade 0ms & 26% RAM", "零淡入 0ms 与 26% 内存"),
                                     subtitle = mupaTr(
@@ -521,7 +511,7 @@ internal fun LazyListScope.settingsEngineItems(
                                         )
                                     },
                                 )
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                MupaHairlineDivider(startIndent = 16.dp)
                                 MupaSettingRow(
                                     title = mupaTr("Ultra Search 16× & 128 Koneksi", "Ultra Search 16× & 128 Conns", "极速搜索 16× 与 128 连接"),
                                     subtitle = mupaTr(
@@ -545,7 +535,7 @@ internal fun LazyListScope.settingsEngineItems(
 
                     // Panel Khusus Mode UNLI (terbuka via kode rahasia UNLI: Cache hingga 5 GB + Jaringan Ultra-Agresif)
                     val unliCtx = LocalContext.current
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    MupaHairlineDivider(startIndent = 16.dp)
 
                     var audioCacheUsedBytes by remember { mutableStateOf(0L) }
                     LaunchedEffect(Unit) {
@@ -609,14 +599,13 @@ internal fun LazyListScope.settingsEngineItems(
                         mutableIntStateOf(com.xeno.mupa.core.model.MupaHyperEngineConfig.unliAudioCacheGb.coerceIn(1, 5))
                     }
                     if (unliUnlocked) {
-                        HorizontalDivider(color = Color(0xFF38BDF8).copy(alpha = 0.35f))
+                        MupaHairlineDivider(startIndent = 16.dp, color = Color(0xFF38BDF8).copy(alpha = 0.28f))
 
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xFF0EA5E9).copy(alpha = 0.10f))
-                                .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.42f), RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF0EA5E9).copy(alpha = 0.11f))
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -668,7 +657,7 @@ internal fun LazyListScope.settingsEngineItems(
                             )
 
                             if (unliActive && isEngineOn) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                MupaHairlineDivider(startIndent = 16.dp)
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
                                         text = mupaTr(
@@ -697,16 +686,10 @@ internal fun LazyListScope.settingsEngineItems(
                                             Box(
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clip(RoundedCornerShape(12.dp))
                                                     .background(
-                                                        if (selected) Color(0xFF38BDF8).copy(alpha = 0.24f)
-                                                        else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f),
-                                                    )
-                                                    .border(
-                                                        1.dp,
-                                                        if (selected) Color(0xFF38BDF8)
-                                                        else MaterialTheme.colorScheme.outlineVariant,
-                                                        RoundedCornerShape(10.dp),
+                                                        if (selected) Color(0xFF38BDF8).copy(alpha = 0.26f)
+                                                        else mupaAppleTonalFill(),
                                                     )
                                                     .clickable {
                                                         com.xeno.mupa.performance.FlagshipHyperEngine.setUnliAudioCacheGb(unliCtx, gb)

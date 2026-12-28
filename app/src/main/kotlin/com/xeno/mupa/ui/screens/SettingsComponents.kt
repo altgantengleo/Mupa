@@ -94,8 +94,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -112,6 +115,8 @@ import coil3.request.crossfade
 import com.xeno.mupa.BuildConfig
 import java.io.File
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
+import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
 import com.xeno.mupa.core.designsystem.component.MupaBrandMark
 import com.xeno.mupa.core.designsystem.component.MupaFilterChip
@@ -149,7 +154,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Kotak kategori Pengaturan ringkas (adaptif terhadap tema Amber / Frosted / Liquid). */
+/** Kotak kategori Pengaturan ringkas — iOS 26 borderless tonal lembut dengan sudut 20.dp. */
 @Composable
 internal fun SettingsCategoryBox(
     title: String,
@@ -160,10 +165,25 @@ internal fun SettingsCategoryBox(
 ) {
     val cardShape = RoundedCornerShape(20.dp)
     val accent = MaterialTheme.colorScheme.primary
+    val tonalFill = mupaAppleTonalFill()
     Column(
         modifier = modifier
-            .heightIn(min = 122.dp)
-            .mupaThemeCardSurface(shape = cardShape)
+            .heightIn(min = 116.dp)
+            .clip(cardShape)
+            .background(tonalFill)
+            .drawBehind {
+                val r = 20.dp.toPx()
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.09f),
+                            Color.Transparent,
+                        ),
+                    ),
+                    cornerRadius = CornerRadius(r, r),
+                    style = Stroke(width = 0.5.dp.toPx()),
+                )
+            }
             .clickable(onClick = onClick)
             .padding(14.dp),
         verticalArrangement = Arrangement.SpaceBetween,
@@ -175,7 +195,7 @@ internal fun SettingsCategoryBox(
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(38.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(accent.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center,
@@ -184,13 +204,13 @@ internal fun SettingsCategoryBox(
                     imageVector = icon,
                     contentDescription = null,
                     tint = accent,
-                    modifier = Modifier.size(21.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -219,18 +239,21 @@ internal fun SettingsGroupCard(
     title: String,
     content: @Composable () -> Unit,
 ) {
+    val cardShape = RoundedCornerShape(20.dp)
+    val tonalFill = mupaAppleTonalFill()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 4.dp),
+            modifier = Modifier.padding(start = 6.dp),
         )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .mupaThemeCardSurface(shape = MupaRadii.Card)
+                .clip(cardShape)
+                .background(tonalFill)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -399,8 +422,7 @@ internal fun SurfaceStylePreviewStrip(
             .fillMaxWidth()
             .height(68.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(stripBackdropBrush)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
+            .background(stripBackdropBrush),
         contentAlignment = Alignment.Center,
     ) {
         if (selectedStyle == GlassStyle.CRYSTAL) {

@@ -110,6 +110,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -125,7 +127,14 @@ import androidx.lifecycle.viewModelScope
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.xeno.mupa.core.designsystem.component.MupaAppleCleanTokens
+import com.xeno.mupa.core.designsystem.component.MupaAppleGlassPill
+import com.xeno.mupa.core.designsystem.component.MupaAppleLargeTitle
+import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
+import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
+import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
 import com.xeno.mupa.core.designsystem.component.MupaChipRow
 import com.xeno.mupa.core.designsystem.component.MupaEmptyState
@@ -209,6 +218,13 @@ private fun SearchSmartFilter.localizedLabel(): String = when (this) {
     SearchSmartFilter.OFFICIAL_CLEAN -> mupaTr(id = "Cerdas · Resmi", en = "Smart · Official", zh = "智能 · 官方")
     SearchSmartFilter.ALL_VERSIONS -> mupaTr(id = "Semua Versi", en = "All Versions", zh = "全部版本")
     SearchSmartFilter.REMIX_LIVE -> mupaTr(id = "Remix & Live", en = "Remix & Live", zh = "Remix 与现场")
+}
+
+@Composable
+private fun SearchSmartFilter.compactLabel(): String = when (this) {
+    SearchSmartFilter.OFFICIAL_CLEAN -> mupaTr(id = "Resmi", en = "Official", zh = "官方")
+    SearchSmartFilter.ALL_VERSIONS -> mupaTr(id = "Semua Versi", en = "All Versions", zh = "全部版本")
+    SearchSmartFilter.REMIX_LIVE -> mupaTr(id = "Remix & Live", en = "Remix & Live", zh = "Remix/现场")
 }
 
 private enum class SearchViewLayer {
@@ -527,7 +543,6 @@ private fun SearchMainResultsView(
     val listState = rememberLazyListState()
     val rawUiState = uiState
     val uiState = remember(rawUiState) { rawUiState.filteredForDisplay() }
-    val isOled = LocalMupaAppearance.current.isOledMode
     var suggestionsDismissedForQuery by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(rawUiState.query) {
         if (rawUiState.query.isBlank()) {
@@ -578,13 +593,13 @@ private fun SearchMainResultsView(
             top = contentPadding.calculateTopPadding(),
             bottom = maxOf(contentPadding.calculateBottomPadding(), imeBottom + 16.dp),
         ),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         item(key = "search_header", contentType = "search_header") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
             Row(
@@ -592,26 +607,18 @@ private fun SearchMainResultsView(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
+                MupaAppleLargeTitle(
                     text = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current.searchTitle,
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (uiState.source == AudioSourceType.STREAMING) {
-                        Row(
-                            modifier = Modifier
-                                .height(36.dp)
-                                .clip(MupaRadii.Pill)
-                                .background(MaterialTheme.colorScheme.surfaceContainer)
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
-                                .clickable(onClick = onOpenRegionPicker)
-                                .padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        MupaAppleGlassPill(
+                            minHeight = 36.dp,
+                            horizontalPadding = 11.dp,
+                            onClick = onOpenRegionPicker,
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Public,
@@ -643,7 +650,7 @@ private fun SearchMainResultsView(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 SearchInputPill(
                     value = uiState.query,
@@ -656,24 +663,17 @@ private fun SearchMainResultsView(
                     onSubmit = { onSubmitQuery(uiState.query) },
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(
+                MupaGlassIconButton(
+                    icon = Icons.Rounded.GraphicEq,
+                    contentDescription = mupaTr(id = "Kenali lagu di sekitar", en = "Identify nearby song", zh = "听歌识曲"),
                     onClick = onOpenSongRecognition,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
-                        contentDescription = mupaTr(id = "Kenali lagu di sekitar", en = "Identify nearby song", zh = "听歌识曲"),
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
+                    size = 48.dp,
+                    iconSize = 22.dp,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
             }
 
-            // Strip saran kata kunci live (autocomplete instan, dapat ditutup atau langsung diketuk)
+            // Strip saran kata kunci live (autocomplete instan, borderless tonal)
             AnimatedVisibility(
                 visible = showLiveSuggestions,
                 enter = expandVertically(
@@ -703,16 +703,9 @@ private fun SearchMainResultsView(
                             Row(
                                 modifier = Modifier
                                     .clip(MupaRadii.Pill)
-                                    .background(
-                                        if (isOled) Color(0xFF0E0E13) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    )
-                                    .border(
-                                        1.dp,
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                                        MupaRadii.Pill,
-                                    )
+                                    .background(mupaAppleTonalFill())
                                     .clickable { onSubmitQuery(suggestion) }
-                                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
@@ -746,34 +739,55 @@ private fun SearchMainResultsView(
                 }
             }
 
-            MupaChipRow {
-                MupaSegmentedTabs(
-                    items = SearchScope.entries.map { it.localizedLabel() },
-                    selectedIndex = uiState.activeScope.ordinal,
-                    onSelect = { idx -> onSelectScope(SearchScope.entries[idx]) },
-                    minimal = true,
-                )
-            }
-
-            // Filter Cerdas (Resmi & Asli / Semua Versi / Remix & Live) memakai animasi halus tanpa lonjakan layout
-            AnimatedVisibility(
-                visible = rawUiState.query.isNotBlank() && rawUiState.source == AudioSourceType.STREAMING,
-                enter = expandVertically(
-                    animationSpec = MupaMotion.emphasizedTween(260),
-                    expandFrom = Alignment.Top,
-                ) + fadeIn(animationSpec = MupaMotion.standardTween(180)),
-                exit = shrinkVertically(
-                    animationSpec = MupaMotion.emphasizedTween(220),
-                    shrinkTowards = Alignment.Top,
-                ) + fadeOut(animationSpec = MupaMotion.standardTween(140)),
+            // 1 baris filter kompak: SearchScope (MupaAppleTonalPill) + pil toggle kaca SearchSmartFilter di sisi kanan saat mencari
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                MupaChipRow {
-                    MupaSegmentedTabs(
-                        items = SearchSmartFilter.entries.map { it.localizedLabel() },
-                        selectedIndex = rawUiState.smartFilter.ordinal,
-                        onSelect = { idx -> onSelectSmartFilter(SearchSmartFilter.entries[idx]) },
-                        minimal = true,
-                    )
+                MupaChipRow(modifier = Modifier.weight(1f)) {
+                    SearchScope.entries.forEach { scope ->
+                        MupaAppleTonalPill(
+                            label = scope.localizedLabel(),
+                            selected = uiState.activeScope == scope,
+                            onClick = { onSelectScope(scope) },
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = rawUiState.query.isNotBlank() && rawUiState.source == AudioSourceType.STREAMING,
+                    enter = fadeIn(animationSpec = MupaMotion.standardTween(160)),
+                    exit = fadeOut(animationSpec = MupaMotion.standardTween(120)),
+                ) {
+                    val nextFilter = when (rawUiState.smartFilter) {
+                        SearchSmartFilter.OFFICIAL_CLEAN -> SearchSmartFilter.ALL_VERSIONS
+                        SearchSmartFilter.ALL_VERSIONS -> SearchSmartFilter.REMIX_LIVE
+                        SearchSmartFilter.REMIX_LIVE -> SearchSmartFilter.OFFICIAL_CLEAN
+                    }
+                    val isNonDefaultFilter = rawUiState.smartFilter != SearchSmartFilter.OFFICIAL_CLEAN
+                    MupaAppleGlassPill(
+                        minHeight = 36.dp,
+                        horizontalPadding = 11.dp,
+                        accentFill = if (isNonDefaultFilter) MaterialTheme.colorScheme.primary else null,
+                        onClick = { onSelectSmartFilter(nextFilter) },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = mupaTr(
+                                id = "Ganti mode saringan pencarian",
+                                en = "Cycle search filter mode",
+                                zh = "切换搜索筛选模式",
+                            ),
+                            tint = if (isNonDefaultFilter) MupaPalette.LogoCharcoal else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = rawUiState.smartFilter.compactLabel(),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (isNonDefaultFilter) MupaPalette.LogoCharcoal else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
             }
@@ -807,94 +821,100 @@ private fun SearchMainResultsView(
                         }
                     }
                     if (uiState.recentTracks.isNotEmpty()) {
-                        items(
-                            items = uiState.recentTracks.take(6),
-                            key = { "recent_track_${it.id}" },
-                            contentType = { "recent_track" },
-                        ) { recentTrack ->
+                        val recentTracksToShow = uiState.recentTracks.take(6)
+                        itemsIndexed(
+                            items = recentTracksToShow,
+                            key = { _, track -> "recent_track_${track.id}" },
+                            contentType = { _, _ -> "recent_track" },
+                        ) { idx, recentTrack ->
                             val disp = TrackDisplayRules.formatTrack(recentTrack, stripArtistName)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(MupaRadii.ArtworkMedium)
-                                    .clickable {
-                                        if (onPlayFromSearch != null) {
-                                            onPlayFromSearch(recentTrack)
-                                        } else {
-                                            onPlayTrack(listOf(recentTrack), 0)
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            if (onPlayFromSearch != null) {
+                                                onPlayFromSearch(recentTrack)
+                                            } else {
+                                                onPlayTrack(listOf(recentTrack), 0)
+                                            }
+                                        }
+                                        .padding(vertical = 8.dp, horizontal = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    MupaArtworkBox(
+                                        artworkUrl = recentTrack.artworkUrl,
+                                        contentDescription = disp.title,
+                                        size = 46.dp,
+                                        shape = MupaAppleCleanTokens.RowArtworkShape,
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = disp.title,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (recentTrack.id == currentPlayingTrackId) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = mupaTr(
+                                                id = "Lagu · ${disp.subtitle}",
+                                                en = "Song · ${disp.subtitle}",
+                                                zh = "歌曲 · ${disp.subtitle}",
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        IconButton(
+                                            onClick = { onTrackMore(recentTrack) },
+                                            modifier = Modifier.size(34.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.MoreVert,
+                                                contentDescription = mupaTr(
+                                                    id = "Opsi ${disp.title}",
+                                                    en = "Options for ${disp.title}",
+                                                    zh = "${disp.title} 的选项",
+                                                ),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onRemoveRecentTrack(recentTrack.id) },
+                                            modifier = Modifier.size(34.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = mupaTr(
+                                                    id = "Hapus ${disp.title}",
+                                                    en = "Remove ${disp.title}",
+                                                    zh = "移除 ${disp.title}",
+                                                ),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp),
+                                            )
                                         }
                                     }
-                                    .padding(vertical = 6.dp, horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                MupaArtworkBox(
-                                    artworkUrl = recentTrack.artworkUrl,
-                                    contentDescription = disp.title,
-                                    size = 46.dp,
-                                    shape = MupaRadii.ArtworkSmall,
-                                )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = disp.title,
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = if (recentTrack.id == currentPlayingTrackId) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = mupaTr(
-                                            id = "Lagu · ${disp.subtitle}",
-                                            en = "Song · ${disp.subtitle}",
-                                            zh = "歌曲 · ${disp.subtitle}",
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
                                 }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    IconButton(
-                                        onClick = { onTrackMore(recentTrack) },
-                                        modifier = Modifier.size(34.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.MoreVert,
-                                            contentDescription = mupaTr(
-                                                id = "Opsi ${disp.title}",
-                                                en = "Options for ${disp.title}",
-                                                zh = "${disp.title} 的选项",
-                                            ),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { onRemoveRecentTrack(recentTrack.id) },
-                                        modifier = Modifier.size(34.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = mupaTr(
-                                                id = "Hapus ${disp.title}",
-                                                en = "Remove ${disp.title}",
-                                                zh = "移除 ${disp.title}",
-                                            ),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
+                                if (idx < recentTracksToShow.lastIndex) {
+                                    MupaHairlineDivider(startIndent = 60.dp)
                                 }
                             }
                         }
@@ -903,7 +923,7 @@ private fun SearchMainResultsView(
                         item(key = "recent_chips_row") {
                             LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                contentPadding = PaddingValues(vertical = 2.dp),
+                                contentPadding = PaddingValues(top = 6.dp, bottom = 2.dp),
                             ) {
                                 items(
                                     items = uiState.recentQueries,
@@ -912,8 +932,7 @@ private fun SearchMainResultsView(
                                     Row(
                                         modifier = Modifier
                                             .clip(MupaRadii.Pill)
-                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
+                                            .background(mupaAppleTonalFill())
                                             .clickable { onSubmitQuery(recent) }
                                             .padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -961,6 +980,7 @@ private fun SearchMainResultsView(
                             MupaSectionHeader(
                                 title = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current.favoriteArtistsTitle,
                                 subtitle = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current.favoriteArtistsSubtitle,
+                                showChevron = true,
                                 modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
                             )
                         }
@@ -1004,7 +1024,7 @@ private fun SearchMainResultsView(
                                         items = uiState.personalSceneTags,
                                         key = { "scene_tag_$it" },
                                     ) { tag ->
-                                        MupaFilterChip(
+                                        MupaAppleTonalPill(
                                             label = tag,
                                             selected = false,
                                             onClick = { onSubmitQuery(tag.removePrefix("#")) },
@@ -1025,6 +1045,7 @@ private fun SearchMainResultsView(
                                     en = "Trending artists now · tap for official discography",
                                     zh = "当前热门艺人 · 点击查看官方作品",
                                 ),
+                                showChevron = true,
                                 modifier = Modifier.padding(top = 14.dp, bottom = 4.dp),
                             )
                         }
@@ -1059,7 +1080,6 @@ private fun SearchMainResultsView(
                                                     .background(
                                                         if (idx < 3) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
                                                     )
-                                                    .border(1.dp, MaterialTheme.colorScheme.background, CircleShape)
                                                     .padding(horizontal = 6.dp, vertical = 1.dp),
                                                 contentAlignment = Alignment.Center,
                                             ) {
@@ -1098,22 +1118,28 @@ private fun SearchMainResultsView(
                                 modifier = Modifier.padding(top = 14.dp, bottom = 4.dp),
                             )
                         }
+                        val topTrending = uiState.trendingTracks.take(10)
                         itemsIndexed(
-                            items = uiState.trendingTracks.take(10),
+                            items = topTrending,
                             key = { _, track -> "trend_${track.id}" },
                             contentType = { _, _ -> "ranked_track" },
                         ) { idx, track ->
                             val disp = TrackDisplayRules.formatTrack(track, stripArtistName)
-                            MupaRankedTrackRow(
-                                rank = idx + 1,
-                                title = disp.title,
-                                subtitle = disp.subtitle,
-                                artworkUrl = track.artworkUrl,
-                                trailingMeta = disp.durationText,
-                                isPlaying = track.id == currentPlayingTrackId,
-                                onClick = { onPlayTrack(uiState.trendingTracks, idx) },
-                                onMoreClick = { onTrackMore(track) },
-                            )
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                MupaRankedTrackRow(
+                                    rank = idx + 1,
+                                    title = disp.title,
+                                    subtitle = disp.subtitle,
+                                    artworkUrl = track.artworkUrl,
+                                    trailingMeta = disp.durationText,
+                                    isPlaying = track.id == currentPlayingTrackId,
+                                    onClick = { onPlayTrack(uiState.trendingTracks, idx) },
+                                    onMoreClick = { onTrackMore(track) },
+                                )
+                                if (idx < topTrending.lastIndex) {
+                                    MupaHairlineDivider(startIndent = 86.dp)
+                                }
+                            }
                         }
                     }
                 }
@@ -1192,11 +1218,10 @@ private fun SearchMainResultsView(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(MupaRadii.ArtworkSmall)
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-                                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f), MupaRadii.ArtworkSmall)
                                     .clickable { onSubmitQuery(corrected) }
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
@@ -1243,10 +1268,9 @@ private fun SearchMainResultsView(
                                     Row(
                                         modifier = Modifier
                                             .clip(MupaRadii.Pill)
-                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
+                                            .background(mupaAppleTonalFill())
                                             .clickable { onSubmitQuery(sug) }
-                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
@@ -1344,7 +1368,7 @@ private fun SearchMainResultsView(
                                 itemsIndexed(
                                     items = quickTopTracks,
                                     key = { _, track -> "sr_top4_${track.id}" },
-                                ) { _, track ->
+                                ) { rowIdx, track ->
                                     val origIdx = uiState.results.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                                     SearchTrackItemRow(
                                         track = track,
@@ -1357,6 +1381,7 @@ private fun SearchMainResultsView(
                                         onMoreClick = { onTrackMore(track) },
                                         onSwipePlayNext = { onPlayNext(track) },
                                         onSwipeAddToQueue = { onAddToQueue(track) },
+                                        showHairlineDivider = rowIdx < quickTopTracks.lastIndex,
                                     )
                                 }
                             }
@@ -1371,6 +1396,7 @@ private fun SearchMainResultsView(
                                         } else {
                                             mupaTr(id = "Artis", en = "Artists", zh = "艺人")
                                         },
+                                        showChevron = true,
                                         modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
                                     )
                                 }
@@ -1414,6 +1440,7 @@ private fun SearchMainResultsView(
                                             mupaTr(id = "Semua", en = "All", zh = "全部")
                                         } else null,
                                         onActionClick = if (uiState.releases.size > 6) ({ onSelectScope(SearchScope.ALBUMS) }) else null,
+                                        showChevron = true,
                                         modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
                                     )
                                 }
@@ -1453,6 +1480,7 @@ private fun SearchMainResultsView(
                                             mupaTr(id = "Semua", en = "All", zh = "全部")
                                         } else null,
                                         onActionClick = if (uiState.publicPlaylists.size > 4) ({ onSelectScope(SearchScope.PLAYLISTS) }) else null,
+                                        showChevron = true,
                                         modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
                                     )
                                 }
@@ -1512,7 +1540,7 @@ private fun SearchMainResultsView(
                                     items = remainingTracks,
                                     key = { _, track -> "sr_all_${track.id}" },
                                     contentType = { _, _ -> "search_track" },
-                                ) { _, track ->
+                                ) { rowIdx, track ->
                                     val origIdx = uiState.results.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                                     SearchTrackItemRow(
                                         track = track,
@@ -1525,6 +1553,7 @@ private fun SearchMainResultsView(
                                         onMoreClick = { onTrackMore(track) },
                                         onSwipePlayNext = { onPlayNext(track) },
                                         onSwipeAddToQueue = { onAddToQueue(track) },
+                                        showHairlineDivider = rowIdx < remainingTracks.lastIndex,
                                     )
                                 }
                             }
@@ -1579,6 +1608,7 @@ private fun SearchMainResultsView(
                                     onMoreClick = { onTrackMore(track) },
                                     onSwipePlayNext = { onPlayNext(track) },
                                     onSwipeAddToQueue = { onAddToQueue(track) },
+                                    showHairlineDivider = index < uiState.results.lastIndex,
                                 )
                             }
                             if (uiState.source == AudioSourceType.STREAMING && uiState.query.isNotBlank()) {
@@ -1609,13 +1639,14 @@ private fun SearchMainResultsView(
                                     )
                                 }
                             } else {
-                                items(
+                                itemsIndexed(
                                     items = uiState.artists,
-                                    key = { "sr_art_${it.id}" },
-                                ) { artist ->
+                                    key = { _, artist -> "sr_art_${artist.id}" },
+                                ) { idx, artist ->
                                     ArtistListRow(
                                         artist = artist,
                                         onClick = { onOpenArtist(artist) },
+                                        showHairlineDivider = idx < uiState.artists.lastIndex,
                                     )
                                 }
                             }
@@ -1647,13 +1678,14 @@ private fun SearchMainResultsView(
                                         modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
                                     )
                                 }
-                                items(
+                                itemsIndexed(
                                     items = uiState.releases,
-                                    key = { "sr_rel_${it.id}" },
-                                ) { release ->
+                                    key = { _, release -> "sr_rel_${release.id}" },
+                                ) { idx, release ->
                                     ReleaseListRow(
                                         release = release,
                                         onClick = { onOpenRelease(release) },
+                                        showHairlineDivider = idx < uiState.releases.lastIndex,
                                     )
                                 }
                             }
@@ -1685,10 +1717,10 @@ private fun SearchMainResultsView(
                                         modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
                                     )
                                 }
-                                items(
+                                itemsIndexed(
                                     items = uiState.publicPlaylists,
-                                    key = { "sr_pl_${it.id}" },
-                                ) { pl ->
+                                    key = { _, pl -> "sr_pl_${pl.id}" },
+                                ) { idx, pl ->
                                     val asRelease = CatalogRelease(
                                         id = pl.id,
                                         title = pl.title,
@@ -1700,6 +1732,7 @@ private fun SearchMainResultsView(
                                     ReleaseListRow(
                                         release = asRelease,
                                         onClick = { onOpenRelease(asRelease) },
+                                        showHairlineDivider = idx < uiState.publicPlaylists.lastIndex,
                                     )
                                 }
                             }
@@ -1729,14 +1762,30 @@ private fun SearchInputPill(
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
         decorationBox = { inner ->
+            val pillFill = mupaAppleTonalFill(strong = true)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .clip(MupaRadii.Pill)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
+                    .clip(CircleShape)
+                    .drawBehind {
+                        val r = size.height / 2f
+                        drawRoundRect(
+                            color = pillFill,
+                            cornerRadius = CornerRadius(r, r),
+                        )
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.16f),
+                                    Color.White.copy(alpha = 0.03f),
+                                ),
+                            ),
+                            cornerRadius = CornerRadius(r, r),
+                            style = Stroke(width = 0.6.dp.toPx()),
+                        )
+                    }
                     .padding(start = 16.dp, end = if (value.isNotEmpty()) 4.dp else 16.dp),
             ) {
                 Icon(

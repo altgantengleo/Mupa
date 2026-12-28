@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -69,10 +70,12 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
+import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
+import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.LocalMupaLanguage
 import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
@@ -164,11 +167,11 @@ internal fun AudioLabHubContent(
             onResetActiveProfile = onResetActiveProfile,
         )
 
-        // Quick Scene 1-tap strip — rapi dalam kontainer tipis dengan badge speed aktif
+        // Quick Scene 1-tap strip — borderless tonal lembut iOS 26 dengan badge speed aktif
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .mupaThemeCardSurface(shape = RoundedCornerShape(22.dp))
+                .audioLabTonalCard(cornerDp = 22.dp)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -217,31 +220,11 @@ internal fun AudioLabHubContent(
                     } else {
                         fxActive && audioFxConfig.activeSceneId == scene.id
                     }
-                    Box(
-                        modifier = Modifier
-                            .clip(MupaRadii.Pill)
-                            .background(
-                                if (selected) accent.copy(alpha = 0.22f)
-                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = if (selected) accent.copy(alpha = 0.60f)
-                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f),
-                                shape = MupaRadii.Pill,
-                            )
-                            .clickable { onApplyScene(scene) }
-                            .padding(horizontal = 13.dp, vertical = 7.dp),
-                    ) {
-                        Text(
-                            text = localizedLabSceneLabel(scene),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            ),
-                            color = if (selected) accent else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                        )
-                    }
+                    MupaAppleTonalPill(
+                        label = localizedLabSceneLabel(scene),
+                        selected = selected,
+                        onClick = { onApplyScene(scene) },
+                    )
                 }
             }
         }
@@ -331,6 +314,28 @@ private fun formatFxStatusShort(config: MupaAudioFxConfig): String {
 }
 
 @Composable
+private fun Modifier.audioLabTonalCard(cornerDp: Dp): Modifier {
+    val shape = RoundedCornerShape(cornerDp)
+    val fill = mupaAppleTonalFill()
+    return this
+        .clip(shape)
+        .background(fill)
+        .drawBehind {
+            val r = cornerDp.toPx()
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.11f),
+                        Color.Transparent,
+                    ),
+                ),
+                cornerRadius = CornerRadius(r, r),
+                style = Stroke(width = 0.55.dp.toPx()),
+            )
+        }
+}
+
+@Composable
 private fun BigLabRowCard(
     title: String,
     subtitle: String,
@@ -340,13 +345,11 @@ private fun BigLabRowCard(
     sketch: @Composable BoxScope.() -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    val shape = RoundedCornerShape(26.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 132.dp)
-            .mupaThemeCardSurface(shape = shape)
-            .clip(shape)
+            .audioLabTonalCard(cornerDp = 26.dp)
             .clickable(onClick = onClick),
     ) {
         // Pendaran aksen sangat lembut di sudut kanan bawah saat aktif
@@ -404,13 +407,11 @@ private fun CompactLabRowCard(
     onClick: () -> Unit,
     sketch: @Composable BoxScope.() -> Unit,
 ) {
-    val shape = RoundedCornerShape(22.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 76.dp)
-            .mupaThemeCardSurface(shape = shape)
-            .clip(shape)
+            .audioLabTonalCard(cornerDp = 22.dp)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -698,7 +699,7 @@ private fun ActiveDeviceProfileBanner(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .mupaThemeCardSurface(shape = RoundedCornerShape(20.dp))
+            .audioLabTonalCard(cornerDp = 20.dp)
             .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),

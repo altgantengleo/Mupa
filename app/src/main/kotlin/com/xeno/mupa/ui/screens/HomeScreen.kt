@@ -106,7 +106,10 @@ import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.request.crossfade
 import coil3.toBitmap
+import com.xeno.mupa.core.designsystem.component.MupaAppleCleanTokens
+import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
 import com.xeno.mupa.core.designsystem.component.MupaChipRow
@@ -375,7 +378,7 @@ fun HomeScreen(
                     }
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth().height(340.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
                     ) {
                         itemsIndexed(
                             items = displayTracks,
@@ -395,6 +398,7 @@ fun HomeScreen(
                                 onMoreClick = { contextTrack = tr },
                                 onSwipePlayNext = { onPlayNext(tr) },
                                 onSwipeAddToQueue = { onAddToQueue(tr) },
+                                showHairlineDivider = idx < displayTracks.lastIndex,
                             )
                         }
                     }
@@ -496,7 +500,7 @@ fun HomeScreen(
                 }
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().height(320.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
                     itemsIndexed(
                         items = group.tracks,
@@ -515,6 +519,7 @@ fun HomeScreen(
                             },
                             onSwipePlayNext = { onPlayNext(tr) },
                             onSwipeAddToQueue = { onAddToQueue(tr) },
+                            showHairlineDivider = idx < group.tracks.lastIndex,
                         )
                     }
                 }
@@ -870,7 +875,7 @@ fun HomeScreen(
                         }
                     }
 
-                    // Bar Aksi Cepat / Mood atas (proporsi identik di Awan & Offline tepat di bawah Hero)
+                    // Bar Aksi Cepat / Mood atas (100% borderless MupaAppleTonalPill + MupaGlassIconButton)
                     if (uiState.activeSource == AudioSourceType.LOCAL) {
                         item(key = "home_offline_quick_bar", contentType = "chip_bar") {
                             LazyRow(
@@ -879,7 +884,7 @@ fun HomeScreen(
                             ) {
                                 if (uiState.allOfflinePlayableTracks.isNotEmpty()) {
                                     item(key = "off_shuffle_all") {
-                                        MupaFilterChip(
+                                        MupaAppleTonalPill(
                                             label = mupaTr(
                                                 id = "Acak Offline (${uiState.allOfflinePlayableTracks.size})",
                                                 en = "Shuffle Offline (${uiState.allOfflinePlayableTracks.size})",
@@ -892,7 +897,7 @@ fun HomeScreen(
                                     }
                                 }
                                 item(key = "off_import_files") {
-                                    MupaFilterChip(
+                                    MupaAppleTonalPill(
                                         label = mupaTr(id = "Import Lagu", en = "Import Songs", zh = "导入歌曲"),
                                         selected = false,
                                         leadingIcon = Icons.Rounded.FileUpload,
@@ -900,7 +905,7 @@ fun HomeScreen(
                                     )
                                 }
                                 item(key = "off_import_folder") {
-                                    MupaFilterChip(
+                                    MupaAppleTonalPill(
                                         label = mupaTr(id = "Import Folder", en = "Import Folder", zh = "导入文件夹"),
                                         selected = false,
                                         leadingIcon = Icons.Rounded.CreateNewFolder,
@@ -908,7 +913,7 @@ fun HomeScreen(
                                     )
                                 }
                                 item(key = "off_create_playlist") {
-                                    MupaFilterChip(
+                                    MupaAppleTonalPill(
                                         label = mupaTr(id = "+ Playlist Offline", en = "+ Offline Playlist", zh = "+ 离线歌单"),
                                         selected = false,
                                         leadingIcon = Icons.Rounded.LibraryMusic,
@@ -925,42 +930,31 @@ fun HomeScreen(
                                         .fillMaxWidth()
                                         .padding(horizontal = MupaSpacing.ScreenHorizontal),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     MupaChipRow(modifier = Modifier.weight(1f)) {
-                                        MupaSegmentedTabs(
-                                            items = HomeMood.entries.map { it.localizedLabel() },
-                                            selectedIndex = HomeMood.entries.indexOf(uiState.selectedMood).coerceAtLeast(0),
-                                            onSelect = { idx ->
-                                                HomeMood.entries.getOrNull(idx)?.let(onSelectMood)
-                                            },
-                                            minimal = true,
-                                        )
+                                        HomeMood.entries.forEach { mood ->
+                                            MupaAppleTonalPill(
+                                                label = mood.localizedLabel(),
+                                                selected = uiState.selectedMood == mood,
+                                                onClick = { onSelectMood(mood) },
+                                            )
+                                        }
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
-                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                                            .clickable(enabled = !uiState.isRefreshing, onClick = onRefreshRecommendations),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Refresh,
-                                            contentDescription = mupaTr(
-                                                id = "Segarkan rekomendasi",
-                                                en = "Refresh recommendations",
-                                                zh = "刷新推荐",
-                                            ),
-                                            tint = if (uiState.isRefreshing) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
+                                    MupaGlassIconButton(
+                                        icon = Icons.Rounded.Refresh,
+                                        contentDescription = mupaTr(
+                                            id = "Segarkan rekomendasi",
+                                            en = "Refresh recommendations",
+                                            zh = "刷新推荐",
+                                        ),
+                                        onClick = {
+                                            if (!uiState.isRefreshing) onRefreshRecommendations()
+                                        },
+                                        size = 36.dp,
+                                        iconSize = 18.dp,
+                                        active = uiState.isRefreshing,
+                                    )
                                 }
                                 if (uiState.isRefreshing) {
                                     LinearProgressIndicator(
@@ -1015,6 +1009,7 @@ fun HomeScreen(
                                             zh = "你刚刚听过的歌曲",
                                         )
                                     },
+                                    showChevron = true,
                                     modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                 )
                                 LazyRow(
@@ -1057,6 +1052,7 @@ fun HomeScreen(
                                         en = "${offlinePlaylists.size} playlists ready · Tap to view songs",
                                         zh = "${offlinePlaylists.size} 个歌单可播放 · 点击查看曲目",
                                     ),
+                                    showChevron = true,
                                     modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                 )
                                 LazyRow(
@@ -1075,32 +1071,28 @@ fun HomeScreen(
                                         val previewTracks = offlineReadyTracks.ifEmpty { pl.tracks }
                                         Column(
                                             modifier = Modifier
-                                                .width(136.dp)
-                                                .clip(MupaRadii.ArtworkMedium)
-                                                .background(MaterialTheme.colorScheme.surfaceContainer)
-                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.ArtworkMedium)
-                                                .clickable { openOfflinePlaylist = pl }
-                                                .padding(10.dp),
+                                                .width(MupaAppleCleanTokens.ShelfArtworkSize)
+                                                .clickable { openOfflinePlaylist = pl },
                                             verticalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
                                             if (!pl.customCoverPath.isNullOrBlank()) {
                                                 MupaArtworkBox(
                                                     artworkUrl = pl.customCoverPath,
                                                     contentDescription = pl.name,
-                                                    size = 116.dp,
-                                                    shape = MupaRadii.ArtworkSmall,
+                                                    size = MupaAppleCleanTokens.ShelfArtworkSize,
+                                                    shape = MupaAppleCleanTokens.ShelfArtworkShape,
                                                 )
                                             } else {
                                                 com.xeno.mupa.core.designsystem.component.MupaCollageCover(
                                                     artworkUrls = previewTracks.map { it.artworkUrl },
-                                                    size = 116.dp,
-                                                    shape = MupaRadii.ArtworkSmall,
+                                                    size = MupaAppleCleanTokens.ShelfArtworkSize,
+                                                    shape = MupaAppleCleanTokens.ShelfArtworkShape,
                                                 )
                                             }
                                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                 Text(
                                                     text = pl.name,
-                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                                     color = MaterialTheme.colorScheme.onSurface,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
@@ -1111,7 +1103,7 @@ fun HomeScreen(
                                                         en = "${offlineReadyTracks.size.takeIf { it > 0 } ?: pl.tracks.size} songs · Offline",
                                                         zh = "${offlineReadyTracks.size.takeIf { it > 0 } ?: pl.tracks.size} 首 · 离线",
                                                     ),
-                                                    style = MaterialTheme.typography.labelSmall,
+                                                    style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.primary,
                                                     maxLines = 1,
                                                 )
@@ -1147,6 +1139,7 @@ fun HomeScreen(
                                         en = "Curated on-device from your listening habits",
                                         zh = "根据你的听歌习惯在本地自动生成",
                                     ),
+                                    showChevron = true,
                                     modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                 )
                                 LazyRow(
@@ -1186,6 +1179,7 @@ fun HomeScreen(
                                         en = "Favorite songs you replay the most right now",
                                         zh = "你最近单曲循环最多的喜爱歌曲",
                                     ),
+                                    showChevron = true,
                                     modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                 )
                                 LazyRow(
@@ -1241,17 +1235,17 @@ fun HomeScreen(
                                         en = "${filteredHomeArtists.size} artists ready offline · Tap to view songs",
                                         zh = "${filteredHomeArtists.size} 位离线艺人 · 点击查看歌曲",
                                     ),
+                                    showChevron = true,
                                     modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                 )
-                                Box(modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal)) {
-                                    MupaSegmentedTabs(
-                                        items = com.xeno.mupa.data.offline.OfflineArtistOriginFilter.entries.map { it.localizedLabel() },
-                                        selectedIndex = homeOfflineOrigin.ordinal,
-                                        onSelect = { idx ->
-                                            com.xeno.mupa.data.offline.OfflineArtistOriginFilter.entries.getOrNull(idx)?.let { homeOfflineOrigin = it }
-                                        },
-                                        minimal = true,
-                                    )
+                                MupaChipRow(modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal)) {
+                                    com.xeno.mupa.data.offline.OfflineArtistOriginFilter.entries.forEach { origin ->
+                                        MupaAppleTonalPill(
+                                            label = origin.localizedLabel(),
+                                            selected = homeOfflineOrigin == origin,
+                                            onClick = { homeOfflineOrigin = origin },
+                                        )
+                                    }
                                 }
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
@@ -1318,6 +1312,7 @@ fun HomeScreen(
                                         en = "Recently played on Spotify · play instantly in Mupa",
                                         zh = "Spotify 最近播放 · 在 Mupa 即刻收听",
                                     ),
+                                    showChevron = true,
                                     modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                 )
                                 LazyRow(
@@ -1355,6 +1350,7 @@ fun HomeScreen(
                                         en = "Top tracks picked from your Spotify listening history",
                                         zh = "精选自你的 Spotify 听歌记录",
                                     ),
+                                    showChevron = true,
                                     modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                 )
                                 LazyRow(
@@ -1403,6 +1399,7 @@ fun HomeScreen(
                                     } else {
                                         null
                                     },
+                                    showChevron = true,
                                     modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                 )
                                 LazyRow(
@@ -1437,6 +1434,7 @@ fun HomeScreen(
                                             en = "Tap to explore their official discography",
                                             zh = "点击查看他们的官方作品集",
                                         ),
+                                        showChevron = true,
                                         modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                     )
                                     LazyRow(

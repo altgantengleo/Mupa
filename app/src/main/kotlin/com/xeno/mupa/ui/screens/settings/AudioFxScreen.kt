@@ -38,11 +38,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
+import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
+import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.playback.fx.MupaAudioFxConfig
@@ -81,11 +87,22 @@ internal fun AudioFxContent(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Ringkasan profil output aktif + tombol Reset global
+        // Ringkasan profil output aktif + tombol Reset global (iOS 26 borderless tonal lembut)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .mupaThemeCardSurface(shape = RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(18.dp))
+                .background(mupaAppleTonalFill())
+                .drawBehind {
+                    val r = 18.dp.toPx()
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.10f), Color.Transparent),
+                        ),
+                        cornerRadius = CornerRadius(r, r),
+                        style = Stroke(width = 0.55.dp.toPx()),
+                    )
+                }
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
@@ -604,10 +621,26 @@ private fun EffectVisualCard(
     footer: (@Composable ColumnScope.() -> Unit)? = null,
     options: @Composable ColumnScope.() -> Unit,
 ) {
+    val cardShape = RoundedCornerShape(24.dp)
+    val tonalFill = mupaAppleTonalFill()
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .mupaThemeCardSurface(shape = RoundedCornerShape(24.dp))
+            .clip(cardShape)
+            .background(tonalFill)
+            .drawBehind {
+                val r = 24.dp.toPx()
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.10f),
+                            Color.Transparent,
+                        ),
+                    ),
+                    cornerRadius = CornerRadius(r, r),
+                    style = Stroke(width = 0.55.dp.toPx()),
+                )
+            }
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -675,7 +708,7 @@ private fun FxInsetPanel(content: @Composable ColumnScope.() -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f))
+            .background(mupaAppleTonalFill())
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
         content = content,
@@ -694,7 +727,7 @@ private fun FxSegmentedRow(
             .fillMaxWidth()
             .height(40.dp)
             .clip(MupaRadii.Pill)
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+            .background(mupaAppleTonalFill())
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -706,7 +739,7 @@ private fun FxSegmentedRow(
                     .fillMaxWidth()
                     .height(34.dp)
                     .clip(MupaRadii.Pill)
-                    .background(if (selected) accent.copy(alpha = 0.22f) else androidx.compose.ui.graphics.Color.Transparent)
+                    .background(if (selected) accent.copy(alpha = 0.22f) else Color.Transparent)
                     .clickable { onSelect(idx) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -755,26 +788,11 @@ private fun FxChip(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val accent = MaterialTheme.colorScheme.primary
-    Box(
-        modifier = Modifier
-            .clip(MupaRadii.Pill)
-            .background(if (selected) accent.copy(alpha = 0.20f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
-            .border(
-                width = 1.dp,
-                color = if (selected) accent.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                shape = MupaRadii.Pill,
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
-            color = if (selected) accent else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-        )
-    }
+    MupaAppleTonalPill(
+        label = label,
+        selected = selected,
+        onClick = onClick,
+    )
 }
 
 @Composable

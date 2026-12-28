@@ -111,7 +111,9 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.xeno.mupa.BuildConfig
 import java.io.File
+import com.xeno.mupa.core.designsystem.component.MupaAppleLargeTitle
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
 import com.xeno.mupa.core.designsystem.component.MupaBrandMark
 import com.xeno.mupa.core.designsystem.component.MupaFilterChip
@@ -482,15 +484,21 @@ fun SettingsScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        // Topbar adaptif: di Hub tampil "Pengaturan", di sub-halaman tampil nama kategori
+        // Topbar adaptif iOS 26: tombol kaca bulat kembali + Large Title seragam
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = MupaSpacing.ScreenHorizontal, vertical = 8.dp),
+                .padding(horizontal = MupaSpacing.ScreenHorizontal, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            IconButton(
+            MupaGlassIconButton(
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = if (activeCategory != null) {
+                    mupaTr("Kembali ke Pengaturan", "Back to Settings", "返回设置")
+                } else {
+                    mupaTr("Kembali ke Akun", "Back to Account", "返回我的")
+                },
                 onClick = {
                     if (activeCategory != null) {
                         activeCategory = when (activeCategory) {
@@ -501,22 +509,12 @@ fun SettingsScreen(
                         onBack()
                     }
                 },
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("settings_back_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = if (activeCategory != null) {
-                        mupaTr("Kembali ke Pengaturan", "Back to Settings", "返回设置")
-                    } else {
-                        mupaTr("Kembali ke Akun", "Back to Account", "返回我的")
-                    },
-                    tint = MaterialTheme.colorScheme.onBackground,
-                )
-            }
+                size = 40.dp,
+                iconSize = 20.dp,
+                modifier = Modifier.testTag("settings_back_button"),
+            )
             val mupaStrings = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current
-            Text(
+            MupaAppleLargeTitle(
                 text = when (activeCategory) {
                     null -> mupaStrings.settingsTitle
                     SettingsCategory.APPEARANCE -> mupaStrings.settingsAppearance
@@ -529,10 +527,7 @@ fun SettingsScreen(
                     SettingsCategory.AUDIO_FX -> mupaStrings.settingsAudioFx
                     SettingsCategory.PLAYBACK_TRANSITION -> mupaStrings.settingsTransition
                 },
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
         }
 

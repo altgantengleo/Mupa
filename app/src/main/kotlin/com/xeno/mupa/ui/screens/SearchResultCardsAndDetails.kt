@@ -122,7 +122,12 @@ import androidx.lifecycle.viewModelScope
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.xeno.mupa.core.designsystem.component.MupaAppleCleanTokens
+import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
+import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
+import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
 import com.xeno.mupa.core.designsystem.component.MupaChipRow
 import com.xeno.mupa.core.designsystem.component.MupaEmptyState
@@ -191,6 +196,7 @@ internal fun SearchTrackItemRow(
     onMoreClick: (() -> Unit)? = null,
     onSwipePlayNext: (() -> Unit)? = null,
     onSwipeAddToQueue: (() -> Unit)? = null,
+    showHairlineDivider: Boolean = true,
 ) {
     val display = TrackDisplayRules.formatTrack(track, stripArtistName)
     MupaTrackRow(
@@ -213,6 +219,7 @@ internal fun SearchTrackItemRow(
         onMoreClick = onMoreClick,
         onSwipePlayNext = onSwipePlayNext,
         onSwipeAddToQueue = onSwipeAddToQueue,
+        showHairlineDivider = showHairlineDivider,
     )
 }
 
@@ -228,17 +235,18 @@ internal fun TopArtistSpotlightCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .mupaThemeCardSurface(shape = MupaRadii.ArtworkLarge)
+            .clip(MupaAppleCleanTokens.TonalCardShape)
+            .background(mupaAppleTonalFill())
             .background(
                 Brush.horizontalGradient(
                     colors = listOf(
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.11f),
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
                         Color.Transparent,
                     ),
                 ),
             )
             .clickable(onClick = onClick)
-            .padding(14.dp),
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
@@ -249,7 +257,7 @@ internal fun TopArtistSpotlightCard(
             MupaArtworkBox(
                 artworkUrl = artist.artworkUrl,
                 contentDescription = artist.name,
-                size = 64.dp,
+                size = 76.dp,
                 shape = CircleShape,
             )
             Column(
@@ -290,31 +298,24 @@ internal fun TopArtistSpotlightCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
-                    .clickable(onClick = onPlay),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = mupaTr(
-                        id = "Putar ${artist.name}",
-                        en = "Play ${artist.name}",
-                        zh = "播放 ${artist.name}",
-                    ),
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
+            MupaGlassIconButton(
+                icon = Icons.Rounded.PlayArrow,
+                contentDescription = mupaTr(
+                    id = "Putar ${artist.name}",
+                    en = "Play ${artist.name}",
+                    zh = "播放 ${artist.name}",
+                ),
+                onClick = onPlay,
+                size = 46.dp,
+                iconSize = 24.dp,
+                tint = MaterialTheme.colorScheme.primary,
+            )
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            MupaFilterChip(
+            MupaAppleTonalPill(
                 label = if (isFollowed) {
                     mupaTr(id = "Diikuti", en = "Following", zh = "已关注")
                 } else {
@@ -340,25 +341,26 @@ internal fun TopTrackSpotlightCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .mupaThemeCardSurface(shape = MupaRadii.ArtworkLarge)
+            .clip(MupaAppleCleanTokens.TonalCardShape)
+            .background(mupaAppleTonalFill())
             .background(
                 Brush.horizontalGradient(
                     colors = listOf(
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.11f),
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
                         Color.Transparent,
                     ),
                 ),
             )
             .clickable(onClick = onPlay)
-            .padding(14.dp),
+            .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         MupaArtworkBox(
             artworkUrl = track.artworkUrl,
             contentDescription = disp.title,
-            size = 66.dp,
-            shape = MupaRadii.ArtworkMedium,
+            size = 76.dp,
+            shape = RoundedCornerShape(12.dp),
         )
         Column(
             modifier = Modifier.weight(1f),
@@ -411,25 +413,18 @@ internal fun TopTrackSpotlightCard(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary)
-                .clickable(onClick = onPlay),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = mupaTr(
-                    id = "Putar ${disp.title}",
-                    en = "Play ${disp.title}",
-                    zh = "播放 ${disp.title}",
-                ),
-                tint = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.size(24.dp),
-            )
-        }
+        MupaGlassIconButton(
+            icon = Icons.Rounded.PlayArrow,
+            contentDescription = mupaTr(
+                id = "Putar ${disp.title}",
+                en = "Play ${disp.title}",
+                zh = "播放 ${disp.title}",
+            ),
+            onClick = onPlay,
+            size = 46.dp,
+            iconSize = 24.dp,
+            tint = MaterialTheme.colorScheme.primary,
+        )
     }
 }
 
@@ -444,12 +439,13 @@ internal fun ModeMaxSearchFooterCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(MupaRadii.ArtworkLarge)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .border(
-                1.dp,
-                if (isMaxModeActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.40f) else MaterialTheme.colorScheme.outlineVariant,
-                MupaRadii.ArtworkLarge,
+            .clip(MupaAppleCleanTokens.TonalCardShape)
+            .background(
+                if (isMaxModeActive) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.09f)
+                } else {
+                    mupaAppleTonalFill()
+                },
             )
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -551,17 +547,16 @@ internal fun ReleaseCardCompact(
 ) {
     Column(
         modifier = Modifier
-            .width(136.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .width(152.dp)
             .clickable(onClick = onClick)
             .padding(bottom = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         MupaArtworkBox(
             artworkUrl = release.artworkUrl,
             contentDescription = release.title,
-            size = 136.dp,
-            shape = MupaRadii.ArtworkMedium,
+            size = 152.dp,
+            shape = MupaAppleCleanTokens.ShelfArtworkShape,
         )
         Column(
             modifier = Modifier.padding(horizontal = 2.dp),
@@ -569,7 +564,7 @@ internal fun ReleaseCardCompact(
         ) {
             Text(
                 text = release.title,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -599,8 +594,8 @@ internal fun ArtistAvatarTile(
 ) {
     Column(
         modifier = Modifier
-            .width(88.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .width(90.dp)
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 2.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -609,7 +604,7 @@ internal fun ArtistAvatarTile(
         MupaArtworkBox(
             artworkUrl = artist.artworkUrl,
             contentDescription = artist.name,
-            size = 72.dp,
+            size = 76.dp,
             shape = CircleShape,
         )
         Text(
@@ -626,48 +621,54 @@ internal fun ArtistAvatarTile(
 internal fun ArtistListRow(
     artist: Artist,
     onClick: () -> Unit,
+    showHairlineDivider: Boolean = true,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MupaRadii.ArtworkMedium)
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        MupaArtworkBox(
-            artworkUrl = artist.artworkUrl,
-            contentDescription = artist.name,
-            size = 54.dp,
-            shape = CircleShape,
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onClick)
+                .padding(vertical = 9.dp, horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = artist.name,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            MupaArtworkBox(
+                artworkUrl = artist.artworkUrl,
+                contentDescription = artist.name,
+                size = 54.dp,
+                shape = CircleShape,
             )
-            Text(
-                text = artist.genre?.takeIf { it.isNotBlank() }?.let {
-                    mupaTr(id = "Artis · $it", en = "Artist · $it", zh = "艺人 · $it")
-                } ?: mupaTr(id = "Artis", en = "Artist", zh = "艺人"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = artist.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = artist.genre?.takeIf { it.isNotBlank() }?.let {
+                        mupaTr(id = "Artis · $it", en = "Artist · $it", zh = "艺人 · $it")
+                    } ?: mupaTr(id = "Artis", en = "Artist", zh = "艺人"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
             )
         }
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (showHairlineDivider) {
+            MupaHairlineDivider(startIndent = 70.dp)
+        }
     }
 }
 
@@ -675,55 +676,61 @@ internal fun ArtistListRow(
 internal fun ReleaseListRow(
     release: CatalogRelease,
     onClick: () -> Unit,
+    showHairlineDivider: Boolean = true,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MupaRadii.ArtworkMedium)
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        MupaArtworkBox(
-            artworkUrl = release.artworkUrl,
-            contentDescription = release.title,
-            size = 56.dp,
-            shape = RoundedCornerShape(10.dp),
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onClick)
+                .padding(vertical = 9.dp, horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = release.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            MupaArtworkBox(
+                artworkUrl = release.artworkUrl,
+                contentDescription = release.title,
+                size = 56.dp,
+                shape = RoundedCornerShape(12.dp),
             )
-            val sub = buildString {
-                append(release.artistName)
-                append(" · ")
-                append(release.releaseType)
-                if (!release.releaseYear.isNullOrBlank()) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = release.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val sub = buildString {
+                    append(release.artistName)
                     append(" · ")
-                    append(release.releaseYear)
+                    append(release.releaseType)
+                    if (!release.releaseYear.isNullOrBlank()) {
+                        append(" · ")
+                        append(release.releaseYear)
+                    }
                 }
+                Text(
+                    text = sub,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            Text(
-                text = sub,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
             )
         }
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (showHairlineDivider) {
+            MupaHairlineDivider(startIndent = 72.dp)
+        }
     }
 }
 
@@ -815,22 +822,18 @@ internal fun SearchArtistDetailView(
                         ),
                 )
 
-                // Tombol kembali mengambang di kiri atas
-                IconButton(
+                // Tombol kembali kaca mengambang di kiri atas
+                MupaGlassIconButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = mupaTr(id = "Kembali ke pencarian", en = "Back to search", zh = "返回搜索"),
                     onClick = onBack,
+                    size = 42.dp,
+                    iconSize = 20.dp,
+                    onDarkOverlay = true,
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(start = 12.dp, top = contentPadding.calculateTopPadding() + 4.dp)
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.42f)),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = mupaTr(id = "Kembali ke pencarian", en = "Back to search", zh = "返回搜索"),
-                        tint = MupaPalette.LogoCream,
-                    )
-                }
+                        .padding(start = 14.dp, top = contentPadding.calculateTopPadding() + 6.dp),
+                )
 
                 // Identitas Artis & Tombol Aksi di bawah banner
                 Column(
@@ -905,7 +908,7 @@ internal fun SearchArtistDetailView(
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        MupaFilterChip(
+                        MupaAppleTonalPill(
                             label = if (isFollowed) {
                                 mupaTr(id = "Diikuti", en = "Following", zh = "已关注")
                             } else {
@@ -916,24 +919,19 @@ internal fun SearchArtistDetailView(
                             onClick = onToggleFollow,
                         )
                         if (topTracks.isNotEmpty()) {
-                            IconButton(
+                            MupaGlassIconButton(
+                                icon = Icons.Rounded.DownloadForOffline,
+                                contentDescription = mupaTr(
+                                    id = "Unduh semua lagu ${artist.name}",
+                                    en = "Download all ${artist.name} songs",
+                                    zh = "下载 ${artist.name} 的全部歌曲",
+                                ),
                                 onClick = onDownloadAll,
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DownloadForOffline,
-                                    contentDescription = mupaTr(
-                                        id = "Unduh semua lagu ${artist.name}",
-                                        en = "Download all ${artist.name} songs",
-                                        zh = "下载 ${artist.name} 的全部歌曲",
-                                    ),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
+                                size = 40.dp,
+                                iconSize = 20.dp,
+                                onDarkOverlay = true,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
                         }
                     }
                 }
@@ -997,17 +995,21 @@ internal fun SearchArtistDetailView(
                 key = { _, track -> "art_trk_${track.id}" },
             ) { idx, track ->
                 val display = TrackDisplayRules.formatTrack(track, stripArtistName)
-                MupaRankedTrackRow(
-                    rank = idx + 1,
-                    title = display.title,
-                    subtitle = display.subtitle,
-                    artworkUrl = track.artworkUrl,
-                    trailingMeta = display.durationText,
-                    isPlaying = track.id == currentPlayingTrackId,
-                    onClick = { onPlayTrack(topTracks, idx) },
-                    onMoreClick = { onTrackMore(track) },
-                    modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
-                )
+                Column(modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal)) {
+                    MupaRankedTrackRow(
+                        rank = idx + 1,
+                        title = display.title,
+                        subtitle = display.subtitle,
+                        artworkUrl = track.artworkUrl,
+                        trailingMeta = display.durationText,
+                        isPlaying = track.id == currentPlayingTrackId,
+                        onClick = { onPlayTrack(topTracks, idx) },
+                        onMoreClick = { onTrackMore(track) },
+                    )
+                    if (idx < visibleTracks.lastIndex) {
+                        MupaHairlineDivider(startIndent = 86.dp)
+                    }
+                }
             }
         }
 
@@ -1025,6 +1027,7 @@ internal fun SearchArtistDetailView(
                             en = "${releases.size} official albums, EPs & singles",
                             zh = "${releases.size} 张官方专辑、EP 与单曲",
                         ),
+                        showChevron = true,
                     )
                     MupaChipRow {
                         listOf(
@@ -1032,7 +1035,7 @@ internal fun SearchArtistDetailView(
                             mupaTr(id = "Album", en = "Albums", zh = "专辑"),
                             mupaTr(id = "Single & EP", en = "Singles & EPs", zh = "单曲与 EP"),
                         ).forEachIndexed { idx, label ->
-                            MupaFilterChip(
+                            MupaAppleTonalPill(
                                 label = label,
                                 selected = releaseFilter == idx,
                                 onClick = { releaseFilter = idx },
@@ -1068,6 +1071,7 @@ internal fun SearchArtistDetailView(
                         en = "Fans of ${artist.name} also listen to",
                         zh = "${artist.name} 的听众也在听",
                     ),
+                    showChevron = true,
                     modifier = Modifier
                         .padding(horizontal = MupaSpacing.ScreenHorizontal)
                         .padding(top = 8.dp),
@@ -1123,15 +1127,15 @@ internal fun SearchReleaseDetailView(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = mupaTr(id = "Kembali", en = "Back", zh = "返回"),
-                        tint = MaterialTheme.colorScheme.onBackground,
-                    )
-                }
+                MupaGlassIconButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = mupaTr(id = "Kembali", en = "Back", zh = "返回"),
+                    onClick = onBack,
+                    size = 40.dp,
+                    iconSize = 20.dp,
+                )
                 Text(
                     text = release.releaseType,
                     style = MaterialTheme.typography.titleMedium,
@@ -1151,9 +1155,8 @@ internal fun SearchReleaseDetailView(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(MupaRadii.ArtworkLarge)
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.ArtworkLarge)
+                    .clip(MupaAppleCleanTokens.TonalCardShape)
+                    .background(mupaAppleTonalFill())
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -1165,7 +1168,7 @@ internal fun SearchReleaseDetailView(
                         artworkUrl = release.artworkUrl,
                         contentDescription = release.title,
                         size = 96.dp,
-                        shape = MupaRadii.ArtworkMedium,
+                        shape = MupaAppleCleanTokens.ShelfArtworkShape,
                     )
                     Column(
                         modifier = Modifier.weight(1f),
@@ -1227,24 +1230,18 @@ internal fun SearchReleaseDetailView(
                             onClick = { onPlayShuffled(tracks) },
                             modifier = Modifier.weight(1f),
                         )
-                        IconButton(
+                        MupaGlassIconButton(
+                            icon = Icons.Rounded.DownloadForOffline,
+                            contentDescription = mupaTr(
+                                id = "Unduh semua lagu album",
+                                en = "Download all album songs",
+                                zh = "下载专辑全部歌曲",
+                            ),
                             onClick = onDownloadAll,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DownloadForOffline,
-                                contentDescription = mupaTr(
-                                    id = "Unduh semua lagu album",
-                                    en = "Download all album songs",
-                                    zh = "下载专辑全部歌曲",
-                                ),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
+                            size = 44.dp,
+                            iconSize = 22.dp,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
                     }
                 }
             }
@@ -1278,6 +1275,7 @@ internal fun SearchReleaseDetailView(
                     isPlaying = track.id == currentPlayingTrackId,
                     onClick = { onPlayAll(tracks, idx) },
                     onMoreClick = { onTrackMore(track) },
+                    showHairlineDivider = idx < tracks.lastIndex,
                 )
             }
         }

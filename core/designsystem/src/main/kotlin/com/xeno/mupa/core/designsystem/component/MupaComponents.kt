@@ -59,6 +59,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AddToQueue
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Cloud
@@ -246,6 +247,7 @@ fun MupaSectionHeader(
     actionText: String? = null,
     onActionClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    showChevron: Boolean = false,
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -256,13 +258,26 @@ fun MupaSectionHeader(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MupaAppleCleanTokens.SectionTitleStyle,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (showChevron) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
@@ -280,9 +295,9 @@ fun MupaSectionHeader(
 }
 
 /**
- * Kartu cover shelf 148dp (perbaikan B2):
- * - Clip HANYA pada kotak cover 16dp, TIDAK pada teks judul/subjudul.
- * - Lebar teks = lebar kartu (148dp), 1 baris Ellipsis.End tanpa fade/mask horizontal.
+ * Kartu cover shelf 158dp Apple-Clean (borderless, sudut 14dp):
+ * - Clip HANYA pada kotak cover, TIDAK pada teks judul/subjudul.
+ * - Lebar teks = lebar kartu, 1 baris Ellipsis.End tanpa fade/mask horizontal.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -292,7 +307,7 @@ fun MupaCoverCard(
     artworkUrl: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 148.dp,
+    size: Dp = MupaAppleCleanTokens.ShelfArtworkSize,
     onLongClick: (() -> Unit)? = null,
 ) {
     val cardInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
@@ -318,7 +333,7 @@ fun MupaCoverCard(
             artworkUrl = artworkUrl,
             contentDescription = title,
             size = size,
-            shape = MupaRadii.ArtworkMedium,
+            shape = MupaAppleCleanTokens.ShelfArtworkShape,
             iconSize = 36.dp,
         )
         Column(
@@ -327,7 +342,9 @@ fun MupaCoverCard(
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                ),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -344,9 +361,9 @@ fun MupaCoverCard(
 }
 
 /**
- * Baris lagu standar Mupa Calm (perbaikan B4 & B5):
- * - Cover 48dp radius 12dp, 2 baris teks, durasi angka tabular (disembunyikan jika null).
- * - Baris yang sedang diputar: judul koral + indikator batang animasi sederhana (tanpa overshoot).
+ * Baris lagu standar Mupa Apple-Clean:
+ * - Cover 48dp radius 8–10dp (borderless), 2 baris teks, durasi angka tabular, opsional hairline inset 0.5dp.
+ * - Baris yang sedang diputar: judul aksen + indikator batang animasi sederhana (tanpa overshoot).
  */
 @Composable
 fun MupaTrackRow(
@@ -360,84 +377,91 @@ fun MupaTrackRow(
     onSwipePlayNext: (() -> Unit)? = null,
     onSwipeAddToQueue: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    showHairlineDivider: Boolean = false,
+    artworkShape: Shape = MupaAppleCleanTokens.RowArtworkShape,
 ) {
     val hasSwipeActions = onSwipePlayNext != null || onSwipeAddToQueue != null
     val rowContent: @Composable (Modifier) -> Unit = { rowModifier ->
         val rowInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-        Row(
-            modifier = rowModifier
-                .fillMaxWidth()
-                .heightIn(min = 64.dp)
-                .mupaTactilePress(rowInteraction, pressedScale = 0.985f)
-                .clip(MupaRadii.ArtworkMedium)
-                .clickable(
-                    interactionSource = rowInteraction,
-                    indication = androidx.compose.foundation.LocalIndication.current,
-                    onClick = onClick,
-                )
-                .padding(horizontal = 4.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            MupaArtworkBox(
-                artworkUrl = artworkUrl,
-                contentDescription = title,
-                size = 48.dp,
-                shape = MupaRadii.ArtworkSmall,
-                iconSize = 20.dp,
-            )
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+        Column(modifier = rowModifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 62.dp)
+                    .mupaTactilePress(rowInteraction, pressedScale = 0.985f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(
+                        interactionSource = rowInteraction,
+                        indication = androidx.compose.foundation.LocalIndication.current,
+                        onClick = onClick,
+                    )
+                    .padding(horizontal = 4.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                MupaArtworkBox(
+                    artworkUrl = artworkUrl,
+                    contentDescription = title,
+                    size = 48.dp,
+                    shape = artworkShape,
+                    iconSize = 20.dp,
+                )
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    if (isPlaying) {
-                        MupaActiveTrackMicroEq(tint = MaterialTheme.colorScheme.primary)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (isPlaying) {
+                            MupaActiveTrackMicroEq(tint = MaterialTheme.colorScheme.primary)
+                        }
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
 
-            if (!durationText.isNullOrBlank()) {
-                Text(
-                    text = durationText,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFeatureSettings = TABULAR_NUMS_FEATURE,
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
-
-            if (onMoreClick != null) {
-                IconButton(
-                    onClick = onMoreClick,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = com.xeno.mupa.core.designsystem.theme.mupaTr("Opsi lainnya untuk $title", "More options for $title", "$title 的更多选项"),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
+                if (!durationText.isNullOrBlank()) {
+                    Text(
+                        text = durationText,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                     )
                 }
+
+                if (onMoreClick != null) {
+                    IconButton(
+                        onClick = onMoreClick,
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = com.xeno.mupa.core.designsystem.theme.mupaTr("Opsi lainnya untuk $title", "More options for $title", "$title 的更多选项"),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+            if (showHairlineDivider) {
+                MupaHairlineDivider(startIndent = 64.dp)
             }
         }
     }
@@ -797,16 +821,22 @@ fun MupaSourceSwitch(
     val haptics = LocalMupaHaptics.current
     val density = LocalDensity.current
 
-    val containerBg = if (onDarkOverlay) {
-        MupaPalette.Background.copy(alpha = 0.62f)
-    } else {
-        MaterialTheme.colorScheme.surfaceContainer
-    }
-    val containerBorder = if (onDarkOverlay) {
+    val containerTop = if (onDarkOverlay) {
         Color.White.copy(alpha = 0.22f)
     } else {
-        MaterialTheme.colorScheme.outlineVariant
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f)
     }
+    val containerBottom = if (onDarkOverlay) {
+        Color.White.copy(alpha = 0.10f)
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.055f)
+    }
+    val containerBorderTop = if (onDarkOverlay) {
+        Color.White.copy(alpha = 0.44f)
+    } else {
+        Color.White.copy(alpha = 0.20f)
+    }
+    val containerBorderBottom = Color.White.copy(alpha = if (onDarkOverlay) 0.10f else 0.04f)
     val selectedIndex = if (activeSource == AudioSourceType.STREAMING) 0 else 1
     val dragPhysics = rememberMupaLiquidDragPhysics(
         initialValue = selectedIndex.toFloat(),
@@ -830,8 +860,18 @@ fun MupaSourceSwitch(
         modifier = modifier
             .testTag("mupa_source_switch")
             .clip(CircleShape)
-            .background(containerBg)
-            .border(1.dp, containerBorder, CircleShape)
+            .drawBehind {
+                val r = size.height / 2f
+                drawRoundRect(
+                    brush = Brush.verticalGradient(listOf(containerTop, containerBottom)),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
+                )
+                drawRoundRect(
+                    brush = Brush.verticalGradient(listOf(containerBorderTop, containerBorderBottom)),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
+                    style = Stroke(width = 0.65.dp.toPx()),
+                )
+            }
             .pointerInput(travelPx) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -989,29 +1029,25 @@ fun MupaFilterChip(
     leadingIcon: ImageVector? = null,
     modifier: Modifier = Modifier,
 ) {
+    val unselectedBg = mupaAppleTonalFill()
     val bg by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else unselectedBg,
         animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs),
         label = "chipBg_$label",
     )
     val fg by animateColorAsState(
-        targetValue = if (selected) MupaPalette.LogoCharcoal else MaterialTheme.colorScheme.onSurface,
+        targetValue = if (selected) MupaPalette.LogoCharcoal else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
         animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs),
         label = "chipFg_$label",
     )
     Row(
         modifier = modifier
-            .heightIn(min = 38.dp)
+            .heightIn(min = 36.dp)
             .clip(MupaRadii.Pill)
             .background(bg)
-            .border(
-                width = 1.dp,
-                color = if (selected) Color.Transparent else MaterialTheme.colorScheme.outlineVariant,
-                shape = MupaRadii.Pill,
-            )
             .semantics { this.selected = selected }
             .clickable(role = Role.Checkbox, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {

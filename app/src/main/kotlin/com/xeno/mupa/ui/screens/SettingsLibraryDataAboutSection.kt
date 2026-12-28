@@ -112,6 +112,8 @@ import coil3.request.crossfade
 import com.xeno.mupa.BuildConfig
 import java.io.File
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
+import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
 import com.xeno.mupa.core.designsystem.component.MupaBrandMark
 import com.xeno.mupa.core.designsystem.component.MupaFilterChip
@@ -298,7 +300,7 @@ internal fun LazyListScope.settingsLibraryDataAboutItems(
                             },
                         )
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    MupaHairlineDivider(startIndent = 16.dp)
                 }
                 SettingsActionRow(
                     icon = Icons.Rounded.CloudSync,
@@ -316,13 +318,12 @@ internal fun LazyListScope.settingsLibraryDataAboutItems(
                             color = Color(0xFF34D399),
                             modifier = Modifier
                                 .clip(MupaRadii.Pill)
-                                .background(Color(0xFF1DB954).copy(alpha = 0.14f))
-                                .border(1.dp, Color(0xFF34D399).copy(alpha = 0.38f), MupaRadii.Pill)
+                                .background(Color(0xFF1DB954).copy(alpha = 0.16f))
                                 .padding(horizontal = 11.dp, vertical = 5.dp),
                         )
                     },
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 val isLbConnected = preferences.listenBrainzToken.isNotBlank() && preferences.listenBrainzUsername.isNotBlank()
                 SettingsActionRow(
@@ -357,7 +358,7 @@ internal fun LazyListScope.settingsLibraryDataAboutItems(
                     },
                 )
                 if (isLbConnected) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    MupaHairlineDivider(startIndent = 16.dp)
                     MupaSettingRow(
                         title = mupaTr("Scrobble Otomatis ke ListenBrainz", "Auto-Scrobble to ListenBrainz", "自动同步到 ListenBrainz"),
                         subtitle = mupaTr(
@@ -369,7 +370,7 @@ internal fun LazyListScope.settingsLibraryDataAboutItems(
                         onCheckedChange = onListenBrainzScrobbleChange,
                     )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 val spCtx = LocalContext.current
                 androidx.compose.runtime.LaunchedEffect(spCtx) {
@@ -388,7 +389,7 @@ internal fun LazyListScope.settingsLibraryDataAboutItems(
                         com.xeno.mupa.ui.spotify.MupaSpotifyUiPrefs.setShowHeaderButton(spCtx, visible)
                     },
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 val regionDisplayName = localizedRegionLabel(preferences.searchRegion)
                 SettingsActionRow(
@@ -412,7 +413,7 @@ internal fun LazyListScope.settingsLibraryDataAboutItems(
                         )
                     },
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 MupaSettingRow(
                     title = mupaTr("Hapus Nama Artis dari Judul", "Strip Artist Name from Title", "从标题移除歌手名"),
@@ -424,7 +425,7 @@ internal fun LazyListScope.settingsLibraryDataAboutItems(
                     checked = preferences.stripArtistName,
                     onCheckedChange = onStripArtistNameChange,
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 SettingsActionRow(
                     icon = Icons.Rounded.Folder,
@@ -485,16 +486,10 @@ internal fun LazyListScope.settingsLibraryDataAboutItems(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(
-                            if (isSaverEffective) saverBlue.copy(alpha = 0.12f)
-                            else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.52f),
-                        )
-                        .border(
-                            1.dp,
-                            if (isSaverEffective) saverBlue.copy(alpha = 0.42f)
-                            else MaterialTheme.colorScheme.outlineVariant,
-                            RoundedCornerShape(14.dp),
+                            if (isSaverEffective) saverBlue.copy(alpha = 0.14f)
+                            else mupaAppleTonalFill(strong = true),
                         )
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -612,7 +607,7 @@ internal fun LazyListScope.settingsLibraryDataAboutItems(
                     },
                 )
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -650,7 +645,7 @@ internal fun LazyListScope.settingsLibraryDataAboutItems(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 // v7.0.0 Self-Healing Artwork & Metadata Repair (1-tap)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -692,12 +687,12 @@ internal fun LazyListScope.settingsLibraryDataAboutItems(
                     )
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 // v7.3.7 Sumber Lirik Tambahan (Resource) permanen -> muncul di Sumber Lirik pemutar
                 MupaLyricsResourcesSection(themePrimary = themePrimary)
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 // v2.9 Offline Cache Manager per Kategori (Audio vs Sampul & Lirik)
                 var dataAudioCacheBytes by remember { mutableStateOf(0L) }
@@ -804,13 +799,13 @@ internal fun LazyListScope.settingsLibraryDataAboutItems(
                         )
                     }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 MupaGitHubUpdateBlock(
                     themePrimary = themePrimary,
                     themePrimaryTint = themePrimaryTint,
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MupaHairlineDivider(startIndent = 16.dp)
 
                 SettingsActionRow(
                     icon = Icons.Rounded.Gavel,
@@ -832,7 +827,7 @@ internal fun LazyListScope.settingsLibraryDataAboutItems(
                 )
 
                 if (preferences.mupaEngineHiddenInSettings) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    MupaHairlineDivider(startIndent = 16.dp)
                     SettingsActionRow(
                         icon = Icons.Rounded.Bolt,
                         title = mupaTr("Tampilkan MupaEngine", "Show MupaEngine", "显示 MupaEngine"),

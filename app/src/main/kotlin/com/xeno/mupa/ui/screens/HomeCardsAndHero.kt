@@ -106,7 +106,11 @@ import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.request.crossfade
 import coil3.toBitmap
+import com.xeno.mupa.core.designsystem.component.MupaAppleCleanTokens
+import com.xeno.mupa.core.designsystem.component.MupaAppleGlassPill
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
+import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
 import com.xeno.mupa.core.designsystem.component.MupaChipRow
@@ -174,14 +178,19 @@ internal fun HomeQuickAccessGrid(
     modifier: Modifier = Modifier,
 ) {
     val rows = remember(tracks) { tracks.chunked(2) }
+    val tileShape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+    val artShape = androidx.compose.foundation.shape.RoundedCornerShape(
+        topStart = 12.dp,
+        bottomStart = 12.dp,
+    )
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         rows.forEachIndexed { rowIdx, pair ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 pair.forEachIndexed { colIdx, track ->
                     val globalIdx = rowIdx * 2 + colIdx
@@ -189,35 +198,27 @@ internal fun HomeQuickAccessGrid(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .height(54.dp)
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
-                            .border(
-                                1.dp,
-                                Color.White.copy(alpha = 0.08f),
-                                androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-                            )
+                            .height(58.dp)
+                            .clip(tileShape)
+                            .background(mupaAppleTonalFill())
                             .combinedClickable(
                                 onClick = { onPlay(globalIdx, track) },
                                 onLongClick = { onLongClick(track) },
                             )
-                            .padding(end = 10.dp),
+                            .padding(end = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         MupaArtworkBox(
                             artworkUrl = track.artworkUrl,
                             contentDescription = disp.title,
-                            size = 54.dp,
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(
-                                topStart = 12.dp,
-                                bottomStart = 12.dp,
-                            ),
+                            size = 58.dp,
+                            shape = artShape,
                             iconSize = 20.dp,
                         )
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
                                 text = disp.title,
@@ -262,15 +263,14 @@ internal fun HomeDailyMixMosaicCard(
     }
     val (accent, deepTint) = accentPalette
     val arts = mix.coverArtworkUrls
-    val cardShape = MupaRadii.ArtworkLarge
+    val cardShape = MupaAppleCleanTokens.ShelfArtworkShape
 
     Box(
         modifier = Modifier
-            .width(172.dp)
-            .height(210.dp)
+            .width(168.dp)
+            .height(206.dp)
             .clip(cardShape)
             .background(deepTint)
-            .border(1.dp, accent.copy(alpha = 0.42f), cardShape)
             .clickable(onClick = onClick),
     ) {
         // 2x2 Mosaic Cover Collage (atau 2-split / 1-cover fallback)
@@ -314,15 +314,14 @@ internal fun HomeDailyMixMosaicCard(
                 ),
         )
 
-        // Badge nomor mix di kiri atas
-        Box(
+        // Badge nomor mix kaca halus di kiri atas (borderless iOS 26)
+        MupaAppleGlassPill(
+            onDarkOverlay = true,
+            minHeight = 24.dp,
+            horizontalPadding = 9.dp,
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(10.dp)
-                .clip(MupaRadii.Pill)
-                .background(Color.Black.copy(alpha = 0.52f))
-                .border(0.8.dp, accent.copy(alpha = 0.75f), MupaRadii.Pill)
-                .padding(horizontal = 8.dp, vertical = 3.dp),
+                .padding(10.dp),
         ) {
             Text(
                 text = "MIX 0${index + 1}",
@@ -359,20 +358,14 @@ internal fun HomeDailyMixMosaicCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(accent),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = mupaTr(id = "Putar ${mix.title}", en = "Play ${mix.title}", zh = "播放 ${mix.title}"),
-                    tint = Color.Black,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+            MupaGlassIconButton(
+                icon = Icons.Rounded.PlayArrow,
+                contentDescription = mupaTr(id = "Putar ${mix.title}", en = "Play ${mix.title}", zh = "播放 ${mix.title}"),
+                onClick = onClick,
+                size = 36.dp,
+                iconSize = 20.dp,
+                onDarkOverlay = true,
+            )
         }
     }
 }
@@ -416,7 +409,8 @@ internal fun HomeNoInternetNotice(
 ) {
     Column(
         modifier = modifier
-            .mupaThemeCardSurface(shape = MupaRadii.ArtworkLarge)
+            .clip(MupaAppleCleanTokens.TonalCardShape)
+            .background(mupaAppleTonalFill())
             .padding(horizontal = 20.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -440,8 +434,7 @@ internal fun HomeNoInternetNotice(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFEF4444).copy(alpha = 0.14f))
-                        .border(1.dp, Color(0xFFF87171).copy(alpha = 0.34f), CircleShape),
+                        .background(Color(0xFFEF4444).copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -497,14 +490,10 @@ internal fun HomeNoInternetNotice(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Box(
-                modifier = Modifier
-                    .clip(MupaRadii.Pill)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
-                    .clickable(onClick = onRetry)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                contentAlignment = Alignment.Center,
+            MupaAppleGlassPill(
+                minHeight = 40.dp,
+                horizontalPadding = 16.dp,
+                onClick = onRetry,
             ) {
                 Text(
                     text = mupaTr(id = "Coba Lagi", en = "Try Again", zh = "重试"),
@@ -1125,31 +1114,41 @@ internal fun HomeEdgeToEdgeHeroCarousel(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            MupaPrimaryButton(
-                                text = mupaTr(id = "Putar", en = "Play", zh = "播放"),
-                                icon = Icons.Rounded.PlayArrow,
+                            MupaAppleGlassPill(
+                                onDarkOverlay = true,
+                                minHeight = 46.dp,
+                                horizontalPadding = 20.dp,
                                 onClick = { onPlayPage(page) },
-                            )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                                Text(
+                                    text = mupaTr(id = "Putar", en = "Play", zh = "播放"),
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                    ),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                )
+                            }
                             if (page.canReshuffle) {
-                                IconButton(
+                                MupaGlassIconButton(
+                                    icon = Icons.Rounded.Refresh,
+                                    contentDescription = mupaTr(
+                                        id = "Racik ulang Mix Mupa",
+                                        en = "Remix Mupa Mix",
+                                        zh = "重新生成 Mupa 混音",
+                                    ),
                                     onClick = onReshuffleMix,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .background(MupaPalette.Background.copy(alpha = 0.65f))
-                                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = mupaTr(
-                                            id = "Racik ulang Mix Mupa",
-                                            en = "Remix Mupa Mix",
-                                            zh = "重新生成 Mupa 混音",
-                                        ),
-                                        tint = MupaPalette.TextPrimary,
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                }
+                                    size = 46.dp,
+                                    iconSize = 21.dp,
+                                    onDarkOverlay = true,
+                                )
                             }
                         }
 

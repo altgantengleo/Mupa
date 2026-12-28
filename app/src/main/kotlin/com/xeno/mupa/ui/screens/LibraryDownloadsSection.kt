@@ -1,198 +1,72 @@
 package com.xeno.mupa.ui.screens
 
-import android.net.Uri
-import com.xeno.mupa.core.designsystem.theme.paletteSpec
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import android.content.Context
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CloudSync
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.DownloadForOffline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FlightTakeoff
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.ViewAgenda
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextAlign
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.xeno.mupa.core.model.Artist
-import com.xeno.mupa.core.model.QueueSource
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.Saver
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
+import com.xeno.mupa.core.designsystem.component.MupaAppleActionButton
+import com.xeno.mupa.core.designsystem.component.MupaAppleCleanTokens
+import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
+import com.xeno.mupa.core.designsystem.component.MupaAppleTonalSurface
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
-import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
-import com.xeno.mupa.core.designsystem.component.MupaChipRow
-import com.xeno.mupa.core.designsystem.component.MupaCollageCover
 import com.xeno.mupa.core.designsystem.component.MupaEmptyState
-import com.xeno.mupa.core.designsystem.component.MupaErrorState
-import com.xeno.mupa.core.designsystem.component.MupaFilterChip
-import com.xeno.mupa.core.designsystem.component.MupaFilterSheet
-import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
-import com.xeno.mupa.core.designsystem.component.MupaSecondaryButton
-import com.xeno.mupa.core.designsystem.component.MupaSectionHeader
-import com.xeno.mupa.core.designsystem.component.MupaSegmentedTabs
-import com.xeno.mupa.core.designsystem.component.MupaSourceSwitch
+import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
+import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
 import com.xeno.mupa.core.designsystem.component.MupaTextButton
-import com.xeno.mupa.core.designsystem.component.MupaTrackContextSheet
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
-import com.xeno.mupa.core.designsystem.component.MupaTrackRowSkeleton
-import com.xeno.mupa.core.designsystem.theme.MupaMotion
+import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
-import com.xeno.mupa.core.designsystem.theme.MupaSpacing
 import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
 import com.xeno.mupa.core.designsystem.theme.mupaTr
-import com.xeno.mupa.core.domain.ArtistRepository
-import com.xeno.mupa.core.domain.MusicSource
-import com.xeno.mupa.core.domain.PreferencesRepository
+import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.QueueSource
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
-import com.xeno.mupa.data.favorites.FavoritesRepository
-import com.xeno.mupa.data.local.LocalImportProgress
-import com.xeno.mupa.data.local.LocalLibraryRepository
-import com.xeno.mupa.data.local.db.LocalFolderEntity
-import com.xeno.mupa.data.local.db.UserPlaylistEntity
-import com.xeno.mupa.data.offline.ActiveDownloadItem
+import com.xeno.mupa.data.lyrics.LyricsRepository
 import com.xeno.mupa.data.offline.OfflineArtistBucket
-import com.xeno.mupa.data.offline.OfflineArtistGrouping
-import com.xeno.mupa.data.offline.OfflineArtistOriginFilter
-import com.xeno.mupa.data.offline.OfflineDownloadRepository
-import com.xeno.mupa.data.playlists.MupaSavedCollection
+import com.xeno.mupa.data.playlists.AutoOfflinePlaylistPrefs
 import com.xeno.mupa.data.playlists.MupaUserPlaylist
-import com.xeno.mupa.data.playlists.UserPlaylistStore
-import com.xeno.mupa.data.stats.ListeningStatsRepository
-import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
-import com.xeno.mupa.ui.components.MupaAddToPlaylistSheet
-import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-import javax.inject.Inject
-import com.xeno.mupa.core.model.Playlist
-import androidx.compose.foundation.lazy.LazyListScope
+import com.xeno.mupa.ui.components.MiyuPose
+import com.xeno.mupa.ui.components.MupaPoppingMascot
 
 internal fun LazyListScope.libraryDownloadsItems(
     uiState: LibraryUiState,
@@ -203,8 +77,8 @@ internal fun LazyListScope.libraryDownloadsItems(
     downloadsSubTab: Int,
     autoOfflineEnabled: Boolean,
     allKnownPlaylists: List<MupaUserPlaylist>,
-    downloadArtistBuckets: List<com.xeno.mupa.data.offline.OfflineArtistBucket>,
-    libPrefsCtx: android.content.Context,
+    downloadArtistBuckets: List<OfflineArtistBucket>,
+    libPrefsCtx: Context,
     isInlineSearchOpen: Boolean,
     onPlayTrack: (List<Track>, Int) -> Unit,
     onPlayShuffled: ((List<Track>, QueueSource) -> Unit)?,
@@ -229,7 +103,7 @@ internal fun LazyListScope.libraryDownloadsItems(
     val totalDurMins = (totalDurMs / 60_000L).toInt()
     val downloadedLyricsCount = uiState.offlineTracks.count { it.id in uiState.offlineLyricsTrackIds }
     val lyricEligibleOfflineTracks = uiState.offlineTracks.filterNot {
-        com.xeno.mupa.data.lyrics.LyricsRepository.isNoLyricsTrack(it.title, it.artistName)
+        LyricsRepository.isNoLyricsTrack(it.title, it.artistName)
     }
     val missingLyricsCount = lyricEligibleOfflineTracks.count { it.id !in uiState.offlineLyricsTrackIds }
     val filteredOffline = run {
@@ -273,23 +147,22 @@ internal fun LazyListScope.libraryDownloadsItems(
             )
         }
     } else {
-        // Hero Ringkasan Unduhan Offline
+        // Hero Ringkasan Unduhan Offline — borderless tonal iOS 26
         item(key = "lib_downloads_summary") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(MupaRadii.ArtworkLarge)
+                    .clip(MupaAppleCleanTokens.TonalCardShape)
                     .background(
                         Brush.linearGradient(
                             listOf(
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
-                                MaterialTheme.colorScheme.surfaceContainer,
-                                MupaPalette.WarmAmber.copy(alpha = 0.12f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                mupaAppleTonalFill(),
+                                MupaPalette.WarmAmber.copy(alpha = 0.08f),
                             ),
                         ),
                     )
-                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), MupaRadii.ArtworkLarge)
-                    .padding(14.dp),
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
@@ -355,20 +228,16 @@ internal fun LazyListScope.libraryDownloadsItems(
                         )
                     }
                     if (uiState.offlineTracks.isNotEmpty()) {
-                        IconButton(
-                            onClick = { onOpenClearDownloadsDialog() },
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = mupaTr(
-                                    id = "Hapus semua unduhan",
-                                    en = "Delete all downloads",
-                                    zh = "删除全部下载",
-                                ),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        MupaGlassIconButton(
+                            icon = Icons.Rounded.DeleteOutline,
+                            contentDescription = mupaTr(
+                                id = "Hapus semua unduhan",
+                                en = "Delete all downloads",
+                                zh = "删除全部下载",
+                            ),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            onClick = onOpenClearDownloadsDialog,
+                        )
                     }
                 }
 
@@ -377,15 +246,17 @@ internal fun LazyListScope.libraryDownloadsItems(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        MupaPrimaryButton(
+                        MupaAppleActionButton(
                             text = mupaTr(id = "Putar Semua", en = "Play All", zh = "播放全部"),
                             icon = Icons.Rounded.PlayArrow,
+                            filledPrimary = true,
                             onClick = { onPlayTrack(filteredOffline, 0) },
                             modifier = Modifier.weight(1f),
                         )
-                        MupaSecondaryButton(
+                        MupaAppleActionButton(
                             text = mupaTr(id = "Acak", en = "Shuffle", zh = "随机"),
                             icon = Icons.Rounded.Shuffle,
+                            filledPrimary = false,
                             onClick = {
                                 if (onPlayShuffled != null) {
                                     onPlayShuffled(filteredOffline, QueueSource.Local("Unduhan Offline"))
@@ -402,15 +273,17 @@ internal fun LazyListScope.libraryDownloadsItems(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    MupaSecondaryButton(
-                        text = mupaTr(id = "Unduh Massal", en = "Batch Download", zh = "批量下载"),
-                        icon = Icons.Rounded.DownloadForOffline,
-                        onClick = { onOpenMultiDownloadSheet() },
+                    MupaAppleTonalPill(
+                        label = mupaTr(id = "Unduh Massal", en = "Batch Download", zh = "批量下载"),
+                        selected = false,
+                        leadingIcon = Icons.Rounded.DownloadForOffline,
+                        onClick = onOpenMultiDownloadSheet,
                         modifier = Modifier.weight(1f),
                     )
-                    MupaSecondaryButton(
-                        text = mupaTr(id = "Playlist Offline", en = "Offline Playlist", zh = "离线歌单"),
-                        icon = Icons.Rounded.Add,
+                    MupaAppleTonalPill(
+                        label = mupaTr(id = "Playlist Offline", en = "Offline Playlist", zh = "离线歌单"),
+                        selected = false,
+                        leadingIcon = Icons.Rounded.Add,
                         onClick = {
                             onSetOfflineBuilderInitialName("")
                             onOpenOfflinePlaylistBuilder()
@@ -419,7 +292,7 @@ internal fun LazyListScope.libraryDownloadsItems(
                     )
                 }
 
-                // v5.0.0: Tombol 1-ketuk lengkapi lirik offline untuk lagu unduhan lama yang belum punya lirik
+                // Tombol 1-ketuk lengkapi lirik offline untuk lagu unduhan lama yang belum punya lirik
                 val backfill = uiState.lyricsBackfillProgress
                 if (backfill != null) {
                     Row(
@@ -445,15 +318,10 @@ internal fun LazyListScope.libraryDownloadsItems(
                 } else if (missingLyricsCount > 0) {
                     Row(
                         modifier = Modifier
-                            .clip(MupaRadii.Pill)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-                            .border(
-                                1.dp,
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.32f),
-                                MupaRadii.Pill,
-                            )
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
                             .clickable { onDownloadMissingOfflineLyrics(lyricEligibleOfflineTracks) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -461,7 +329,7 @@ internal fun LazyListScope.libraryDownloadsItems(
                             imageVector = Icons.Rounded.Lyrics,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp),
+                            modifier = Modifier.size(15.dp),
                         )
                         Text(
                             text = mupaTr(
@@ -495,65 +363,67 @@ internal fun LazyListScope.libraryDownloadsItems(
                 key = { "dl_act_${it.track.id}" },
             ) { item ->
                 val pct = (item.progress * 100f).toInt().coerceIn(1, 99)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(MupaRadii.ArtworkMedium)
-                        .background(MaterialTheme.colorScheme.surfaceContainer)
-                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f), MupaRadii.ArtworkMedium)
-                        .padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                MupaAppleTonalSurface(
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    MupaArtworkBox(
-                        artworkUrl = item.track.artworkUrl,
-                        contentDescription = item.track.title,
-                        size = 44.dp,
-                        shape = MupaRadii.ArtworkSmall,
-                    )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = item.track.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = "$pct%",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontFeatureSettings = TABULAR_NUMS_FEATURE,
-                                ),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        MupaArtworkBox(
+                            artworkUrl = item.track.artworkUrl,
+                            contentDescription = item.track.title,
+                            size = 44.dp,
+                            shape = MupaAppleCleanTokens.RowArtworkShape,
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = item.track.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = "$pct%",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = TABULAR_NUMS_FEATURE,
+                                    ),
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { item.progress.coerceIn(0.03f, 0.99f) },
                                 color = MaterialTheme.colorScheme.primary,
+                                trackColor = mupaAppleTonalFill(strong = true),
+                                modifier = Modifier.fillMaxWidth().height(5.dp).clip(MupaRadii.Pill),
                             )
                         }
-                        LinearProgressIndicator(
-                            progress = { item.progress.coerceIn(0.03f, 0.99f) },
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(MupaRadii.Pill),
-                        )
-                    }
-                    IconButton(
-                        onClick = { onCancelDownload(item.track.id) },
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = mupaTr(
-                                id = "Batalkan unduhan",
-                                en = "Cancel download",
-                                zh = "取消下载",
-                            ),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        IconButton(
+                            onClick = { onCancelDownload(item.track.id) },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = mupaTr(
+                                    id = "Batalkan unduhan",
+                                    en = "Cancel download",
+                                    zh = "取消下载",
+                                ),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -565,7 +435,7 @@ internal fun LazyListScope.libraryDownloadsItems(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(MupaRadii.ArtworkMedium)
+                        .clip(RoundedCornerShape(14.dp))
                         .background(MupaPalette.ErrorContainer.copy(alpha = 0.65f))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -596,51 +466,22 @@ internal fun LazyListScope.libraryDownloadsItems(
             }
         }
 
-        // Kotak Cari Instan di dalam Unduhan Offline (disembunyikan saat pencarian header inline aktif)
+        // Kotak Cari Instan borderless di dalam Unduhan Offline (disembunyikan saat pencarian header inline aktif)
         if (uiState.offlineTracks.size >= 4 && !isInlineSearchOpen) {
             item(key = "lib_downloads_search") {
-                OutlinedTextField(
-                    value = offlineSearchQuery,
-                    onValueChange = { onOfflineSearchQueryChange(it) },
-                    placeholder = {
-                        Text(
-                            mupaTr(
-                                id = "Cari di unduhan offline...",
-                                en = "Search offline downloads...",
-                                zh = "搜索离线下载...",
-                            ),
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                    trailingIcon = if (offlineSearchQuery.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { onOfflineSearchQueryChange("") }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = mupaTr(
-                                        id = "Bersihkan pencarian",
-                                        en = "Clear search",
-                                        zh = "清除搜索",
-                                    ),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    } else null,
-                    singleLine = true,
-                    shape = MupaRadii.Pill,
-                    modifier = Modifier.fillMaxWidth(),
+                LibraryAppleTonalSearchCapsule(
+                    query = offlineSearchQuery,
+                    onQueryChange = onOfflineSearchQueryChange,
+                    placeholder = mupaTr(
+                        id = "Cari di unduhan offline...",
+                        en = "Search offline downloads...",
+                        zh = "搜索离线下载...",
+                    ),
                 )
             }
         }
 
-        // v5.8.0 + v6.1.0 Fix: gabungkan playlist Lokal & Streaming agar playlist yang berisi lagu unduhan TETAP tampil di Mode Ponsel maupun Awan!
+        // Gabungkan playlist Lokal & Streaming agar playlist yang berisi lagu unduhan TETAP tampil di Mode Ponsel maupun Awan
         val qPl = effectiveOfflineQ
         val downloadPlaylists = allKnownPlaylists
             .filter { pl ->
@@ -651,96 +492,107 @@ internal fun LazyListScope.libraryDownloadsItems(
             }
         if (uiState.offlineTracks.isNotEmpty() || downloadPlaylists.isNotEmpty()) {
             item(key = "lib_downloads_subtabs") {
-                MupaSegmentedTabs(
-                    items = listOf(
-                        mupaTr(
-                            id = "Lagu (${filteredOffline.size})",
-                            en = "Songs (${filteredOffline.size})",
-                            zh = "歌曲 (${filteredOffline.size})",
-                        ),
-                        mupaTr(
-                            id = "Artis (${downloadArtistBuckets.size})",
-                            en = "Artists (${downloadArtistBuckets.size})",
-                            zh = "艺人 (${downloadArtistBuckets.size})",
-                        ),
-                        mupaTr(
-                            id = "Playlist (${downloadPlaylists.size})",
-                            en = "Playlists (${downloadPlaylists.size})",
-                            zh = "歌单 (${downloadPlaylists.size})",
-                        ),
+                val subTabLabels = listOf(
+                    mupaTr(
+                        id = "Lagu (${filteredOffline.size})",
+                        en = "Songs (${filteredOffline.size})",
+                        zh = "歌曲 (${filteredOffline.size})",
                     ),
-                    selectedIndex = downloadsSubTab.coerceIn(0, 2),
-                    onSelect = { onDownloadsSubTabChange(it) },
-                    minimal = true,
+                    mupaTr(
+                        id = "Artis (${downloadArtistBuckets.size})",
+                        en = "Artists (${downloadArtistBuckets.size})",
+                        zh = "艺人 (${downloadArtistBuckets.size})",
+                    ),
+                    mupaTr(
+                        id = "Playlist (${downloadPlaylists.size})",
+                        en = "Playlists (${downloadPlaylists.size})",
+                        zh = "歌单 (${downloadPlaylists.size})",
+                    ),
                 )
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    itemsIndexed(subTabLabels) { idx, label ->
+                        MupaAppleTonalPill(
+                            label = label,
+                            selected = downloadsSubTab.coerceIn(0, 2) == idx,
+                            onClick = { onDownloadsSubTabChange(idx) },
+                        )
+                    }
+                }
             }
         }
 
         if (downloadsSubTab == 2) {
             item(key = "lib_downloads_create_playlist_btn") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MupaSecondaryButton(
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MupaAppleActionButton(
                         text = mupaTr(
                             id = "Buat Playlist Offline Manual",
                             en = "Create Manual Offline Playlist",
                             zh = "手动创建离线歌单",
                         ),
                         icon = Icons.Rounded.Add,
+                        filledPrimary = false,
                         onClick = {
                             onSetOfflineBuilderInitialName("")
                             onOpenOfflinePlaylistBuilder()
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Row(
+                    MupaAppleTonalSurface(
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(MupaRadii.ArtworkMedium)
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.ArtworkMedium)
                             .clickable {
-                                com.xeno.mupa.data.playlists.AutoOfflinePlaylistPrefs.setEnabled(
+                                AutoOfflinePlaylistPrefs.setEnabled(
                                     libPrefsCtx,
                                     !autoOfflineEnabled,
                                 )
-                            }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            },
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = mupaTr(
-                                    id = "Playlist Otomatis Offline",
-                                    en = "Auto Offline Playlists",
-                                    zh = "自动离线歌单",
-                                ),
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = mupaTr(
-                                    id = "Favorit Offline & Unduhan Terbaru otomatis",
-                                    en = "Auto Offline Favorites & Recent Downloads",
-                                    zh = "自动生成离线收藏与最近下载",
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = mupaTr(
+                                        id = "Playlist Otomatis Offline",
+                                        en = "Auto Offline Playlists",
+                                        zh = "自动离线歌单",
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = mupaTr(
+                                        id = "Favorit Offline & Unduhan Terbaru otomatis",
+                                        en = "Auto Offline Favorites & Recent Downloads",
+                                        zh = "自动生成离线收藏与最近下载",
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Switch(
+                                checked = autoOfflineEnabled,
+                                onCheckedChange = { enabled ->
+                                    AutoOfflinePlaylistPrefs.setEnabled(
+                                        libPrefsCtx,
+                                        enabled,
+                                    )
+                                },
                             )
                         }
-                        androidx.compose.material3.Switch(
-                            checked = autoOfflineEnabled,
-                            onCheckedChange = { enabled ->
-                                com.xeno.mupa.data.playlists.AutoOfflinePlaylistPrefs.setEnabled(
-                                    libPrefsCtx,
-                                    enabled,
-                                )
-                            },
-                        )
                     }
                 }
             }
@@ -751,8 +603,8 @@ internal fun LazyListScope.libraryDownloadsItems(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        com.xeno.mupa.ui.components.MupaPoppingMascot(
-                            pose = com.xeno.mupa.ui.components.MiyuPose.CHIBI_BOX,
+                        MupaPoppingMascot(
+                            pose = MiyuPose.CHIBI_BOX,
                             size = 118.dp,
                         )
                         MupaEmptyState(
@@ -771,10 +623,10 @@ internal fun LazyListScope.libraryDownloadsItems(
                     }
                 }
             } else {
-                items(
+                itemsIndexed(
                     items = downloadPlaylists,
-                    key = { "dl_pl_${it.id}" },
-                ) { pl ->
+                    key = { _, pl -> "dl_pl_${pl.id}" },
+                ) { idx, pl ->
                     val offlineReadyTracks = pl.tracks.filter {
                         it.sourceType == AudioSourceType.LOCAL || it.id in uiState.offlineTrackIds
                     }
@@ -782,74 +634,74 @@ internal fun LazyListScope.libraryDownloadsItems(
                     val totalCount = pl.tracks.size
                     val coverUrl = pl.customCoverPath
                         ?: pl.tracks.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(MupaRadii.ArtworkMedium)
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .clickable { onOpenPlaylist(pl.id) }
-                            .padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        MupaArtworkBox(
-                            artworkUrl = coverUrl,
-                            contentDescription = pl.name,
-                            size = 50.dp,
-                            shape = MupaRadii.ArtworkSmall,
-                        )
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = pl.name,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onOpenPlaylist(pl.id) }
+                                .padding(horizontal = 4.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            MupaArtworkBox(
+                                artworkUrl = coverUrl,
+                                contentDescription = pl.name,
+                                size = 52.dp,
+                                shape = RoundedCornerShape(10.dp),
                             )
-                            Text(
-                                text = when {
-                                    totalCount == 0 -> mupaTr(
-                                        id = "Playlist kosong",
-                                        en = "Empty playlist",
-                                        zh = "空歌单",
-                                    )
-                                    readyCount == totalCount -> mupaTr(
-                                        id = "$totalCount lagu · 100% Siap Offline",
-                                        en = "$totalCount songs · 100% Ready Offline",
-                                        zh = "$totalCount 首 · 100% 已离线",
-                                    )
-                                    else -> mupaTr(
-                                        id = "$totalCount lagu · $readyCount/$totalCount siap offline",
-                                        en = "$totalCount songs · $readyCount/$totalCount ready offline",
-                                        zh = "$totalCount 首 · $readyCount/$totalCount 已离线",
-                                    )
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (totalCount > 0 && readyCount == totalCount) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        if (offlineReadyTracks.isNotEmpty()) {
-                            IconButton(
-                                onClick = { onPlayTrack(offlineReadyTracks, 0) },
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = pl.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = when {
+                                        totalCount == 0 -> mupaTr(
+                                            id = "Playlist kosong",
+                                            en = "Empty playlist",
+                                            zh = "空歌单",
+                                        )
+                                        readyCount == totalCount -> mupaTr(
+                                            id = "$totalCount lagu · 100% Siap Offline",
+                                            en = "$totalCount songs · 100% Ready Offline",
+                                            zh = "$totalCount 首 · 100% 已离线",
+                                        )
+                                        else -> mupaTr(
+                                            id = "$totalCount lagu · $readyCount/$totalCount siap offline",
+                                            en = "$totalCount songs · $readyCount/$totalCount ready offline",
+                                            zh = "$totalCount 首 · $readyCount/$totalCount 已离线",
+                                        )
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (totalCount > 0 && readyCount == totalCount) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (offlineReadyTracks.isNotEmpty()) {
+                                MupaGlassIconButton(
+                                    icon = Icons.Rounded.PlayArrow,
                                     contentDescription = mupaTr(
                                         id = "Putar playlist",
                                         en = "Play playlist",
                                         zh = "播放歌单",
                                     ),
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(22.dp),
+                                    size = 36.dp,
+                                    onClick = { onPlayTrack(offlineReadyTracks, 0) },
                                 )
                             }
+                        }
+                        if (idx < downloadPlaylists.lastIndex) {
+                            MupaHairlineDivider(startIndent = 68.dp)
                         }
                     }
                 }
@@ -872,10 +724,10 @@ internal fun LazyListScope.libraryDownloadsItems(
                     )
                 }
             } else {
-                items(
+                itemsIndexed(
                     items = downloadArtistBuckets,
-                    key = { "dl_art_${it.artist.id}" },
-                ) { bucket ->
+                    key = { _, bucket -> "dl_art_${bucket.artist.id}" },
+                ) { idx, bucket ->
                     val artMb = String.format(java.util.Locale.US, "%.1f MB", bucket.totalBytes / (1024.0 * 1024.0))
                     val artBase = mupaTr(
                         id = "${bucket.tracks.size} lagu unduhan",
@@ -893,6 +745,7 @@ internal fun LazyListScope.libraryDownloadsItems(
                     OfflineArtistRowItem(
                         bucket = bucket,
                         subtitle = "$artBase$artLyrics$artSize",
+                        showDivider = idx < downloadArtistBuckets.lastIndex,
                         onClick = { onOpenOfflineArtist(bucket.artist to bucket.tracks) },
                     )
                 }
@@ -919,6 +772,7 @@ internal fun LazyListScope.libraryDownloadsItems(
                     durationText = disp.durationText,
                     artworkUrl = tr.artworkUrl,
                     isPlaying = tr.id == currentPlayingTrackId,
+                    showHairlineDivider = idx < filteredOffline.lastIndex,
                     onClick = { onPlayTrack(filteredOffline, idx) },
                     onMoreClick = { onContextTrack(tr) },
                     onSwipePlayNext = { onPlayNext(tr) },
