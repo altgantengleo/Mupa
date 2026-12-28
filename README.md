@@ -1,6 +1,6 @@
 # Mupa
 
-**Mupa by KOVA** adalah pemutar musik modern *open-source* untuk **Android (100% Pure Kotlin + Jetpack Compose + Native AGSL + Media3)** dengan fokus pada pengalaman visual **Crystal Glass** 120 Hz, DSP Audio Lab Pro 32-bit Float + HRTF 3D murni Kotlin, ukuran APK ultra-ringan (**~4,75 MB** arm64, **0 custom `.so`**), serta pembaruan otomatis tanpa server 24/7.
+**Mupa by KOVA** adalah pemutar musik modern *open-source* untuk **Android (100% Pure Kotlin + Jetpack Compose + Native AGSL + Media3)** dengan fokus pada pengalaman visual **Crystal Glass** 120 Hz, mesin jaringan streaming bersih (*Single Retry Table* + handover instan), DSP Audio Lab Pro 32-bit Float + HRTF 3D murni Kotlin, ukuran APK ultra-ringan (**~4,71 MB** arm64, **0 custom `.so`**), serta pembaruan otomatis tanpa server 24/7.
 
 [![Release](https://img.shields.io/github/v/release/altgantengleo/Mupa?style=flat-square&color=FF5A3C)](https://github.com/altgantengleo/Mupa/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/altgantengleo/Mupa/android-ci.yml?branch=main&style=flat-square&label=Android%20CI)](https://github.com/altgantengleo/Mupa/actions)
@@ -13,7 +13,12 @@
 
 ---
 
-## Fitur Utama (v8.1.1)
+## Fitur Utama (v8.2.0)
+
+### Mesin Jaringan & Streaming Tangguh (V8.2)
+- **Single Retry Table & Handover Instan:** Satu koordinator jaringan (`MupaNetworkStateCoordinator`) dengan *monotonic networkEpoch*, bebas *double-retry*, pemulihan mulus saat Wi-Fi ↔ 4G/5G, serta buffer adaptif berbasis waktu (`1000 ms` Wi-Fi / `1500 ms` Seluler).
+- **Resolver Cerdas & Anti-Throttle:** InnerTube *full profile-pair walk* dengan demosi otomatis `403/BotCheck`, *1 MB HTTP Range chunking* anti-throttle, preloader kooperatif, serta persistensi `VerifiedStreamId` di Room DB.
+- **Kunci Tanda Tangan Rilis Privat:** Dimulai dari `v8.2.0`, rilis resmi ditandatangani kunci RSA-4096 privat dengan jembatan rotasi v3 (pengguna Android 9–16 dari `<= v8.1.1` bisa update langsung tanpa hilang data; Android 8.x disarankan ekspor cadangan lalu pasang ulang sekali).
 
 ### Visual & Crystal Glass (Native AGSL, Zero-Haze)
 - **Crystal Glass v2.1 + Fine-Tuner:** Mesin *optical refraction* & *frosted glass* AGSL murni dengan *per-pixel glare-protection knee*, IGN dithering, 3 slider manual (**Frost**, **Tint**, **Proteksi Silau**) + tombol Reset, serta pil *optical loupe* tahan-geser pada floating bottom navigation bar.
@@ -36,7 +41,7 @@
 
 ### Android (Android 8.0+ / API 26+)
 1. Buka halaman [**GitHub Releases**](https://github.com/altgantengleo/Mupa/releases).
-2. Unduh **`Mupa-arm64-v8.1.1.apk`** (disarankan untuk hampir semua HP Android modern 64-bit) atau **`Mupa-universal-v8.1.1.apk`**.
+2. Unduh **`Mupa-arm64-v8.2.0.apk`** (disarankan untuk hampir semua HP Android modern 64-bit) atau **`Mupa-universal-v8.2.0.apk`**.
 3. Pasang APK. Selanjutnya, Mupa dapat memperbarui dirinya langsung dari **Pengaturan → Tentang → Pembaruan GitHub**.
 
 ---

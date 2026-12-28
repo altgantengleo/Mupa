@@ -1,22 +1,22 @@
 {
   "enabled": true,
   "forceUpdate": false,
-  "latestVersion": "8.1.1",
-  "versionCode": 127,
-  "tag": "v8.1.1",
-  "title": "Mupa v8.1.1 — Crystal Glass Fine-Tuner, Audio Lab Pro + HRTF 3D & Apple-First Lyrics",
-  "publishedAt": "2026-12-25T12:50:00Z",
+  "latestVersion": "8.2.0",
+  "versionCode": 128,
+  "tag": "v8.2.0",
+  "title": "Mupa v8.2.0 — Arsitektur Jaringan Bersih (Single Retry + Handover) & Kunci Rilis Privat",
+  "publishedAt": "2026-12-28T04:00:00Z",
   "changelog": [
-    "Crystal Glass v2.1 Zero-Haze AGSL dengan proteksi silau per-piksel + 3 slider manual (Frost, Tint, Proteksi Silau) & tombol Reset di Tampilan & Tema",
-    "Audio Lab Pro 32-bit Float DSP + Pure Kotlin HRTF 3D Binaural (IRCAM Listen 128-tap FFT), AutoEQ unik per-TWS, & Penguat Volume anti-retak",
-    "Lirik Apple-First (TTML & YouLyPlus), karaoke bebas reflow lintas status, fade-out glow halus, & perbaikan posisi lirik saat pause",
-    "Playlist otomatis Favorit Offline & Unduhan Terbaru (bisa ON/OFF), posisi scroll Pustaka tetap tersimpan, full async OkHttp, & bahasa instan ID / EN / 简体中文"
+    "Perombakan Mesin Jaringan V8.2: hapus Cronet QUIC, Dual-Network Boost, & RAM DNS cache; ganti dengan MupaNetworkStateCoordinator tunggal, Single Retry Table, & buffer adaptif berbasis waktu (1000 ms Wi-Fi / 1500 ms Seluler)",
+    "Streaming & Handover Lebih Tangguh: InnerTube full profile-pair walk dengan demosi 403/BotCheck, 1 MB Range chunking anti-throttle, preloader kooperatif, & persistensi VerifiedStreamId di Room DB",
+    "Keamanan Rilis Kunci Privat Baru: migrasi dari keystore komunitas lama ke kunci RSA-4096 privat (Android 9–16 update langsung via rotasi v3 tanpa hilang data; Android 8.x pasang ulang setelah ekspor cadangan)",
+    "APK makin ramping (4,71 MB arm64, 0 custom .so) dengan optimasi memori background & 100% lolos uji jaringan/chaos multi-modul"
   ],
   "android": {
-    "arm64Url": "https://github.com/altgantengleo/Mupa/releases/download/v8.1.1/Mupa-arm64-v8.1.1.apk",
-    "universalUrl": "https://github.com/altgantengleo/Mupa/releases/download/v8.1.1/Mupa-universal-v8.1.1.apk",
-    "arm64FileName": "Mupa-arm64-v8.1.1.apk",
-    "universalFileName": "Mupa-universal-v8.1.1.apk"
+    "arm64Url": "https://github.com/altgantengleo/Mupa/releases/download/v8.2.0/Mupa-arm64-v8.2.0.apk",
+    "universalUrl": "https://github.com/altgantengleo/Mupa/releases/download/v8.2.0/Mupa-universal-v8.2.0.apk",
+    "arm64FileName": "Mupa-arm64-v8.2.0.apk",
+    "universalFileName": "Mupa-universal-v8.2.0.apk"
   },
-  "releasePageUrl": "https://github.com/altgantengleo/Mupa/releases/tag/v8.1.1"
+  "releasePageUrl": "https://github.com/altgantengleo/Mupa/releases/tag/v8.2.0"
 }

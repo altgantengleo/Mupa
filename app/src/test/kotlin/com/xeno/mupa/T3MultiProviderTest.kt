@@ -174,7 +174,7 @@ class T3MultiProviderTest {
     }
 
     @Test
-    fun swrCacheAndHedgedStreamRegistryWorkAndRecordDiagnostics() = runTest {
+    fun swrCacheAndFallbackStreamRegistryWorkAndRecordDiagnostics() = runTest {
         var clock = 1_000L
         val swr = SwrCache<String, String>(ttlMs = 5_000L, clockMs = { clock })
         swr.put("home", "v1")
@@ -183,28 +183,25 @@ class T3MultiProviderTest {
         assertTrue(swr.get("home")!!.isStale)
 
         MupaStreamingDiagnostics.clear()
-        val slowPrimary = object : StreamingAudioProvider {
-            override val providerId = "primary_slow"
+        val failingPrimary = object : StreamingAudioProvider {
+            override val providerId = "primary_unavailable"
             override val priority = 10
             override val supportsDirectTrackId = true
             override suspend fun resolveAudio(request: StreamLookupRequest): Result<ResolvedStream> {
-                delay(2_500L)
-                return Result.success(ResolvedStream("https://primary/audio.m4a", "audio/mp4"))
+                return Result.failure(StreamingError.Network("primary unavailable"))
             }
         }
-        val fastHedge = object : StreamingAudioProvider {
+        val fastSecondary = object : StreamingAudioProvider {
             override val providerId = "secondary_fast"
             override val priority = 20
             override val supportsDirectTrackId = false
             override suspend fun resolveAudio(request: StreamLookupRequest): Result<ResolvedStream> {
-                delay(50L)
                 return Result.success(ResolvedStream("https://secondary/audio.m4a", "audio/mp4"))
             }
         }
 
         val registry = ProviderRegistry(
-            providers = listOf(slowPrimary, fastHedge),
-            hedgeDelayMs = 200L,
+            providers = listOf(failingPrimary, fastSecondary),
         )
         val outcome = registry.resolve(
             StreamLookupRequest("dz_1", "blue", "yung kai", 214_000L),

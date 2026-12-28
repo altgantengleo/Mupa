@@ -69,11 +69,11 @@ class MupaChunkedRangeDataSourceTest {
     }
 
     @Test
-    fun splitsGoogleVideoUnboundedStreamIntoExactChunksAndRecoversFromChunkBlip() {
+    fun splitsGoogleVideoUnboundedStreamIntoExactChunksAndBubblesOpenFailure() {
         val totalSize = 250_000
         val payload = ByteArray(totalSize) { (it % 251).toByte() }
         val chunkSize = 100_000L
-        val upstream = FakeRangeUpstream(payload, failOnceAtPosition = 100_000L)
+        val upstream = FakeRangeUpstream(payload)
         val ds = MupaChunkedRangeDataSource(upstream, chunkSizeBytes = chunkSize)
 
         val spec = DataSpec.Builder()
@@ -98,14 +98,31 @@ class MupaChunkedRangeDataSourceTest {
 
         assertEquals(totalSize, written)
         assertArrayEquals(payload, out)
-        // Expected opens: chunk0 (0..100k), chunk1 fail (100k..200k), chunk1 retry (100k..200k), chunk2 (200k..250k)
-        assertEquals(4, upstream.openedSpecs.size)
+        // V8.2: exact 3 chunk opens: chunk0 (0..100k), chunk1 (100k..200k), chunk2 (200k..250k)
+        assertEquals(3, upstream.openedSpecs.size)
         assertEquals(0L, upstream.openedSpecs[0].position)
         assertEquals(100_000L, upstream.openedSpecs[0].length)
         assertEquals(100_000L, upstream.openedSpecs[1].position)
-        assertEquals(100_000L, upstream.openedSpecs[2].position)
-        assertEquals(200_000L, upstream.openedSpecs[3].position)
-        assertEquals(50_000L, upstream.openedSpecs[3].length)
+        assertEquals(100_000L, upstream.openedSpecs[1].length)
+        assertEquals(200_000L, upstream.openedSpecs[2].position)
+        assertEquals(50_000L, upstream.openedSpecs[2].length)
+
+        // V8.2 single-retry boundary: open() failure on chunk #1 bubbles immediately (0 open retries)
+        val blipUpstream = FakeRangeUpstream(payload, failOnceAtPosition = 100_000L)
+        val blipDs = MupaChunkedRangeDataSource(blipUpstream, chunkSizeBytes = chunkSize)
+        blipDs.open(spec)
+        var bubbled = false
+        try {
+            while (blipDs.read(tmp, 0, tmp.size) != C.RESULT_END_OF_INPUT) {
+                // drain until chunk #1 open throws
+            }
+        } catch (_: IOException) {
+            bubbled = true
+        } finally {
+            blipDs.close()
+        }
+        assertTrue("Chunk open() failure must bubble directly to Recovery Coordinator", bubbled)
+        assertEquals(2, blipUpstream.openedSpecs.size)
     }
 
     @Test
@@ -177,13 +194,13 @@ class MupaChunkedRangeDataSourceTest {
     }
 
     @Test
-    fun closesPrimaryUpstreamWhenOpenThrowsBeforeSwitchingToFallback() {
+    fun closesPrimaryUpstreamAndBubblesWhenOpenThrowsIgnoringLegacyFallback() {
         var primaryOpenCalls = 0
         var primaryCloseCalls = 0
         val failingPrimary = object : BaseDataSource(/* isNetwork = */ true) {
             override fun open(dataSpec: DataSpec): Long {
                 primaryOpenCalls++
-                throw IOException("QUIC handshake failed")
+                throw IOException("Upstream handshake failed")
             }
 
             override fun read(buffer: ByteArray, offset: Int, length: Int): Int = C.RESULT_END_OF_INPUT
@@ -193,11 +210,11 @@ class MupaChunkedRangeDataSourceTest {
             }
         }
         val payload = ByteArray(16_384) { 9 }
-        val fallback = FakeRangeUpstream(payload)
+        val legacyFallback = FakeRangeUpstream(payload)
         val ds = MupaChunkedRangeDataSource(
             upstream = failingPrimary,
             chunkSizeBytes = 8_192L,
-            fallbackUpstreamFactory = { fallback },
+            fallbackUpstreamFactory = { legacyFallback },
         )
 
         val spec = DataSpec.Builder()
@@ -206,10 +223,16 @@ class MupaChunkedRangeDataSourceTest {
             .setLength(C.LENGTH_UNSET.toLong())
             .build()
 
-        val total = ds.open(spec)
-        assertEquals(payload.size.toLong(), total)
+        var failed = false
+        try {
+            ds.open(spec)
+        } catch (_: IOException) {
+            failed = true
+        }
+        assertTrue("V8.2 must bubble open() IOException instead of switching to deprecated fallback", failed)
         assertEquals(1, primaryOpenCalls)
         assertTrue("Primary upstream must be closed after failed open()", primaryCloseCalls >= 1)
+        assertTrue("Deprecated fallbackUpstreamFactory must not be opened", legacyFallback.openedSpecs.isEmpty())
         ds.close()
     }
 
