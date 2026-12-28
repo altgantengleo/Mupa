@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -60,9 +61,10 @@ import com.xeno.mupa.ui.spotify.MupaSpotifyUiPrefs
  *   + baris chip filter horizontal borderless (`MupaAppleTonalPill` + trailing fade mask `28.dp` `BlendMode.DstIn`)
  *   ikut scroll alami di dalam `LazyColumn` (BUKAN sticky overlay).
  * - Halaman `Semua` (`ALL`) langsung menampilkan konten nyata tanpa ekstra tap:
- *   Kartu Favorit cepat, Unduhan Offline, Playlist Kamu (termasuk Playlist Otomatis Offline + toggle ON/OFF),
+ *   Kartu Favorit cepat, Unduhan Offline, Playlist Kamu (playlist pengguna & tersimpan),
  *   Koleksi Tersimpan / Album (`156.dp`), Baru Diputar, & Baru Ditambahkan.
- * - Tab lain (`Unduhan`, `Playlist`, `Artis`, `Album`, `Lagu`, `Folder`) berpindah lewat crossfade `AnimatedContent` mulus,
+ * - Playlist Otomatis Offline (`Favorit Offline` & `Unduhan Terbaru` + toggle ON/OFF) berada eksklusif di tab `Unduhan`.
+ * - Tab lain (`Unduhan`, `Playlist`, `Artis`, `Album`, `Lagu`, `Folder`) berpindah lewat liquid scale + fade `AnimatedContent`,
  *   serta mempertahankan posisi scroll per tab (`tabListStates` rememberSaveable — fix 8d38b7c).
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -616,7 +618,6 @@ fun LibraryScreen(
                 uiState.userPlaylists,
                 uiState.streamingPlaylists,
                 uiState.offlineTrackIds,
-                autoOfflinePlaylists,
                 uiState.activeSource,
                 uiState.sort,
             ) {
@@ -627,7 +628,7 @@ fun LibraryScreen(
                 } else {
                     uiState.streamingPlaylists
                 }
-                val basePlaylists = (autoOfflinePlaylists + uiState.userPlaylists + streamingForMode)
+                val basePlaylists = (uiState.userPlaylists + streamingForMode)
                     .distinctBy { it.id }
                 when (uiState.sort) {
                     LibrarySort.TITLE_ASC, LibrarySort.ARTIST -> basePlaylists.sortedBy { it.name.lowercase() }
@@ -761,8 +762,11 @@ fun LibraryScreen(
                 AnimatedContent(
                     targetState = effectiveActiveFilter,
                     transitionSpec = {
-                        fadeIn(animationSpec = MupaMotion.standardTween(180)) togetherWith
-                            fadeOut(animationSpec = MupaMotion.standardTween(140))
+                        (fadeIn(animationSpec = MupaMotion.standardTween(200)) +
+                            scaleIn(
+                                initialScale = 0.985f,
+                                animationSpec = MupaMotion.emphasizedTween(220),
+                            )) togetherWith fadeOut(animationSpec = MupaMotion.standardTween(140))
                     },
                     label = "library_filter_crossfade",
                     modifier = Modifier.fillMaxSize(),
@@ -1048,8 +1052,6 @@ fun LibraryScreen(
                                 stripArtistName = stripArtistName,
                                 currentPlayingTrackId = currentPlayingTrackId,
                                 favoriteTracks = favoriteTracksForAll,
-                                autoOfflineEnabled = autoOfflineEnabled,
-                                libPrefsCtx = libPrefsCtx,
                                 playlists = sortedPlaylists,
                                 savedPublicPlaylists = uiState.savedPublicPlaylists,
                                 savedAlbums = uiState.savedAlbums,
@@ -1119,13 +1121,9 @@ fun LibraryScreen(
                         libraryPinnedAndPlaylistsItems(
                             tabFilter = tabFilter,
                             isGridView = isGridView,
-                            activeSource = uiState.activeSource,
-                            hasOfflineTracks = uiState.offlineTracks.isNotEmpty(),
                             inlineQ = inlineQ,
                             activeInlineQuery = activeInlineQuery,
                             allTabHasNoMatches = allTabHasNoMatches,
-                            autoOfflineEnabled = autoOfflineEnabled,
-                            libPrefsCtx = libPrefsCtx,
                             filteredPlaylists = filteredPlaylists,
                             filteredSavedPublicPlaylists = filteredSavedPublicPlaylists,
                             onOpenPlaylist = { openPlaylistId = it },

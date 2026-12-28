@@ -12,7 +12,10 @@ import android.speech.SpeechRecognizer
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -31,6 +34,7 @@ import com.xeno.mupa.data.recognition.MupaSongRecognizer
 import com.xeno.mupa.data.recognition.SongRecognitionPhase
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -108,14 +112,17 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -142,6 +149,7 @@ import com.xeno.mupa.core.designsystem.component.MupaRealGlassIconButton
 import com.xeno.mupa.core.designsystem.component.MupaRealGlassPill
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.component.mupaBackdropSource
+import com.xeno.mupa.core.designsystem.component.mupaInteractiveLiquidTouch
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
 import com.xeno.mupa.core.designsystem.component.rememberMupaBackdropState
 import com.xeno.mupa.core.designsystem.component.MupaChipRow
@@ -569,6 +577,8 @@ internal fun ReleaseCardCompact(
     Column(
         modifier = Modifier
             .width(cardWidth)
+            .clip(RoundedCornerShape(14.dp))
+            .mupaInteractiveLiquidTouch()
             .clickable(onClick = onClick)
             .padding(bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -617,6 +627,7 @@ internal fun ArtistAvatarTile(
         modifier = Modifier
             .width(90.dp)
             .clip(RoundedCornerShape(10.dp))
+            .mupaInteractiveLiquidTouch()
             .clickable(onClick = onClick)
             .padding(horizontal = 2.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -859,6 +870,9 @@ internal fun SearchArtistDetailView(
     var showAllTracks by remember(artist.id) { mutableStateOf(false) }
     var releaseFilter by remember(artist.id) { mutableStateOf(0) } // 0=Semua, 1=Album, 2=Single/EP
     var bioExpanded by remember(artist.id) { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val artistScope = rememberCoroutineScope()
+    val followBounceScale = remember { Animatable(1f) }
 
     val filteredReleases = remember(releases, releaseFilter) {
         when (releaseFilter) {
@@ -878,6 +892,7 @@ internal fun SearchArtistDetailView(
     val heroArtworkUrl = bannerUrl?.trim()?.takeIf { it.isNotEmpty() } ?: artist.artworkUrl
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = 0.dp,
@@ -892,7 +907,8 @@ internal fun SearchArtistDetailView(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(365.dp + topPadding),
+                    .height(365.dp + topPadding)
+                    .clipToBounds(),
             ) {
                 // Background capture layer — HANYA foto banner + scrim sinematik (0 siklus self-capture!)
                 Box(
@@ -900,6 +916,22 @@ internal fun SearchArtistDetailView(
                         .fillMaxSize()
                         .mupaBackdropSource(state = artistHeroBackdrop, active = artistBackdropActive),
                 ) {
+                    val bannerParallaxMod = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val scrollPx = if (listState.firstVisibleItemIndex == 0) {
+                                listState.firstVisibleItemScrollOffset.toFloat()
+                            } else {
+                                size.height
+                            }
+                            val h = size.height.coerceAtLeast(1f)
+                            val scrollProgress = (scrollPx / h).coerceIn(0f, 1.2f)
+                            val overscroll = (-scrollPx / h).coerceIn(0f, 0.25f)
+                            translationY = scrollPx * 0.42f
+                            val zoom = 1f + scrollProgress * 0.09f + overscroll * 0.18f
+                            scaleX = zoom
+                            scaleY = zoom
+                        }
                     if (!heroArtworkUrl.isNullOrBlank()) {
                         AsyncImage(
                             model = ImageRequest.Builder(context)
@@ -909,12 +941,11 @@ internal fun SearchArtistDetailView(
                                 .build(),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = bannerParallaxMod,
                         )
                     } else {
                         Box(
-                            modifier = Modifier
-                                .fillMaxSize()
+                            modifier = bannerParallaxMod
                                 .background(
                                     Brush.verticalGradient(
                                         listOf(
@@ -965,6 +996,7 @@ internal fun SearchArtistDetailView(
                             onClick = onBack,
                             size = 44.dp,
                             iconSize = 20.dp,
+                            smokedTintAlpha = 0.44f,
                             tint = Color.White,
                         )
                         if (topTracks.isNotEmpty()) {
@@ -978,6 +1010,7 @@ internal fun SearchArtistDetailView(
                                 onClick = onDownloadAll,
                                 size = 44.dp,
                                 iconSize = 20.dp,
+                                smokedTintAlpha = 0.44f,
                                 tint = Color.White,
                             )
                         }
@@ -1072,64 +1105,87 @@ internal fun SearchArtistDetailView(
                             }
                         }
 
-                        // Baris Aksi Kaca Nyata: Putar (solid primary) · Acak (Real Glass) · Ikuti/Mengikuti (Real Glass)
+                        // Baris Aksi Smoked Liquid Glass ultra-rapi & jewel-like ala Apple Music / Mochy
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (topTracks.isNotEmpty()) {
-                                MupaAppleActionButton(
-                                    text = mupaTr(id = "Putar", en = "Play", zh = "播放"),
-                                    icon = Icons.Rounded.PlayArrow,
-                                    filledPrimary = true,
-                                    onClick = { onPlayTrack(topTracks, 0) },
-                                    modifier = Modifier.weight(1f),
-                                )
                                 MupaRealGlassPill(
-                                    minHeight = 48.dp,
-                                    horizontalPadding = 14.dp,
-                                    onClick = { onPlayShuffled(topTracks) },
-                                    modifier = Modifier.weight(1f),
+                                    minHeight = 46.dp,
+                                    horizontalPadding = 22.dp,
+                                    smokedTintAlpha = 0.52f,
+                                    accentGlowColor = MaterialTheme.colorScheme.primary,
+                                    onClick = { onPlayTrack(topTracks, 0) },
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Shuffle,
+                                        imageVector = Icons.Rounded.PlayArrow,
                                         contentDescription = null,
                                         tint = Color.White,
-                                        modifier = Modifier.size(18.dp),
+                                        modifier = Modifier.size(21.dp),
                                     )
                                     Text(
-                                        text = mupaTr(id = "Acak", en = "Shuffle", zh = "随机"),
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        text = mupaTr(id = "Putar", en = "Play", zh = "播放"),
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                        ),
                                         color = Color.White,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                            }
-                            MupaRealGlassPill(
-                                minHeight = 48.dp,
-                                horizontalPadding = 14.dp,
-                                onClick = onToggleFollow,
-                            ) {
-                                Icon(
-                                    imageVector = if (isFollowed) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                    contentDescription = null,
-                                    tint = if (isFollowed) MaterialTheme.colorScheme.primary else Color.White,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text = if (isFollowed) {
-                                        mupaTr(id = "Mengikuti", en = "Following", zh = "已关注")
-                                    } else {
-                                        mupaTr(id = "Ikuti", en = "Follow", zh = "关注")
-                                    },
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = if (isFollowed) MaterialTheme.colorScheme.primary else Color.White,
-                                    maxLines = 1,
-                                    softWrap = false,
+                                MupaRealGlassIconButton(
+                                    icon = Icons.Rounded.Shuffle,
+                                    contentDescription = mupaTr(
+                                        id = "Acak lagu artis",
+                                        en = "Shuffle artist songs",
+                                        zh = "随机播放艺人歌曲",
+                                    ),
+                                    onClick = { onPlayShuffled(topTracks) },
+                                    size = 46.dp,
+                                    iconSize = 20.dp,
+                                    smokedTintAlpha = 0.46f,
+                                    tint = Color.White,
                                 )
                             }
+                            MupaRealGlassIconButton(
+                                icon = if (isFollowed) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = if (isFollowed) {
+                                    mupaTr(
+                                        id = "Mengikuti ${artist.name}",
+                                        en = "Following ${artist.name}",
+                                        zh = "已关注 ${artist.name}",
+                                    )
+                                } else {
+                                    mupaTr(
+                                        id = "Ikuti ${artist.name}",
+                                        en = "Follow ${artist.name}",
+                                        zh = "关注 ${artist.name}",
+                                    )
+                                },
+                                onClick = {
+                                    onToggleFollow()
+                                    artistScope.launch {
+                                        followBounceScale.snapTo(1.18f)
+                                        followBounceScale.animateTo(
+                                            targetValue = 1f,
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                stiffness = Spring.StiffnessMedium,
+                                            ),
+                                        )
+                                    }
+                                },
+                                size = 46.dp,
+                                iconSize = 20.dp,
+                                smokedTintAlpha = 0.46f,
+                                accentGlowColor = if (isFollowed) MaterialTheme.colorScheme.primary else null,
+                                tint = if (isFollowed) MaterialTheme.colorScheme.primary else Color.White,
+                                modifier = Modifier.graphicsLayer {
+                                    scaleX = followBounceScale.value
+                                    scaleY = followBounceScale.value
+                                },
+                            )
                         }
                     }
                 }
@@ -1378,6 +1434,7 @@ internal fun SearchArtistDetailView(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(22.dp))
+                            .mupaInteractiveLiquidTouch()
                             .background(mupaAppleTonalFill())
                             .animateContentSize(animationSpec = MupaMotion.emphasizedTween(240))
                             .clickable(enabled = cleanBiography != null) { bioExpanded = !bioExpanded },
@@ -1536,6 +1593,7 @@ internal fun SearchArtistDetailView(
                             modifier = Modifier
                                 .width(114.dp)
                                 .clip(RoundedCornerShape(14.dp))
+                                .mupaInteractiveLiquidTouch()
                                 .clickable { onOpenRelatedArtist(relArtist) }
                                 .padding(horizontal = 4.dp, vertical = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,

@@ -219,6 +219,7 @@ data class PersistedQueueSnapshot(
     val isInfinite: Boolean = false,
     val isShuffleEnabled: Boolean = false,
     val shuffleSeed: Long = 0L,
+    val repeatMode: String = "OFF",
     val originalOrderIds: List<String> = emptyList(),
     val recentTrackIds: List<String> = emptyList(),
 )
@@ -247,6 +248,7 @@ class QueuePersistenceStore(
         radioPlaylistId: String? = null,
         isShuffleEnabled: Boolean = false,
         shuffleSeed: Long = 0L,
+        repeatMode: String = "OFF",
         originalOrderIds: List<String> = emptyList(),
         recentTrackIds: List<String> = emptyList(),
     ) {
@@ -272,6 +274,7 @@ class QueuePersistenceStore(
             isInfinite = source.isInfinite,
             isShuffleEnabled = isShuffleEnabled,
             shuffleSeed = shuffleSeed,
+            repeatMode = repeatMode,
             originalOrderIds = originalOrderIds,
             recentTrackIds = recentTrackIds.takeLast(20),
         )

@@ -158,6 +158,7 @@ import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaKineticFavoriteButton
 import com.xeno.mupa.core.designsystem.component.MupaGlassSurface
 import com.xeno.mupa.core.designsystem.component.UltraDynamicBackground
+import com.xeno.mupa.core.designsystem.component.mupaInteractiveLiquidTouch
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaAppearance
@@ -780,19 +781,16 @@ internal fun FullNowPlayingContent(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 val transportHaptics = LocalMupaHaptics.current
-                IconButton(
+                MupaLiquidShuffleButton(
+                    isActive = playerState.isShuffleEnabled,
                     onClick = {
                         transportHaptics.tick()
                         onToggleShuffle()
                     },
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Shuffle,
-                        contentDescription = mupaTr(id = "Mode acak", en = "Shuffle", zh = "随机播放"),
-                        tint = if (playerState.isShuffleEnabled) MaterialTheme.colorScheme.primary else MupaPalette.LogoCream.copy(alpha = 0.72f),
-                    )
-                }
+                    buttonSize = 48.dp,
+                    iconSize = 24.dp,
+                    inactiveAlpha = 0.72f,
+                )
                 IconButton(
                     onClick = {
                         transportHaptics.tick()
@@ -866,28 +864,16 @@ internal fun FullNowPlayingContent(
                         modifier = Modifier.size(34.dp),
                     )
                 }
-                IconButton(
+                MupaLiquidRepeatButton(
+                    repeatMode = playerState.repeatMode,
                     onClick = {
                         transportHaptics.tick()
                         onCycleRepeat()
                     },
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    val repeatIcon = if (playerState.repeatMode == RepeatMode.ONE) {
-                        Icons.Rounded.RepeatOne
-                    } else {
-                        Icons.Rounded.Repeat
-                    }
-                    Icon(
-                        imageVector = repeatIcon,
-                        contentDescription = mupaTr(id = "Mode ulangi", en = "Repeat", zh = "循环模式"),
-                        tint = if (playerState.repeatMode != RepeatMode.OFF) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MupaPalette.LogoCream.copy(alpha = 0.72f)
-                        },
-                    )
-                }
+                    buttonSize = 48.dp,
+                    iconSize = 24.dp,
+                    inactiveAlpha = 0.72f,
+                )
             }
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -930,6 +916,209 @@ internal fun FullNowPlayingContent(
                 )
             }
         }
+    }
+}
+
+@Composable
+internal fun MupaLiquidShuffleButton(
+    isActive: Boolean,
+    onClick: () -> Unit,
+    buttonSize: Dp = 48.dp,
+    iconSize: Dp = 24.dp,
+    inactiveAlpha: Float = 0.72f,
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val activeProgress by animateFloatAsState(
+        targetValue = if (isActive) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 460f),
+        label = "liquidShuffleActive",
+    )
+    val popScale = remember { Animatable(1f) }
+    var initialized by remember { mutableStateOf(false) }
+    LaunchedEffect(isActive) {
+        if (!initialized) {
+            initialized = true
+            return@LaunchedEffect
+        }
+        popScale.snapTo(if (isActive) 1.20f else 0.88f)
+        popScale.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.54f, stiffness = 460f),
+        )
+    }
+
+    val tint by androidx.compose.animation.animateColorAsState(
+        targetValue = if (isActive) primary else MupaPalette.LogoCream.copy(alpha = inactiveAlpha),
+        animationSpec = tween(durationMillis = 180),
+        label = "liquidShuffleTint",
+    )
+    val desc = mupaTr(id = "Mode acak", en = "Shuffle", zh = "随机播放")
+
+    Box(
+        modifier = Modifier
+            .size(buttonSize)
+            .clip(CircleShape)
+            .mupaInteractiveLiquidTouch(causticColor = if (isActive) primary else Color.White)
+            .drawBehind {
+                val p = activeProgress.coerceIn(0f, 1f)
+                if (p > 0.01f) {
+                    val r = (size.minDimension * 0.46f * (0.72f + 0.28f * p)).coerceAtLeast(1f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                primary.copy(alpha = 0.24f * p),
+                                primary.copy(alpha = 0.09f * p),
+                                Color.Transparent,
+                            ),
+                            center = center,
+                            radius = r,
+                        ),
+                        radius = r,
+                    )
+                }
+            }
+            .semantics { contentDescription = desc }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Shuffle,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier
+                .size(iconSize)
+                .graphicsLayer {
+                    val s = popScale.value
+                    scaleX = s
+                    scaleY = s
+                },
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 5.dp)
+                .size(4.dp)
+                .graphicsLayer {
+                    val p = activeProgress.coerceIn(0f, 1f)
+                    alpha = p
+                    scaleX = p
+                    scaleY = p
+                }
+                .clip(CircleShape)
+                .background(primary),
+        )
+    }
+}
+
+@Composable
+internal fun MupaLiquidRepeatButton(
+    repeatMode: RepeatMode,
+    onClick: () -> Unit,
+    buttonSize: Dp = 48.dp,
+    iconSize: Dp = 24.dp,
+    inactiveAlpha: Float = 0.72f,
+) {
+    val isActive = repeatMode != RepeatMode.OFF
+    val primary = MaterialTheme.colorScheme.primary
+    val activeProgress by animateFloatAsState(
+        targetValue = if (isActive) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 460f),
+        label = "liquidRepeatActive",
+    )
+    val spinBurst = remember { Animatable(0f) }
+    val popScale = remember { Animatable(1f) }
+    var initialized by remember { mutableStateOf(false) }
+    LaunchedEffect(repeatMode) {
+        if (!initialized) {
+            initialized = true
+            return@LaunchedEffect
+        }
+        launch {
+            spinBurst.snapTo(-22f)
+            spinBurst.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.56f, stiffness = 420f),
+            )
+        }
+        launch {
+            popScale.snapTo(if (isActive) 1.18f else 0.90f)
+            popScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.56f, stiffness = 460f),
+            )
+        }
+    }
+
+    val tint by androidx.compose.animation.animateColorAsState(
+        targetValue = if (isActive) primary else MupaPalette.LogoCream.copy(alpha = inactiveAlpha),
+        animationSpec = tween(durationMillis = 180),
+        label = "liquidRepeatTint",
+    )
+    val desc = mupaTr(id = "Mode ulangi", en = "Repeat", zh = "循环模式")
+
+    Box(
+        modifier = Modifier
+            .size(buttonSize)
+            .clip(CircleShape)
+            .mupaInteractiveLiquidTouch(causticColor = if (isActive) primary else Color.White)
+            .drawBehind {
+                val p = activeProgress.coerceIn(0f, 1f)
+                if (p > 0.01f) {
+                    val r = (size.minDimension * 0.46f * (0.72f + 0.28f * p)).coerceAtLeast(1f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                primary.copy(alpha = 0.24f * p),
+                                primary.copy(alpha = 0.09f * p),
+                                Color.Transparent,
+                            ),
+                            center = center,
+                            radius = r,
+                        ),
+                        radius = r,
+                    )
+                }
+            }
+            .semantics { contentDescription = desc }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedContent(
+            targetState = repeatMode == RepeatMode.ONE,
+            transitionSpec = {
+                (fadeIn(tween(150)) + scaleIn(initialScale = 0.78f, animationSpec = spring(dampingRatio = 0.65f, stiffness = 480f)))
+                    .togetherWith(fadeOut(tween(110)) + scaleOut(targetScale = 0.78f, animationSpec = tween(110)))
+            },
+            label = "liquidRepeatIconMorph",
+        ) { isRepeatOne ->
+            Icon(
+                imageVector = if (isRepeatOne) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier
+                    .size(iconSize)
+                    .graphicsLayer {
+                        val s = popScale.value
+                        scaleX = s
+                        scaleY = s
+                        rotationZ = spinBurst.value
+                    },
+            )
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 5.dp)
+                .size(4.dp)
+                .graphicsLayer {
+                    val p = activeProgress.coerceIn(0f, 1f)
+                    alpha = p
+                    scaleX = p
+                    scaleY = p
+                }
+                .clip(CircleShape)
+                .background(primary),
+        )
     }
 }
 

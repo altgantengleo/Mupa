@@ -616,23 +616,16 @@ internal fun MupaLandscapeNowPlayingContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            haptics.tick()
-                            onToggleShuffle()
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Shuffle,
-                        contentDescription = mupaTr(id = "Mode acak", en = "Shuffle", zh = "随机播放"),
-                        tint = if (playerState.isShuffleEnabled) MaterialTheme.colorScheme.primary else MupaPalette.LogoCream.copy(alpha = 0.76f),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                MupaLiquidShuffleButton(
+                    isActive = playerState.isShuffleEnabled,
+                    onClick = {
+                        haptics.tick()
+                        onToggleShuffle()
+                    },
+                    buttonSize = 38.dp,
+                    iconSize = 20.dp,
+                    inactiveAlpha = 0.76f,
+                )
                 Box(
                     modifier = Modifier
                         .size(42.dp)
@@ -689,23 +682,16 @@ internal fun MupaLandscapeNowPlayingContent(
                         modifier = Modifier.size(28.dp),
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            haptics.tick()
-                            onCycleRepeat()
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (playerState.repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                        contentDescription = mupaTr(id = "Mode ulangi", en = "Repeat", zh = "循环模式"),
-                        tint = if (playerState.repeatMode != RepeatMode.OFF) MaterialTheme.colorScheme.primary else MupaPalette.LogoCream.copy(alpha = 0.76f),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                MupaLiquidRepeatButton(
+                    repeatMode = playerState.repeatMode,
+                    onClick = {
+                        haptics.tick()
+                        onCycleRepeat()
+                    },
+                    buttonSize = 38.dp,
+                    iconSize = 20.dp,
+                    inactiveAlpha = 0.76f,
+                )
             }
 
             Spacer(modifier = Modifier.height(6.dp))

@@ -14,6 +14,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -44,6 +45,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CreateNewFolder
@@ -82,6 +84,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -117,6 +120,7 @@ import com.xeno.mupa.core.designsystem.component.MupaRealGlassIconButton
 import com.xeno.mupa.core.designsystem.component.MupaRealGlassPill
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.component.mupaBackdropSource
+import com.xeno.mupa.core.designsystem.component.mupaInteractiveLiquidTouch
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
 import com.xeno.mupa.core.designsystem.component.rememberMupaBackdropState
@@ -210,6 +214,7 @@ internal fun HomeQuickAccessGrid(
                             .weight(1f)
                             .height(58.dp)
                             .clip(tileShape)
+                            .mupaInteractiveLiquidTouch()
                             .background(mupaAppleTonalFill())
                             .combinedClickable(
                                 onClick = { onPlay(globalIdx, track) },
@@ -280,6 +285,7 @@ internal fun HomeDailyMixMosaicCard(
             .width(168.dp)
             .height(206.dp)
             .clip(cardShape)
+            .mupaInteractiveLiquidTouch()
             .background(deepTint)
             .clickable(onClick = onClick),
     ) {
@@ -324,14 +330,34 @@ internal fun HomeDailyMixMosaicCard(
                 ),
         )
 
-        // Badge nomor mix kaca halus di kiri atas (borderless iOS 26)
-        MupaAppleGlassPill(
-            onDarkOverlay = true,
-            minHeight = 24.dp,
-            horizontalPadding = 9.dp,
+        // Badge nomor mix kaca gelap halus (smoked glass, tidak terlalu bening) di kiri atas
+        Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(10.dp),
+                .padding(10.dp)
+                .height(24.dp)
+                .clip(CircleShape)
+                .mupaInteractiveLiquidTouch()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF0C1018).copy(alpha = 0.72f),
+                            Color(0xFF06080E).copy(alpha = 0.80f),
+                        ),
+                    ),
+                )
+                .border(
+                    width = 0.75.dp,
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.30f),
+                            Color.White.copy(alpha = 0.06f),
+                        ),
+                    ),
+                    shape = CircleShape,
+                )
+                .padding(horizontal = 9.dp),
+            contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = "MIX 0${index + 1}",
@@ -340,7 +366,7 @@ internal fun HomeDailyMixMosaicCard(
             )
         }
 
-        // Judul + jajaran artis + tombol Play mengambang di bawah
+        // Judul + jajaran artis + tombol Play smoked liquid glass di bawah
         Row(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -375,6 +401,8 @@ internal fun HomeDailyMixMosaicCard(
                 size = 36.dp,
                 iconSize = 20.dp,
                 onDarkOverlay = true,
+                tint = Color.White,
+                modifier = Modifier.mupaInteractiveLiquidTouch(),
             )
         }
     }
@@ -804,6 +832,8 @@ internal fun HomeEdgeToEdgeHeroCarousel(
             ) { pageIdx ->
                 val page = pages[pageIdx]
                 val heroBottomBg = if (appearance.isOledMode) Color.Black else bgColor
+                val pagerParallaxPx = with(density) { 38.dp.toPx() }
+                val morphCornerMaxPx = with(density) { 26.dp.toPx() }
 
                 // Deck 2-lapis Wait-for-Ready + Handoff 0ms dari geseran jari:
                 LaunchedEffect(page.id, page.artworkUrl) {
@@ -845,6 +875,27 @@ internal fun HomeEdgeToEdgeHeroCarousel(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .graphicsLayer {
+                            val pageOffset = ((pagerState.currentPage - pageIdx) + pagerState.currentPageOffsetFraction)
+                                .coerceIn(-1.5f, 1.5f)
+                            val liquidDragFrac = if (pages.size == 1 && canSwipeTracks) {
+                                val d = if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value
+                                (abs(d) / heroWidthPx).coerceIn(0f, 1f)
+                            } else {
+                                abs(pageOffset).coerceIn(0f, 1f)
+                            }
+                            val depthScale = 1f - liquidDragFrac * 0.055f
+                            scaleX = depthScale
+                            scaleY = depthScale
+                            val morphRadiusPx = morphCornerMaxPx * liquidDragFrac
+                            if (morphRadiusPx > 0.5f) {
+                                shape = RoundedCornerShape(morphRadiusPx)
+                                clip = true
+                            } else {
+                                shape = RectangleShape
+                                clip = false
+                            }
+                        }
                         .background(heroBottomBg),
                 ) {
                     val incoming = incomingHeroPageState
@@ -853,14 +904,18 @@ internal fun HomeEdgeToEdgeHeroCarousel(
                     val leftHeroArtUrl = if (incoming != null && heroTransitionDir < 0) incoming.artworkUrl else prevHeroTrack?.artworkUrl
                     val leftHeroTrackId = if (incoming != null && heroTransitionDir < 0) incoming.trackId else prevHeroTrack?.id
 
-                    // Lapis 1 (Dasar): Sampul aktif — membaca drag sinkron & spring HANYA di graphicsLayer (0ms lag, 120fps)
+                    // Lapis 1 (Dasar): Sampul aktif — membaca drag sinkron, pager parallax & spring HANYA di graphicsLayer (0ms lag, 120fps)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
                                 translationY = scrollOffsetProvider() * 0.5f
+                                val pageOffset = ((pagerState.currentPage - pageIdx) + pagerState.currentPageOffsetFraction)
+                                    .coerceIn(-1.5f, 1.5f)
                                 val slideActive = incomingHeroPageState != null && incomingHeroReadyState
-                                val baseOffset = if (slideActive) {
+                                val baseOffset = if (pages.size > 1) {
+                                    pageOffset * pagerParallaxPx
+                                } else if (slideActive) {
                                     -heroCoverAnim.value * heroWidthPx * heroTransitionDir.toFloat()
                                 } else {
                                     val d = if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value
@@ -870,10 +925,11 @@ internal fun HomeEdgeToEdgeHeroCarousel(
                                 translationX = baseOffset
                             },
                     ) {
-                        val baseArt = settledHeroPageState.artworkUrl
+                        val displayPage = if (pages.size == 1) settledHeroPageState else page
+                        val baseArt = displayPage.artworkUrl
                         if (!baseArt.isNullOrBlank()) {
                             val dataModel: Any = if (baseArt.startsWith("/")) File(baseArt) else baseArt
-                            val cacheKey = settledHeroPageState.trackId?.let { "mupa_cover_$it" }
+                            val cacheKey = displayPage.trackId?.let { "mupa_cover_$it" }
                             AsyncImage(
                                 model = ImageRequest.Builder(context)
                                     .data(dataModel)
@@ -886,7 +942,7 @@ internal fun HomeEdgeToEdgeHeroCarousel(
                                     }
                                     .crossfade(false)
                                     .build(),
-                                contentDescription = settledHeroPageState.title,
+                                contentDescription = displayPage.title,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -1013,17 +1069,17 @@ internal fun HomeEdgeToEdgeHeroCarousel(
                         )
                     }
 
-                    // Scrim status bar di atas + gradasi berlapis rapat ke heroBottomBg di bawah
-                    // sehingga area dekat bar Mood (Untukmu, Santai, Energi, Viral) 100% bebas kilatan putih
+                    // Scrim status bar di atas + gradasi berlapis mulus diperkuat ke heroBottomBg di bawah
+                    // agar teks & tombol smoked glass selalu berwibawa dan terbaca jernih di atas sampul cerah sekalipun
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    0.0f to Color.Black.copy(alpha = 0.60f),
-                                    0.20f to Color.Black.copy(alpha = 0.22f),
-                                    0.46f to heroBottomBg.copy(alpha = 0.52f),
-                                    0.70f to heroBottomBg.copy(alpha = 0.90f),
+                                    0.0f to Color.Black.copy(alpha = 0.64f),
+                                    0.18f to Color.Black.copy(alpha = 0.14f),
+                                    0.44f to heroBottomBg.copy(alpha = 0.58f),
+                                    0.68f to heroBottomBg.copy(alpha = 0.90f),
                                     0.86f to heroBottomBg.copy(alpha = 0.98f),
                                     1.0f to heroBottomBg,
                                 ),
@@ -1147,6 +1203,8 @@ internal fun HomeEdgeToEdgeHeroCarousel(
                         MupaRealGlassPill(
                             minHeight = 46.dp,
                             horizontalPadding = 22.dp,
+                            smokedTintAlpha = 0.54f,
+                            accentGlowColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                             onClick = { onPlayPage(activePage) },
                         ) {
                             Icon(
@@ -1176,6 +1234,7 @@ internal fun HomeEdgeToEdgeHeroCarousel(
                                 onClick = onReshuffleMix,
                                 size = 46.dp,
                                 iconSize = 21.dp,
+                                smokedTintAlpha = 0.48f,
                                 tint = Color.White,
                             )
                         }
@@ -1221,10 +1280,18 @@ internal fun HomeEdgeToEdgeHeroCarousel(
             ) {
                 pages.forEachIndexed { idx, _ ->
                     val active = idx == currentPageIndex
+                    val dotWidth by animateDpAsState(
+                        targetValue = if (active) 20.dp else 6.dp,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                        label = "heroDotWidth",
+                    )
                     Box(
                         modifier = Modifier
                             .height(6.dp)
-                            .width(if (active) 20.dp else 6.dp)
+                            .width(dotWidth)
                             .clip(CircleShape)
                             .background(
                                 if (active) MaterialTheme.colorScheme.primary else MupaPalette.TextPrimary.copy(alpha = 0.35f),

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DownloadForOffline
@@ -55,12 +57,14 @@ import com.xeno.mupa.core.designsystem.component.MupaAppleCleanTokens
 import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
 import com.xeno.mupa.core.designsystem.component.MupaAppleTonalSurface
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.MupaCollageCover
 import com.xeno.mupa.core.designsystem.component.MupaEmptyState
 import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
 import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
 import com.xeno.mupa.core.designsystem.component.MupaTextButton
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
+import com.xeno.mupa.core.designsystem.component.mupaInteractiveLiquidTouch
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
@@ -74,6 +78,7 @@ import com.xeno.mupa.data.lyrics.LyricsRepository
 import com.xeno.mupa.data.offline.OfflineArtistBucket
 import com.xeno.mupa.data.playlists.AutoOfflinePlaylistPrefs
 import com.xeno.mupa.data.playlists.MupaUserPlaylist
+import com.xeno.mupa.data.playlists.isAutoOfflinePlaylistId
 import com.xeno.mupa.ui.components.MiyuPose
 import com.xeno.mupa.ui.components.MupaPoppingMascot
 
@@ -156,12 +161,13 @@ internal fun LazyListScope.libraryDownloadsItems(
             )
         }
     } else {
-        // Hero Ringkasan Unduhan Offline — borderless tonal iOS 26
+        // Hero Ringkasan Unduhan Offline — borderless tonal iOS 26 + liquid touch
         item(key = "lib_downloads_summary") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(MupaAppleCleanTokens.TonalCardShape)
+                    .mupaInteractiveLiquidTouch()
                     .background(
                         Brush.linearGradient(
                             listOf(
@@ -301,6 +307,58 @@ internal fun LazyListScope.libraryDownloadsItems(
                     )
                 }
 
+                // Akses cepat Playlist Otomatis Offline dari ringkasan Unduhan
+                if (uiState.offlineTracks.isNotEmpty() && downloadsSubTab != 2) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .mupaInteractiveLiquidTouch()
+                            .background(mupaAppleTonalFill(strong = true))
+                            .clickable { onDownloadsSubTabChange(2) }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = mupaTr(
+                                    id = "Playlist Otomatis Offline",
+                                    en = "Auto Offline Playlists",
+                                    zh = "自动离线歌单",
+                                ),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            text = if (autoOfflineEnabled) {
+                                mupaTr(id = "Aktif · Lihat", en = "On · View", zh = "已开启 · 查看")
+                            } else {
+                                mupaTr(id = "Mati · Atur", en = "Off · Setup", zh = "已关闭 · 设置")
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (autoOfflineEnabled) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
+
                 // Tombol 1-ketuk lengkapi lirik offline untuk lagu unduhan lama yang belum punya lirik
                 val backfill = uiState.lyricsBackfillProgress
                 if (backfill != null) {
@@ -328,6 +386,7 @@ internal fun LazyListScope.libraryDownloadsItems(
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
+                            .mupaInteractiveLiquidTouch()
                             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
                             .clickable { onDownloadMissingOfflineLyrics(lyricEligibleOfflineTracks) }
                             .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -573,6 +632,8 @@ internal fun LazyListScope.libraryDownloadsItems(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .mupaInteractiveLiquidTouch()
                             .clickable {
                                 AutoOfflinePlaylistPrefs.setEnabled(
                                     libPrefsCtx,
@@ -583,10 +644,24 @@ internal fun LazyListScope.libraryDownloadsItems(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = mupaTr(
@@ -655,29 +730,41 @@ internal fun LazyListScope.libraryDownloadsItems(
                     items = downloadPlaylists,
                     key = { _, pl -> "dl_pl_${pl.id}" },
                 ) { idx, pl ->
+                    val isAutoPl = isAutoOfflinePlaylistId(pl.id)
                     val offlineReadyTracks = pl.tracks.filter {
                         it.sourceType == AudioSourceType.LOCAL || it.id in uiState.offlineTrackIds
                     }
                     val readyCount = offlineReadyTracks.size
                     val totalCount = pl.tracks.size
-                    val coverUrl = pl.customCoverPath
-                        ?: pl.tracks.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem(),
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
+                                .mupaInteractiveLiquidTouch()
                                 .clickable { onOpenPlaylist(pl.id) }
                                 .padding(horizontal = 4.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            MupaArtworkBox(
-                                artworkUrl = coverUrl,
-                                contentDescription = pl.name,
-                                size = 52.dp,
-                                shape = RoundedCornerShape(10.dp),
-                            )
+                            if (!pl.customCoverPath.isNullOrBlank()) {
+                                MupaArtworkBox(
+                                    artworkUrl = pl.customCoverPath,
+                                    contentDescription = pl.name,
+                                    size = 52.dp,
+                                    shape = RoundedCornerShape(10.dp),
+                                )
+                            } else {
+                                MupaCollageCover(
+                                    artworkUrls = pl.tracks.map { it.artworkUrl },
+                                    size = 52.dp,
+                                    shape = RoundedCornerShape(10.dp),
+                                )
+                            }
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = pl.name,
@@ -688,6 +775,11 @@ internal fun LazyListScope.libraryDownloadsItems(
                                 )
                                 Text(
                                     text = when {
+                                        isAutoPl && totalCount > 0 -> mupaTr(
+                                            id = "Otomatis · $totalCount lagu · 100% Siap Offline",
+                                            en = "Auto · $totalCount songs · 100% Ready Offline",
+                                            zh = "自动 · $totalCount 首 · 100% 已离线",
+                                        )
                                         totalCount == 0 -> mupaTr(
                                             id = "Playlist kosong",
                                             en = "Empty playlist",
@@ -705,7 +797,7 @@ internal fun LazyListScope.libraryDownloadsItems(
                                         )
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (totalCount > 0 && readyCount == totalCount) {
+                                    color = if (totalCount > 0 && (isAutoPl || readyCount == totalCount)) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -725,6 +817,9 @@ internal fun LazyListScope.libraryDownloadsItems(
                                     tint = MaterialTheme.colorScheme.primary,
                                     size = 36.dp,
                                     onClick = { onPlayTrack(offlineReadyTracks, 0) },
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .mupaInteractiveLiquidTouch(),
                                 )
                             }
                         }

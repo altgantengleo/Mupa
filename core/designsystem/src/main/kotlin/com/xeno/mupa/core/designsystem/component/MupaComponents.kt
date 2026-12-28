@@ -1000,6 +1000,20 @@ fun MupaSourceSwitch(
             cornerRadiusDp = 21.dp,
             interactive = true,
         ) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .drawBehind {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    Color(0xFF0C1018).copy(alpha = 0.36f),
+                                    Color(0xFF07090F).copy(alpha = 0.44f),
+                                ),
+                            ),
+                        )
+                    },
+            )
             switchInner()
         }
     } else {

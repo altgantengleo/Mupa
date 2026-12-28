@@ -68,6 +68,9 @@ class MupaBackdropState(
     var sourceOffsetInRoot by mutableStateOf(Offset.Zero)
     var isCaptureActive by mutableStateOf(false)
     var hasCapturedFrame by mutableStateOf(false)
+    /** Guard anti-siklus RenderNode: true selama [layer.record] aktif agar subtree tidak pernah self-capture. */
+    @Volatile
+    var isRecording: Boolean = false
 }
 
 /**
@@ -165,8 +168,13 @@ fun Modifier.mupaBackdropSource(
         }
         val w = size.width.roundToInt().coerceAtLeast(1)
         val h = size.height.roundToInt().coerceAtLeast(1)
-        state.layer.record(size = IntSize(w, h)) {
-            this@drawWithContent.drawContent()
+        state.isRecording = true
+        try {
+            state.layer.record(size = IntSize(w, h)) {
+                this@drawWithContent.drawContent()
+            }
+        } finally {
+            state.isRecording = false
         }
         if (!state.hasCapturedFrame) {
             state.hasCapturedFrame = true
@@ -533,7 +541,7 @@ fun Modifier.mupaOpticalLiquidGlass(
         )
         .drawBehind {
             if (!drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@drawBehind
-            if (!backdropState.isCaptureActive || !backdropState.hasCapturedFrame) return@drawBehind
+            if (!backdropState.isCaptureActive || !backdropState.hasCapturedFrame || backdropState.isRecording) return@drawBehind
             val w = size.width
             val h = size.height
             if (w < 2f || h < 2f) return@drawBehind
@@ -826,7 +834,7 @@ fun Modifier.mupaCrystalFrostedGlass(
         )
         .drawBehind {
             if (!drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@drawBehind
-            if (!backdropState.isCaptureActive || !backdropState.hasCapturedFrame) return@drawBehind
+            if (!backdropState.isCaptureActive || !backdropState.hasCapturedFrame || backdropState.isRecording) return@drawBehind
             val w = size.width
             val h = size.height
             if (w < 2f || h < 2f) return@drawBehind
@@ -1032,7 +1040,7 @@ fun Modifier.mupaProgressiveTopBlur(
         }
         .drawBehind {
             if (!drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@drawBehind
-            if (!backdropState.isCaptureActive || !backdropState.hasCapturedFrame) return@drawBehind
+            if (!backdropState.isCaptureActive || !backdropState.hasCapturedFrame || backdropState.isRecording) return@drawBehind
             val w = size.width
             val h = size.height
             if (w < 4f || h < 4f) return@drawBehind

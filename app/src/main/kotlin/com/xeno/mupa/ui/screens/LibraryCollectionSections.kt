@@ -1,6 +1,5 @@
 package com.xeno.mupa.ui.screens
 
-import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -41,7 +40,6 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -68,6 +66,7 @@ import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
 import com.xeno.mupa.core.designsystem.component.MupaSectionHeader
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
+import com.xeno.mupa.core.designsystem.component.mupaInteractiveLiquidTouch
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.mupaText
@@ -80,10 +79,8 @@ import com.xeno.mupa.core.model.TrackDisplayRules
 import com.xeno.mupa.data.offline.OfflineArtistBucket
 import com.xeno.mupa.data.offline.OfflineArtistGrouping
 import com.xeno.mupa.data.offline.OfflineArtistOriginFilter
-import com.xeno.mupa.data.playlists.AutoOfflinePlaylistPrefs
 import com.xeno.mupa.data.playlists.MupaSavedCollection
 import com.xeno.mupa.data.playlists.MupaUserPlaylist
-import com.xeno.mupa.data.playlists.isAutoOfflinePlaylistId
 
 /**
  * Item gabungan untuk Grid 2-Kolom `Baru Ditambahkan` pada halaman root Pustaka (Pure Apple Music Library).
@@ -137,8 +134,7 @@ internal sealed interface LibraryRecentGridEntry {
  * Akses langsung 1-ketuk tanpa ekstra tap sub-halaman:
  * 1. Kartu **Favorit** cepat (borderless tonal editorial + aksen hati + tombol Putar cepat).
  * 2. Ringkasan cepat **Unduhan Offline** (bila ada lagu unduhan / sedang mengunduh).
- * 3. Seksi **Playlist Kamu** (termasuk Playlist Otomatis Offline `Favorit Offline` & `Unduhan Terbaru`
- *    + toggle ON/OFF-nya saat mode Ponsel/Lokal atau memiliki lagu offline).
+ * 3. Seksi **Playlist Kamu** (playlist pengguna & playlist tersimpan; Playlist Otomatis Offline berada eksklusif di tab `Unduhan`).
  * 4. Seksi **Koleksi Tersimpan** (album & rilisan borderless `156.dp`, `MupaSectionHeader(..., showChevron = true)`).
  * 5. Seksi **Baru Diputar** (shelf borderless `156.dp`) & **Baru Ditambahkan** (grid 2-kolom atau daftar borderless).
  */
@@ -148,8 +144,6 @@ internal fun LazyListScope.libraryAllHybridItems(
     stripArtistName: Boolean,
     currentPlayingTrackId: String?,
     favoriteTracks: List<Track>,
-    autoOfflineEnabled: Boolean,
-    libPrefsCtx: Context,
     playlists: List<MupaUserPlaylist>,
     savedPublicPlaylists: List<MupaSavedCollection>,
     savedAlbums: List<MupaSavedCollection>,
@@ -189,6 +183,7 @@ internal fun LazyListScope.libraryAllHybridItems(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(MupaAppleCleanTokens.TonalCardShape)
+                    .mupaInteractiveLiquidTouch()
                     .background(
                         Brush.horizontalGradient(
                             listOf(
@@ -249,6 +244,7 @@ internal fun LazyListScope.libraryAllHybridItems(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
+                            .mupaInteractiveLiquidTouch()
                             .background(MaterialTheme.colorScheme.primary)
                             .clickable { onPlayTrack(uiState.offlineTracks, 0) },
                         contentAlignment = Alignment.Center,
@@ -269,7 +265,7 @@ internal fun LazyListScope.libraryAllHybridItems(
         }
     }
 
-    // 3. Seksi Playlist Kamu (termasuk Playlist Otomatis Offline + toggle ON/OFF di mode Lokal/Offline)
+    // 3. Seksi Playlist Kamu (playlist pengguna & tersimpan)
     val orderedPlaylists = playlists.sortedByDescending { it.isPinned }
     val orderedSavedPlaylists = savedPublicPlaylists.sortedByDescending { it.isPinned }
     val totalPlaylistsCount = orderedPlaylists.size + orderedSavedPlaylists.size
@@ -286,21 +282,14 @@ internal fun LazyListScope.libraryAllHybridItems(
         )
     }
 
-    if (uiState.activeSource == AudioSourceType.LOCAL || uiState.offlineTracks.isNotEmpty()) {
-        item(key = "lib_all_auto_offline_toggle") {
-            LibraryAutoOfflineToggleCard(
-                autoOfflineEnabled = autoOfflineEnabled,
-                onToggle = { enabled -> AutoOfflinePlaylistPrefs.setEnabled(libPrefsCtx, enabled) },
-            )
-        }
-    }
-
     if (totalPlaylistsCount == 0) {
         item(key = "lib_all_playlists_cta") {
             MupaAppleTonalSurface(
                 shape = MupaAppleCleanTokens.TonalCardShape,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(MupaAppleCleanTokens.TonalCardShape)
+                    .mupaInteractiveLiquidTouch()
                     .clickable(onClick = onCreatePlaylistClick),
             ) {
                 Row(
@@ -363,19 +352,14 @@ internal fun LazyListScope.libraryAllHybridItems(
                     items = orderedPlaylists.take(8),
                     key = { pl -> "lib_all_pl_card_${pl.id}" },
                 ) { pl ->
-                    val isAutoPl = isAutoOfflinePlaylistId(pl.id)
-                    val subtitle = when {
-                        isAutoPl -> mupaTr(
-                            id = "Otomatis · ${pl.tracks.size} lagu",
-                            en = "Auto · ${pl.tracks.size} songs",
-                            zh = "自动 · ${pl.tracks.size} 首",
-                        )
-                        pl.isPinned -> mupaTr(
+                    val subtitle = if (pl.isPinned) {
+                        mupaTr(
                             id = "Disematkan · ${pl.tracks.size} lagu",
                             en = "Pinned · ${pl.tracks.size} songs",
                             zh = "已置顶 · ${pl.tracks.size} 首",
                         )
-                        else -> mupaTr(
+                    } else {
+                        mupaTr(
                             id = "${pl.tracks.size} lagu",
                             en = "${pl.tracks.size} songs",
                             zh = "${pl.tracks.size} 首歌曲",
@@ -385,6 +369,7 @@ internal fun LazyListScope.libraryAllHybridItems(
                         modifier = Modifier
                             .width(156.dp)
                             .clip(MupaAppleCleanTokens.ShelfArtworkShape)
+                            .mupaInteractiveLiquidTouch()
                             .clickable { onOpenPlaylist(pl.id) },
                         verticalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
@@ -432,6 +417,9 @@ internal fun LazyListScope.libraryAllHybridItems(
                         artworkUrl = col.artworkUrl,
                         size = 156.dp,
                         onClick = { onOpenSavedCollection(col) },
+                        modifier = Modifier
+                            .clip(MupaAppleCleanTokens.ShelfArtworkShape)
+                            .mupaInteractiveLiquidTouch(),
                     )
                 }
             }
@@ -650,6 +638,7 @@ private fun LibraryFavoriteQuickCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(MupaAppleCleanTokens.TonalCardShape)
+            .mupaInteractiveLiquidTouch()
             .background(
                 Brush.linearGradient(
                     listOf(
@@ -721,6 +710,7 @@ private fun LibraryFavoriteQuickCard(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
+                    .mupaInteractiveLiquidTouch()
                     .background(MaterialTheme.colorScheme.primary)
                     .clickable(onClick = onQuickPlay),
                 contentAlignment = Alignment.Center,
@@ -744,64 +734,18 @@ private fun LibraryFavoriteQuickCard(
 }
 
 @Composable
-private fun LibraryAutoOfflineToggleCard(
-    autoOfflineEnabled: Boolean,
-    onToggle: (Boolean) -> Unit,
-) {
-    MupaAppleTonalSurface(
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onToggle(!autoOfflineEnabled) },
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = mupaTr(id = "Playlist Otomatis Offline", en = "Auto Offline Playlists", zh = "自动离线歌单"),
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = mupaTr(
-                        id = "Favorit Offline & Unduhan Terbaru otomatis",
-                        en = "Auto Offline Favorites & Recent Downloads",
-                        zh = "自动生成离线收藏与最近下载",
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Switch(
-                checked = autoOfflineEnabled,
-                onCheckedChange = onToggle,
-            )
-        }
-    }
-}
-
-@Composable
 private fun LibraryPlaylistRowItem(
     playlist: MupaUserPlaylist,
     showDivider: Boolean,
     onOpen: () -> Unit,
     onAddSongs: () -> Unit,
 ) {
-    val isAutoPl = isAutoOfflinePlaylistId(playlist.id)
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
+                .mupaInteractiveLiquidTouch()
                 .clickable(onClick = onOpen)
                 .padding(horizontal = 4.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -830,18 +774,14 @@ private fun LibraryPlaylistRowItem(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = when {
-                        isAutoPl -> mupaTr(
-                            id = "Otomatis · ${playlist.tracks.size} lagu",
-                            en = "Auto · ${playlist.tracks.size} songs",
-                            zh = "自动 · ${playlist.tracks.size} 首歌曲",
-                        )
-                        playlist.isPinned -> mupaTr(
+                    text = if (playlist.isPinned) {
+                        mupaTr(
                             id = "Disematkan · ${playlist.tracks.size} lagu",
                             en = "Pinned · ${playlist.tracks.size} songs",
                             zh = "已置顶 · ${playlist.tracks.size} 首歌曲",
                         )
-                        else -> mupaTr(
+                    } else {
+                        mupaTr(
                             id = "Playlist · ${playlist.tracks.size} lagu",
                             en = "Playlist · ${playlist.tracks.size} songs",
                             zh = "歌单 · ${playlist.tracks.size} 首歌曲",
@@ -853,27 +793,18 @@ private fun LibraryPlaylistRowItem(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (!isAutoPl) {
-                IconButton(
-                    onClick = onAddSongs,
-                    modifier = Modifier.size(38.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = mupaTr(
-                            id = "Tambah lagu ke ${playlist.name}",
-                            en = "Add songs to ${playlist.name}",
-                            zh = "向 ${playlist.name} 添加歌曲",
-                        ),
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            } else {
+            IconButton(
+                onClick = onAddSongs,
+                modifier = Modifier.size(38.dp),
+            ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.48f),
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = mupaTr(
+                        id = "Tambah lagu ke ${playlist.name}",
+                        en = "Add songs to ${playlist.name}",
+                        zh = "向 ${playlist.name} 添加歌曲",
+                    ),
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -895,6 +826,7 @@ private fun LibrarySavedPlaylistRowItem(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
+                .mupaInteractiveLiquidTouch()
                 .clickable(onClick = onOpen)
                 .padding(horizontal = 4.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -983,6 +915,7 @@ private fun LibraryRecentGridTile(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
+            .mupaInteractiveLiquidTouch()
             .clickable(onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
@@ -1217,13 +1150,9 @@ internal fun LazyListScope.libraryFoldersSectionItems(
 internal fun LazyListScope.libraryPinnedAndPlaylistsItems(
     tabFilter: LibraryFilterChip,
     isGridView: Boolean,
-    activeSource: AudioSourceType,
-    hasOfflineTracks: Boolean,
     inlineQ: String,
     activeInlineQuery: String,
     allTabHasNoMatches: Boolean,
-    autoOfflineEnabled: Boolean,
-    libPrefsCtx: Context,
     filteredPlaylists: List<MupaUserPlaylist>,
     filteredSavedPublicPlaylists: List<MupaSavedCollection>,
     onOpenPlaylist: (String) -> Unit,
@@ -1253,15 +1182,6 @@ internal fun LazyListScope.libraryPinnedAndPlaylistsItems(
     val showOnPlaylistsSubPage = tabFilter == LibraryFilterChip.PLAYLISTS
 
     if (!showOnRootSearch && !showOnPlaylistsSubPage) return
-
-    if (showOnPlaylistsSubPage && (activeSource == AudioSourceType.LOCAL || hasOfflineTracks)) {
-        item(key = "lib_auto_offline_toggle_pl_tab") {
-            LibraryAutoOfflineToggleCard(
-                autoOfflineEnabled = autoOfflineEnabled,
-                onToggle = { enabled -> AutoOfflinePlaylistPrefs.setEnabled(libPrefsCtx, enabled) },
-            )
-        }
-    }
 
     if (filteredPlaylists.isEmpty() && filteredSavedPublicPlaylists.isEmpty() && showOnPlaylistsSubPage) {
         item(key = "lib_playlists_empty") {
@@ -1835,6 +1755,7 @@ internal fun LazyListScope.libraryAlbumsAndSongsItems(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(14.dp))
+                                .mupaInteractiveLiquidTouch()
                                 .clickable { onPlayTrack(grpTracks, 0) },
                             verticalArrangement = Arrangement.spacedBy(7.dp),
                         ) {

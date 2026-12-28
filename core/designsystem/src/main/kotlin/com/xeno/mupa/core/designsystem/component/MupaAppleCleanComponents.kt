@@ -1,8 +1,12 @@
 package com.xeno.mupa.core.designsystem.component
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,17 +30,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.launch
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -536,9 +548,81 @@ fun MupaAppleLibraryCategoryRow(
 }
 
 /**
- * Kapsul kaca NYATA berbasis [MupaGlassSurface] (AGSL Optical Liquid Glass / Crystal Glass v2.1 Fine-Tuner / Solid):
- * Pakai di atas container yang menyediakan `LocalMupaBackdropState` lokal (mis. Hero Beranda & Hero Artis)
- * agar refraksi & frost 100% identik dengan Floating Bottom Nav Bar & Mini-Player.
+ * Modifier fisika kaca cair interaktif (120 Hz draw-phase, 0 rekomposisi):
+ * - Gel-squish elastis lembut (`scaleX` melebar halus, `scaleY` memadat saat ditekan, lalu memantul silky).
+ * - Caustic cahaya radial mengikuti titik jari secara real-time di dalam kaca!
+ */
+@Composable
+fun Modifier.mupaInteractiveLiquidTouch(
+    enabled: Boolean = true,
+    causticColor: Color = Color.White,
+): Modifier {
+    if (!enabled) return this
+    val scope = rememberCoroutineScope()
+    val pressAnim = remember { Animatable(0f) }
+    var touchX by remember { mutableFloatStateOf(-1f) }
+    var touchY by remember { mutableFloatStateOf(-1f) }
+    return this
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                touchX = down.position.x
+                touchY = down.position.y
+                scope.launch {
+                    pressAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
+                    )
+                }
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id }
+                        ?: event.changes.firstOrNull()
+                        ?: break
+                    touchX = change.position.x
+                    touchY = change.position.y
+                    if (!change.pressed) break
+                }
+                scope.launch {
+                    pressAnim.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
+                    )
+                }
+            }
+        }
+        .graphicsLayer {
+            val p = pressAnim.value
+            // Gel-squish organik: sedikit memadat vertikal & melebar horizontal saat ditekan
+            scaleX = 1f + p * 0.032f
+            scaleY = 1f - p * 0.038f
+        }
+        .drawWithContent {
+            drawContent()
+            val p = pressAnim.value
+            if (p > 0.01f) {
+                val cx = if (touchX >= 0f) touchX.coerceIn(0f, size.width) else size.width * 0.5f
+                val cy = if (touchY >= 0f) touchY.coerceIn(0f, size.height) else size.height * 0.5f
+                val radius = (maxOf(size.width, size.height) * (0.68f + 0.18f * p)).coerceAtLeast(1f)
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            causticColor.copy(alpha = 0.30f * p),
+                            causticColor.copy(alpha = 0.10f * p),
+                            Color.Transparent,
+                        ),
+                        center = Offset(cx, cy),
+                        radius = radius,
+                    ),
+                )
+            }
+        }
+}
+
+/**
+ * Kapsul kaca NYATA berbasis [MupaGlassSurface] (AGSL Optical Liquid Glass / Crystal Glass v2.1 Fine-Tuner / Solid)
+ * dengan **smoked-glass satin backing** agar tidak terlalu bening di atas foto terang,
+ * ditambah fisika sentuh cair interaktif (`mupaInteractiveLiquidTouch`).
  */
 @Composable
 fun MupaRealGlassPill(
@@ -546,30 +630,56 @@ fun MupaRealGlassPill(
     minHeight: Dp = 44.dp,
     horizontalPadding: Dp = 18.dp,
     interactive: Boolean = true,
+    smokedTintAlpha: Float = 0.46f,
+    accentGlowColor: Color? = null,
     onClick: (() -> Unit)? = null,
     content: @Composable RowScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val clickMod = if (onClick != null) {
-        Modifier
-            .mupaTactilePress(interaction, pressedScale = 0.955f)
-            .clickable(
-                interactionSource = interaction,
-                indication = androidx.compose.foundation.LocalIndication.current,
-                role = Role.Button,
-                onClick = onClick,
-            )
+        Modifier.clickable(
+            interactionSource = interaction,
+            indication = androidx.compose.foundation.LocalIndication.current,
+            role = Role.Button,
+            onClick = onClick,
+        )
     } else {
         Modifier
     }
     MupaGlassSurface(
         modifier = modifier
             .heightIn(min = minHeight)
+            .mupaInteractiveLiquidTouch(enabled = interactive && onClick != null)
             .then(clickMod),
         shape = CircleShape,
         cornerRadiusDp = minHeight / 2f,
         interactive = interactive,
     ) {
+        // Smoked-glass satin backing agar teks/ikon selalu kontras & terasa seperti kaca gelap premium (bukan terlalu bening)
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .drawBehind {
+                    val topTint = if (accentGlowColor != null) {
+                        accentGlowColor.copy(alpha = (smokedTintAlpha * 0.62f).coerceIn(0f, 0.85f))
+                    } else {
+                        Color(0xFF0C1018).copy(alpha = (smokedTintAlpha * 0.86f).coerceIn(0f, 0.85f))
+                    }
+                    val bottomTint = Color(0xFF07090F).copy(alpha = smokedTintAlpha.coerceIn(0f, 0.88f))
+                    drawRect(brush = Brush.verticalGradient(listOf(topTint, bottomTint)))
+                    val r = size.height / 2f
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.34f),
+                                Color.White.copy(alpha = 0.06f),
+                            ),
+                        ),
+                        cornerRadius = CornerRadius(r, r),
+                        style = Stroke(width = 0.75.dp.toPx()),
+                    )
+                },
+        )
         Row(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -583,7 +693,7 @@ fun MupaRealGlassPill(
 
 /**
  * Tombol ikon bundar kaca NYATA berbasis [MupaGlassSurface] (AGSL Liquid / Crystal / Solid)
- * untuk kontrol melayang di atas foto Hero (Beranda / Detail Artis).
+ * dengan smoked-glass jewel veil & fisika sentuh cair interaktif (`mupaInteractiveLiquidTouch`).
  */
 @Composable
 fun MupaRealGlassIconButton(
@@ -593,13 +703,15 @@ fun MupaRealGlassIconButton(
     modifier: Modifier = Modifier,
     size: Dp = 44.dp,
     iconSize: Dp = 20.dp,
+    smokedTintAlpha: Float = 0.40f,
+    accentGlowColor: Color? = null,
     tint: Color = Color.White,
 ) {
     val interaction = remember { MutableInteractionSource() }
     MupaGlassSurface(
         modifier = modifier
             .size(size)
-            .mupaTactilePress(interaction, pressedScale = 0.93f)
+            .mupaInteractiveLiquidTouch(enabled = true)
             .semantics {
                 this.contentDescription = contentDescription
                 role = Role.Button
@@ -613,6 +725,30 @@ fun MupaRealGlassIconButton(
         cornerRadiusDp = size / 2f,
         interactive = true,
     ) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .drawBehind {
+                    val topTint = if (accentGlowColor != null) {
+                        accentGlowColor.copy(alpha = (smokedTintAlpha * 0.68f).coerceIn(0f, 0.85f))
+                    } else {
+                        Color(0xFF0C1018).copy(alpha = (smokedTintAlpha * 0.84f).coerceIn(0f, 0.85f))
+                    }
+                    val bottomTint = Color(0xFF07090F).copy(alpha = smokedTintAlpha.coerceIn(0f, 0.88f))
+                    drawRect(brush = Brush.verticalGradient(listOf(topTint, bottomTint)))
+                    val r = size.toPx() / 2f
+                    drawCircle(
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.36f),
+                                Color.White.copy(alpha = 0.06f),
+                            ),
+                        ),
+                        radius = r - 0.4.dp.toPx(),
+                        style = Stroke(width = 0.75.dp.toPx()),
+                    )
+                },
+        )
         Icon(
             imageVector = icon,
             contentDescription = null,
