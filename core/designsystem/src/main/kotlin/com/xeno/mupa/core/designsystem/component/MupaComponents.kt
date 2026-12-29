@@ -489,9 +489,46 @@ fun MupaTrackRow(
     )
 }
 
+private object MupaSwipeHintPrefs {
+    private const val PREFS_NAME = "mupa_ui_hints"
+    private const val KEY_SWIPE_COUNT = "swipe_queue_hint_count"
+    private const val MAX_LABEL_SHOWS = 3
+
+    @Volatile
+    private var loaded = false
+    val swipeCount = androidx.compose.runtime.mutableIntStateOf(0)
+
+    fun ensureLoaded(context: android.content.Context) {
+        if (loaded) return
+        loaded = true
+        val saved = runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                .getInt(KEY_SWIPE_COUNT, 0)
+        }.getOrDefault(0)
+        swipeCount.intValue = saved
+    }
+
+    fun recordSwipe(context: android.content.Context) {
+        val next = (swipeCount.intValue + 1).coerceAtMost(MAX_LABEL_SHOWS + 1)
+        if (next == swipeCount.intValue) return
+        swipeCount.intValue = next
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putInt(KEY_SWIPE_COUNT, next)
+                .apply()
+        }
+    }
+
+    fun shouldShowLabel(): Boolean = swipeCount.intValue < MAX_LABEL_SHOWS
+}
+
 /**
  * Container geser 120 Hz reusable (geser kanan = Putar Berikutnya, geser kiri = Tambah ke Antrean)
  * untuk `MupaTrackRow` & baris riwayat pencarian.
+ * Menampilkan ikon + label teks pada 3 kali geser/pratinjau pertama, lalu otomatis berubah menjadi ikon saja yang ultra-bersih.
  */
 @Composable
 fun MupaSwipeToQueueRow(
@@ -504,11 +541,17 @@ fun MupaSwipeToQueueRow(
         content(modifier)
         return
     }
+    val context = LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(context) {
+        MupaSwipeHintPrefs.ensureLoaded(context)
+    }
+    val showSwipeLabel = MupaSwipeHintPrefs.shouldShowLabel()
     // v6.3.0 Swipe-to-Queue 120 Hz: geser kanan = Putar Berikutnya, geser kiri = Tambah ke Antrean (0 overshoot)
     val swipeScope = androidx.compose.runtime.rememberCoroutineScope()
     val haptics = LocalMupaHaptics.current
     val density = androidx.compose.ui.platform.LocalDensity.current
     val triggerPx = with(density) { 68.dp.toPx() }
+    val previewCountPx = with(density) { 24.dp.toPx() }
     val maxDragPx = with(density) { 108.dp.toPx() }
     val swipeOffset = remember { Animatable(0f) }
     val latestPlayNext = androidx.compose.runtime.rememberUpdatedState(onSwipePlayNext)
@@ -532,15 +575,17 @@ fun MupaSwipeToQueueRow(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.QueuePlayNext,
-                    contentDescription = null,
+                    contentDescription = com.xeno.mupa.core.designsystem.theme.mupaTr("Berikutnya", "Play Next", "下一首"),
                     tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f + 0.45f * progress),
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(if (showSwipeLabel) 20.dp else 22.dp),
                 )
-                Text(
-                    text = com.xeno.mupa.core.designsystem.theme.mupaTr("Berikutnya", "Play Next", "下一首"),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f + 0.45f * progress),
-                )
+                if (showSwipeLabel) {
+                    Text(
+                        text = com.xeno.mupa.core.designsystem.theme.mupaTr("Berikutnya", "Play Next", "下一首"),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f + 0.45f * progress),
+                    )
+                }
             }
         } else if (currentDx < -1f && onSwipeAddToQueue != null) {
             val progress = (-currentDx / triggerPx).coerceIn(0f, 1f)
@@ -552,17 +597,19 @@ fun MupaSwipeToQueueRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End,
             ) {
-                Text(
-                    text = com.xeno.mupa.core.designsystem.theme.mupaTr("Antrean", "Queue", "队列"),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f + 0.45f * progress),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
+                if (showSwipeLabel) {
+                    Text(
+                        text = com.xeno.mupa.core.designsystem.theme.mupaTr("Antrean", "Queue", "队列"),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f + 0.45f * progress),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
                 Icon(
                     imageVector = Icons.Rounded.AddToQueue,
-                    contentDescription = null,
+                    contentDescription = com.xeno.mupa.core.designsystem.theme.mupaTr("Antrean", "Queue", "队列"),
                     tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f + 0.45f * progress),
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(if (showSwipeLabel) 20.dp else 22.dp),
                 )
             }
         }
@@ -572,8 +619,12 @@ fun MupaSwipeToQueueRow(
                 .graphicsLayer { translationX = swipeOffset.value }
                 .pointerInput(Unit) {
                     var crossedThreshold = false
+                    var maxSeenAbsDx = 0f
                     detectHorizontalDragGestures(
-                        onDragStart = { crossedThreshold = false },
+                        onDragStart = {
+                            crossedThreshold = false
+                            maxSeenAbsDx = 0f
+                        },
                         onHorizontalDrag = { change, dragAmount ->
                             val rawNext = swipeOffset.value + dragAmount
                             val minAllowed = if (latestAddQueue.value != null) -maxDragPx else 0f
@@ -582,7 +633,9 @@ fun MupaSwipeToQueueRow(
                             if (clamped != swipeOffset.value) {
                                 change.consume()
                                 swipeScope.launch { swipeOffset.snapTo(clamped) }
-                                val nowCrossed = abs(clamped) >= triggerPx
+                                val absDx = abs(clamped)
+                                if (absDx > maxSeenAbsDx) maxSeenAbsDx = absDx
+                                val nowCrossed = absDx >= triggerPx
                                 if (nowCrossed && !crossedThreshold) {
                                     crossedThreshold = true
                                     haptics.tick()
@@ -593,6 +646,9 @@ fun MupaSwipeToQueueRow(
                         },
                         onDragEnd = {
                             val finalDx = swipeOffset.value
+                            if (maxSeenAbsDx >= previewCountPx) {
+                                MupaSwipeHintPrefs.recordSwipe(context)
+                            }
                             if (finalDx >= triggerPx && latestPlayNext.value != null) {
                                 haptics.confirm()
                                 latestPlayNext.value?.invoke()
@@ -611,6 +667,9 @@ fun MupaSwipeToQueueRow(
                             }
                         },
                         onDragCancel = {
+                            if (maxSeenAbsDx >= previewCountPx) {
+                                MupaSwipeHintPrefs.recordSwipe(context)
+                            }
                             swipeScope.launch {
                                 swipeOffset.animateTo(
                                     targetValue = 0f,
