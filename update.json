@@ -1,22 +1,22 @@
 {
   "enabled": true,
   "forceUpdate": false,
-  "latestVersion": "8.2.0",
-  "versionCode": 128,
-  "tag": "v8.2.0",
-  "title": "Mupa v8.2.0 — Arsitektur Jaringan Bersih (Single Retry + Handover) & Kunci Rilis Privat",
-  "publishedAt": "2026-12-28T04:00:00Z",
+  "latestVersion": "8.3.0",
+  "versionCode": 129,
+  "tag": "v8.3.0",
+  "title": "Mupa v8.3.0 — Liquid Glass, Silky 120 Hz Zero-Blink UI, HRTF 3D & Hardening Jaringan",
+  "publishedAt": "2026-12-29T10:05:00Z",
   "changelog": [
-    "Perombakan Mesin Jaringan V8.2: hapus Cronet QUIC, Dual-Network Boost, & RAM DNS cache; ganti dengan MupaNetworkStateCoordinator tunggal, Single Retry Table, & buffer adaptif berbasis waktu (1000 ms Wi-Fi / 1500 ms Seluler)",
-    "Streaming & Handover Lebih Tangguh: InnerTube full profile-pair walk dengan demosi 403/BotCheck, 1 MB Range chunking anti-throttle, preloader kooperatif, & persistensi VerifiedStreamId di Room DB",
-    "Keamanan Rilis Kunci Privat Baru: migrasi dari keystore komunitas lama ke kunci RSA-4096 privat (Android 9–16 update langsung via rotasi v3 tanpa hilang data; Android 8.x pasang ulang setelah ekspor cadangan)",
-    "APK makin ramping (4,71 MB arm64, 0 custom .so) dengan optimasi memori background & 100% lolos uji jaringan/chaos multi-modul"
+    "Bahasa 3 Kaca & Tema Default Liquid: KovaGlass AGSL optik (Bottom Nav, Mini-Player, Switch Awan/Lokal, Full Player), Soft Glass borderless (header Pustaka/Cari/Akun, Hero Beranda & Artis, Pengaturan, Menu titik tiga, Wrapped), & Frosted/Tonal Glass ringan",
+    "Silky Liquid Spring 120 Hz & Zero-Blink Chips: 2-domain motion engine, kapsul chip meluncur cair tanpa kedip/fade hitam, Frame-0 artwork RAM cache, Hero scroll-collapse, Aurora persisten, & auto-pin Baru Diputar",
+    "Halaman Artis Flagship, Pustaka Hybrid Cepat, Akun Interaktif & Audio Lab 3D: metrik artis merata (ID/EN/ZH), Playlist Otomatis Offline eksklusif di tab Unduhan, statistik Diputar/Favorit/Artis Diikuti bisa diketuk, dialog modern Hapus Foto, & Dummy-Head HRTF 3D berputar otomatis",
+    "Smart Queue, Gestur Geser 120 Hz & Hardening Jaringan: logic antrean Up Next FIFO + Play Next presisi, geser kanan Putar Berikutnya (ikon + teks 3x awal lalu ikon saja) & tekan-tahan buka menu titik tiga di Pencarian/Riwayat/Pustaka, 6 fix Shuffle/Repeat, serta 10 fix jaringan (deadlock DEGRADED, VPN Wi-Fi/5G handover, SimpleCache, & watchdog unduhan)"
   ],
   "android": {
-    "arm64Url": "https://github.com/altgantengleo/Mupa/releases/download/v8.2.0/Mupa-arm64-v8.2.0.apk",
-    "universalUrl": "https://github.com/altgantengleo/Mupa/releases/download/v8.2.0/Mupa-universal-v8.2.0.apk",
-    "arm64FileName": "Mupa-arm64-v8.2.0.apk",
-    "universalFileName": "Mupa-universal-v8.2.0.apk"
+    "arm64Url": "https://github.com/altgantengleo/Mupa/releases/download/v8.3.0/Mupa-arm64-v8.3.0.apk",
+    "universalUrl": "https://github.com/altgantengleo/Mupa/releases/download/v8.3.0/Mupa-universal-v8.3.0.apk",
+    "arm64FileName": "Mupa-arm64-v8.3.0.apk",
+    "universalFileName": "Mupa-universal-v8.3.0.apk"
   },
-  "releasePageUrl": "https://github.com/altgantengleo/Mupa/releases/tag/v8.2.0"
+  "releasePageUrl": "https://github.com/altgantengleo/Mupa/releases/tag/v8.3.0"
 }

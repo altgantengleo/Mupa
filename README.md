@@ -1,6 +1,6 @@
 # Mupa
 
-**Mupa by KOVA** adalah pemutar musik modern *open-source* untuk **Android (100% Pure Kotlin + Jetpack Compose + Native AGSL + Media3)** dengan fokus pada pengalaman visual **Crystal Glass** 120 Hz, mesin jaringan streaming bersih (*Single Retry Table* + handover instan), DSP Audio Lab Pro 32-bit Float + HRTF 3D murni Kotlin, ukuran APK ultra-ringan (**~4,71 MB** arm64, **0 custom `.so`**), serta pembaruan otomatis tanpa server 24/7.
+**Mupa by KOVA** adalah pemutar musik modern *open-source* untuk **Android (100% Pure Kotlin + Jetpack Compose + Native AGSL + Media3)** dengan fokus pada pengalaman visual **KovaGlass & Soft Glass** 120 Hz, animasi **Silky Liquid Spring**, mesin jaringan streaming bersih (*Single Retry Table* + handover Wi-Fi/5G/VPN instan), DSP Audio Lab Pro 32-bit Float + HRTF 3D murni Kotlin, ukuran APK ultra-ringan (**~4,79 MB** arm64, **0 custom `.so`**), serta pembaruan otomatis tanpa server 24/7.
 
 [![Release](https://img.shields.io/github/v/release/altgantengleo/Mupa?style=flat-square&color=FF5A3C)](https://github.com/altgantengleo/Mupa/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/altgantengleo/Mupa/android-ci.yml?branch=main&style=flat-square&label=Android%20CI)](https://github.com/altgantengleo/Mupa/actions)
@@ -13,9 +13,14 @@
 
 ---
 
-## Fitur Utama (v8.2.0)
+## Fitur Utama (v8.3.0)
 
-### Mesin Jaringan & Streaming Tangguh (V8.2)
+### Visual 3-Tier Glass, Tema Default Liquid & Silky 120 Hz (V8.3)
+- **KovaGlass (Signature) + Soft Glass (Dominan) + Frosted/Tonal:** Kaca AGSL optik real-time pada Bottom Nav loupe, Mini-Player, Switch Awan/Lokal, & kontrol Full Player; kaca satin *borderless* pada header Pustaka/Cari/Akun, Hero Beranda & Artis, Pengaturan, Menu `⋮`, & Wrapped; tema default **Liquid (`Default · Glass`)**.
+- **Silky Liquid Spring 120 Hz & Zero-Blink:** 2-domain motion engine, kapsul chip meluncur cair tanpa kedip/fade hitam, Frame-0 artwork RAM cache, Hero scroll-collapse, Aurora persisten antar tab, auto-pin rak *Baru Diputar*, serta gestur geser kanan **Putar Berikutnya** (progressive 3-swipe icon-only) & tekan-tahan buka menu `⋮`.
+- **Halaman Artis Flagship, Pustaka Hybrid & Akun Interaktif:** Metrik follower/subscriber/pendengar bulanan merata (`ID/EN/ZH`), Playlist Otomatis Offline eksklusif di tab **Unduhan**, statistik **Diputar / Favorit / Artis Diikuti** bisa diketuk, & Smart Queue FIFO + 6 fix Shuffle/Repeat.
+
+### Mesin Jaringan & Streaming Tangguh (V8.2 → V8.3 Hardening)
 - **Single Retry Table & Handover Instan:** Satu koordinator jaringan (`MupaNetworkStateCoordinator`) dengan *monotonic networkEpoch*, bebas *double-retry*, pemulihan mulus saat Wi-Fi ↔ 4G/5G, serta buffer adaptif berbasis waktu (`1000 ms` Wi-Fi / `1500 ms` Seluler).
 - **Resolver Cerdas & Anti-Throttle:** InnerTube *full profile-pair walk* dengan demosi otomatis `403/BotCheck`, *1 MB HTTP Range chunking* anti-throttle, preloader kooperatif, serta persistensi `VerifiedStreamId` di Room DB.
 - **Kunci Tanda Tangan Rilis Privat:** Dimulai dari `v8.2.0`, rilis resmi ditandatangani kunci RSA-4096 privat dengan jembatan rotasi v3 (pengguna Android 9–16 dari `<= v8.1.1` bisa update langsung tanpa hilang data; Android 8.x disarankan ekspor cadangan lalu pasang ulang sekali).
@@ -41,7 +46,7 @@
 
 ### Android (Android 8.0+ / API 26+)
 1. Buka halaman [**GitHub Releases**](https://github.com/altgantengleo/Mupa/releases).
-2. Unduh **`Mupa-arm64-v8.2.0.apk`** (disarankan untuk hampir semua HP Android modern 64-bit) atau **`Mupa-universal-v8.2.0.apk`**.
+2. Unduh **`Mupa-arm64-v8.3.0.apk`** (disarankan untuk hampir semua HP Android modern 64-bit) atau **`Mupa-universal-v8.3.0.apk`**.
 3. Pasang APK. Selanjutnya, Mupa dapat memperbarui dirinya langsung dari **Pengaturan → Tentang → Pembaruan GitHub**.
 
 ---
