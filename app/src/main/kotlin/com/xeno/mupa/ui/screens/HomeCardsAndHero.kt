@@ -21,7 +21,6 @@ import androidx.compose.animation.core.tween
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.coroutineScope
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -120,7 +119,6 @@ import com.xeno.mupa.core.designsystem.component.MupaRealGlassIconButton
 import com.xeno.mupa.core.designsystem.component.MupaRealGlassPill
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.component.mupaBackdropSource
-import com.xeno.mupa.core.designsystem.component.mupaInteractiveLiquidTouch
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
 import com.xeno.mupa.core.designsystem.component.rememberMupaBackdropState
@@ -214,7 +212,6 @@ internal fun HomeQuickAccessGrid(
                             .weight(1f)
                             .height(58.dp)
                             .clip(tileShape)
-                            .mupaInteractiveLiquidTouch()
                             .background(mupaAppleTonalFill())
                             .combinedClickable(
                                 onClick = { onPlay(globalIdx, track) },
@@ -285,7 +282,6 @@ internal fun HomeDailyMixMosaicCard(
             .width(168.dp)
             .height(206.dp)
             .clip(cardShape)
-            .mupaInteractiveLiquidTouch()
             .background(deepTint)
             .clickable(onClick = onClick),
     ) {
@@ -330,14 +326,13 @@ internal fun HomeDailyMixMosaicCard(
                 ),
         )
 
-        // Badge nomor mix kaca gelap halus (smoked glass, tidak terlalu bening) di kiri atas
+        // Badge nomor mix Soft Glass gelap borderless di kiri atas
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(10.dp)
                 .height(24.dp)
                 .clip(CircleShape)
-                .mupaInteractiveLiquidTouch()
                 .background(
                     Brush.verticalGradient(
                         listOf(
@@ -345,16 +340,6 @@ internal fun HomeDailyMixMosaicCard(
                             Color(0xFF06080E).copy(alpha = 0.80f),
                         ),
                     ),
-                )
-                .border(
-                    width = 0.75.dp,
-                    brush = Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.30f),
-                            Color.White.copy(alpha = 0.06f),
-                        ),
-                    ),
-                    shape = CircleShape,
                 )
                 .padding(horizontal = 9.dp),
             contentAlignment = Alignment.Center,
@@ -402,7 +387,6 @@ internal fun HomeDailyMixMosaicCard(
                 iconSize = 20.dp,
                 onDarkOverlay = true,
                 tint = Color.White,
-                modifier = Modifier.mupaInteractiveLiquidTouch(),
             )
         }
     }

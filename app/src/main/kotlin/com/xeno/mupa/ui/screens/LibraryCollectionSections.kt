@@ -68,7 +68,6 @@ import com.xeno.mupa.core.designsystem.component.MupaSectionHeader
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.component.mupaHorizontalShelfItemMotion
-import com.xeno.mupa.core.designsystem.component.mupaInteractiveLiquidTouch
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
@@ -186,7 +185,6 @@ internal fun LazyListScope.libraryAllHybridItems(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(MupaAppleCleanTokens.TonalCardShape)
-                    .mupaInteractiveLiquidTouch()
                     .background(
                         Brush.horizontalGradient(
                             listOf(
@@ -247,7 +245,6 @@ internal fun LazyListScope.libraryAllHybridItems(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .mupaInteractiveLiquidTouch()
                             .background(MaterialTheme.colorScheme.primary)
                             .clickable { onPlayTrack(uiState.offlineTracks, 0) },
                         contentAlignment = Alignment.Center,
@@ -292,7 +289,6 @@ internal fun LazyListScope.libraryAllHybridItems(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(MupaAppleCleanTokens.TonalCardShape)
-                    .mupaInteractiveLiquidTouch()
                     .clickable(onClick = onCreatePlaylistClick),
             ) {
                 Row(
@@ -377,7 +373,6 @@ internal fun LazyListScope.libraryAllHybridItems(
                             .mupaHorizontalShelfItemMotion(plRowState, itemKey)
                             .width(156.dp)
                             .clip(MupaAppleCleanTokens.ShelfArtworkShape)
-                            .mupaInteractiveLiquidTouch()
                             .clickable { onOpenPlaylist(pl.id) },
                         verticalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
@@ -426,8 +421,7 @@ internal fun LazyListScope.libraryAllHybridItems(
                         size = 156.dp,
                         onClick = { onOpenSavedCollection(col) },
                         modifier = Modifier
-                            .clip(MupaAppleCleanTokens.ShelfArtworkShape)
-                            .mupaInteractiveLiquidTouch(),
+                            .clip(MupaAppleCleanTokens.ShelfArtworkShape),
                     )
                 }
             }
@@ -662,7 +656,6 @@ private fun LibraryFavoriteQuickCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(MupaAppleCleanTokens.TonalCardShape)
-            .mupaInteractiveLiquidTouch()
             .background(
                 Brush.linearGradient(
                     listOf(
@@ -734,7 +727,6 @@ private fun LibraryFavoriteQuickCard(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .mupaInteractiveLiquidTouch()
                     .background(MaterialTheme.colorScheme.primary)
                     .clickable(onClick = onQuickPlay),
                 contentAlignment = Alignment.Center,
@@ -769,7 +761,6 @@ private fun LibraryPlaylistRowItem(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .mupaInteractiveLiquidTouch()
                 .clickable(onClick = onOpen)
                 .padding(horizontal = 4.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -850,7 +841,6 @@ private fun LibrarySavedPlaylistRowItem(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .mupaInteractiveLiquidTouch()
                 .clickable(onClick = onOpen)
                 .padding(horizontal = 4.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -939,7 +929,6 @@ private fun LibraryRecentGridTile(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .mupaInteractiveLiquidTouch()
             .clickable(onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
@@ -1779,7 +1768,6 @@ internal fun LazyListScope.libraryAlbumsAndSongsItems(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(14.dp))
-                                .mupaInteractiveLiquidTouch()
                                 .clickable { onPlayTrack(grpTracks, 0) },
                             verticalArrangement = Arrangement.spacedBy(7.dp),
                         ) {

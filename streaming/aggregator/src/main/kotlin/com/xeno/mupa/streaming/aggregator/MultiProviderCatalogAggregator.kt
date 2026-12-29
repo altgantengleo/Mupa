@@ -1184,7 +1184,17 @@ class MultiProviderCatalogAggregator(
 
         val deezer = orderedProviders.filterIsInstance<DeezerCatalogProvider>().firstOrNull()
         val itunes = orderedProviders.filterIsInstance<ItunesCatalogProvider>().firstOrNull()
+        val initialDeezerFans = DeezerCatalogProvider.getArtistFans(artist)
 
+        val dzArtistLookupJob = if (initialDeezerFans <= 0 && deezer != null && artist.name.isNotBlank()) {
+            async(Dispatchers.IO) {
+                withTimeoutOrNull(3_500L) {
+                    deezer.searchArtists(artist.name, limit = 8).getOrDefault(emptyList())
+                }.orEmpty()
+            }
+        } else {
+            null
+        }
         val dzTopJob = async(Dispatchers.IO) {
             withTimeoutOrNull(perProviderTimeoutMs) {
                 deezer?.getArtistTopTracks(artist.id, artist.name)?.getOrDefault(emptyList())
@@ -1265,7 +1275,26 @@ class MultiProviderCatalogAggregator(
         )
 
         val overview = overviewJob.await()
-        val deezerFans = DeezerCatalogProvider.getArtistFans(artist)
+        val deezerFans = if (initialDeezerFans > 0) {
+            initialDeezerFans
+        } else {
+            val dzCandidates = dzArtistLookupJob?.await().orEmpty()
+            val matchedDzArtist = dzCandidates
+                .filter { candidate ->
+                    val normCand = SmartQueueFilter.normalizeArtist(candidate.name)
+                    normCand == normArtist ||
+                        normCand.startsWith(normArtist) ||
+                        normArtist.startsWith(normCand)
+                }
+                .maxWithOrNull(
+                    compareBy<Artist> { SmartQueueFilter.normalizeArtist(it.name) == normArtist }
+                        .thenBy { DeezerCatalogProvider.getArtistFans(it) },
+                )
+            maxOf(
+                DeezerCatalogProvider.getArtistFans(artist),
+                matchedDzArtist?.let { DeezerCatalogProvider.getArtistFans(it) } ?: 0,
+            )
+        }
         val bundle = ArtistProfileBundle(
             artist = artist,
             topTracks = topTracks,

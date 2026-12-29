@@ -48,6 +48,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -118,6 +120,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -127,6 +130,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -151,6 +158,7 @@ import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.component.mupaBackdropSource
 import com.xeno.mupa.core.designsystem.component.mupaInteractiveLiquidTouch
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
+import com.xeno.mupa.core.designsystem.component.mupaTactilePress
 import com.xeno.mupa.core.designsystem.component.rememberMupaBackdropState
 import com.xeno.mupa.core.designsystem.component.MupaChipRow
 import com.xeno.mupa.core.designsystem.component.MupaEmptyState
@@ -172,6 +180,7 @@ import com.xeno.mupa.core.designsystem.component.MupaTrackRowSkeleton
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.LocalMupaBackdropState
+import com.xeno.mupa.core.designsystem.theme.LocalMupaLanguage
 import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
@@ -184,6 +193,7 @@ import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.GlassStyle
+import com.xeno.mupa.core.model.MupaAppLanguage
 import com.xeno.mupa.core.model.MupaSearchRegionConfig
 import com.xeno.mupa.core.model.QueueSource
 import com.xeno.mupa.core.model.SearchRegion
@@ -210,6 +220,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import kotlin.math.pow
+import kotlin.math.round
+import kotlin.math.roundToLong
 
 
 @Composable
@@ -812,20 +825,187 @@ private fun formatCompactAudience(fanCount: Int): String = when {
     )
 }
 
+private enum class ArtistMetricKind {
+    MONTHLY_LISTENERS,
+    SUBSCRIBERS,
+    FANS,
+}
+
+private val ARTIST_METRIC_NUMBER_REGEX = Regex(
+    """(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d+)?)\s*(miliar|jt|rb|B|M|K|亿|万)?(?=\s|$|[^\p{L}])""",
+    RegexOption.IGNORE_CASE,
+)
+
+private fun formatTrimmedMetricDecimal(value: Double, maxDecimals: Int, useComma: Boolean): String {
+    val factor = 10.0.pow(maxDecimals)
+    val rounded = round(value * factor) / factor
+    val raw = if (rounded == rounded.toLong().toDouble()) {
+        rounded.toLong().toString()
+    } else {
+        String.format(java.util.Locale.US, "%.${maxDecimals}f", rounded)
+            .trimEnd('0')
+            .trimEnd('.')
+    }
+    return if (useComma) raw.replace('.', ',') else raw
+}
+
+private fun parseArtistMetricNumber(raw: String): Double? {
+    val match = ARTIST_METRIC_NUMBER_REGEX.find(raw) ?: return null
+    val numToken = match.groupValues[1]
+    val suffix = match.groupValues[2].trim()
+    val base = if (suffix.isEmpty() && Regex("""^\d{1,3}(?:,\d{3})+$""").matches(numToken)) {
+        numToken.replace(",", "").toDoubleOrNull()
+    } else {
+        numToken.replace(',', '.').toDoubleOrNull()
+    } ?: return null
+    val multiplier = when (suffix.lowercase(java.util.Locale.US)) {
+        "b", "miliar" -> 1_000_000_000.0
+        "m", "jt" -> 1_000_000.0
+        "k", "rb" -> 1_000.0
+        "亿" -> 100_000_000.0
+        "万" -> 10_000.0
+        else -> 1.0
+    }
+    return base * multiplier
+}
+
+internal fun localizeArtistMetricText(raw: String, lang: MupaAppLanguage): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    val lower = trimmed.lowercase(java.util.Locale.US)
+    val kind = when {
+        lower.contains("monthly") ||
+            lower.contains("listener") ||
+            lower.contains("pendengar") ||
+            trimmed.contains("听众") -> ArtistMetricKind.MONTHLY_LISTENERS
+        lower.contains("subscriber") ||
+            lower.contains("pelanggan") ||
+            trimmed.contains("订阅") -> ArtistMetricKind.SUBSCRIBERS
+        lower.contains("fan") ||
+            lower.contains("penggemar") ||
+            trimmed.contains("粉丝") -> ArtistMetricKind.FANS
+        else -> return trimmed
+    }
+    val numeric = parseArtistMetricNumber(trimmed) ?: return trimmed
+    val formattedCount = when (lang) {
+        MupaAppLanguage.ID -> when {
+            numeric >= 1_000_000_000.0 -> "${formatTrimmedMetricDecimal(numeric / 1_000_000_000.0, 1, useComma = true)} miliar"
+            numeric >= 1_000_000.0 -> "${formatTrimmedMetricDecimal(numeric / 1_000_000.0, 1, useComma = true)} jt"
+            numeric >= 1_000.0 -> "${formatTrimmedMetricDecimal(numeric / 1_000.0, 1, useComma = true)} rb"
+            else -> numeric.roundToLong().toString()
+        }
+        MupaAppLanguage.EN -> when {
+            numeric >= 1_000_000_000.0 -> "${formatTrimmedMetricDecimal(numeric / 1_000_000_000.0, 1, useComma = false)}B"
+            numeric >= 1_000_000.0 -> "${formatTrimmedMetricDecimal(numeric / 1_000_000.0, 1, useComma = false)}M"
+            numeric >= 1_000.0 -> "${formatTrimmedMetricDecimal(numeric / 1_000.0, 1, useComma = false)}K"
+            else -> numeric.roundToLong().toString()
+        }
+        MupaAppLanguage.ZH_CN -> when {
+            numeric >= 100_000_000.0 -> "${formatTrimmedMetricDecimal(numeric / 100_000_000.0, 2, useComma = false)}亿"
+            numeric >= 10_000.0 -> "${formatTrimmedMetricDecimal(numeric / 10_000.0, 2, useComma = false)}万"
+            else -> numeric.roundToLong().toString()
+        }
+    }
+    val unitLabel = when (kind) {
+        ArtistMetricKind.MONTHLY_LISTENERS -> when (lang) {
+            MupaAppLanguage.ID -> "pendengar bulanan"
+            MupaAppLanguage.EN -> "monthly listeners"
+            MupaAppLanguage.ZH_CN -> "月听众"
+        }
+        ArtistMetricKind.SUBSCRIBERS -> when (lang) {
+            MupaAppLanguage.ID -> "subscriber"
+            MupaAppLanguage.EN -> "subscribers"
+            MupaAppLanguage.ZH_CN -> "订阅者"
+        }
+        ArtistMetricKind.FANS -> when (lang) {
+            MupaAppLanguage.ID -> "penggemar"
+            MupaAppLanguage.EN -> "fans"
+            MupaAppLanguage.ZH_CN -> "粉丝"
+        }
+    }
+    return "$formattedCount $unitLabel"
+}
+
 @Composable
 private fun buildArtistAudienceSummary(
     monthlyListeners: String?,
     subscribers: String?,
     deezerFanCount: Int,
 ): String? {
-    val parts = buildList {
-        monthlyListeners?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
-        subscribers?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+    val lang = LocalMupaLanguage.current
+    val localizedMonthly = monthlyListeners?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        localizeArtistMetricText(it, lang)
     }
-    return when {
-        parts.isNotEmpty() -> parts.joinToString(" · ")
-        deezerFanCount > 0 -> formatCompactAudience(deezerFanCount)
-        else -> null
+    val localizedSubscribers = subscribers?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        localizeArtistMetricText(it, lang)
+    }
+    val localizedFans = if (deezerFanCount > 0) formatCompactAudience(deezerFanCount) else null
+    val parts = buildList {
+        if (localizedMonthly != null) add(localizedMonthly)
+        if (localizedSubscribers != null) add(localizedSubscribers)
+        if (size < 2 && localizedFans != null) add(localizedFans)
+    }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
+
+@Composable
+private fun ArtistStickySoftGlassIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isOled = LocalMupaAppearance.current.isOledMode
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val baseFill = if (isOled) {
+        Color(0xFF0C0E14).copy(alpha = if (pressed) 0.90f else 0.78f)
+    } else {
+        Color(0xFF141824).copy(alpha = if (pressed) 0.84f else 0.68f)
+    }
+    val highlightAlpha = if (isOled) 0.12f else 0.16f
+    Box(
+        modifier = modifier
+            .size(44.dp)
+            .mupaTactilePress(interaction, pressedScale = 0.92f)
+            .shadow(
+                elevation = 10.dp,
+                shape = CircleShape,
+                ambientColor = Color.Black.copy(alpha = 0.32f),
+                spotColor = Color.Black.copy(alpha = 0.44f),
+            )
+            .clip(CircleShape)
+            .background(baseFill)
+            .drawWithContent {
+                drawContent()
+                val strokePx = 0.5.dp.toPx()
+                drawCircle(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = highlightAlpha),
+                        0.45f to Color.Transparent,
+                        1.0f to Color.Transparent,
+                    ),
+                    radius = (size.minDimension / 2f) - (strokePx / 2f),
+                    style = Stroke(width = strokePx),
+                )
+            }
+            .semantics {
+                this.contentDescription = contentDescription
+                role = Role.Button
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
@@ -881,6 +1061,14 @@ internal fun SearchArtistDetailView(
             else -> releases
         }
     }
+    val lang = LocalMupaLanguage.current
+    val localizedMonthly = monthlyListeners?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        localizeArtistMetricText(it, lang)
+    }
+    val localizedSubscribers = subscribers?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        localizeArtistMetricText(it, lang)
+    }
+    val localizedDeezerFans = if (deezerFanCount > 0) formatCompactAudience(deezerFanCount) else null
     val visibleTracks = if (showAllTracks) topTracks else topTracks.take(5)
     val audienceSummary = buildArtistAudienceSummary(
         monthlyListeners = monthlyListeners,
@@ -891,17 +1079,22 @@ internal fun SearchArtistDetailView(
     val showAboutSection = cleanBiography != null || audienceSummary != null
     val heroArtworkUrl = bannerUrl?.trim()?.takeIf { it.isNotEmpty() } ?: artist.artworkUrl
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = 0.dp,
-            end = 0.dp,
-            top = 0.dp,
-            bottom = contentPadding.calculateBottomPadding(),
-        ),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgColor),
     ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 0.dp,
+                end = 0.dp,
+                top = 0.dp,
+                bottom = contentPadding.calculateBottomPadding(),
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
         // 1. Flagship Full-Bleed Immersive Artist Hero Banner (365dp + topPadding) dengan Real Backdrop Glass lokal
         item(key = "artist_detail_hero") {
             Box(
@@ -977,50 +1170,26 @@ internal fun SearchArtistDetailView(
 
                 // Overlay layer SIBLING di luar mupaBackdropSource -> AGSL Liquid / Crystal / Solid nyata!
                 CompositionLocalProvider(LocalMupaBackdropState provides artistHeroBackdrop) {
-                    // Bar atas: tombol kembali kaca kiri atas + unduh semua kaca kanan atas
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .padding(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = topPadding + 8.dp,
-                            ),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        MupaRealGlassIconButton(
-                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = mupaTr(id = "Kembali ke pencarian", en = "Back to search", zh = "返回搜索"),
-                            onClick = onBack,
-                            size = 44.dp,
-                            iconSize = 20.dp,
-                            smokedTintAlpha = 0.44f,
-                            tint = Color.White,
-                        )
-                        if (topTracks.isNotEmpty()) {
-                            MupaRealGlassIconButton(
-                                icon = Icons.Rounded.Download,
-                                contentDescription = mupaTr(
-                                    id = "Unduh semua lagu ${artist.name}",
-                                    en = "Download all ${artist.name} songs",
-                                    zh = "下载 ${artist.name} 的全部歌曲",
-                                ),
-                                onClick = onDownloadAll,
-                                size = 44.dp,
-                                iconSize = 20.dp,
-                                smokedTintAlpha = 0.44f,
-                                tint = Color.White,
-                            )
-                        }
-                    }
-
                     // Identitas Flagship + Live Audience Stats + Baris Aksi Kaca Nyata di bawah banner
+                    // Meluruh halus (fade-lift) saat digulir SEBELUM menyentuh status bar & sticky top bar
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .fillMaxWidth()
+                            .graphicsLayer {
+                                val scrollPx = if (listState.firstVisibleItemIndex == 0) {
+                                    listState.firstVisibleItemScrollOffset.toFloat().coerceAtLeast(0f)
+                                } else {
+                                    1000f
+                                }
+                                val fadeRange = (size.height * 0.68f).coerceAtLeast(120f)
+                                val progress = (scrollPx / fadeRange).coerceIn(0f, 1f)
+                                alpha = (1f - progress * 1.25f).coerceIn(0f, 1f)
+                                val scale = 1f - progress * 0.055f
+                                scaleX = scale
+                                scaleY = scale
+                                translationY = -scrollPx * 0.16f
+                            }
                             .padding(horizontal = MupaSpacing.ScreenHorizontal, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
@@ -1339,30 +1508,6 @@ internal fun SearchArtistDetailView(
                     }
                 }
             }
-            if (topTracks.size > 5) {
-                item(key = "artist_songs_toggle_more") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = MupaSpacing.ScreenHorizontal),
-                        horizontalArrangement = Arrangement.Start,
-                    ) {
-                        MupaAppleTonalPill(
-                            label = if (showAllTracks) {
-                                mupaTr(id = "Tampilkan lebih sedikit", en = "Show less", zh = "收起")
-                            } else {
-                                mupaTr(
-                                    id = "Lihat semua (${topTracks.size})",
-                                    en = "See all (${topTracks.size})",
-                                    zh = "查看全部 (${topTracks.size})",
-                                )
-                            },
-                            selected = false,
-                            onClick = { showAllTracks = !showAllTracks },
-                        )
-                    }
-                }
-            }
         }
 
         // 3. Seksi Diskografi (Album, EP & Single) dengan kartu besar 160dp borderless
@@ -1487,17 +1632,13 @@ internal fun SearchArtistDetailView(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
-                                    val primaryStat = monthlyListeners?.trim()?.takeIf { it.isNotEmpty() }
-                                        ?: subscribers?.trim()?.takeIf { it.isNotEmpty() }
-                                        ?: if (deezerFanCount > 0) formatCompactAudience(deezerFanCount) else null
-                                    val secondaryStat = if (
-                                        !monthlyListeners.isNullOrBlank() &&
-                                        !subscribers.isNullOrBlank()
-                                    ) {
-                                        subscribers.trim()
-                                    } else {
-                                        null
+                                    val statMetrics = buildList {
+                                        if (localizedMonthly != null) add(localizedMonthly)
+                                        if (localizedSubscribers != null) add(localizedSubscribers)
+                                        if (size < 2 && localizedDeezerFans != null) add(localizedDeezerFans)
                                     }
+                                    val primaryStat = statMetrics.getOrNull(0)
+                                    val secondaryStat = statMetrics.getOrNull(1)
                                     if (primaryStat != null) {
                                         Text(
                                             text = primaryStat,
@@ -1618,6 +1759,88 @@ internal fun SearchArtistDetailView(
                             )
                         }
                     }
+                }
+            }
+        }
+        }
+
+        // Sticky Soft Glass Top Bar (← Back & ↓ Download) selalu terakses & melindungi status bar saat scroll
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        val scrollPx = if (listState.firstVisibleItemIndex == 0) {
+                            listState.firstVisibleItemScrollOffset.toFloat().coerceAtLeast(0f)
+                        } else {
+                            1000f
+                        }
+                        alpha = ((scrollPx - 90f) / 180f).coerceIn(0f, 1f)
+                    }
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to bgColor.copy(alpha = 0.94f),
+                            0.72f to bgColor.copy(alpha = 0.72f),
+                            1.0f to Color.Transparent,
+                        ),
+                    ),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = topPadding + 8.dp,
+                        bottom = 12.dp,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                ArtistStickySoftGlassIconButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = mupaTr(id = "Kembali ke pencarian", en = "Back to search", zh = "返回搜索"),
+                    onClick = onBack,
+                )
+                Text(
+                    text = artist.name,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp)
+                        .graphicsLayer {
+                            val scrollPx = if (listState.firstVisibleItemIndex == 0) {
+                                listState.firstVisibleItemScrollOffset.toFloat().coerceAtLeast(0f)
+                            } else {
+                                1000f
+                            }
+                            val p = ((scrollPx - 210f) / 140f).coerceIn(0f, 1f)
+                            alpha = p
+                            translationY = (1f - p) * 10f
+                        },
+                )
+                if (topTracks.isNotEmpty()) {
+                    ArtistStickySoftGlassIconButton(
+                        icon = Icons.Rounded.Download,
+                        contentDescription = mupaTr(
+                            id = "Unduh semua lagu ${artist.name}",
+                            en = "Download all ${artist.name} songs",
+                            zh = "下载 ${artist.name} 的全部歌曲",
+                        ),
+                        onClick = onDownloadAll,
+                    )
+                } else {
+                    Spacer(modifier = Modifier.size(44.dp))
                 }
             }
         }

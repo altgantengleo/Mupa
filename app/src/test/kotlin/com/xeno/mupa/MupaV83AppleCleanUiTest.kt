@@ -29,6 +29,7 @@ import com.xeno.mupa.core.designsystem.component.MupaVerticalHairline
 import com.xeno.mupa.core.designsystem.theme.MupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaTheme
 import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.MupaAppLanguage
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.playback.fx.MupaSpatialConfig
 import com.xeno.mupa.playback.fx.MupaSpatialMode
@@ -36,6 +37,7 @@ import com.xeno.mupa.streaming.innertube.InnerTubeParser
 import com.xeno.mupa.ui.screens.LibraryFilterChip
 import com.xeno.mupa.ui.screens.LibraryScreen
 import com.xeno.mupa.ui.screens.LibraryUiState
+import com.xeno.mupa.ui.screens.localizeArtistMetricText
 import com.xeno.mupa.ui.screens.settings.SpatialStageVisual
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -142,6 +144,59 @@ class MupaV83AppleCleanUiTest {
         assertEquals("3,9 jt subscriber", parsed?.subscriberCountText)
         assertEquals("Penyanyi dan penulis lagu Indonesia.", parsed?.biography)
         assertEquals("https://lh3.googleusercontent.com/demo=w1200-h675-p-l90-rj", parsed?.bannerUrl)
+    }
+
+    @Test
+    fun innerTubeParserExtractsFallbackMetricsFromSubtitleAndStrapline() {
+        val sampleJson = """
+            {
+              "header": {
+                "musicVisualHeaderRenderer": {
+                  "title": { "runs": [ { "text": "Nadin Amizah" } ] },
+                  "subtitle": { "runs": [ { "text": "Artist" }, { "text": " • " }, { "text": "1.2M monthly listeners" } ] },
+                  "straplineTextOne": { "runs": [ { "text": "43.9K subscribers" } ] }
+                }
+              }
+            }
+        """.trimIndent()
+        val parsed = InnerTubeParser.parseArtistBrowseOverview(sampleJson)
+        assertEquals("1.2M monthly listeners", parsed?.monthlyListenersText)
+        assertEquals("43.9K subscribers", parsed?.subscriberCountText)
+
+        val compoundSubtitleJson = """
+            {
+              "header": {
+                "musicImmersiveHeaderRenderer": {
+                  "title": { "runs": [ { "text": "Hindia" } ] },
+                  "subtitle": { "runs": [ { "text": "3.4M monthly listeners · 820K subscribers" } ] }
+                }
+              }
+            }
+        """.trimIndent()
+        val parsedCompound = InnerTubeParser.parseArtistBrowseOverview(compoundSubtitleJson)
+        assertEquals("3.4M monthly listeners", parsedCompound?.monthlyListenersText)
+        assertEquals("820K subscribers", parsedCompound?.subscriberCountText)
+    }
+
+    @Test
+    fun localizeArtistMetricTextFormatsRawEnglishAndPreservesLocalizedAcrossLanguages() {
+        // Raw English subscribers -> ID / EN / ZH
+        assertEquals("43,9 rb subscriber", localizeArtistMetricText("43.9K subscribers", MupaAppLanguage.ID))
+        assertEquals("43.9K subscribers", localizeArtistMetricText("43.9K subscribers", MupaAppLanguage.EN))
+        assertEquals("4.39万 订阅者", localizeArtistMetricText("43.9K subscribers", MupaAppLanguage.ZH_CN))
+
+        // Raw English monthly listeners -> ID / EN / ZH
+        assertEquals("14,2 jt pendengar bulanan", localizeArtistMetricText("14.2M monthly listeners", MupaAppLanguage.ID))
+        assertEquals("14.2M monthly listeners", localizeArtistMetricText("14.2M monthly listeners", MupaAppLanguage.EN))
+        assertEquals("1420万 月听众", localizeArtistMetricText("14.2M monthly listeners", MupaAppLanguage.ZH_CN))
+
+        // Already-localized Indonesian string preserved safely in ID & converted cleanly to EN
+        assertEquals("14,2 jt pendengar bulanan", localizeArtistMetricText("14,2 jt pendengar bulanan", MupaAppLanguage.ID))
+        assertEquals("14.2M monthly listeners", localizeArtistMetricText("14,2 jt pendengar bulanan", MupaAppLanguage.EN))
+
+        // Small integer count without unit suffix & unknown strings remain intact
+        assertEquals("850 subscriber", localizeArtistMetricText("850 subscribers", MupaAppLanguage.ID))
+        assertEquals("Official Artist", localizeArtistMetricText("Official Artist", MupaAppLanguage.ID))
     }
 
     @Test

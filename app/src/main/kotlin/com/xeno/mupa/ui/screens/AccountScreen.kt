@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -388,13 +387,18 @@ fun AccountScreen(
                                         .size(36.dp)
                                         .clip(CircleShape)
                                         .background(Brush.linearGradient(listOf(pair.first, pair.second)))
-                                        .border(
-                                            width = if (selected) 2.5.dp else 1.dp,
-                                            color = if (selected) MupaPalette.LogoCream else Color.White.copy(alpha = 0.2f),
-                                            shape = CircleShape,
-                                        )
                                         .clickable { draftAccent = idx },
-                                )
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = MupaPalette.LogoCharcoal,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

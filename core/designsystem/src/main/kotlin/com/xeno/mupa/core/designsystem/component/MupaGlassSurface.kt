@@ -48,6 +48,7 @@ fun MupaGlassSurface(
     themeOverride: MupaThemePreset? = null,
     interactive: Boolean = true,
     pressedScale: Float = 1.0f,
+    showBorder: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val appearance = LocalMupaAppearance.current
@@ -359,7 +360,13 @@ fun MupaGlassSurface(
             .clip(shape)
             .then(baseSurfaceModifier)
             .then(opticalHighlightModifier)
-            .border(width = borderWidth, brush = borderBrush, shape = shape),
+            .then(
+                if (showBorder) {
+                    Modifier.border(width = borderWidth, brush = borderBrush, shape = shape)
+                } else {
+                    Modifier
+                },
+            ),
         content = content,
     )
 }

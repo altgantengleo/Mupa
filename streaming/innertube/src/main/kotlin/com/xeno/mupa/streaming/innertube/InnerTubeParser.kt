@@ -923,14 +923,46 @@ object InnerTubeParser {
             ?: header["musicVisualHeaderRenderer"]?.asObjectOrNull()
             ?: return null
 
-        val monthly = renderer["monthlyListenerCount"]?.let { extractRunsText(it) }?.trim()?.takeIf { it.isNotBlank() }
+        var monthly = renderer["monthlyListenerCount"]?.let { extractRunsText(it) }?.trim()?.takeIf { it.isNotBlank() }
         val subRenderer = renderer["subscriptionButton"]?.asObjectOrNull()
             ?.get("subscribeButtonRenderer")?.asObjectOrNull()
-        val subscribers = (
+        var subscribers = (
             subRenderer?.get("longSubscriberCountText")?.let { extractRunsText(it) }
                 ?: subRenderer?.get("subscriberCountText")?.let { extractRunsText(it) }
                 ?: subRenderer?.get("shortSubscriberCountText")?.let { extractRunsText(it) }
             )?.trim()?.takeIf { it.isNotBlank() }
+
+        if (monthly == null || subscribers == null) {
+            val fallbackSources = listOfNotNull(
+                renderer["subtitle"]?.let { extractRunsText(it) },
+                renderer["straplineTextOne"]?.let { extractRunsText(it) },
+            )
+            for (source in fallbackSources) {
+                val segments = source.split(Regex("""\s*[•·|]\s*"""))
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                for (segment in segments) {
+                    if (!segment.any(Char::isDigit)) continue
+                    val lower = segment.lowercase()
+                    if (monthly == null && (
+                            lower.contains("monthly") ||
+                                lower.contains("listener") ||
+                                lower.contains("pendengar") ||
+                                segment.contains("听众")
+                            )
+                    ) {
+                        monthly = segment
+                    } else if (subscribers == null && (
+                            lower.contains("subscriber") ||
+                                lower.contains("pelanggan") ||
+                                segment.contains("订阅")
+                            )
+                    ) {
+                        subscribers = segment
+                    }
+                }
+            }
+        }
         val bio = renderer["description"]?.let { extractRunsText(it) }?.trim()?.takeIf { it.isNotBlank() }
         val banner = upscaleBannerUrl(extractBestThumbnail(renderer))
 

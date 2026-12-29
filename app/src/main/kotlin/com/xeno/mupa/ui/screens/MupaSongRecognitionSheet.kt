@@ -42,7 +42,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -143,6 +142,7 @@ import com.xeno.mupa.core.designsystem.component.MupaTextButton
 import com.xeno.mupa.core.designsystem.component.MupaTrackContextSheet
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
 import com.xeno.mupa.core.designsystem.component.MupaTrackRowSkeleton
+import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
@@ -518,8 +518,7 @@ internal fun MupaSongRecognitionSheet(
                                 modifier = Modifier
                                     .size(74.dp)
                                     .clip(CircleShape)
-                                    .background(accent.copy(alpha = 0.18f))
-                                    .border(1.5.dp, accent.copy(alpha = 0.75f), CircleShape),
+                                    .background(accent.copy(alpha = 0.20f)),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
@@ -633,12 +632,7 @@ internal fun MupaSongRecognitionSheet(
                                 .clip(MupaRadii.Pill)
                                 .background(
                                     if (selected) accent.copy(alpha = 0.22f)
-                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                )
-                                .border(
-                                    1.dp,
-                                    if (selected) accent else MaterialTheme.colorScheme.outlineVariant,
-                                    MupaRadii.Pill,
+                                    else mupaAppleTonalFill(),
                                 )
                                 .clickable {
                                     if (voiceLangIndex != idx) {
@@ -665,8 +659,7 @@ internal fun MupaSongRecognitionSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(MupaRadii.ArtworkLarge)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .border(1.dp, accent.copy(alpha = 0.45f), MupaRadii.ArtworkLarge)
+                            .background(mupaAppleTonalFill(strong = true))
                             .padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -734,8 +727,7 @@ internal fun MupaSongRecognitionSheet(
                             modifier = Modifier
                                 .size(72.dp)
                                 .clip(CircleShape)
-                                .background(accent.copy(alpha = 0.18f))
-                                .border(1.5.dp, accent.copy(alpha = 0.75f), CircleShape)
+                                .background(accent.copy(alpha = 0.20f))
                                 .clickable { attemptNonce++ },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -773,8 +765,7 @@ internal fun MupaSongRecognitionSheet(
                             Box(
                                 modifier = Modifier
                                     .clip(MupaRadii.Pill)
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
+                                    .background(mupaAppleTonalFill())
                                     .clickable { onUseMatchedQuery(alt) }
                                     .padding(horizontal = 10.dp, vertical = 5.dp),
                             ) {
@@ -810,8 +801,7 @@ internal fun MupaSongRecognitionSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(MupaRadii.Pill)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
+                        .background(mupaAppleTonalFill(strong = true))
                         .clickable {
                             runCatching { context.startActivity(googleHumIntent) }
                             onDismiss()

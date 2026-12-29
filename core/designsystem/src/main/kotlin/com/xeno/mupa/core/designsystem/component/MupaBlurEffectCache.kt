@@ -28,6 +28,10 @@ object MupaBlurEffectCache {
     private val blurCache = ConcurrentHashMap<Int, Any>()
 
     @Volatile
+    var clearGeneration: Int = 0
+        private set
+
+    @Volatile
     private var cachedFrostGrainBitmap: ImageBitmap? = null
 
     @Volatile
@@ -84,6 +88,7 @@ object MupaBlurEffectCache {
     /** Bersihkan cache saat UI masuk background / TRIM_MEMORY_UI_HIDDEN agar VRAM tetap ramping. */
     fun clear() {
         blurCache.clear()
+        clearGeneration++
     }
 
     /**

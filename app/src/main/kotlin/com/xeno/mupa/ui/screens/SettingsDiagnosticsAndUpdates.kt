@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -124,6 +123,7 @@ import com.xeno.mupa.core.designsystem.component.MupaSettingRow
 import com.xeno.mupa.core.designsystem.component.MupaStatTile
 import com.xeno.mupa.core.designsystem.component.MupaTextButton
 import com.xeno.mupa.core.designsystem.component.MupaWeeklyBarChart
+import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.component.mupaPress3D
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
@@ -198,8 +198,7 @@ internal fun MupaGitHubUpdateBlock(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(themePrimaryTint)
-                        .border(1.dp, themePrimary.copy(alpha = 0.28f), CircleShape),
+                        .background(themePrimaryTint),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (isChecking) {
@@ -266,7 +265,6 @@ internal fun MupaGitHubUpdateBlock(
                 modifier = Modifier
                     .clip(MupaRadii.Pill)
                     .background(themePrimaryTint)
-                    .border(1.dp, themePrimary.copy(alpha = 0.34f), MupaRadii.Pill)
                     .clickable(enabled = !isChecking && !isDownloading) { triggerCheck() }
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
@@ -292,13 +290,7 @@ internal fun MupaGitHubUpdateBlock(
                         .clip(MupaRadii.Pill)
                         .background(
                             if (isSelected) themePrimaryTint
-                            else MaterialTheme.colorScheme.surface.copy(alpha = 0.45f),
-                        )
-                        .border(
-                            1.dp,
-                            if (isSelected) themePrimary.copy(alpha = 0.42f)
-                            else MaterialTheme.colorScheme.outlineVariant,
-                            MupaRadii.Pill,
+                            else mupaAppleTonalFill(),
                         )
                         .clickable(enabled = !isChecking && !isDownloading) {
                             selectedChannel = channel
@@ -327,8 +319,7 @@ internal fun MupaGitHubUpdateBlock(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(MupaRadii.Card)
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.48f))
-                    .border(1.dp, themePrimary.copy(alpha = 0.28f), MupaRadii.Card)
+                    .background(mupaAppleTonalFill(strong = true))
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -436,8 +427,7 @@ internal fun MupaGitHubUpdateBlock(
                     Box(
                         modifier = Modifier
                             .clip(MupaRadii.Pill)
-                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
+                            .background(mupaAppleTonalFill(strong = true))
                             .clickable {
                                 com.xeno.mupa.data.update.MupaGitHubUpdater.openReleasesPage(context, rel.htmlUrl)
                             }
@@ -521,8 +511,7 @@ fun AttributionScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(MupaRadii.Card)
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Card)
+                    .background(mupaAppleTonalFill())
                     .padding(16.dp),
             ) {
                 Text(
@@ -631,8 +620,7 @@ internal fun MupaDataUsageChartCard(
                             color = dataSaverBlue,
                             modifier = Modifier
                                 .clip(MupaRadii.Pill)
-                                .background(dataSaverBlue.copy(alpha = 0.14f))
-                                .border(1.dp, dataSaverBlue.copy(alpha = 0.34f), MupaRadii.Pill)
+                                .background(dataSaverBlue.copy(alpha = 0.16f))
                                 .padding(horizontal = 9.dp, vertical = 4.dp),
                         )
                     }
@@ -902,12 +890,7 @@ internal fun MupaLyricsResourcesSection(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(MupaRadii.Pill)
-                                    .background(if (selected) themePrimary.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHigh)
-                                    .border(
-                                        1.dp,
-                                        if (selected) themePrimary else MaterialTheme.colorScheme.outlineVariant,
-                                        MupaRadii.Pill,
-                                    )
+                                    .background(if (selected) themePrimary.copy(alpha = 0.22f) else mupaAppleTonalFill())
                                     .clickable { customProtocol = proto }
                                     .padding(vertical = 6.dp, horizontal = 4.dp),
                                 contentAlignment = Alignment.Center,
@@ -1057,8 +1040,7 @@ internal fun MupaLyricsResourcesSection(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f))
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                            .background(mupaAppleTonalFill())
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),

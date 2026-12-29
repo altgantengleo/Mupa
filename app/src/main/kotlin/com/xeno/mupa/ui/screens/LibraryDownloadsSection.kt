@@ -64,7 +64,6 @@ import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
 import com.xeno.mupa.core.designsystem.component.MupaTextButton
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
-import com.xeno.mupa.core.designsystem.component.mupaInteractiveLiquidTouch
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
@@ -161,13 +160,12 @@ internal fun LazyListScope.libraryDownloadsItems(
             )
         }
     } else {
-        // Hero Ringkasan Unduhan Offline — borderless tonal iOS 26 + liquid touch
+        // Hero Ringkasan Unduhan Offline — borderless tonal iOS 26
         item(key = "lib_downloads_summary") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(MupaAppleCleanTokens.TonalCardShape)
-                    .mupaInteractiveLiquidTouch()
                     .background(
                         Brush.linearGradient(
                             listOf(
@@ -313,7 +311,6 @@ internal fun LazyListScope.libraryDownloadsItems(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .mupaInteractiveLiquidTouch()
                             .background(mupaAppleTonalFill(strong = true))
                             .clickable { onDownloadsSubTabChange(2) }
                             .padding(horizontal = 12.dp, vertical = 9.dp),
@@ -386,7 +383,6 @@ internal fun LazyListScope.libraryDownloadsItems(
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .mupaInteractiveLiquidTouch()
                             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
                             .clickable { onDownloadMissingOfflineLyrics(lyricEligibleOfflineTracks) }
                             .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -633,7 +629,6 @@ internal fun LazyListScope.libraryDownloadsItems(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .mupaInteractiveLiquidTouch()
                             .clickable {
                                 AutoOfflinePlaylistPrefs.setEnabled(
                                     libPrefsCtx,
@@ -745,7 +740,6 @@ internal fun LazyListScope.libraryDownloadsItems(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .mupaInteractiveLiquidTouch()
                                 .clickable { onOpenPlaylist(pl.id) }
                                 .padding(horizontal = 4.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -817,9 +811,6 @@ internal fun LazyListScope.libraryDownloadsItems(
                                     tint = MaterialTheme.colorScheme.primary,
                                     size = 36.dp,
                                     onClick = { onPlayTrack(offlineReadyTracks, 0) },
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .mupaInteractiveLiquidTouch(),
                                 )
                             }
                         }

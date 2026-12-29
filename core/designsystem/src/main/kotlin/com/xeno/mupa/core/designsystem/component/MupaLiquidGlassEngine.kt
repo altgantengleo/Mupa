@@ -541,7 +541,11 @@ fun Modifier.mupaOpticalLiquidGlass(
         )
         .drawBehind {
             if (!drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@drawBehind
-            if (!backdropState.isCaptureActive || !backdropState.hasCapturedFrame || backdropState.isRecording) return@drawBehind
+            if (!backdropState.isCaptureActive) return@drawBehind
+            if (!backdropState.hasCapturedFrame || backdropState.isRecording) {
+                drawRect(Color(0xFF0C1018).copy(alpha = if (isOled) 0.72f else 0.64f))
+                return@drawBehind
+            }
             val w = size.width
             val h = size.height
             if (w < 2f || h < 2f) return@drawBehind
@@ -803,6 +807,7 @@ fun Modifier.mupaCrystalFrostedGlass(
     var surfaceOffsetInRoot by remember { mutableStateOf(Offset.Zero) }
     val effectCache = remember {
         object {
+            var lastCacheGen: Int = Int.MIN_VALUE
             var lastBlurDeciPx: Int = Int.MIN_VALUE
             var lastTintArgb: Long = Long.MIN_VALUE
             var lastVeilCent: Int = Int.MIN_VALUE
@@ -834,7 +839,11 @@ fun Modifier.mupaCrystalFrostedGlass(
         )
         .drawBehind {
             if (!drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@drawBehind
-            if (!backdropState.isCaptureActive || !backdropState.hasCapturedFrame || backdropState.isRecording) return@drawBehind
+            if (!backdropState.isCaptureActive) return@drawBehind
+            if (!backdropState.hasCapturedFrame || backdropState.isRecording) {
+                drawRect(Color(0xFF0C1018).copy(alpha = if (isOled) 0.72f else 0.64f))
+                return@drawBehind
+            }
             val w = size.width
             val h = size.height
             if (w < 2f || h < 2f) return@drawBehind
@@ -857,17 +866,20 @@ fun Modifier.mupaCrystalFrostedGlass(
 
             val compBlurPx = MupaBlurEffectCache.compensatedDownsampledRadiusPx(blurRadiusPx, downscale = ds)
             val sanitizedGlare = MupaCrystalGlassTuningMath.sanitize(glareProtection)
+            val cacheGen = MupaBlurEffectCache.clearGeneration
             val blurDeciPx = (compBlurPx * 10f).roundToInt()
             val tintArgb = tintColor.value.toLong()
             val veilCent = (baseVeilAlpha * 100f).roundToInt()
             val glareCent = (sanitizedGlare * 100f).roundToInt()
             val cacheHit = effectCache.cached != null &&
+                effectCache.lastCacheGen == cacheGen &&
                 effectCache.lastBlurDeciPx == blurDeciPx &&
                 effectCache.lastTintArgb == tintArgb &&
                 effectCache.lastVeilCent == veilCent &&
                 effectCache.lastGlareCent == glareCent &&
                 effectCache.lastIsOled == isOled
             if (!cacheHit) {
+                effectCache.lastCacheGen = cacheGen
                 effectCache.lastBlurDeciPx = blurDeciPx
                 effectCache.lastTintArgb = tintArgb
                 effectCache.lastVeilCent = veilCent

@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,7 +41,6 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.QueuePlayNext
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
@@ -397,7 +399,7 @@ fun MupaWeeklyBarChart(
 }
 
 /**
- * Bottom Sheet aksi lagu seragam lintas Pustaka, Cari, dan Beranda (v1.5).
+ * Bottom Sheet aksi lagu **Soft Glass Apple-Clean** seragam lintas Pustaka, Cari, dan Beranda (v8.3.0).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -425,10 +427,12 @@ fun MupaTrackContextSheet(
     val contentReveal = remember { Animatable(0f) }
     val density = LocalDensity.current
     val slideStartPx = with(density) { 16.dp.toPx() }
+    val isOled = LocalMupaAppearance.current.isOledMode
+    val sheetContainerColor = if (isOled) Color(0xFF0C0E14) else Color(0xFF13151C)
     LaunchedEffect(Unit) {
         contentReveal.animateTo(
             targetValue = 1f,
-            animationSpec = MupaMotion.emphasizedTween(260),
+            animationSpec = MupaMotion.spatialDefaultSpring(),
         )
     }
 
@@ -436,60 +440,137 @@ fun MupaTrackContextSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        containerColor = sheetContainerColor,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         val accent = MaterialTheme.colorScheme.primary
+        val actionEntries = buildList<Triple<ImageVector, String, Pair<Color, () -> Unit>>> {
+            if (onAddToPlaylist != null) {
+                add(
+                    Triple(
+                        Icons.AutoMirrored.Rounded.QueueMusic,
+                        com.xeno.mupa.core.designsystem.theme.mupaTr("Tambahkan ke Playlist", "Add to Playlist", "添加到歌单"),
+                        MaterialTheme.colorScheme.onSurface to {
+                            onAddToPlaylist()
+                            onDismiss()
+                        },
+                    ),
+                )
+            }
+            if (onAddToQueue != null) {
+                add(
+                    Triple(
+                        Icons.AutoMirrored.Rounded.PlaylistAdd,
+                        com.xeno.mupa.core.designsystem.theme.mupaTr("Tambahkan ke antrean", "Add to queue", "添加到播放队列"),
+                        MaterialTheme.colorScheme.onSurface to {
+                            onAddToQueue()
+                            onDismiss()
+                        },
+                    ),
+                )
+            }
+            if (onOpenArtist != null) {
+                add(
+                    Triple(
+                        Icons.Rounded.Person,
+                        com.xeno.mupa.core.designsystem.theme.mupaTr("Lihat profil artis", "View artist profile", "查看歌手主页"),
+                        MaterialTheme.colorScheme.onSurface to {
+                            onOpenArtist()
+                            onDismiss()
+                        },
+                    ),
+                )
+            }
+            if (onToggleDownload != null && (isDownloaded || isAlreadyInLocal)) {
+                add(
+                    Triple(
+                        Icons.Rounded.DownloadDone,
+                        if (isDownloaded) {
+                            com.xeno.mupa.core.designsystem.theme.mupaTr("Tersimpan Offline (Hapus Unduhan)", "Saved Offline (Remove Download)", "已离线保存（删除下载）")
+                        } else {
+                            com.xeno.mupa.core.designsystem.theme.mupaTr("Sudah Ada di Perangkat (Impor Lokal)", "Already on Device (Import Local)", "已在设备中（本地导入）")
+                        },
+                        (if (isDownloaded) accent else MupaPalette.WarmAmber) to {
+                            if (downloadProgress == null) {
+                                onToggleDownload()
+                                onDismiss()
+                            }
+                        },
+                    ),
+                )
+            }
+            if (onRemoveLocal != null) {
+                add(
+                    Triple(
+                        Icons.Rounded.DeleteOutline,
+                        removeLabel,
+                        accent to {
+                            onRemoveLocal()
+                            onDismiss()
+                        },
+                    ),
+                )
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
                     val p = contentReveal.value
-                    alpha = p
+                    alpha = p.coerceIn(0f, 1f)
                     translationY = slideStartPx * (1f - p)
                 }
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Kartu Header Lagu ringkas adaptif tema (Liquid Glass / Frosted / Amber)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .mupaThemeCardSurface(shape = RoundedCornerShape(16.dp))
-                    .padding(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            // Header lagu borderless bersih + hairline pemisah
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                MupaArtworkBox(
-                    artworkUrl = artworkUrl,
-                    contentDescription = title,
-                    size = 44.dp,
-                    shape = RoundedCornerShape(11.dp),
-                    iconSize = 18.dp,
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    MupaArtworkBox(
+                        artworkUrl = artworkUrl,
+                        contentDescription = title,
+                        size = 52.dp,
+                        shape = RoundedCornerShape(12.dp),
+                        iconSize = 22.dp,
                     )
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
+                MupaHairlineDivider()
             }
 
-            // Baris Aksi Cepat 1-Jempol (Favorit · Putar Berikutnya · Simpan Offline)
+            // Baris Aksi Cepat 1-Jempol Soft Glass borderless (Favorit · Putar Berikutnya · Simpan Offline)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 ContextQuickTile(
                     icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -543,75 +624,26 @@ fun MupaTrackContextSheet(
                 }
             }
 
-            // Daftar Aksi Lengkap dalam kartu terbungkus rapi
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .mupaThemeCardSurface(shape = RoundedCornerShape(20.dp))
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                if (onAddToPlaylist != null) {
-                    ContextActionItem(
-                        icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                        label = com.xeno.mupa.core.designsystem.theme.mupaTr("Tambahkan ke Playlist", "Add to Playlist", "添加到歌单"),
-                        onClick = {
-                            onAddToPlaylist()
-                            onDismiss()
-                        },
-                    )
-                }
-                if (onAddToQueue != null) {
-                    ContextActionItem(
-                        icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                        label = com.xeno.mupa.core.designsystem.theme.mupaTr("Tambahkan ke antrean", "Add to queue", "添加到播放队列"),
-                        onClick = {
-                            onAddToQueue()
-                            onDismiss()
-                        },
-                    )
-                }
-                if (onOpenArtist != null) {
-                    ContextActionItem(
-                        icon = Icons.Rounded.Person,
-                        label = com.xeno.mupa.core.designsystem.theme.mupaTr("Lihat profil artis", "View artist profile", "查看歌手主页"),
-                        onClick = {
-                            onOpenArtist()
-                            onDismiss()
-                        },
-                    )
-                }
-                if (onToggleDownload != null && (isDownloaded || isAlreadyInLocal)) {
-                    ContextActionItem(
-                        icon = Icons.Rounded.DownloadDone,
-                        label = if (isDownloaded) {
-                            com.xeno.mupa.core.designsystem.theme.mupaTr("Tersimpan Offline (Hapus Unduhan)", "Saved Offline (Remove Download)", "已离线保存（删除下载）")
-                        } else {
-                            com.xeno.mupa.core.designsystem.theme.mupaTr("Sudah Ada di Perangkat (Impor Lokal)", "Already on Device (Import Local)", "已在设备中（本地导入）")
-                        },
-                        tint = if (isDownloaded) accent else MupaPalette.WarmAmber,
-                        onClick = {
-                            if (downloadProgress == null) {
-                                onToggleDownload()
-                                onDismiss()
+            // Daftar Aksi Lengkap dalam satu blok tonal borderless Apple-Clean
+            if (actionEntries.isNotEmpty()) {
+                MupaAppleTonalSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        actionEntries.forEachIndexed { idx, (icon, label, tintAndAction) ->
+                            val (itemTint, action) = tintAndAction
+                            ContextActionItem(
+                                icon = icon,
+                                label = label,
+                                tint = itemTint,
+                                onClick = action,
+                            )
+                            if (idx < actionEntries.lastIndex) {
+                                MupaHairlineDivider(startIndent = 46.dp)
                             }
-                        },
-                    )
-                }
-                if (onRemoveLocal != null) {
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                    ContextActionItem(
-                        icon = Icons.Rounded.DeleteOutline,
-                        label = removeLabel,
-                        tint = accent,
-                        onClick = {
-                            onRemoveLocal()
-                            onDismiss()
-                        },
-                    )
+                        }
+                    }
                 }
             }
         }
@@ -627,10 +659,13 @@ private fun ContextQuickTile(
     modifier: Modifier = Modifier,
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    val interaction = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
-            .heightIn(min = 52.dp)
-            .mupaThemeCardSurface(shape = RoundedCornerShape(14.dp))
+            .heightIn(min = 60.dp)
+            .mupaTactilePress(interaction, pressedScale = 0.955f)
+            .clip(RoundedCornerShape(16.dp))
+            .background(mupaAppleTonalFill(strong = active))
             .then(
                 if (active) {
                     Modifier.background(accent.copy(alpha = 0.14f))
@@ -638,16 +673,21 @@ private fun ContextQuickTile(
                     Modifier
                 },
             )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 8.dp),
+            .clickable(
+                interactionSource = interaction,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 8.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = if (active) accent else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(20.dp),
         )
         Text(
             text = label,
@@ -668,33 +708,28 @@ private fun ContextActionItem(
     onClick: () -> Unit,
     tint: Color = MaterialTheme.colorScheme.onSurface,
 ) {
-    val isTinted = tint != MaterialTheme.colorScheme.onSurface
+    val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 43.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(30.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(
-                    if (isTinted) tint.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(17.dp),
+            .heightIn(min = 48.dp)
+            .mupaTactilePress(interaction, pressedScale = 0.985f)
+            .clickable(
+                interactionSource = interaction,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
             )
-        }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(20.dp),
+        )
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
@@ -706,8 +741,8 @@ private fun ContextActionItem(
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-            modifier = Modifier.size(16.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+            modifier = Modifier.size(18.dp),
         )
     }
 }
