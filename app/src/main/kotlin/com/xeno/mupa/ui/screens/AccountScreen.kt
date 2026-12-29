@@ -290,10 +290,9 @@ fun AccountScreen(
             zh = "Mupa by KOVA · 仅存本机",
         )
     }
-    val sourceTracksLabel = if (preferences.activeSource == AudioSourceType.LOCAL) {
-        mupaTr(id = "Lagu Lokal", en = "Local Songs", zh = "本地歌曲")
-    } else {
-        mupaTr(id = "Lagu", en = "Songs", zh = "歌曲")
+    val playedStatLabel = mupaTr(id = "Diputar", en = "Played", zh = "已播放")
+    val recentPlayedTracks = remember(listeningStats.recentlyPlayed, listeningStats.topTracks) {
+        listeningStats.recentlyPlayed.ifEmpty { listeningStats.topTracks.map { it.track } }
     }
 
     if (showMupaWrappedStory) {
@@ -612,9 +611,9 @@ fun AccountScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     EditorialStatColumn(
-                        value = "$totalTracksCount",
-                        label = sourceTracksLabel,
-                        onClick = { activeStatSheet = AccountStatSheetType.TRACKS },
+                        value = "${listeningStats.totalPlays}",
+                        label = playedStatLabel,
+                        onClick = { activeStatSheet = AccountStatSheetType.RECENTLY_PLAYED },
                         modifier = Modifier.weight(1f),
                     )
                     MupaVerticalHairline(height = 34.dp)
@@ -1148,7 +1147,7 @@ fun AccountScreen(
     activeStatSheet?.let { sheetType ->
         AccountStatDetailSheet(
             type = sheetType,
-            tracks = activeSourceTracks,
+            tracks = recentPlayedTracks,
             favorites = favoriteTracks,
             followedArtists = followedArtists,
             stripArtistName = preferences.stripArtistName,
@@ -1167,7 +1166,7 @@ fun AccountScreen(
 }
 
 private enum class AccountStatSheetType {
-    TRACKS,
+    RECENTLY_PLAYED,
     FAVORITES,
     FOLLOWED_ARTISTS,
 }
@@ -1196,7 +1195,7 @@ private fun AccountStatDetailSheet(
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         val title = when (type) {
-            AccountStatSheetType.TRACKS -> mupaTr(id = "Koleksi Lagu (${tracks.size})", en = "Songs (${tracks.size})", zh = "歌曲 (${tracks.size})")
+            AccountStatSheetType.RECENTLY_PLAYED -> mupaTr(id = "Riwayat Diputar (${tracks.size})", en = "Recently Played (${tracks.size})", zh = "最近播放 (${tracks.size})")
             AccountStatSheetType.FAVORITES -> mupaTr(id = "Lagu Favorit (${favorites.size})", en = "Favorites (${favorites.size})", zh = "收藏歌曲 (${favorites.size})")
             AccountStatSheetType.FOLLOWED_ARTISTS -> mupaTr(id = "Artis Diikuti (${followedArtists.size})", en = "Following (${followedArtists.size})", zh = "已关注艺人 (${followedArtists.size})")
         }
@@ -1271,7 +1270,7 @@ private fun AccountStatDetailSheet(
                         }
                     }
                 }
-                AccountStatSheetType.FAVORITES, AccountStatSheetType.TRACKS -> {
+                AccountStatSheetType.FAVORITES, AccountStatSheetType.RECENTLY_PLAYED -> {
                     val itemsList = if (type == AccountStatSheetType.FAVORITES) favorites else tracks
                     if (itemsList.isEmpty()) {
                         Text(
@@ -1283,9 +1282,9 @@ private fun AccountStatDetailSheet(
                                 )
                             } else {
                                 mupaTr(
-                                    id = "Belum ada lagu di koleksi sumber aktif.",
-                                    en = "No songs in the active source yet.",
-                                    zh = "当前来源暂无歌曲。",
+                                    id = "Belum ada riwayat putar. Putar lagu favoritmu untuk mulai mencatat riwayat.",
+                                    en = "No playback history yet. Play a song to start tracking.",
+                                    zh = "暂无播放记录。播放一首歌曲即可开始记录。",
                                 )
                             },
                             style = MaterialTheme.typography.bodyMedium,

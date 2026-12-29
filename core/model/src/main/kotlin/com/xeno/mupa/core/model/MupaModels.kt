@@ -47,9 +47,9 @@ enum class MupaThemePreset(
     val displayName: String,
     val description: String,
 ) {
-    AMBER("Amber", "Warna utama Mupa — koral hangat & arang obsidian"),
     LIQUID("Liquid", "Estetika iOS obsidian & kilau kristal jernih"),
     FROSTED("Frosted", "Nuansa salju sejuk, slate & kaca buram"),
+    AMBER("Amber", "Koral hangat & arang obsidian klasik Mupa"),
     TERMINAL_CRT("TTY://CRT", "Terminal fosfor hijau, sudut tajam, font monospace & lirik TTY0"),
     MANGA_INK("Manga Ink", "Panel komik hitam-putih tegas, border 1.5dp & halftone"),
     ANALOG_WALKMAN("Walkman", "Titanium brushed, aksen LCD amber & film grain Hi-Fi"),
@@ -61,7 +61,7 @@ enum class MupaThemePreset(
             "PURE_INK" -> MANGA_INK
             "NEON_MATCHA" -> TERMINAL_CRT
             "SAKURA_DUSK", "MIDNIGHT_INDIGO", "CRIMSON_VINYL" -> MIYU_EDITION
-            else -> entries.firstOrNull { it.name == name } ?: AMBER
+            else -> entries.firstOrNull { it.name == name } ?: LIQUID
         }
     }
 }
@@ -186,7 +186,7 @@ data class UserPreferences(
     val crystalFrostIntensity: Float = 0.50f,
     val crystalTintIntensity: Float = 0.50f,
     val crystalGlareProtection: Float = 0.50f,
-    val themePreset: MupaThemePreset = MupaThemePreset.AMBER,
+    val themePreset: MupaThemePreset = MupaThemePreset.LIQUID,
     val fullPlayerStyle: FullPlayerStyle = FullPlayerStyle.MUPA_AURA,
     val topSheetStyle: TopSheetStyle = TopSheetStyle.FADE_BLACK,
     val searchRegion: SearchRegion = SearchRegion.INDONESIA,

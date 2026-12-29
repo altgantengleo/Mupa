@@ -20,7 +20,7 @@ data class MupaAppearance(
     val crystalFrostIntensity: Float = 0.50f,
     val crystalTintIntensity: Float = 0.50f,
     val crystalGlareProtection: Float = 0.50f,
-    val themePreset: MupaThemePreset = MupaThemePreset.AMBER,
+    val themePreset: MupaThemePreset = MupaThemePreset.LIQUID,
     val isOledMode: Boolean = false,
     val isUltraDynamicEnabled: Boolean = true,
     val isPerformanceMode: Boolean = false,

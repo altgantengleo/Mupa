@@ -58,7 +58,7 @@ data class MupaBackupPayload(
     val crystalFrostIntensity: Float = 0.50f,
     val crystalTintIntensity: Float = 0.50f,
     val crystalGlareProtection: Float = 0.50f,
-    val themePreset: String = MupaThemePreset.AMBER.name,
+    val themePreset: String = MupaThemePreset.LIQUID.name,
     val fullPlayerStyle: String = FullPlayerStyle.MUPA_AURA.name,
     val topSheetStyle: String = TopSheetStyle.FADE_BLACK.name,
     val searchRegion: String = SearchRegion.INDONESIA.name,

@@ -1019,6 +1019,13 @@ fun HomeScreen(
                     if (uiState.recentlyPlayedTracks.isNotEmpty()) {
                         item(key = "home_recently_played", contentType = "shelf_row") {
                             val recentRowState = rememberLazyListState()
+                            val topRecentId = uiState.recentlyPlayedTracks.firstOrNull()?.id
+                            // v8.3.0: auto-pin kamera/viewport ke indeks 0 saat lagu baru masuk di depan
+                            LaunchedEffect(topRecentId) {
+                                if (topRecentId != null && recentRowState.firstVisibleItemIndex <= 1) {
+                                    recentRowState.animateScrollToItem(0)
+                                }
+                            }
                             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 MupaSectionHeader(
                                     title = mupaTr(id = "Baru Diputar", en = "Recently Played", zh = "最近播放"),

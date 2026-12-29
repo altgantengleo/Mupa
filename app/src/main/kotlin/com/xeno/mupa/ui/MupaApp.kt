@@ -278,7 +278,16 @@ fun MupaApp(
         bottomContentPadding = chromeHeight + 28.dp,
         hasMiniPlayer = hasActiveTrack,
     )
-    val screenContentPadding = chromeInsets.screenPaddingValues()
+    // v8.3.0: jaga bottom padding 4 tab utama (Beranda/Cari/Pustaka/Akun) tetap stabil saat sub-route
+    // (Pengaturan/Equalizer/Atribusi) dibuka agar halaman Akun tidak menyusut/meloncat ke atas saat animasi keluar.
+    val topLevelMiniTotal = if (playerState.currentTrack != null) MupaPlayerSheetState.MiniPlayerHeight + 8.dp else 0.dp
+    val topLevelChromeHeight = navBarBottom + (64.dp + 12.dp) + topLevelMiniTotal
+    val screenContentPadding = PlayerChromeInsets(
+        topInset = statusBarTop,
+        bottomChromeHeight = topLevelChromeHeight,
+        bottomContentPadding = topLevelChromeHeight + 28.dp,
+        hasMiniPlayer = playerState.currentTrack != null,
+    ).screenPaddingValues()
     val backdropState = rememberMupaBackdropState()
     val homeTopBlurAlpha = remember { mutableFloatStateOf(0f) }
     val isThermalSaver by com.xeno.mupa.performance.MupaThermalGovernor.isThermalSaverActive.collectAsStateWithLifecycle()
@@ -322,6 +331,17 @@ fun MupaApp(
                 (useHazeSource || needsTopBlurBackdrop) &&
                 !isPlayerSheetFullyExpanded &&
                 !isThermalSaver
+            // v8.3.0: pulse sinkronisasi 4-titik pasca reload/splash/resume/ganti tab agar mupaBackdropSource
+            // pasti me-record ulang setelah LazyColumn & AsyncImage Beranda selesai dimuat (0% CPU setelah 1,5 dtk).
+            var backdropSyncTick by remember { mutableIntStateOf(0) }
+            LaunchedEffect(activeBackdropCapture, showSplashIntro, currentRoute, isAppForeground, uiState.isReady) {
+                if (!activeBackdropCapture) return@LaunchedEffect
+                val pulseDelaysMs = longArrayOf(120L, 230L, 450L, 700L)
+                for (d in pulseDelaysMs) {
+                    kotlinx.coroutines.delay(d)
+                    backdropSyncTick = (backdropSyncTick + 1) and 0x7FFFFFFF
+                }
+            }
             // v7.3.8 Overdraw Diet: sembunyikan draw/hit-test seluruh layar belakang saat Full Player sudah menutup penuh.
             Box(
                 modifier = Modifier
@@ -329,7 +349,11 @@ fun MupaApp(
                     .graphicsLayer {
                         alpha = if (playerSheetState.progress > 0.995f) 0f else 1f
                     }
-                    .mupaBackdropSource(state = backdropState, active = activeBackdropCapture)
+                    .mupaBackdropSource(
+                        state = backdropState,
+                        active = activeBackdropCapture,
+                        syncTick = backdropSyncTick,
+                    )
                     .background(bgColor),
             ) {
                 // v8.3.0: pertahankan UltraDynamicBackground(headerOnly = true) tetap terpasang dan pudar halus

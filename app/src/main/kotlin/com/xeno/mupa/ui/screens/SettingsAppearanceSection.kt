@@ -415,9 +415,9 @@ internal fun LazyListScope.settingsAppearanceItems(
                                                 MupaThemePreset.MANGA_INK -> mupaTr("Komik · 1.5dp", "Comic · 1.5dp", "漫画 · 1.5dp")
                                                 MupaThemePreset.ANALOG_WALKMAN -> "Hi-Fi · Grain"
                                                 MupaThemePreset.MIYU_EDITION -> mupaTr("Maskot :3", "Mascot :3", "吉祥物 :3")
-                                                MupaThemePreset.LIQUID -> "Glass iOS"
+                                                MupaThemePreset.LIQUID -> mupaTr("Default · Glass", "Default · Glass", "默认 · 玻璃")
                                                 MupaThemePreset.FROSTED -> mupaTr("Slate Sejuk", "Cool Slate", "冷灰磨砂")
-                                                MupaThemePreset.AMBER -> "Flagship"
+                                                MupaThemePreset.AMBER -> mupaTr("Koral Hangat", "Warm Coral", "暖珊瑚")
                                             }
                                             Text(
                                                 text = tagLabel,

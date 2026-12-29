@@ -87,6 +87,7 @@ class S4S5SettingsAndPolishTest {
                         favoriteArtists = listOf(Artist("a1", "yung kai"), Artist("a2", "Tulus")),
                         totalTracksCount = 24,
                         favoriteTracksCount = 6,
+                        listeningStats = com.xeno.mupa.data.stats.ListeningStatsSnapshot(totalPlays = 24),
                         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 120.dp),
                         onEditFavoriteArtists = {},
                         onOpenSettings = { openedSettings = true },
@@ -95,7 +96,7 @@ class S4S5SettingsAndPolishTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Lagu").assertIsDisplayed()
+        composeRule.onNodeWithText("Diputar").assertIsDisplayed()
         composeRule.onNodeWithText("24").assertIsDisplayed()
         composeRule.onNodeWithTag("account_settings_gear").assertIsDisplayed()
         composeRule.onNodeWithTag("account_lazy_list").performScrollToNode(hasTestTag("account_settings_row"))

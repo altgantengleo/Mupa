@@ -90,7 +90,7 @@ data class MupaLookSpec(
     }
 
     companion object {
-        val Default = MupaLookSpec(preset = MupaThemePreset.AMBER)
+        val Default = MupaLookSpec(preset = MupaThemePreset.LIQUID)
     }
 }
 

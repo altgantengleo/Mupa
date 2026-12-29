@@ -13,8 +13,14 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -772,28 +778,43 @@ fun LibraryScreen(
                     }
                 }
             } else {
-                AnimatedContent(
-                    targetState = effectiveActiveFilter,
-                    transitionSpec = {
-                        val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
-                        (slideInHorizontally(
-                            animationSpec = MupaMotion.spatialDefaultSpring(),
-                            initialOffsetX = { (it * 0.06f * dir).toInt() },
-                        ) + fadeIn(
-                            animationSpec = MupaMotion.effectsDefaultSpring(),
-                        ) + scaleIn(
-                            initialScale = 0.985f,
-                            animationSpec = MupaMotion.spatialDefaultSpring(),
-                        )) togetherWith (slideOutHorizontally(
-                            animationSpec = MupaMotion.spatialDefaultSpring(),
-                            targetOffsetX = { (-it * 0.04f * dir).toInt() },
-                        ) + fadeOut(
-                            animationSpec = MupaMotion.effectsFastSpring(),
-                        ))
-                    },
-                    label = "library_filter_crossfade",
-                    modifier = Modifier.fillMaxSize().clipToBounds(),
-                ) { tabFilter ->
+                val layoutDir = androidx.compose.ui.platform.LocalLayoutDirection.current
+                val topPad = contentPadding.calculateTopPadding()
+                val startPad = contentPadding.calculateStartPadding(layoutDir)
+                val endPad = contentPadding.calculateEndPadding(layoutDir)
+                val bottomPad = contentPadding.calculateBottomPadding()
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // v8.3.0: Header & chip bar Pustaka persisten di luar AnimatedContent agar tidak pernah
+                    // kedip/flash saat pindah tab dan kapsul MupaLiquidSlidingPillBar meluncur mulus 1 instance.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = startPad, end = endPad, top = topPad, bottom = 10.dp),
+                    ) {
+                        renderLibraryHeader(effectiveActiveFilter, true)
+                    }
+                    AnimatedContent(
+                        targetState = effectiveActiveFilter,
+                        transitionSpec = {
+                            val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                            (slideInHorizontally(
+                                animationSpec = MupaMotion.spatialDefaultSpring(),
+                                initialOffsetX = { (it * 0.05f * dir).toInt() },
+                            ) + fadeIn(
+                                animationSpec = MupaMotion.effectsDefaultSpring(),
+                            )) togetherWith (slideOutHorizontally(
+                                animationSpec = MupaMotion.spatialDefaultSpring(),
+                                targetOffsetX = { (-it * 0.03f * dir).toInt() },
+                            ) + fadeOut(
+                                animationSpec = MupaMotion.effectsFastSpring(),
+                            ))
+                        },
+                        label = "library_filter_crossfade",
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clipToBounds(),
+                    ) { tabFilter ->
                     val tabListState = tabListStates.getValue(tabFilter)
 
                     val filteredTracks = remember(sortedTracks, inlineQ, stripArtistName) {
@@ -1055,13 +1076,14 @@ fun LibraryScreen(
                     LazyColumn(
                         state = tabListState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = contentPadding,
+                        contentPadding = PaddingValues(
+                            start = startPad,
+                            end = endPad,
+                            top = 4.dp,
+                            bottom = bottomPad,
+                        ),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        item(key = "lib_header") {
-                            renderLibraryHeader(tabFilter, true)
-                        }
-
                         if (uiState.activeSource == AudioSourceType.LOCAL && (uiState.importProgress.isRunning || !uiState.importProgress.message.isNullOrBlank())) {
                             item(key = "lib_import_status") {
                                 LibraryImportStatusCard(importProgress = uiState.importProgress)
@@ -1198,6 +1220,7 @@ fun LibraryScreen(
                             onResetLocalLibrary = onResetLocalLibrary,
                         )
                     }
+                }
                 }
             }
         }

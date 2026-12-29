@@ -159,6 +159,7 @@ fun rememberMupaBackdropState(): MupaBackdropState {
 fun Modifier.mupaBackdropSource(
     state: MupaBackdropState,
     active: Boolean,
+    syncTick: Int = 0,
 ): Modifier {
     state.isCaptureActive = active
     return this
@@ -166,6 +167,11 @@ fun Modifier.mupaBackdropSource(
         state.sourceOffsetInRoot = coords.positionInRoot()
     }
     .drawWithContent {
+        // Baca syncTick di fase draw agar perubahan pulse pasca reload/resume memaksa re-record GraphicsLayer!
+        if (syncTick == Int.MIN_VALUE) {
+            drawContent()
+            return@drawWithContent
+        }
         if (!active || size.width < 2f || size.height < 2f) {
             drawContent()
             return@drawWithContent

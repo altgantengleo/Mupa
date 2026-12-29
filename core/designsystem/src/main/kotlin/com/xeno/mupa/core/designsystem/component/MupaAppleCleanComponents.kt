@@ -862,19 +862,6 @@ fun <T> MupaLiquidSlidingPillBar(
                 Spacer(modifier = Modifier.width(endSpacerDp))
             }
         }
-        if (trailingFadeDp > 0.dp) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .width(trailingFadeDp)
-                    .height(38.dp)
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(Color.Transparent, bgFadeColor),
-                        ),
-                    ),
-            )
-        }
     }
 }
 

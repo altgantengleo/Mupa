@@ -44,7 +44,7 @@ class DataStorePreferencesRepository @Inject constructor(
             val glassStyleName = prefs[KEY_GLASS_STYLE] ?: GlassStyle.SOLID.name
             val glassStyle = GlassStyle.entries.firstOrNull { it.name == glassStyleName }
                 ?: GlassStyle.SOLID
-            val themeName = prefs[KEY_THEME_PRESET] ?: MupaThemePreset.AMBER.name
+            val themeName = prefs[KEY_THEME_PRESET] ?: MupaThemePreset.LIQUID.name
             val themePreset = MupaThemePreset.fromPersistedName(themeName)
             val fullStyleName = prefs[KEY_FULL_PLAYER_STYLE] ?: FullPlayerStyle.MUPA_AURA.name
             val fullPlayerStyle = FullPlayerStyle.fromPersistedName(fullStyleName)

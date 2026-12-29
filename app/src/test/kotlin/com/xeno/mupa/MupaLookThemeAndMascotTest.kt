@@ -40,8 +40,8 @@ class MupaLookThemeAndMascotTest {
         assertEquals(MupaThemePreset.MIYU_EDITION, MupaThemePreset.fromPersistedName("SAKURA_DUSK"))
         assertEquals(MupaThemePreset.MIYU_EDITION, MupaThemePreset.fromPersistedName("MIDNIGHT_INDIGO"))
         assertEquals(MupaThemePreset.MIYU_EDITION, MupaThemePreset.fromPersistedName("CRIMSON_VINYL"))
-        assertEquals(MupaThemePreset.AMBER, MupaThemePreset.fromPersistedName(null))
-        assertEquals(MupaThemePreset.AMBER, MupaThemePreset.fromPersistedName("UNKNOWN_LEGACY"))
+        assertEquals(MupaThemePreset.LIQUID, MupaThemePreset.fromPersistedName(null))
+        assertEquals(MupaThemePreset.LIQUID, MupaThemePreset.fromPersistedName("UNKNOWN_LEGACY"))
     }
 
     @Test
