@@ -597,16 +597,12 @@ internal fun MupaLandscapeNowPlayingContent(
                 onSeekTo = onSeekTo,
             )
 
-            playerState.errorMessage?.let { err ->
-                Text(
-                    text = err,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MupaPalette.CoralSoft,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                )
-            }
+            MupaStreamIssueRow(
+                playerState = playerState,
+                onRetry = onTogglePlayPause,
+                maxLines = 1,
+                modifier = Modifier.padding(top = 2.dp),
+            )
 
             Spacer(modifier = Modifier.height(4.dp))
 

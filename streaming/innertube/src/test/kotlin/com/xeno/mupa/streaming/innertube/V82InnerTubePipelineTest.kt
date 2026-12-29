@@ -439,6 +439,17 @@ class V82InnerTubePipelineTest {
         assertTrue("Fallback harus memakai visitorId baru", visitorFetches.get() > visitorsBefore)
     }
 
+    @Test
+    fun `search failing without a connection is a network error, not a missing song`() = runTest {
+        val offline = OkHttpClient.Builder()
+            .addInterceptor { throw java.net.UnknownHostException("no network") }
+            .build()
+        val res = InnerTubeProvider(httpClient = offline).resolveAudio(
+            StreamLookupRequest(trackId = "dz_999000111", title = "Yellow", artistName = "Coldplay", durationMs = 266_000L),
+        )
+        assertTrue("Dapat: ${res.exceptionOrNull()}", res.exceptionOrNull() is StreamingError.Network)
+    }
+
     private fun jsonResp(req: Request, code: Int, body: String): Response =
         Response.Builder()
             .request(req)

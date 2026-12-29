@@ -191,6 +191,7 @@ fun MiniPlayerBar(
     modifier: Modifier = Modifier,
     stripArtistName: Boolean = true,
     isBuffering: Boolean = false,
+    streamIssue: com.xeno.mupa.playback.MupaStreamIssue = com.xeno.mupa.playback.MupaStreamIssue.NONE,
     showArtwork: Boolean = true,
     swipeContentOffsetPx: Float = 0f,
     trackTransitionDir: Int = 1,
@@ -325,10 +326,15 @@ fun MiniPlayerBar(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                            val issueText = streamIssueText(streamIssue)
                             Text(
-                                text = itemDisp.subtitle,
+                                text = issueText ?: itemDisp.subtitle,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (issueText != null) {
+                                    MupaPalette.CoralSoft
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -356,6 +362,13 @@ fun MiniPlayerBar(
                             color = MupaPalette.LogoCharcoal,
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(18.dp),
+                        )
+                    } else if (streamIssue.isFailed) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = streamRetryLabel(),
+                            tint = MupaPalette.LogoCharcoal,
+                            modifier = Modifier.size(20.dp),
                         )
                     } else {
                         AnimatedContent(

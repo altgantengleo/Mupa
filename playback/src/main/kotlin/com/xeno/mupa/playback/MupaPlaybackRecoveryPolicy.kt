@@ -35,6 +35,12 @@ enum class FailureClass {
 sealed class RecoveryAction {
     data class WaitForNetwork(val reason: String) : RecoveryAction()
 
+    /**
+     * v8.4.0: the OS still reports the network as online but nothing gets through (lift, train, tunnel).
+     * No connectivity callback will fire when the signal returns, so [retry] probes on a slow, bounded backoff.
+     */
+    data class WaitForSignal(val retry: RetryTrack, val attempt: Int) : RecoveryAction()
+
     data class RetryTrack(
         val delayMs: Long,
         val evictUrlCache: Boolean = false,
@@ -45,6 +51,7 @@ sealed class RecoveryAction {
         val demoteProfileAndClearVisitor: Boolean = false,
         val restartFromZero: Boolean = false,
         val resetRendererOnly: Boolean = false,
+        val resetProviderBreakers: Boolean = false,
     ) : RecoveryAction()
 
     data class FailoverRateLimited(val cooldownMs: Long) : RecoveryAction()
@@ -73,6 +80,7 @@ class MupaPlaybackRecoveryPolicy(
     private data class TrackRecoveryState(
         var totalRetries: Int = 0,
         var watchdogRescues: Int = 0,
+        var signalRetries: Int = 0,
         val classRetries: MutableMap<FailureClass, Int> = mutableMapOf(),
     )
 
@@ -194,6 +202,11 @@ class MupaPlaybackRecoveryPolicy(
             }
         }
 
+        // Resolver failures without a java.net cause (profile timeout, spent budget, breaker cooling down).
+        if (chain.any { it is StreamingError.Network || it is StreamingError.CircuitOpen }) {
+            return FailureClass.READ_TIMEOUT
+        }
+
         return when (errorCode) {
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> FailureClass.CONNECT
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> FailureClass.READ_TIMEOUT
@@ -301,7 +314,10 @@ class MupaPlaybackRecoveryPolicy(
             return RecoveryAction.FailoverRateLimited(cooldownMs = clampedSec * 1_000L + jitterMs)
         }
 
+        val isSignalFailure = isSignalFailure(failureClass)
         if (state.totalRetries >= MAX_RETRY_PER_SONG) {
+            if (isSignalFailure) return waitForSignalLocked(trackId, state)
+            disarmNetworkWaitLocked()
             return RecoveryAction.TerminalFailure(
                 "Max retries ($MAX_RETRY_PER_SONG) reached for track $trackId",
             )
@@ -462,6 +478,10 @@ class MupaPlaybackRecoveryPolicy(
             FailureClass.UNSUPPORTED_CODEC -> RecoveryAction.TerminalFailure("Unrecoverable failure: $failureClass")
         }
 
+        if (action is RecoveryAction.TerminalFailure) {
+            if (isSignalFailure) return waitForSignalLocked(trackId, state)
+            disarmNetworkWaitLocked()
+        }
         if (action is RecoveryAction.RetryTrack) {
             state.classRetries[failureClass] = nextClassAttempt
             state.totalRetries += 1
@@ -554,6 +574,36 @@ class MupaPlaybackRecoveryPolicy(
         shouldResume
     }
 
+    /** Failures that say nothing about the track itself: the request never got a usable answer. */
+    fun isSignalFailure(failureClass: FailureClass): Boolean =
+        failureClass == FailureClass.DNS ||
+            failureClass == FailureClass.CONNECT ||
+            failureClass == FailureClass.READ_TIMEOUT
+
+    private fun waitForSignalLocked(trackId: String, state: TrackRecoveryState): RecoveryAction {
+        val delayMs = SIGNAL_RETRY_DELAYS_MS.getOrNull(state.signalRetries)
+        if (delayMs == null) {
+            disarmNetworkWaitLocked()
+            return RecoveryAction.TerminalFailure("No signal after ${state.signalRetries} slow retries")
+        }
+        state.signalRetries += 1
+        armNetworkWaitLocked(trackId)
+        return RecoveryAction.WaitForSignal(
+            retry = RecoveryAction.RetryTrack(
+                delayMs = delayMs,
+                evictUrlCache = true,
+                evictHttpPool = true,
+                resetProviderBreakers = true,
+            ),
+            attempt = state.signalRetries,
+        )
+    }
+
+    private fun disarmNetworkWaitLocked() {
+        awaitingNetworkRecovery = false
+        awaitingNetworkTrackId = null
+    }
+
     private fun armNetworkWaitLocked(trackId: String) {
         awaitingNetworkRecovery = true
         awaitingNetworkTrackId = trackId
@@ -590,6 +640,10 @@ class MupaPlaybackRecoveryPolicy(
 
     companion object {
         const val MAX_RETRY_PER_SONG: Int = 3
+
+        /** Slow probes while the signal is dead: about 5 minutes in total, then playback gives up. */
+        val SIGNAL_RETRY_DELAYS_MS: List<Long> =
+            listOf(5_000L, 10_000L, 15_000L, 20_000L) + List(8) { 30_000L }
         const val MAX_WATCHDOG_RESCUES_PER_SONG: Int = 2
         const val SMOOTH_PLAYBACK_RESET_MS: Long = 5_000L
         const val STALL_BUFFERING_THRESHOLD_MS: Long = 12_000L

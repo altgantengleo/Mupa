@@ -111,6 +111,7 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
             }
         }
         MupaStreamingDiagnostics.isDebugLoggingEnabled = BuildConfig.DEBUG
+        MupaStreamingDiagnostics.onResolveFailure = { summary -> Log.w("MupaNet", summary) }
         if (BuildConfig.DEBUG) {
             MupaStreamingDiagnostics.logger = { msg -> Log.d("MupaPerf", msg) }
             enableDebugStrictMode()

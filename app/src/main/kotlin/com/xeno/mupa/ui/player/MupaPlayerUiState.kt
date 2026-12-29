@@ -10,6 +10,7 @@ import com.xeno.mupa.core.model.QueueSource
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.data.lyrics.LyricsProviderAttempt
 import com.xeno.mupa.data.lyrics.LyricsSyncQuality
+import com.xeno.mupa.playback.MupaStreamIssue
 import com.xeno.mupa.playback.eq.EqPreset
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -124,11 +125,16 @@ data class MupaPlayerUiState(
     val isSuperCrossfadeTransitioning: Boolean = false,
     val isOptimizingQueueBpm: Boolean = false,
     val errorMessage: String? = null,
+    val streamIssue: MupaStreamIssue = MupaStreamIssue.NONE,
     val ultraDynamicPalette: UltraDynamicPalette = UltraDynamicPalette.BrandNoCover,
     val animatedArtworkSquareUrl: String? = null,
     val animatedArtworkTallUrl: String? = null,
     val sponsorSkipBanner: String? = null,
 ) {
+    /** Spinner tetap tampil selama pemulihan stream masih berjalan, bukan hanya saat player buffering. */
+    val showsBuffering: Boolean
+        get() = isBuffering || streamIssue.isPending
+
     val progressFraction: Float
         get() = if (durationMs > 0L) {
             (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)

@@ -820,6 +820,8 @@ class InnerTubeProvider(
             searchSongsFast(primaryQuery, limit = 8, reqCount = reqCount)
         }
         val fastErr = fastResult?.exceptionOrNull()
+        // Pencarian yang gagal koneksi bukan berarti lagunya tidak ada.
+        var searchFailure: Throwable? = if (fastResult == null) StreamingError.Network("Pencarian YouTube Music timeout") else fastErr
         if (fastErr is StreamingError.RateLimited) {
             emitBench(null, 0L, "rate_limited")
             return@withContext Result.failure(fastErr)
@@ -841,6 +843,7 @@ class InnerTubeProvider(
                 searchBroadFast(primaryQuery, limit = 8, reqCount = reqCount)
             }
             val broadErr = broadResult?.exceptionOrNull()
+            searchFailure = if (broadResult == null) StreamingError.Network("Pencarian YouTube Music timeout") else broadErr
             if (broadErr is StreamingError.RateLimited) {
                 emitBench(null, 0L, "rate_limited")
                 return@withContext Result.failure(broadErr)
@@ -858,6 +861,10 @@ class InnerTubeProvider(
 
         val topCandidates = rankedCandidates.distinctBy { it.first.id }.take(MAX_SEARCH_CANDIDATES)
         if (topCandidates.isEmpty()) {
+            searchFailure?.let {
+                emitBench(null, 0L, "search_failed")
+                return@withContext Result.failure(it)
+            }
             emitBench(null, 0L, "no_match")
             return@withContext Result.failure(
                 StreamingError.Unavailable(

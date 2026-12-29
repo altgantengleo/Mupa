@@ -374,6 +374,7 @@ class ProviderRegistry(
         var skippedAllDueToRateLimit = true
         var shortestRateLimitSec: Long? = null
         var attemptedAny = false
+        val providerErrors = LinkedHashMap<String, Throwable>()
 
         for (provider in candidateProviders) {
             val remaining = remainingBudgetMs(deadlineMs, monotonicClockMs())
@@ -388,12 +389,14 @@ class ProviderRegistry(
                     shortestRateLimitSec = remSec
                 }
                 lastError = StreamingError.RateLimited(retryAfterSeconds = remSec)
+                providerErrors[provider.providerId] = lastError
                 continue
             }
             skippedAllDueToRateLimit = false
 
             if (circuitBreaker.isOpen(provider.providerId)) {
                 lastError = StreamingError.CircuitOpen(provider.providerId)
+                providerErrors[provider.providerId] = lastError
                 continue
             }
 
@@ -403,6 +406,7 @@ class ProviderRegistry(
             }
             if (result == null) {
                 lastError = StreamingError.Network("Timeout penyedia ${provider.providerId} (${remaining}ms)")
+                providerErrors[provider.providerId] = lastError
                 recordError(provider.providerId, lastError)
                 break
             }
@@ -415,15 +419,39 @@ class ProviderRegistry(
             val err = result.exceptionOrNull()
             if (err != null) {
                 lastError = err
+                providerErrors[provider.providerId] = err
                 recordError(provider.providerId, err)
             }
         }
 
+        MupaStreamingDiagnostics.onResolveFailure?.invoke(
+            "resolve ${request.trackId} " + providerErrors.entries.joinToString(" | ") { (id, e) -> "$id=${describe(e)}" },
+        )
         if (!attemptedAny && skippedAllDueToRateLimit && shortestRateLimitSec != null) {
             return Result.failure(StreamingError.RateLimited(retryAfterSeconds = shortestRateLimitSec))
         }
-        return Result.failure(lastError)
+        // Galat penyedia utama yang menentukan: "tidak ada di JioSaavn" tidak boleh menutupi YouTube yang gagal koneksi.
+        return Result.failure(providerErrors.values.firstOrNull() ?: lastError)
     }
+
+    private fun describe(err: Throwable): String = when (err) {
+        is StreamingError.Network -> "Network(${err.message})"
+        is StreamingError.BotCheck -> "BotCheck(${err.message})"
+        is StreamingError.RateLimited -> "RateLimited(${err.retryAfterSeconds}s)"
+        is StreamingError.GeoBlocked -> "GeoBlocked"
+        is StreamingError.Unavailable -> "Unavailable"
+        is StreamingError.CircuitOpen -> "CircuitOpen"
+        is StreamingError.ParseError -> "ParseError"
+        else -> "Unknown"
+    }
+
+    /** Koneksi perangkat yang putus, bukan salah penyedia. */
+    private fun isDeviceConnectivityFailure(err: Throwable): Boolean =
+        generateSequence(err) { it.cause }.take(8).any {
+            it is java.net.UnknownHostException ||
+                it is java.net.ConnectException ||
+                it is java.net.NoRouteToHostException
+        }
 
     private fun finalizeSuccess(
         providerId: String,
@@ -456,6 +484,7 @@ class ProviderRegistry(
         // v8.3.1: InnerTube mengelola demosi per-profil secara internal; jangan buka circuit breaker global
         // untuk BotCheck per-lagu agar retry mid-song 403 tidak terlempar ke JioSaavn!
         if (providerId == "innertube" && err is StreamingError.BotCheck) return
+        if (isDeviceConnectivityFailure(err)) return
         if (err !is StreamingError || err.tripsCircuitBreaker) {
             circuitBreaker.recordFailure(providerId)
         }

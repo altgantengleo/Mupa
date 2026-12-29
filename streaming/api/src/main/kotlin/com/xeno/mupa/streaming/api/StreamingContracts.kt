@@ -305,6 +305,10 @@ object MupaStreamingDiagnostics {
     @Volatile
     var onNetBenchEvent: ((event: String, kv: String) -> Unit)? = null
 
+    /** Penyebab asli per penyedia saat satu lagu gagal diselesaikan (v8.4.0), tanpa judul lagu. */
+    @Volatile
+    var onResolveFailure: ((summary: String) -> Unit)? = null
+
     fun emitNetBench(event: String, kv: String) {
         val listener = onNetBenchEvent ?: return
         listener.invoke(event, kv)

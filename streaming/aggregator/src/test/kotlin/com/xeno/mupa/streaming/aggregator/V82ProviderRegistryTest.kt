@@ -2,6 +2,7 @@ package com.xeno.mupa.streaming.aggregator
 
 import com.xeno.mupa.core.domain.ResolvedStream
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
+import com.xeno.mupa.streaming.api.MupaStreamingDiagnostics
 import com.xeno.mupa.streaming.api.StreamLookupRequest
 import com.xeno.mupa.streaming.api.StreamingAudioProvider
 import com.xeno.mupa.streaming.api.StreamingError
@@ -344,5 +345,58 @@ class V82ProviderRegistryTest {
         botChecked.set(false)
         val recovered = registry.resolve(StreamLookupRequest("trk_ok", "Song", "Artist"))
         assertEquals("innertube", recovered.getOrNull()?.providerId)
+    }
+
+    private fun provider(id: String, order: Int, calls: AtomicInteger = AtomicInteger(0), result: () -> Result<ResolvedStream>) =
+        object : StreamingAudioProvider {
+            override val providerId = id
+            override val priority = order
+            override val supportsDirectTrackId = true
+            override suspend fun resolveAudio(request: StreamLookupRequest): Result<ResolvedStream> {
+                calls.incrementAndGet()
+                return result()
+            }
+        }
+
+    @Test
+    fun fallbackMissDoesNotHideThePrimaryProvidersRealError() = runTest {
+        val summaries = mutableListOf<String>()
+        MupaStreamingDiagnostics.onResolveFailure = { summaries += it }
+        try {
+            val registry = ProviderRegistry(
+                providers = listOf(
+                    provider("innertube", 10) { Result.failure(StreamingError.Network("timeout")) },
+                    provider("jiosaavn", 20) { Result.failure(StreamingError.Unavailable()) },
+                ),
+                singleFlightScope = backgroundScope,
+            )
+            val res = registry.resolve(StreamLookupRequest("trk_1", "Judul Rahasia", "Artist"))
+            assertTrue(res.exceptionOrNull() is StreamingError.Network)
+            assertEquals(listOf("resolve trk_1 innertube=Network(timeout) | jiosaavn=Unavailable"), summaries)
+        } finally {
+            MupaStreamingDiagnostics.onResolveFailure = null
+        }
+    }
+
+    @Test
+    fun deviceBeingOfflineDoesNotLockOutInnerTube() = runTest {
+        var offline = true
+        val calls = AtomicInteger(0)
+        val registry = ProviderRegistry(
+            providers = listOf(
+                provider("innertube", 10, calls) {
+                    if (offline) {
+                        Result.failure(StreamingError.Network("io", java.net.UnknownHostException("no network")))
+                    } else {
+                        Result.success(ResolvedStream(url = "https://yt.example/ok.m4a", mimeType = "audio/mp4"))
+                    }
+                },
+            ),
+            singleFlightScope = backgroundScope,
+        )
+        repeat(8) { registry.resolve(StreamLookupRequest("trk_$it", "Song", "Artist")) }
+        assertEquals("Setiap percobaan harus tetap sampai ke YouTube", 8, calls.get())
+        offline = false
+        assertEquals("innertube", registry.resolve(StreamLookupRequest("trk_ok", "Song", "Artist")).getOrNull()?.providerId)
     }
 }

@@ -64,9 +64,9 @@ class MupaPlaybackRecoveryPolicyTest {
         assertEquals(3_300L, r2.delayMs)
         assertFalse(r2.evictAudioDiskCache)
 
-        // Attempt #3: terminal
+        // Attempt #3: dead signal -> slow probing instead of giving up (v8.4.0)
         val r3 = policy.onPlayerError("t1", FailureClass.DNS, NetworkHealth.ONLINE, true)
-        assertTrue(r3 is RecoveryAction.TerminalFailure)
+        assertTrue(r3 is RecoveryAction.WaitForSignal)
     }
 
     // --- Row 2: CONNECT ---
@@ -91,7 +91,7 @@ class MupaPlaybackRecoveryPolicyTest {
         assertFalse(r2.evictAudioDiskCache)
 
         val r3 = policy.onPlayerError("t2", FailureClass.CONNECT, NetworkHealth.ONLINE, true)
-        assertTrue(r3 is RecoveryAction.TerminalFailure)
+        assertTrue(r3 is RecoveryAction.WaitForSignal)
     }
 
     // --- Row 3: READ_TIMEOUT ---
@@ -107,7 +107,7 @@ class MupaPlaybackRecoveryPolicyTest {
         assertFalse(r1.evictAudioDiskCache)
 
         val r2 = policy.onPlayerError("t3", FailureClass.READ_TIMEOUT, NetworkHealth.ONLINE, true)
-        assertTrue(r2 is RecoveryAction.TerminalFailure)
+        assertTrue(r2 is RecoveryAction.WaitForSignal)
     }
 
     @Test

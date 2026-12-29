@@ -560,6 +560,7 @@ class MupaPlaybackService : MediaLibraryService() {
             (active as? ExoPlayer)?.let { updateAdaptiveWakeMode(it) }
             updateGlobalPlaybackActive(active)
             if (!playWhenReady) {
+                MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.NONE)
                 recoveryPolicy.onUserPause()
                 pendingRetryAction = null
                 readyPlayingSinceElapsedMs = 0L
@@ -587,6 +588,7 @@ class MupaPlaybackService : MediaLibraryService() {
             val active = mediaLibrarySession?.player ?: player
             updateGlobalPlaybackActive(active)
             if (playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.NONE)
                 recoveryPolicy.onUserPause()
                 pendingRetryAction = null
                 readyPlayingSinceElapsedMs = 0L
@@ -641,7 +643,13 @@ class MupaPlaybackService : MediaLibraryService() {
             ) {
                 recoveryPolicy.onUserManualPlayOrSkip(newMediaId)
             }
+            MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.NONE)
             if (active != null && active.playWhenReady) {
+                // Setelah galat, player diam di IDLE: loncat lagu dari headset/notifikasi hanya memindah indeks,
+                // jadi lagu tujuan harus disiapkan di sini agar benar-benar dimuat.
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && active.playbackState == Player.STATE_IDLE) {
+                    active.prepare()
+                }
                 schedulePreloaderForCurrentQueue(active)
             }
         }
@@ -652,6 +660,7 @@ class MupaPlaybackService : MediaLibraryService() {
             val scheme = currentItem.localConfiguration?.uri?.scheme?.lowercase()
             val isStreamingItem = scheme == STREAM_SCHEME || scheme == "http" || scheme == "https"
             if (!isStreamingItem) {
+                MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.FAILED_SOURCE)
                 return
             }
 
@@ -681,6 +690,8 @@ class MupaPlaybackService : MediaLibraryService() {
                 isNetworkValidated = snap.isValidated,
             )
 
+            logRecovery(trackId, failureClass, error, action, snap.health)
+
             mediaLibrarySession?.let { session ->
                 val allowFg = MupaMediaSessionBridge.isAppForeground || active.isPlaying
                 runCatching { onUpdateNotification(session, /* startInForegroundRequired = */ allowFg) }
@@ -688,10 +699,18 @@ class MupaPlaybackService : MediaLibraryService() {
 
             when (action) {
                 is RecoveryAction.WaitForNetwork -> {
+                    MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.WAITING_FOR_NETWORK)
                     pendingRetryAction = null
                     mainHandler.removeCallbacks(pendingRecoveryRunnable)
                 }
+                is RecoveryAction.WaitForSignal -> {
+                    MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.WAITING_FOR_NETWORK)
+                    pendingRetryAction = action.retry
+                    mainHandler.removeCallbacks(pendingRecoveryRunnable)
+                    mainHandler.postDelayed(pendingRecoveryRunnable, action.retry.delayMs)
+                }
                 is RecoveryAction.RetryTrack -> {
+                    MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.RETRYING)
                     pendingRetryAction = action
                     mainHandler.removeCallbacks(pendingRecoveryRunnable)
                     mainHandler.postDelayed(pendingRecoveryRunnable, action.delayMs.coerceAtLeast(0L))
@@ -703,15 +722,77 @@ class MupaPlaybackService : MediaLibraryService() {
                         evictUrlCache = true,
                         evictAudioDiskCache = false,
                     )
+                    MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.RETRYING)
                     pendingRetryAction = failoverAction
                     mainHandler.removeCallbacks(pendingRecoveryRunnable)
                     mainHandler.postDelayed(pendingRecoveryRunnable, failoverAction.delayMs)
                 }
                 is RecoveryAction.TerminalFailure -> {
+                    MupaMediaSessionBridge.publishStreamIssue(
+                        when {
+                            !active.playWhenReady || isSuppressed -> MupaStreamIssue.NONE
+                            isNetworkFailure -> MupaStreamIssue.FAILED_NETWORK
+                            else -> MupaStreamIssue.FAILED_SOURCE
+                        },
+                    )
                     pendingRetryAction = null
                     mainHandler.removeCallbacks(pendingRecoveryRunnable)
                 }
             }
+        }
+    }
+
+    /** Satu baris logcat (tag MupaNet) per kegagalan: penyebab asli tanpa judul lagu maupun URL. */
+    private fun logRecovery(
+        trackId: String,
+        failureClass: FailureClass,
+        error: PlaybackException,
+        action: RecoveryAction,
+        health: NetworkHealth,
+    ) {
+        val step = when (action) {
+            is RecoveryAction.WaitForNetwork -> "wait-network"
+            is RecoveryAction.WaitForSignal -> "wait-signal#${action.attempt} in ${action.retry.delayMs}ms"
+            is RecoveryAction.RetryTrack -> "retry in ${action.delayMs}ms"
+            is RecoveryAction.FailoverRateLimited -> "failover"
+            is RecoveryAction.TerminalFailure -> "stop"
+        }
+        val http = generateSequence<Throwable>(error) { it.cause }
+            .take(8)
+            .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+            .firstOrNull()
+        val httpInfo = http?.let {
+            val client = runCatching { it.dataSpec.uri.getQueryParameter("c") }.getOrNull()
+            " http=${it.responseCode} client=${client ?: "?"} pos=${it.dataSpec.position}"
+        }.orEmpty()
+        android.util.Log.w("MupaNet", "play $trackId ${failureClass.name}$httpInfo net=${health.name} -> $step")
+    }
+
+    private fun retryPlaybackFromUser() {
+        mainHandler.post {
+            val p = mediaLibrarySession?.player ?: player ?: return@post
+            val trackId = p.currentMediaItem?.mediaId ?: return@post
+            pendingRetryAction = null
+            mainHandler.removeCallbacks(pendingRecoveryRunnable)
+            if (!p.playWhenReady) p.playWhenReady = true
+            recoveryPolicy.onUserManualPlayOrSkip(trackId)
+            MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.RETRYING)
+            executeRecoveryAction(
+                action = RecoveryAction.RetryTrack(
+                    delayMs = 0L,
+                    evictUrlCache = true,
+                    resetProviderBreakers = true,
+                ),
+                targetMediaId = trackId,
+                fallbackIdx = p.currentMediaItemIndex,
+                basePositionMs = if (trackId == recoveryMediaId) {
+                    resumePosition.networkResumeMs(p.currentPosition)
+                } else {
+                    p.currentPosition
+                },
+                isStallRescue = false,
+                stallStartPosMs = 0L,
+            )
         }
     }
 
@@ -750,6 +831,9 @@ class MupaPlaybackService : MediaLibraryService() {
                     runCatching { providerRegistry.resetCircuitBreakers() }
                 } else if (action.rotateProfile) {
                     runCatching { MupaMediaSessionBridge.onRotateStreamProfile?.invoke() }
+                }
+                if (action.resetProviderBreakers) {
+                    runCatching { providerRegistry.resetCircuitBreakers() }
                 }
                 if (action.evictVerifiedId && targetMediaId.isNotBlank()) {
                     runCatching { VerifiedStreamIdStore.invalidate(targetMediaId) }
@@ -836,6 +920,8 @@ class MupaPlaybackService : MediaLibraryService() {
                 isSuppressed = isSuppressed,
             )
             if (shouldResume) {
+                pendingRetryAction = null
+                mainHandler.removeCallbacks(pendingRecoveryRunnable)
                 val targetId = recoveryMediaId ?: active.currentMediaItem?.mediaId.orEmpty()
                 val idx = recoveryMediaIndex.takeIf { it in 0 until active.mediaItemCount }
                     ?: active.currentMediaItemIndex.takeIf { it in 0 until active.mediaItemCount }
@@ -1353,6 +1439,7 @@ class MupaPlaybackService : MediaLibraryService() {
         }
         mediaLibrarySession = sessionBuilder.build()
         MupaMediaSessionBridge.attachSessionRefresher { refreshSessionCustomLayout() }
+        MupaMediaSessionBridge.onRetryPlayback = { retryPlaybackFromUser() }
         val primaryMixDsp = customAudioProcessors.filterIsInstance<MupaMixDspProcessor>().firstOrNull()
         crossfadeEngine = MupaCrossfadeEngine(
             context = this,
@@ -1522,6 +1609,8 @@ class MupaPlaybackService : MediaLibraryService() {
         runCatching { player?.removeListener(serviceRecoveryListener) }
         MupaMediaSessionBridge.onApplyPlaybackParameters = null
         MupaMediaSessionBridge.attachSessionRefresher(null)
+        MupaMediaSessionBridge.onRetryPlayback = null
+        MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.NONE)
         mediaLibrarySession?.release()
         mediaLibrarySession = null
         crossfadeEngine?.release()

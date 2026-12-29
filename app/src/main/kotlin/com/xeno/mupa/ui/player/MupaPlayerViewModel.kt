@@ -136,10 +136,6 @@ class MupaPlayerViewModel @Inject constructor(
         )
     }
     internal var autoEqSearchJob: Job? = null
-    private var lastAutoRetriedTrackId: String? = null
-    private var autoRetryCountForTrack: Int = 0
-    private var awaitingNetworkResumeTrackId: String? = null
-    private var awaitingNetworkResumePosMs: Long = 0L
     private val backwardHistory = ArrayDeque<Track>()
     private var lastPrevTapElapsedMs: Long = 0L
     private var lastListenTickElapsedMs: Long = 0L
@@ -253,10 +249,6 @@ class MupaPlayerViewModel @Inject constructor(
             val buffering = playbackState == Player.STATE_BUFFERING
             val realDuration = ctrl?.duration?.takeIf { it > 0L }
             val buffered = ctrl?.bufferedPosition?.coerceAtLeast(0L) ?: 0L
-            if (playbackState == Player.STATE_READY) {
-                awaitingNetworkResumeTrackId = null
-                autoRetryCountForTrack = 0
-            }
             _uiState.update { state ->
                 state.copy(
                     isBuffering = buffering,
@@ -374,51 +366,8 @@ class MupaPlayerViewModel @Inject constructor(
                 }
                 return
             }
-            if (current != null && current.sourceType == AudioSourceType.STREAMING) {
-                val isOnlineNow = networkConnectivityMonitor.checkCurrentlyOnline()
-                if (!isOnlineNow) {
-                    // Pure UI observer: MupaPlaybackService owns offline wait & auto-resume.
-                    _uiState.update {
-                        it.copy(
-                            isBuffering = true,
-                            errorMessage = "Koneksi terputus · otomatis lanjut saat jaringan kembali...",
-                        )
-                    }
-                    return
-                }
-                // Pure UI observer: MupaPlaybackService.MupaPlaybackRecoveryPolicy owns retries (MAX_RETRY_PER_SONG = 3).
-                val isTerminalCodec = error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
-                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ||
-                    error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND
-                if (lastAutoRetriedTrackId != current.id) {
-                    lastAutoRetriedTrackId = current.id
-                    autoRetryCountForTrack = 0
-                }
-                if (!isTerminalCodec && autoRetryCountForTrack < 3) {
-                    autoRetryCountForTrack += 1
-                    _uiState.update { it.copy(isBuffering = true, errorMessage = null) }
-                    return
-                }
-            }
-            val rawDetail = error.cause?.message?.takeIf { it.isNotBlank() }
-                ?: error.message?.takeIf { it.isNotBlank() }
-                ?: "Kode ${error.errorCodeName}"
-            val friendlyDetail = if (
-                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
-                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
-                rawDetail.contains("Skipping atom", ignoreCase = true)
-            ) {
-                "Aliran audio bermasalah — ketuk putar lagi untuk memuat ulang"
-            } else {
-                rawDetail
-            }
-            _uiState.update {
-                it.copy(
-                    isPlaying = false,
-                    isBuffering = false,
-                    errorMessage = "Gagal memutar audio: $friendlyDetail",
-                )
-            }
+            // Stream: MupaPlaybackService memulihkan dan menerbitkan kondisinya lewat MupaMediaSessionBridge.streamIssue.
+            _uiState.update { it.copy(isPlaying = false, isBuffering = false, errorMessage = null) }
         }
     }
 
@@ -612,17 +561,11 @@ class MupaPlayerViewModel @Inject constructor(
                 }
             }
         }
-        // V8.2 Single Recovery Owner: ViewModel observes network connectivity for UI offline status ONLY.
+        // Single Recovery Owner: ViewModel only mirrors the recovery status published by MupaPlaybackService.
         // Never calls invalidateCachedStream or seekTo/prepare/play (exclusively owned by MupaPlaybackService).
         viewModelScope.launch {
-            networkConnectivityMonitor.isOnline.collect { online ->
-                if (online) {
-                    autoRetryCountForTrack = 0
-                    val curErr = _uiState.value.errorMessage
-                    if (curErr != null && curErr.contains("Koneksi terputus", ignoreCase = true)) {
-                        _uiState.update { it.copy(errorMessage = null) }
-                    }
-                }
+            MupaMediaSessionBridge.streamIssue.collect { issue ->
+                _uiState.update { it.copy(streamIssue = issue) }
             }
         }
         connectToPlaybackService()
@@ -1549,6 +1492,8 @@ class MupaPlayerViewModel @Inject constructor(
     fun togglePlayPause() {
         val state = _uiState.value
         val current = state.currentTrack ?: return
+        // Setelah gagal, playWhenReady masih true: tanpa ini ketukan pertama malah menjeda.
+        if (state.streamIssue.isFailed && MupaMediaSessionBridge.dispatchRetryPlayback()) return
         withController { ctrl ->
             if (ctrl.mediaItemCount == 0 && state.queue.isNotEmpty()) {
                 _uiState.update {
@@ -1559,7 +1504,6 @@ class MupaPlayerViewModel @Inject constructor(
                 ctrl.prepare()
                 ctrl.play()
             } else if (ctrl.isPlaying || ctrl.playWhenReady) {
-                awaitingNetworkResumeTrackId = null
                 transportFadeJob?.cancel()
                 if (!ctrl.isPlaying) {
                     // Sedang buffering (playWhenReady=true, isPlaying=false) -> langsung jeda seketika!
@@ -1582,7 +1526,6 @@ class MupaPlayerViewModel @Inject constructor(
                     }
                 }
             } else {
-                awaitingNetworkResumeTrackId = null
                 if (ctrl.playbackState == Player.STATE_IDLE || ctrl.playbackState == Player.STATE_ENDED) {
                     _uiState.update { it.copy(isBuffering = current.sourceType == AudioSourceType.STREAMING, errorMessage = null) }
                     ctrl.prepare()
@@ -2014,6 +1957,7 @@ class MupaPlayerViewModel @Inject constructor(
             } else {
                 ctrl.seekTo(index, 0L)
             }
+            if (autoPlay && ctrl.playbackState == Player.STATE_IDLE) ctrl.prepare()
             if (autoPlay) ctrl.play() else ctrl.pause()
         }
         persistCurrentQueue()

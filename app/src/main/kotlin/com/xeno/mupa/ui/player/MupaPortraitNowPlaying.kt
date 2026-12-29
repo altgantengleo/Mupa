@@ -748,18 +748,12 @@ internal fun FullNowPlayingContent(
                 onSeekTo = onSeekTo,
             )
 
-            playerState.errorMessage?.let { err ->
-                Text(
-                    text = err,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MupaPalette.CoralSoft,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp),
-                )
-            }
+            MupaStreamIssueRow(
+                playerState = playerState,
+                onRetry = onTogglePlayPause,
+                maxLines = 2,
+                modifier = Modifier.padding(top = 6.dp),
+            )
         }
 
         Spacer(modifier = Modifier.height(14.dp))
@@ -830,7 +824,7 @@ internal fun FullNowPlayingContent(
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (playerState.isBuffering) {
+                    if (playerState.showsBuffering) {
                         CircularProgressIndicator(
                             color = MupaPalette.LogoCharcoal,
                             strokeWidth = 3.dp,

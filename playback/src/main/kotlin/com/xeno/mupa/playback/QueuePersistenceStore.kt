@@ -4,6 +4,9 @@ import androidx.annotation.DrawableRes
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.QueueSource
 import com.xeno.mupa.core.model.Track
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -21,6 +24,27 @@ data class PlaybackServiceConfig(
         /** Default 500 MB (Default D3 di docs/QUESTIONS.md). */
         const val DEFAULT_AUDIO_CACHE_BYTES: Long = 500L * 1024L * 1024L
     }
+}
+
+/** Kondisi pemulihan stream milik [MupaPlaybackService] yang ditampilkan pemutar (v8.4.0). */
+enum class MupaStreamIssue {
+    NONE,
+
+    /** Percobaan ulang cepat sedang berjalan. */
+    RETRYING,
+
+    /** Jaringan mati atau sinyal tidak merespons; lagu lanjut sendiri saat pulih. */
+    WAITING_FOR_NETWORK,
+
+    /** Sudah menyerah karena jaringan. */
+    FAILED_NETWORK,
+
+    /** Sudah menyerah karena sumber lagunya. */
+    FAILED_SOURCE,
+    ;
+
+    val isPending: Boolean get() = this == RETRYING || this == WAITING_FOR_NETWORK
+    val isFailed: Boolean get() = this == FAILED_NETWORK || this == FAILED_SOURCE
 }
 
 /**
@@ -100,6 +124,23 @@ object MupaMediaSessionBridge {
     /** Callback invalidasi cache URL stream saat ganti jaringan / ganti region. */
     @Volatile
     var onInvalidateStreamUrlCache: (() -> Unit)? = null
+
+    private val _streamIssue = MutableStateFlow(MupaStreamIssue.NONE)
+    val streamIssue: StateFlow<MupaStreamIssue> = _streamIssue.asStateFlow()
+
+    internal fun publishStreamIssue(issue: MupaStreamIssue) {
+        _streamIssue.value = issue
+    }
+
+    /** Tombol "Coba lagi": layanan memuat ulang lagu aktif dari posisi terakhir (v8.4.0). */
+    @Volatile
+    var onRetryPlayback: (() -> Unit)? = null
+
+    fun dispatchRetryPlayback(): Boolean {
+        val handler = onRetryPlayback ?: return false
+        handler.invoke()
+        return true
+    }
 
     @Volatile
     private var onSessionLayoutRefresh: (() -> Unit)? = null

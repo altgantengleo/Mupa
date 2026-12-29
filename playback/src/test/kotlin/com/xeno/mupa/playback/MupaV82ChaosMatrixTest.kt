@@ -418,9 +418,9 @@ class MupaV82ChaosMatrixTest {
         assertFalse("DNS retry #2 must NOT evict disk cache", r2.evictAudioDiskCache)
         assertFalse(r2.evictUrlCache)
 
-        // Attempt #3 -> TerminalFailure (bounded!)
+        // Attempt #3 -> slow probing (v8.4.0; its bound is covered by MupaV84DeadSignalRecoveryTest)
         val r3 = policy.onPlayerError("trk_dns", dnsEx, NetworkHealth.ONLINE, playWhenReady = true)
-        assertTrue(r3 is RecoveryAction.TerminalFailure)
+        assertTrue(r3 is RecoveryAction.WaitForSignal)
         assertEquals(2, policy.getTrackRetryCount("trk_dns"))
     }
 
