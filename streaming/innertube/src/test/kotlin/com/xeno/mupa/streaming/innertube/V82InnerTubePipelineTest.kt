@@ -377,6 +377,68 @@ class V82InnerTubePipelineTest {
         }
     }
 
+    @Test
+    fun demotedProfileIsRetriedWithFreshVisitorWhenEveryOtherProfileIsBotChecked() = runTest {
+        val visitorFetches = AtomicInteger(0)
+        val fakeClient = OkHttpClient.Builder()
+            .addInterceptor(
+                Interceptor { chain ->
+                    val req = chain.request()
+                    val url = req.url.toString()
+                    val bodyStr = req.body?.let { body ->
+                        okio.Buffer().also { body.writeTo(it) }.readUtf8()
+                    }.orEmpty()
+                    when {
+                        url.contains("/visitor_id") -> {
+                            if (bodyStr.contains("VISIONOS")) visitorFetches.incrementAndGet()
+                            jsonResp(req, 200, """{"responseContext":{"visitorData":"vis123"}}""")
+                        }
+                        url.contains("/player") && bodyStr.contains("VISIONOS") -> jsonResp(
+                            req,
+                            200,
+                            """
+                            {
+                              "playabilityStatus": { "status": "OK" },
+                              "videoDetails": { "title": "Yellow", "author": "Coldplay", "lengthSeconds": "266" },
+                              "streamingData": {
+                                "expiresInSeconds": "18000",
+                                "adaptiveFormats": [
+                                  { "itag": 140, "url": "https://cdn.example.test/audio.m4a", "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 130000 }
+                                ]
+                              }
+                            }
+                            """.trimIndent(),
+                        )
+                        url.contains("/player") -> jsonResp(
+                            req,
+                            200,
+                            """{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you're not a bot"}}""",
+                        )
+                        url.contains("cdn.example.test/audio.m4a") -> jsonResp(req, 206, "ok")
+                        else -> jsonResp(req, 404, """{}""")
+                    }
+                },
+            )
+            .build()
+        val provider = InnerTubeProvider(httpClient = fakeClient)
+        val req = StreamLookupRequest(
+            trackId = "yKNxeF4KMsY",
+            title = "Yellow",
+            artistName = "Coldplay",
+            durationMs = 266_000L,
+        )
+
+        assertTrue(provider.resolveAudio(req).isSuccess)
+        val visitorsBefore = visitorFetches.get()
+
+        // HTTP 403 di tengah lagu: VISIONOS diturunkan, sedangkan seluruh profil lain terkena BotCheck.
+        provider.clearPreferredProfile()
+        val recovered = provider.resolveAudio(req)
+
+        assertEquals("https://cdn.example.test/audio.m4a", recovered.getOrNull()?.url)
+        assertTrue("Fallback harus memakai visitorId baru", visitorFetches.get() > visitorsBefore)
+    }
+
     private fun jsonResp(req: Request, code: Int, body: String): Response =
         Response.Builder()
             .request(req)

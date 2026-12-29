@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.webkit.CookieManager
+import android.webkit.WebStorage
 import com.xeno.mupa.streaming.api.SpotifyAuthConfig
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
@@ -64,6 +65,9 @@ object MupaSpotifyAuthStore {
     private const val KEY_ACCOUNT_NAME = "account_name"
     private const val KEY_SAVED_AT_MS = "saved_at_ms"
 
+    /** Ditulis saat pengguna memutuskan akun: cookie WebView tidak boleh menghidupkan sesi lagi. */
+    private const val KEY_DISCONNECTED = "user_disconnected"
+
     private const val CLIENT_TOKEN_URL = "https://clienttoken.spotify.com/v1/clienttoken"
     private val SESSION_SCRIPT_REGEX = Regex(
         """<script[^>]*id=["']session["'][^>]*>(.*?)</script>""",
@@ -76,6 +80,9 @@ object MupaSpotifyAuthStore {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val refreshMutex = Mutex()
 
+    /** Naik setiap akun diputuskan agar refresh yang masih berjalan tidak menyimpan ulang sesi lama. */
+    private val sessionGeneration = java.util.concurrent.atomic.AtomicInteger(0)
+
     private val _state = MutableStateFlow(SpotifyAuthUiState())
     val state: StateFlow<SpotifyAuthUiState> = _state.asStateFlow()
 
@@ -87,7 +94,8 @@ object MupaSpotifyAuthStore {
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val bearer = prefs.getString(KEY_ENC_BEARER, null)?.let { decrypt(it) }.orEmpty()
         val storedSpDc = prefs.getString(KEY_ENC_SP_DC, null)?.let { decrypt(it) }
-        val fallbackSpDc = storedSpDc ?: readSpDcFromCookieManager()
+        val userDisconnected = prefs.getBoolean(KEY_DISCONNECTED, false)
+        val fallbackSpDc = storedSpDc ?: if (userDisconnected) null else readSpDcFromCookieManager()
         val clientToken = prefs.getString(KEY_ENC_CLIENT_TOKEN, null)?.let { decrypt(it) }
         val clientId = prefs.getString(KEY_CLIENT_ID, null)
         val platform = prefs.getString(KEY_APP_PLATFORM, "WebPlayer")
@@ -168,6 +176,7 @@ object MupaSpotifyAuthStore {
         appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_ENC_BEARER, encBearer)
+            .remove(KEY_DISCONNECTED)
             .apply {
                 if (encSpDc != null) putString(KEY_ENC_SP_DC, encSpDc)
                 if (encClient != null) putString(KEY_ENC_CLIENT_TOKEN, encClient)
@@ -237,9 +246,13 @@ object MupaSpotifyAuthStore {
         spDcOverride: String? = null,
     ): Boolean = refreshMutex.withLock {
         withContext(Dispatchers.IO) {
+            val generationAtStart = sessionGeneration.get()
+            val userDisconnected = (context.applicationContext ?: context)
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_DISCONNECTED, false)
             val spDc = spDcOverride?.trim()?.takeIf { it.length >= 16 }
                 ?: SpotifyAuthConfig.activeSpDcCookie()
-                ?: readSpDcFromCookieManager()
+                ?: (if (userDisconnected) null else readSpDcFromCookieManager())
                 ?: return@withContext false
 
             val baseHeaders = mapOf(
@@ -314,6 +327,8 @@ object MupaSpotifyAuthStore {
                 versionOverride = freshVersion,
             ) ?: SpotifyAuthConfig.activeClientToken()
 
+            // Pengguna memutuskan akun saat refresh berjalan: jangan simpan ulang sesinya.
+            if (sessionGeneration.get() != generationAtStart) return@withContext false
             saveSession(
                 context = context,
                 bearerToken = token,
@@ -386,10 +401,28 @@ object MupaSpotifyAuthStore {
     }.getOrNull()
 
     fun clearSession(context: Context) {
+        sessionGeneration.incrementAndGet()
         val appCtx = context.applicationContext ?: context
-        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .putBoolean(KEY_DISCONNECTED, true)
+            .apply()
+        clearWebViewSession()
         SpotifyAuthConfig.clearSession()
         _state.value = SpotifyAuthUiState()
+    }
+
+    /**
+     * Hapus cookie & storage WebView. CookieManager tidak punya penghapusan per-domain; ini aman karena
+     * sesi YouTube disimpan di brankasnya sendiri dan WebView-nya sudah dibersihkan setelah login.
+     */
+    private fun clearWebViewSession() {
+        runCatching {
+            val cookies = CookieManager.getInstance()
+            cookies.removeAllCookies { runCatching { cookies.flush() } }
+            WebStorage.getInstance().deleteAllData()
+        }
     }
 
     private fun getOrCreateAesKey(): SecretKey? = runCatching {

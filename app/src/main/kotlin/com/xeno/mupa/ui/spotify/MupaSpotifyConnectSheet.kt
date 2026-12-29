@@ -82,6 +82,8 @@ import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.data.spotify.MupaSpotifyImporter
 import com.xeno.mupa.data.spotify.SpotifyCapturedSession
+import com.xeno.mupa.data.spotify.isSpotifyPlayerUrl
+import com.xeno.mupa.data.spotify.isSpotifyUrl
 import kotlinx.coroutines.delay
 
 private val SpotifyAccent = Color(0xFF34D399)
@@ -850,6 +852,11 @@ private fun MupaSpotifyWebView(
     var popupWebView by remember { mutableStateOf<WebView?>(null) }
     var desktopSwitched by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
+    // Rahasia acak per sesi: hanya skrip yang disuntikkan ke open.spotify.com yang tahu, sehingga halaman
+    // lain di WebView ini (login Google/Facebook, iframe, iklan) tidak bisa memalsukan data ke bridge.
+    val bridgeSecret = remember { java.util.UUID.randomUUID().toString() }
+    val hookJs = remember(bridgeSecret) { mupaHookJs(bridgeSecret) }
+    val findQueriesJs = remember(bridgeSecret) { spotifyFindQueriesJs(bridgeSecret) }
 
     fun configureSpotifyWebView(wv: WebView, isPopup: Boolean) {
         // WAJIB MATCH_PARENT: tanpa ini Compose AndroidView mengukur WebView setinggi 0px sehingga login Spotify tampil hitam kosong!
@@ -879,7 +886,8 @@ private fun MupaSpotifyWebView(
 
         val bridge = object {
             @JavascriptInterface
-            fun onHeader(name: String?, value: String?) {
+            fun onHeader(secret: String?, name: String?, value: String?) {
+                if (secret != bridgeSecret) return
                 if (!name.isNullOrBlank() && !value.isNullOrBlank()) {
                     onHeaderCaptured(name, value)
                 }
@@ -935,7 +943,7 @@ private fun MupaSpotifyWebView(
                 request: WebResourceRequest?,
             ): WebResourceResponse? {
                 val reqUrl = request?.url?.toString().orEmpty()
-                if (reqUrl.contains("spotify.com", ignoreCase = true)) {
+                if (isSpotifyUrl(reqUrl)) {
                     request?.requestHeaders?.forEach { (k, v) ->
                         val lower = k.lowercase()
                         if (lower == "authorization" || lower == "client-token" || lower == "app-platform" || lower == "spotify-app-version") {
@@ -950,18 +958,18 @@ private fun MupaSpotifyWebView(
                 super.onPageStarted(view, url, favicon)
                 if (!isPopup) isLoading = true
                 // Hanya pasang hook di open.spotify.com agar halaman login/captcha accounts.spotify.com tetap 100% murni
-                if (url?.startsWith(MupaSpotifyImporter.SPOTIFY_PLAYER_ORIGIN) == true) {
-                    view?.evaluateJavascript(MUPA_HOOK_JS, null)
+                if (isSpotifyPlayerUrl(url)) {
+                    view?.evaluateJavascript(hookJs, null)
                 }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 if (!isPopup) isLoading = false
-                if (url?.startsWith(MupaSpotifyImporter.SPOTIFY_PLAYER_ORIGIN) == true) {
-                    view?.evaluateJavascript(MUPA_HOOK_JS, null)
+                if (isSpotifyPlayerUrl(url)) {
+                    view?.evaluateJavascript(hookJs, null)
                     if (desktopSwitched) {
-                        view?.evaluateJavascript(SPOTIFY_FIND_QUERIES_JS, null)
+                        view?.evaluateJavascript(findQueriesJs, null)
                     }
                 }
             }
@@ -984,12 +992,12 @@ private fun MupaSpotifyWebView(
                     ?.trim()
                     ?.takeIf { it.length >= 16 }
                     ?.let { onHeaderCaptured(SpotifyCapturedSession.MUPA_SP_DC_HEADER, it) }
-                if (currentUrl.startsWith(MupaSpotifyImporter.SPOTIFY_PLAYER_ORIGIN)) {
-                    wv.evaluateJavascript(MUPA_HOOK_JS, null)
-                    wv.evaluateJavascript(SPOTIFY_FIND_QUERIES_JS, null)
+                if (isSpotifyPlayerUrl(currentUrl)) {
+                    wv.evaluateJavascript(hookJs, null)
+                    wv.evaluateJavascript(findQueriesJs, null)
                 }
             } else if (
-                host.endsWith("spotify.com") &&
+                isSpotifyUrl(currentUrl) &&
                 host != "accounts.spotify.com" &&
                 host != "challenge.spotify.com"
             ) {
@@ -1115,8 +1123,9 @@ private fun MupaSpotifyWebView(
     }
 }
 
-private val MUPA_HOOK_JS = """
+private fun mupaHookJs(secret: String): String = """
 (function() {
+  if (location.origin !== '${MupaSpotifyImporter.SPOTIFY_PLAYER_ORIGIN}') return;
   if (window.__mupaSpotifyHooked) return;
   window.__mupaSpotifyHooked = true;
   var wanted = { 'authorization': 1, 'client-token': 1, 'app-platform': 1, 'spotify-app-version': 1 };
@@ -1130,7 +1139,7 @@ private val MUPA_HOOK_JS = """
       if (seen[key]) return;
       if (seenCount > 200) { seen = {}; seenCount = 0; }
       seen[key] = 1; seenCount++;
-      window.$MUPA_BRIDGE.onHeader(name, String(value));
+      window.$MUPA_BRIDGE.onHeader('$secret', name, String(value));
     } catch (e) {}
   }
   function reportQuery(url, body) {
@@ -1158,7 +1167,7 @@ private val MUPA_HOOK_JS = """
       if (seen[key]) return;
       seen[key] = 1; seenCount++;
       var q = { name: name, hash: hash, variables: variables, url: addr.toString(), post: post, guessed: false };
-      window.$MUPA_BRIDGE.onHeader('${SpotifyCapturedSession.MUPA_QUERY_HEADER}', JSON.stringify(q));
+      window.$MUPA_BRIDGE.onHeader('$secret', '${SpotifyCapturedSession.MUPA_QUERY_HEADER}', JSON.stringify(q));
     } catch (e) {}
   }
   function scan(headers) {
@@ -1227,8 +1236,9 @@ private val MUPA_HOOK_JS = """
 })();
 """.trimIndent()
 
-private val SPOTIFY_FIND_QUERIES_JS = """
+private fun spotifyFindQueriesJs(secret: String): String = """
 (function() {
+  if (location.origin !== '${MupaSpotifyImporter.SPOTIFY_PLAYER_ORIGIN}') return;
   try {
     // 1. Tangkap accessToken, clientId, isAnonymous & clientVersion dari <script id="session"> / <script id="appServerConfig">
     if (!window.__mupaSessionExtracted) {
@@ -1246,7 +1256,7 @@ private val SPOTIFY_FIND_QUERIES_JS = """
           var sJson = JSON.parse(sessEl.textContent);
           if (sJson && sJson.accessToken) {
             window.__mupaSessionExtracted = true;
-            window.$MUPA_BRIDGE.onHeader('${SpotifyCapturedSession.MUPA_TOKEN_META_HEADER}', JSON.stringify({
+            window.$MUPA_BRIDGE.onHeader('$secret', '${SpotifyCapturedSession.MUPA_TOKEN_META_HEADER}', JSON.stringify({
               token: sJson.accessToken,
               clientId: sJson.clientId || null,
               clientVersion: cfgVer,
@@ -1277,7 +1287,7 @@ private val SPOTIFY_FIND_QUERIES_JS = """
     })).then(function() {
       Object.keys(found).forEach(function(name) {
         var q = { name: name, hash: found[name], url: 'https://api-partner.spotify.com/pathfinder/v2/query', post: true, guessed: true };
-        window.$MUPA_BRIDGE.onHeader('${SpotifyCapturedSession.MUPA_QUERY_HEADER}', JSON.stringify(q));
+        window.$MUPA_BRIDGE.onHeader('$secret', '${SpotifyCapturedSession.MUPA_QUERY_HEADER}', JSON.stringify(q));
       });
       if (found.fetchLibraryTracks) window.__mupaQueriesDone = true;
       window.__mupaQueriesBusy = false;

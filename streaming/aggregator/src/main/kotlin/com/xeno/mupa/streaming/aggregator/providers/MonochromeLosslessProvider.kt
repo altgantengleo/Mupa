@@ -23,6 +23,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
@@ -80,12 +81,16 @@ class MonochromeLosslessProvider(
         }
 
         val endpoints = buildCandidateEndpoints()
-        val token = MupaHyperEngineConfig.losslessBearerToken.trim()
+        val configuredToken = MupaHyperEngineConfig.losslessBearerToken.trim()
+        val configuredBase = normalizeBaseUrl(MupaHyperEngineConfig.losslessServerUrl)
+            .ifBlank { defaultBases.firstOrNull()?.let { normalizeBaseUrl(it) }.orEmpty() }
 
         return withTimeoutOrNull(budgetMs) {
             var lastErr: Throwable = StreamingError.Unavailable("Tidak ada server Lossless FLAC yang merespons")
             for (base in endpoints) {
                 if (remainingBudgetMs(deadlineMs) <= 200L) break
+                // Token milik server yang dipilih pengguna; jangan ikut dikirim ke server cadangan.
+                val token = if (isSameOrigin(base, configuredBase)) configuredToken else ""
                 // 1. Coba protokol HiFi-API (/search/?s= -> /track/?id=&quality=LOSSLESS)
                 val hifiResult = resolveViaHiFiApi(base, query, request, token)
                 if (hifiResult.isSuccess) return@withTimeoutOrNull hifiResult
@@ -165,7 +170,8 @@ class MonochromeLosslessProvider(
         val streamUrl = extractHiFiStreamUrl(trackBody)
             ?: return@withContext Result.failure(StreamingError.ParseError("Manifest FLAC HiFi-API kosong"))
 
-        val headers = if (token.isNotBlank()) mapOf("Authorization" to "Bearer $token") else emptyMap()
+        // URL audio ditentukan respons server dan biasanya menunjuk CDN lain: token hanya untuk origin server.
+        val headers = if (token.isNotBlank() && isSameOrigin(streamUrl, base)) mapOf("Authorization" to "Bearer $token") else emptyMap()
         Result.success(
             ResolvedStream(
                 url = streamUrl,
@@ -368,6 +374,12 @@ class MonochromeLosslessProvider(
         val DEFAULT_ENDPOINTS = listOf(
             "https://tracks.monochrome.st",
         )
+
+        internal fun isSameOrigin(a: String, b: String): Boolean {
+            val left = a.toHttpUrlOrNull() ?: return false
+            val right = b.toHttpUrlOrNull() ?: return false
+            return left.scheme == right.scheme && left.host == right.host && left.port == right.port
+        }
 
         fun normalizeBaseUrl(raw: String): String {
             val trimmed = raw.trim().trimEnd('/')

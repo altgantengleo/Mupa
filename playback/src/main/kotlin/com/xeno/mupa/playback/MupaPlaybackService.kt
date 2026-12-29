@@ -369,8 +369,7 @@ class MupaPlaybackService : MediaLibraryService() {
     private val recoveryPolicy = MupaPlaybackRecoveryPolicy()
     private var recoveryMediaIndex: Int = C.INDEX_UNSET
     private var recoveryMediaId: String? = null
-    private var recoveryPositionMs: Long = 0L
-    private var lastKnownPositionMs: Long = 0L
+    private val resumePosition = MupaResumePositionTracker()
     private var pendingRetryAction: RecoveryAction.RetryTrack? = null
     private var lastPlaybackState: Int = Player.STATE_IDLE
     private var lastPlaybackStateTrackId: String? = null
@@ -411,7 +410,7 @@ class MupaPlaybackService : MediaLibraryService() {
             val now = android.os.SystemClock.elapsedRealtime()
             val curPos = active.currentPosition.coerceAtLeast(0L)
             val bufPos = active.bufferedPosition.coerceAtLeast(0L)
-            if (curPos > 0L) lastKnownPositionMs = curPos
+            resumePosition.onProgress(curPos)
 
             val madeProgress = when {
                 mediaId != stallTrackId -> {
@@ -469,7 +468,7 @@ class MupaPlaybackService : MediaLibraryService() {
                         "trackId=$mediaId isBuffering=${state == Player.STATE_BUFFERING} stalledMs=$stalledMs",
                     )
                     val idx = active.currentMediaItemIndex.takeIf { it >= 0 } ?: 0
-                    val resumePos = maxOf(curPos, lastKnownPositionMs)
+                    val resumePos = resumePosition.stallResumeMs(curPos)
                     executeRecoveryAction(
                         action = stallAction,
                         targetMediaId = mediaId,
@@ -533,7 +532,7 @@ class MupaPlaybackService : MediaLibraryService() {
                 pendingRetryAction = null
                 mainHandler.removeCallbacks(pendingRecoveryRunnable)
                 val pos = active.currentPosition
-                if (pos > 0L) lastKnownPositionMs = pos
+                resumePosition.onProgress(pos)
                 val isSuppressed = active.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
                 if (active.playWhenReady && !isSuppressed) {
                     if (readyPlayingSinceElapsedMs == 0L) {
@@ -548,7 +547,7 @@ class MupaPlaybackService : MediaLibraryService() {
             } else if (playbackState == Player.STATE_BUFFERING) {
                 readyPlayingSinceElapsedMs = 0L
                 val pos = active.currentPosition
-                if (pos > 0L) lastKnownPositionMs = pos
+                resumePosition.onProgress(pos)
                 if (active.playWhenReady) startStallWatchdog()
             } else {
                 readyPlayingSinceElapsedMs = 0L
@@ -609,11 +608,23 @@ class MupaPlaybackService : MediaLibraryService() {
             }
         }
 
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (reason != Player.DISCONTINUITY_REASON_SEEK) return
+            val active = mediaLibrarySession?.player ?: player ?: return
+            val seekMediaId = newPosition.mediaItem?.mediaId ?: return
+            if (seekMediaId != active.currentMediaItem?.mediaId) return
+            resumePosition.onSeek(newPosition.positionMs, isRecoveringTrack = seekMediaId == recoveryMediaId)
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val active = mediaLibrarySession?.player ?: player
             (active as? ExoPlayer)?.let { updateAdaptiveWakeMode(it) }
             updateGlobalPlaybackActive(active)
-            lastKnownPositionMs = 0L
+            resumePosition.onTrackChanged()
             stallTrackId = mediaItem?.mediaId
             stallLastBufferedMs = -1L
             stallLastPositionMs = -1L
@@ -648,7 +659,7 @@ class MupaPlaybackService : MediaLibraryService() {
             recoveryMediaIndex = active.currentMediaItemIndex.takeIf { it >= 0 } ?: 0
             recoveryMediaId = trackId
             val currentPos = active.currentPosition.coerceAtLeast(0L)
-            recoveryPositionMs = maxOf(currentPos, lastKnownPositionMs)
+            val recoveryPositionMs = resumePosition.onFailure(currentPos)
 
             val failureClass = recoveryPolicy.classify(error)
             val isNetworkFailure = failureClass == FailureClass.DNS ||
@@ -713,7 +724,7 @@ class MupaPlaybackService : MediaLibraryService() {
         val targetIdx = recoveryMediaIndex.takeIf { it in 0 until active.mediaItemCount }
             ?: active.currentMediaItemIndex.takeIf { it in 0 until active.mediaItemCount }
             ?: return
-        val targetPos = recoveryPositionMs.coerceAtLeast(0L)
+        val targetPos = resumePosition.recoveryMs
         executeRecoveryAction(
             action = action,
             targetMediaId = targetMediaId,
@@ -829,7 +840,7 @@ class MupaPlaybackService : MediaLibraryService() {
                 val idx = recoveryMediaIndex.takeIf { it in 0 until active.mediaItemCount }
                     ?: active.currentMediaItemIndex.takeIf { it in 0 until active.mediaItemCount }
                     ?: 0
-                val pos = maxOf(active.currentPosition.coerceAtLeast(0L), recoveryPositionMs)
+                val pos = resumePosition.networkResumeMs(active.currentPosition)
                 executeRecoveryAction(
                     action = RecoveryAction.RetryTrack(
                         delayMs = 0L,
@@ -1200,7 +1211,7 @@ class MupaPlaybackService : MediaLibraryService() {
             .build()
         streamingHttpClient = streamingOkHttp
         val okHttpUpstreamFactory = OkHttpDataSource.Factory(streamingOkHttp)
-        // V8.2 Pure 1 MB Chunked Range DataSource -> OkHttp HTTP/2 (zero Cronet / zero DualNetwork / zero hot-403 runBlocking).
+        // V8.2 Pure Chunked Range (4 MB sejak v8.3.1) DataSource -> OkHttp HTTP/2 (zero Cronet / zero DualNetwork / zero hot-403 runBlocking).
         val upstreamFactory = MupaChunkedRangeDataSource.Factory(
             upstreamFactory = okHttpUpstreamFactory,
         )

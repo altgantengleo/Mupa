@@ -87,6 +87,14 @@ data class SpotifyImportSummary(
     val warnings: List<String> = emptyList(),
 )
 
+/** `true` hanya untuk halaman web player asli (`https://open.spotify.com`), bukan host yang sekadar mirip. */
+internal fun isSpotifyPlayerUrl(url: String?): Boolean =
+    url?.toHttpUrlOrNull()?.let { it.isHttps && it.host == "open.spotify.com" && it.port == 443 } == true
+
+/** `true` untuk `spotify.com` dan subdomainnya lewat HTTPS. */
+internal fun isSpotifyUrl(url: String?): Boolean =
+    url?.toHttpUrlOrNull()?.let { it.isHttps && (it.host == "spotify.com" || it.host.endsWith(".spotify.com")) } == true
+
 /**
  * Penampung kredensial & hash GraphQL Pathfinder yang ditangkap dari sesi login WebView Spotify.
  * Seluruh data hanya hidup di memori sementara selama sesi impor (tidak pernah dikirim ke server pihak ketiga).

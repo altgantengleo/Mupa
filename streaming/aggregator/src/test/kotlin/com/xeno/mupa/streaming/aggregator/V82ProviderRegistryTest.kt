@@ -323,4 +323,26 @@ class V82ProviderRegistryTest {
         assertTrue(third)
         assertEquals(8, hitCount.get())
     }
+
+    @Test
+    fun repeatedInnerTubeBotCheckDoesNotLockOutInnerTube() = runTest {
+        val botChecked = AtomicBoolean(true)
+        val primary = object : StreamingAudioProvider {
+            override val providerId = "innertube"
+            override val priority = 10
+            override val supportsDirectTrackId = true
+            override suspend fun resolveAudio(request: StreamLookupRequest): Result<ResolvedStream> =
+                if (botChecked.get()) {
+                    Result.failure(StreamingError.BotCheck())
+                } else {
+                    Result.success(ResolvedStream(url = "https://yt.example/ok.m4a", mimeType = "audio/mp4"))
+                }
+        }
+        val registry = ProviderRegistry(providers = listOf(primary), singleFlightScope = backgroundScope)
+        repeat(6) { assertTrue(registry.resolve(StreamLookupRequest("trk_$it", "Song $it", "Artist")).isFailure) }
+
+        botChecked.set(false)
+        val recovered = registry.resolve(StreamLookupRequest("trk_ok", "Song", "Artist"))
+        assertEquals("innertube", recovered.getOrNull()?.providerId)
+    }
 }

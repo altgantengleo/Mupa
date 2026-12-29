@@ -50,10 +50,13 @@ data class MupaPulseBanner(
  * - Memisahkan **KV Write** (`POST /ping`, maksimal 1× tiap 3 menit atau saat lagu/profil berubah)
  *   dan **KV Read** (`GET /inbox`, tiap 15 detik selama foreground) — 100× lebih hemat kuota gratis
  *   Cloudflare KV & lebih hemat baterai dengan 0 background wakeup!
+ * - v8.3.1 Privasi: MATI secara bawaan. Tidak ada satu pun request (ping maupun inbox) sebelum pengguna
+ *   mengaktifkannya di Pengaturan -> Tentang; saat dimatikan, ID anonim di perangkat ikut dihapus.
  */
 object MupaPulseReporter {
     private const val PREFS_NAME = "mupa_pulse_prefs"
     private const val KEY_ANON_ID = "anon_install_id"
+    private const val KEY_SHARING_ENABLED = "activity_sharing_enabled"
     private const val KEY_LAST_BROADCAST_ID = "last_seen_broadcast_id"
     private const val KEY_LAST_DIRECT_ID = "last_seen_direct_id"
     private const val CHANNEL_ID = "mupa_broadcast_channel"
@@ -67,6 +70,12 @@ object MupaPulseReporter {
 
     private val _activeBanner = MutableStateFlow<MupaPulseBanner?>(null)
     val activeBanner: StateFlow<MupaPulseBanner?> = _activeBanner.asStateFlow()
+
+    private val _sharingEnabled = MutableStateFlow(false)
+    val sharingEnabled: StateFlow<Boolean> = _sharingEnabled.asStateFlow()
+
+    /** `false` bila build ini tidak membawa endpoint Pulse sama sekali (mis. build komunitas / CI). */
+    val isAvailable: Boolean get() = baseUrl().isNotBlank()
 
     @Volatile
     private var lastPingWriteElapsedMs: Long = 0L
@@ -103,6 +112,24 @@ object MupaPulseReporter {
 
     fun dismissBanner() {
         _activeBanner.value = null
+    }
+
+    fun isSharingEnabled(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SHARING_ENABLED, false)
+            .also { _sharingEnabled.value = it }
+
+    fun setSharingEnabled(context: Context, enabled: Boolean) {
+        val editor = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_SHARING_ENABLED, enabled)
+        if (!enabled) editor.remove(KEY_ANON_ID)
+        editor.apply()
+        _sharingEnabled.value = enabled
+        lastPingWriteElapsedMs = 0L
+        lastInboxReadElapsedMs = 0L
+        lastSentFingerprint = null
+        lastUploadedAvatarKey = null
+        if (!enabled) dismissBanner()
     }
 
     private fun getOrCreateAnonId(context: Context): String {
@@ -149,6 +176,7 @@ object MupaPulseReporter {
         if (base.isBlank()) return
 
         val appContext = context.applicationContext
+        if (!isSharingEnabled(appContext)) return
         val cleanName = profileName.trim().ifBlank { "Mupa" }.take(32)
         val cleanSong = nowPlayingLabel?.trim()?.take(64).orEmpty()
         val fingerprint = "$cleanName|$cleanSong|${avatarPath.orEmpty()}"
@@ -240,6 +268,7 @@ object MupaPulseReporter {
     }
 
     private fun handleMessagesPayload(context: Context, responseJson: String) {
+        if (!isSharingEnabled(context)) return
         val root = runCatching { JSONObject(responseJson) }.getOrNull() ?: return
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 

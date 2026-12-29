@@ -119,4 +119,53 @@ class MonochromeLosslessProviderTest {
         assertEquals("innertube", onRes.getOrNull()?.providerId)
         assertEquals(1, monochromeCalls)
     }
+
+    @Test
+    fun bearerTokenStaysOnConfiguredServerOnly() = kotlinx.coroutines.runBlocking {
+        val authByHost = java.util.concurrent.ConcurrentHashMap<String, String>()
+        fun clientFor(configuredServerWorks: Boolean) = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                authByHost[req.url.host] = req.header("Authorization").orEmpty()
+                val works = configuredServerWorks || req.url.host != "my.server.test"
+                val body = when {
+                    works && req.url.encodedPath.startsWith("/search/") && req.url.queryParameter("s") != null ->
+                        """{"data":{"items":[{"id":1,"title":"Jatuh Suka","duration":236,"artist":{"name":"Tulus"}}]}}"""
+                    works && req.url.encodedPath.startsWith("/track/") ->
+                        """{"data":{"url":"https://cdn.other.test/1.flac"}}"""
+                    else -> "{}"
+                }
+                okhttp3.Response.Builder()
+                    .request(req)
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(okhttp3.ResponseBody.create(null, body))
+                    .build()
+            }
+            .build()
+
+        MupaHyperEngineConfig.losslessFlacEnabled = true
+        MupaHyperEngineConfig.losslessWifiOnly = false
+        MupaHyperEngineConfig.losslessServerUrl = "https://my.server.test"
+        MupaHyperEngineConfig.losslessBearerToken = "rahasia"
+        try {
+            val request = StreamLookupRequest("t1", "Jatuh Suka", "Tulus", 236_000L)
+
+            val direct = MonochromeLosslessProvider(clientFor(true), listOf("https://backup.test"))
+                .resolveAudio(request).getOrThrow()
+            assertEquals("Bearer rahasia", authByHost["my.server.test"])
+            assertEquals("https://cdn.other.test/1.flac", direct.url)
+            assertTrue("Token tidak boleh ikut ke CDN", direct.headers.isEmpty())
+
+            authByHost.clear()
+            assertNotNull(
+                MonochromeLosslessProvider(clientFor(false), listOf("https://backup.test"))
+                    .resolveAudio(request).getOrNull(),
+            )
+            assertEquals("Token tidak boleh ikut ke server cadangan", "", authByHost["backup.test"])
+        } finally {
+            MupaHyperEngineConfig.losslessBearerToken = ""
+        }
+    }
 }

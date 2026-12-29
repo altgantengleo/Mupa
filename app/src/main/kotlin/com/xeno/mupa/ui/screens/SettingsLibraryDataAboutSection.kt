@@ -807,6 +807,27 @@ internal fun LazyListScope.settingsLibraryDataAboutItems(
                 )
                 MupaHairlineDivider(startIndent = 16.dp)
 
+                if (com.xeno.mupa.data.pulse.MupaPulseReporter.isAvailable) {
+                    val pulseCtx = LocalContext.current
+                    val pulseEnabled by com.xeno.mupa.data.pulse.MupaPulseReporter.sharingEnabled.collectAsStateWithLifecycle()
+                    androidx.compose.runtime.LaunchedEffect(Unit) {
+                        com.xeno.mupa.data.pulse.MupaPulseReporter.isSharingEnabled(pulseCtx)
+                    }
+                    MupaSettingRow(
+                        title = mupaTr("Bagikan Aktivitas ke KOVA", "Share Activity with KOVA", "与 KOVA 分享活动"),
+                        subtitle = mupaTr(
+                            "Selama aplikasi dibuka, kirim nama profil, foto profil kecil, lagu yang diputar, versi aplikasi & ID acak ke server pengembang, serta terima pesan darinya",
+                            "While the app is open, send your profile name, small profile photo, current song, app version & a random ID to the developer's server, and receive its messages",
+                            "应用打开期间，将个人资料名称、小头像、正在播放的歌曲、应用版本和随机 ID 发送至开发者服务器，并接收其消息",
+                        ),
+                        checked = pulseEnabled,
+                        onCheckedChange = { enabled ->
+                            com.xeno.mupa.data.pulse.MupaPulseReporter.setSharingEnabled(pulseCtx, enabled)
+                        },
+                    )
+                    MupaHairlineDivider(startIndent = 16.dp)
+                }
+
                 SettingsActionRow(
                     icon = Icons.Rounded.Gavel,
                     title = mupaTr("Atribusi & Lisensi", "Attribution & Licenses", "致谢与开源许可"),

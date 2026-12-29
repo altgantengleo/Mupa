@@ -22,7 +22,7 @@
 
 ### Mesin Jaringan & Streaming Tangguh (V8.2 → V8.3 Hardening)
 - **Single Retry Table & Handover Instan:** Satu koordinator jaringan (`MupaNetworkStateCoordinator`) dengan *monotonic networkEpoch*, bebas *double-retry*, pemulihan mulus saat Wi-Fi ↔ 4G/5G, serta buffer adaptif berbasis waktu (`1000 ms` Wi-Fi / `1500 ms` Seluler).
-- **Resolver Cerdas & Anti-Throttle:** InnerTube *full profile-pair walk* dengan demosi otomatis `403/BotCheck`, *1 MB HTTP Range chunking* anti-throttle, preloader kooperatif, serta persistensi `VerifiedStreamId` di Room DB.
+- **Resolver Cerdas & Anti-Throttle:** InnerTube *full profile-pair walk* dengan demosi otomatis `403/BotCheck`, *HTTP Range chunking* 4 MB anti-throttle, preloader kooperatif, serta persistensi `VerifiedStreamId` di Room DB.
 - **Kunci Tanda Tangan Rilis Privat:** Dimulai dari `v8.2.0`, rilis resmi ditandatangani kunci RSA-4096 privat dengan jembatan rotasi v3 (pengguna Android 9–16 dari `<= v8.1.1` bisa update langsung tanpa hilang data; Android 8.x disarankan ekspor cadangan lalu pasang ulang sekali).
 
 ### Visual & Crystal Glass (Native AGSL, Zero-Haze)
@@ -39,6 +39,12 @@
 - **Lirik Apple-First & Reflow-Free Karaoke:** Prioritas Apple Music (`TTML` & `YouLyPlus`) + 8 provider bawaan & sumber lirik tambahan, layout tunggal bebas loncatan baris saat aktif/pause, serta fade-out glow halus.
 - **Pustaka & Offline Pro:** Unduhan paralel dengan *self-healing artwork*, playlist otomatis **Favorit Offline** & **Unduhan Terbaru** (bisa ON/OFF), cadangan/pulihkan JSON lintas perangkat, dan *Mupa Wrapped*.
 - **Auto-Update Zero-Server:** Menggunakan [`update.json`](update.json) via CDN + fallback GitHub Releases API langsung dari **Pengaturan → Tentang → Pembaruan GitHub**.
+
+---
+
+## Privasi
+- **Bagikan Aktivitas ke KOVA (mati secara bawaan):** bila diaktifkan di **Pengaturan → Tentang**, selama aplikasi dibuka Mupa mengirim nama profil, foto profil kecil, lagu yang diputar, versi aplikasi, penanda perangkat pemilik, dan ID acak ke server pengembang, serta menerima pesan darinya. Selama mati, tidak ada data yang dikirim ke server tersebut.
+- **Akun YouTube Music & Spotify:** sesi yang disimpan Mupa dienkripsi dengan Android Keystore. Memutuskan akun Spotify juga menghapus cookie login di WebView aplikasi.
 
 ---
 
