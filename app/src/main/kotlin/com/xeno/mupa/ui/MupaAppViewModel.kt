@@ -63,6 +63,8 @@ data class MupaAppUiState(
     val preferences: UserPreferences = UserPreferences(),
     val favoriteArtists: List<Artist> = emptyList(),
     val followedArtists: List<Artist> = emptyList(),
+    val activeSourceTracks: List<com.xeno.mupa.core.model.Track> = emptyList(),
+    val favoriteTracks: List<com.xeno.mupa.core.model.Track> = emptyList(),
     val totalTracksCount: Int = 0,
     val favoriteTracksCount: Int = 0,
     val connectedFoldersCount: Int = 0,
@@ -291,7 +293,8 @@ class MupaAppViewModel @Inject constructor(
                         }
                         merged.values.toList()
                     }
-                    Triple(artists to followed, activeTracks.size, activeTracks.count { t -> t.isFavorite })
+                    val favTracks = activeTracks.filter { t -> t.isFavorite }
+                    Triple(artists to followed, activeTracks, favTracks)
                 }
                 val nowMs = System.currentTimeMillis()
                 val cacheBytes = if (nowMs - lastCacheBytesComputedMs >= 30_000L || _uiState.value.audioCacheBytes == 0L) {
@@ -301,18 +304,24 @@ class MupaAppViewModel @Inject constructor(
                     _uiState.value.audioCacheBytes
                 }
                 val cur = _uiState.value
+                val newTracks = computed.second
+                val newFavs = computed.third
                 if (cur.favoriteArtists != computed.first.first ||
                     cur.followedArtists != computed.first.second ||
-                    cur.totalTracksCount != computed.second ||
-                    cur.favoriteTracksCount != computed.third ||
+                    cur.activeSourceTracks != newTracks ||
+                    cur.favoriteTracks != newFavs ||
+                    cur.totalTracksCount != newTracks.size ||
+                    cur.favoriteTracksCount != newFavs.size ||
                     cur.audioCacheBytes != cacheBytes
                 ) {
                     _uiState.update {
                         it.copy(
                             favoriteArtists = computed.first.first,
                             followedArtists = computed.first.second,
-                            totalTracksCount = computed.second,
-                            favoriteTracksCount = computed.third,
+                            activeSourceTracks = newTracks,
+                            favoriteTracks = newFavs,
+                            totalTracksCount = newTracks.size,
+                            favoriteTracksCount = newFavs.size,
                             audioCacheBytes = cacheBytes,
                             hardwareProfile = FlagshipHyperEngine.currentProfile(),
                         )

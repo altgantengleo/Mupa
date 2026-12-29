@@ -249,8 +249,10 @@ internal fun LibraryHeaderSection(
     isGridView: Boolean,
     initialChipScrollPx: Int,
     onChipScrollOffsetChange: (Int) -> Unit,
-    sharedPillX: Animatable<Float, AnimationVector1D>? = null,
-    sharedPillWidth: Animatable<Float, AnimationVector1D>? = null,
+    initialPillX: Float = -1f,
+    initialPillWidth: Float = 0f,
+    isActiveTab: Boolean = true,
+    onPillBoundsSettled: ((Float, Float) -> Unit)? = null,
     onToggleInlineSearch: () -> Unit,
     onInlineSearchQueryChange: (String) -> Unit,
     onCloseInlineSearch: () -> Unit,
@@ -358,8 +360,9 @@ internal fun LibraryHeaderSection(
         }
 
         if (showLibraryContent) {
-            val chipScrollState = remember(effectiveActiveFilter) { ScrollState(initial = initialChipScrollPx) }
-            LaunchedEffect(chipScrollState) {
+            val chipScrollState = remember { ScrollState(initial = initialChipScrollPx) }
+            LaunchedEffect(chipScrollState, isActiveTab) {
+                if (!isActiveTab) return@LaunchedEffect
                 snapshotFlow { chipScrollState.value }.collect { px ->
                     onChipScrollOffsetChange(px)
                 }
@@ -397,8 +400,10 @@ internal fun LibraryHeaderSection(
                 scrollState = chipScrollState,
                 trailingFadeDp = 28.dp,
                 endSpacerDp = 20.dp,
-                pillXState = sharedPillX,
-                pillWidthState = sharedPillWidth,
+                initialPillX = initialPillX,
+                initialPillWidth = initialPillWidth,
+                isActive = isActiveTab,
+                onPillBoundsSettled = onPillBoundsSettled,
                 modifier = Modifier.fillMaxWidth(),
             )
         }

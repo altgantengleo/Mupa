@@ -18,10 +18,12 @@ import androidx.compose.runtime.Stable
 import java.lang.ref.WeakReference
 import java.util.Collections
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
@@ -68,6 +70,8 @@ class MupaBackdropState(
     var sourceOffsetInRoot by mutableStateOf(Offset.Zero)
     var isCaptureActive by mutableStateOf(false)
     var hasCapturedFrame by mutableStateOf(false)
+    /** Versi frame hasil tangkapan backdrop — memicu invalidasi draw-only pada sibling KovaGlass tiap kali konten latar berubah (fix blur hilang pas first reload!). */
+    var captureVersion by mutableIntStateOf(0)
     /** Guard anti-siklus RenderNode: true selama [layer.record] aktif agar subtree tidak pernah self-capture. */
     @Volatile
     var isRecording: Boolean = false
@@ -178,6 +182,10 @@ fun Modifier.mupaBackdropSource(
         }
         if (!state.hasCapturedFrame) {
             state.hasCapturedFrame = true
+        }
+        // Beri tahu sibling KovaGlass (Bottom Nav, Mini-Player, Progressive Top Blur) untuk redraw tanpa loop
+        Snapshot.withoutReadObservation {
+            state.captureVersion = (state.captureVersion + 1) and 0x7FFFFFFF
         }
         drawLayer(state.layer)
     }
@@ -542,6 +550,8 @@ fun Modifier.mupaOpticalLiquidGlass(
         .drawBehind {
             if (!drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@drawBehind
             if (!backdropState.isCaptureActive) return@drawBehind
+            val frameVersion = backdropState.captureVersion
+            if (frameVersion < 0) return@drawBehind
             if (!backdropState.hasCapturedFrame || backdropState.isRecording) {
                 drawRect(Color(0xFF0C1018).copy(alpha = if (isOled) 0.72f else 0.64f))
                 return@drawBehind
@@ -840,6 +850,8 @@ fun Modifier.mupaCrystalFrostedGlass(
         .drawBehind {
             if (!drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@drawBehind
             if (!backdropState.isCaptureActive) return@drawBehind
+            val frameVersion = backdropState.captureVersion
+            if (frameVersion < 0) return@drawBehind
             if (!backdropState.hasCapturedFrame || backdropState.isRecording) {
                 drawRect(Color(0xFF0C1018).copy(alpha = if (isOled) 0.72f else 0.64f))
                 return@drawBehind
@@ -1053,6 +1065,8 @@ fun Modifier.mupaProgressiveTopBlur(
         .drawBehind {
             if (!drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@drawBehind
             if (!backdropState.isCaptureActive || !backdropState.hasCapturedFrame || backdropState.isRecording) return@drawBehind
+            val frameVersion = backdropState.captureVersion
+            if (frameVersion < 0) return@drawBehind
             val w = size.width
             val h = size.height
             if (w < 4f || h < 4f) return@drawBehind

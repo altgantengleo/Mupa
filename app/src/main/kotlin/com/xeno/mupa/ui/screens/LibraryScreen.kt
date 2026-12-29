@@ -31,6 +31,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -691,8 +692,7 @@ fun LibraryScreen(
                 inlineSearchQuery = ""
             }
 
-            val libraryPillX = remember { Animatable(-1f) }
-            val libraryPillWidth = remember { Animatable(0f) }
+            val lastPillBoundsRef = remember { floatArrayOf(-1f, 0f) }
 
             val renderLibraryHeader: @Composable (LibraryFilterChip, Boolean) -> Unit = { currentChip, showChips ->
                 LibraryHeaderSection(
@@ -707,8 +707,13 @@ fun LibraryScreen(
                     isGridView = isGridView,
                     initialChipScrollPx = savedChipScrollPx,
                     onChipScrollOffsetChange = { savedChipScrollPx = it },
-                    sharedPillX = libraryPillX,
-                    sharedPillWidth = libraryPillWidth,
+                    initialPillX = lastPillBoundsRef[0],
+                    initialPillWidth = lastPillBoundsRef[1],
+                    isActiveTab = currentChip == effectiveActiveFilter,
+                    onPillBoundsSettled = { x, w ->
+                        lastPillBoundsRef[0] = x
+                        lastPillBoundsRef[1] = w
+                    },
                     onToggleInlineSearch = onToggleInlineSearch,
                     onInlineSearchQueryChange = { inlineSearchQuery = it },
                     onCloseInlineSearch = onCloseInlineSearch,
@@ -787,7 +792,7 @@ fun LibraryScreen(
                         ))
                     },
                     label = "library_filter_crossfade",
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().clipToBounds(),
                 ) { tabFilter ->
                     val tabListState = tabListStates.getValue(tabFilter)
 

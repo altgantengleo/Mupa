@@ -58,10 +58,12 @@ import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Visibility
@@ -113,6 +115,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.xeno.mupa.BuildConfig
 import java.io.File
+import com.xeno.mupa.core.designsystem.component.MupaAppleActionButton
 import com.xeno.mupa.core.designsystem.component.MupaAppleCleanTokens
 import com.xeno.mupa.core.designsystem.component.MupaAppleLargeTitle
 import com.xeno.mupa.core.designsystem.component.MupaAppleSectionHeader
@@ -121,9 +124,11 @@ import com.xeno.mupa.core.designsystem.component.MupaAppleTonalSurface
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
 import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
+import com.xeno.mupa.core.designsystem.component.MupaTrackRow
 import com.xeno.mupa.core.designsystem.component.MupaVerticalHairline
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
+import com.xeno.mupa.core.designsystem.component.mupaTactilePress
 import com.xeno.mupa.core.designsystem.component.MupaBrandMark
 import com.xeno.mupa.core.designsystem.component.MupaFilterChip
 import com.xeno.mupa.core.designsystem.component.MupaFilterSheet
@@ -178,7 +183,7 @@ private val ProfileAccentPairs = listOf(
  * - Grafik aktivitas 7 hari, streak, Top Artis, Top Lagu, dan kartu Mupa Recap Lokal.
  * - Strip Artis Favorit berfoto bulat + pintasan cepat (Equalizer, Pengaturan, Atribusi).
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun AccountScreen(
     preferences: UserPreferences,
@@ -188,6 +193,9 @@ fun AccountScreen(
     contentPadding: PaddingValues,
     onEditFavoriteArtists: () -> Unit,
     followedArtists: List<Artist> = emptyList(),
+    activeSourceTracks: List<Track> = emptyList(),
+    favoriteTracks: List<Track> = emptyList(),
+    onToggleFollowArtist: (Artist) -> Unit = {},
     onOpenSettings: () -> Unit = {},
     listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot(),
     onUpdateProfileIdentity: (String, Int) -> Unit = { _, _ -> },
@@ -233,6 +241,7 @@ fun AccountScreen(
     }
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showMupaWrappedStory by remember { mutableStateOf(false) }
+    var activeStatSheet by remember { mutableStateOf<AccountStatSheetType?>(null) }
     var draftName by remember(preferences.profileDisplayName) { mutableStateOf(preferences.profileDisplayName) }
     var draftAccent by remember(preferences.profileAccentIndex) { mutableIntStateOf(preferences.profileAccentIndex) }
 
@@ -592,7 +601,7 @@ fun AccountScreen(
             }
         }
 
-        // 2.2. Statistik 1-Baris Editorial (100% borderless, tabular-nums 24sp Bold + MupaVerticalHairline 0.5dp)
+        // 2.2. Statistik 1-Baris Editorial (100% borderless, tabular-nums 24sp Bold + MupaVerticalHairline 0.5dp, semua bisa diketuk!)
         item(key = "acc_stats") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 MupaHairlineDivider()
@@ -605,18 +614,21 @@ fun AccountScreen(
                     EditorialStatColumn(
                         value = "$totalTracksCount",
                         label = sourceTracksLabel,
+                        onClick = { activeStatSheet = AccountStatSheetType.TRACKS },
                         modifier = Modifier.weight(1f),
                     )
                     MupaVerticalHairline(height = 34.dp)
                     EditorialStatColumn(
                         value = "$favoriteTracksCount",
                         label = mupaTr(id = "Favorit", en = "Favorites", zh = "收藏"),
+                        onClick = { activeStatSheet = AccountStatSheetType.FAVORITES },
                         modifier = Modifier.weight(1f),
                     )
                     MupaVerticalHairline(height = 34.dp)
                     EditorialStatColumn(
                         value = "${followedArtists.size}",
                         label = mupaTr(id = "Artis Diikuti", en = "Following", zh = "已关注"),
+                        onClick = { activeStatSheet = AccountStatSheetType.FOLLOWED_ARTISTS },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -1131,6 +1143,199 @@ fun AccountScreen(
             }
         }
     }
+
+    // Soft Glass Bottom Sheet saat angka Lagu / Favorit / Artis Diikuti diketuk
+    activeStatSheet?.let { sheetType ->
+        AccountStatDetailSheet(
+            type = sheetType,
+            tracks = activeSourceTracks,
+            favorites = favoriteTracks,
+            followedArtists = followedArtists,
+            stripArtistName = preferences.stripArtistName,
+            onPlayTracks = { list, idx ->
+                activeStatSheet = null
+                onPlayTrack(list, idx)
+            },
+            onOpenArtist = { artist ->
+                activeStatSheet = null
+                onOpenArtist(artist)
+            },
+            onToggleFollowArtist = onToggleFollowArtist,
+            onDismiss = { activeStatSheet = null },
+        )
+    }
+}
+
+private enum class AccountStatSheetType {
+    TRACKS,
+    FAVORITES,
+    FOLLOWED_ARTISTS,
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun AccountStatDetailSheet(
+    type: AccountStatSheetType,
+    tracks: List<Track>,
+    favorites: List<Track>,
+    followedArtists: List<Artist>,
+    stripArtistName: Boolean,
+    onPlayTracks: (List<Track>, Int) -> Unit,
+    onOpenArtist: (Artist) -> Unit,
+    onToggleFollowArtist: (Artist) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val isOled = com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance.current.isOledMode
+    val sheetBg = if (isOled) Color(0xFF0C0E14) else Color(0xFF131620)
+    val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = sheetBg,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        val title = when (type) {
+            AccountStatSheetType.TRACKS -> mupaTr(id = "Koleksi Lagu (${tracks.size})", en = "Songs (${tracks.size})", zh = "歌曲 (${tracks.size})")
+            AccountStatSheetType.FAVORITES -> mupaTr(id = "Lagu Favorit (${favorites.size})", en = "Favorites (${favorites.size})", zh = "收藏歌曲 (${favorites.size})")
+            AccountStatSheetType.FOLLOWED_ARTISTS -> mupaTr(id = "Artis Diikuti (${followedArtists.size})", en = "Following (${followedArtists.size})", zh = "已关注艺人 (${followedArtists.size})")
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 520.dp)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            MupaHairlineDivider()
+
+            when (type) {
+                AccountStatSheetType.FOLLOWED_ARTISTS -> {
+                    if (followedArtists.isEmpty()) {
+                        Text(
+                            text = mupaTr(
+                                id = "Belum ada artis yang diikuti. Buka halaman artis lalu ketuk ikon hati untuk mengikuti.",
+                                en = "No followed artists yet. Open any artist page and tap the heart icon to follow.",
+                                zh = "尚未关注艺人。打开任意艺人主页并轻点爱心即可关注。",
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 18.dp),
+                        )
+                    } else {
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            items(followedArtists, key = { "acc_sheet_art_${it.id}" }) { artist ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onOpenArtist(artist) }
+                                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    MupaArtworkBox(
+                                        artworkUrl = artist.artworkUrl,
+                                        contentDescription = artist.name,
+                                        size = 46.dp,
+                                        shape = CircleShape,
+                                        iconSize = 20.dp,
+                                    )
+                                    Text(
+                                        text = artist.name,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    MupaAppleTonalPill(
+                                        label = mupaTr(id = "Mengikuti", en = "Following", zh = "已关注"),
+                                        selected = false,
+                                        onClick = { onToggleFollowArtist(artist) },
+                                    )
+                                }
+                                MupaHairlineDivider(startIndent = 62.dp)
+                            }
+                        }
+                    }
+                }
+                AccountStatSheetType.FAVORITES, AccountStatSheetType.TRACKS -> {
+                    val itemsList = if (type == AccountStatSheetType.FAVORITES) favorites else tracks
+                    if (itemsList.isEmpty()) {
+                        Text(
+                            text = if (type == AccountStatSheetType.FAVORITES) {
+                                mupaTr(
+                                    id = "Belum ada lagu favorit di sumber aktif.",
+                                    en = "No favorite songs in the active source yet.",
+                                    zh = "当前来源暂无收藏歌曲。",
+                                )
+                            } else {
+                                mupaTr(
+                                    id = "Belum ada lagu di koleksi sumber aktif.",
+                                    en = "No songs in the active source yet.",
+                                    zh = "当前来源暂无歌曲。",
+                                )
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 18.dp),
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            MupaAppleActionButton(
+                                text = mupaTr(id = "Putar", en = "Play", zh = "播放"),
+                                icon = Icons.Rounded.PlayArrow,
+                                filledPrimary = true,
+                                onClick = { onPlayTracks(itemsList, 0) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            MupaAppleActionButton(
+                                text = mupaTr(id = "Acak", en = "Shuffle", zh = "随机"),
+                                icon = Icons.Rounded.Shuffle,
+                                filledPrimary = false,
+                                onClick = { onPlayTracks(itemsList.shuffled(), 0) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            itemsIndexed(
+                                items = itemsList,
+                                key = { idx, tr -> "acc_sheet_tr_${idx}_${tr.id}" },
+                            ) { idx, tr ->
+                                val disp = com.xeno.mupa.core.model.TrackDisplayRules.formatTrack(tr, stripArtistName)
+                                MupaTrackRow(
+                                    title = disp.title,
+                                    subtitle = disp.subtitle,
+                                    durationText = disp.durationText,
+                                    artworkUrl = tr.artworkUrl,
+                                    showHairlineDivider = idx < itemsList.lastIndex,
+                                    onClick = { onPlayTracks(itemsList, idx) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1138,9 +1343,26 @@ private fun EditorialStatColumn(
     value: String,
     label: String,
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
 ) {
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Column(
-        modifier = modifier.padding(horizontal = 6.dp),
+        modifier = modifier
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .mupaTactilePress(interaction, pressedScale = 0.94f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = androidx.compose.foundation.LocalIndication.current,
+                            onClick = onClick,
+                        )
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {

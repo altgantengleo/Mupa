@@ -569,71 +569,101 @@ fun SettingsScreen(
                 }
 
                 if (currentCategory == null) {
-                    // Hub Pengaturan Ringkas: kotak-kotak kategori rapi 2 kolom
-                    val categoryRows = visibleCategories.chunked(2)
+                    // Hub Pengaturan Soft Glass Apple-Clean: daftar baris terkelompok rapi tanpa kotak/border kaku
+                    fun summaryFor(cat: SettingsCategory): String = when (cat) {
+                        SettingsCategory.APPEARANCE -> "${preferences.themePreset.displayName} · $glassLabel"
+                        SettingsCategory.AUDIO_LAB -> if (audioFxConfig.hasAnyEffectEnabled) {
+                            "EQ · ${audioFxConfig.activeEffectCount} FX · Crossfade $crossfadeLabel"
+                        } else {
+                            "EQ · Reverb · Crossfade $crossfadeLabel"
+                        }
+                        SettingsCategory.HAPTIC -> if (preferences.hapticEnabled) {
+                            "${mupaText("Aktif", "On", "开启")} · ${preferences.hapticIntensity.label}"
+                        } else {
+                            mupaText("Nonaktif", "Off", "关闭")
+                        }
+                        SettingsCategory.LIBRARY -> if (preferences.listenBrainzUsername.isNotBlank()) {
+                            "Spotify · @${preferences.listenBrainzUsername} · ${preferences.searchRegion.displayName}"
+                        } else {
+                            "Spotify · ListenBrainz · ${preferences.searchRegion.displayName}"
+                        }
+                        SettingsCategory.DATA -> if (preferences.dataSaverEnabled) {
+                            mupaText("Hemat Kuota · Backup", "Data Saver · Backup", "省流模式 · 备份")
+                        } else {
+                            mupaText("Kuota, backup & cache", "Data, backup & cache", "流量、备份与缓存")
+                        }
+                        SettingsCategory.ENGINE -> if (preferences.flagshipHyperEngineEnabled) {
+                            "${hardwareProfile.peakRefreshRateHz} Hz · ${mupaText("Aktif", "On", "开启")}"
+                        } else {
+                            mupaText("Performa perangkat", "Device performance", "设备性能")
+                        }
+                        SettingsCategory.ABOUT -> mupaText(
+                            "Mupa by KOVA · v${BuildConfig.VERSION_NAME} & Pembaruan",
+                            "Mupa by KOVA · v${BuildConfig.VERSION_NAME} & Updates",
+                            "Mupa by KOVA · v${BuildConfig.VERSION_NAME} 与更新",
+                        )
+                        SettingsCategory.AUDIO_FX -> "Reverb · Spatial · 8D · Limiter"
+                        SettingsCategory.PLAYBACK_TRANSITION -> "Crossfade $crossfadeLabel"
+                    }
+                    fun tintFor(cat: SettingsCategory): Color = when (cat) {
+                        SettingsCategory.APPEARANCE -> themePrimary
+                        SettingsCategory.AUDIO_LAB -> Color(0xFF60A5FA)
+                        SettingsCategory.HAPTIC -> Color(0xFFA78BFA)
+                        SettingsCategory.LIBRARY -> Color(0xFF34D399)
+                        SettingsCategory.DATA -> Color(0xFF38BDF8)
+                        SettingsCategory.ENGINE -> Color(0xFFFBBF24)
+                        SettingsCategory.ABOUT -> Color(0xFFF472B6)
+                        else -> themePrimary
+                    }
+
+                    val categoryGroups = listOf(
+                        mupaText(id = "Tampilan & Suara", en = "Appearance & Audio", zh = "外观与音效") to
+                            visibleCategories.filter { it in setOf(SettingsCategory.APPEARANCE, SettingsCategory.AUDIO_LAB, SettingsCategory.HAPTIC) },
+                        mupaText(id = "Pustaka & Performa", en = "Library & Performance", zh = "音乐库与性能") to
+                            visibleCategories.filter { it in setOf(SettingsCategory.LIBRARY, SettingsCategory.DATA, SettingsCategory.ENGINE) },
+                        mupaText(id = "Informasi", en = "About", zh = "关于") to
+                            visibleCategories.filter { it == SettingsCategory.ABOUT },
+                    ).filter { it.second.isNotEmpty() }
+
                     itemsIndexed(
-                        items = categoryRows,
-                        key = { idx, _ -> "settings_hub_row_$idx" },
-                    ) { _, rowItems ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            rowItems.forEach { cat ->
-                                val summary = when (cat) {
-                                    SettingsCategory.APPEARANCE -> "${preferences.themePreset.displayName} · $glassLabel"
-                                    SettingsCategory.AUDIO_LAB -> if (audioFxConfig.hasAnyEffectEnabled) {
-                                        "EQ · ${audioFxConfig.activeEffectCount} FX · Crossfade $crossfadeLabel"
-                                    } else {
-                                        "EQ · Reverb · Crossfade $crossfadeLabel"
+                        items = categoryGroups,
+                        key = { idx, _ -> "settings_hub_group_$idx" },
+                    ) { _, (groupTitle, cats) ->
+                        val mupaStrings = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = groupTitle,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 6.dp),
+                            )
+                            com.xeno.mupa.core.designsystem.component.MupaAppleTonalSurface(
+                                shape = RoundedCornerShape(22.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    cats.forEachIndexed { idx, cat ->
+                                        val catTitle = when (cat) {
+                                            SettingsCategory.APPEARANCE -> mupaStrings.settingsAppearance
+                                            SettingsCategory.AUDIO_LAB -> mupaStrings.settingsAudioLab
+                                            SettingsCategory.HAPTIC -> mupaStrings.settingsHaptic
+                                            SettingsCategory.LIBRARY -> mupaStrings.settingsLibrary
+                                            SettingsCategory.DATA -> mupaStrings.settingsData
+                                            SettingsCategory.ENGINE -> mupaStrings.settingsEngine
+                                            SettingsCategory.ABOUT -> mupaStrings.settingsAbout
+                                            SettingsCategory.AUDIO_FX -> mupaStrings.settingsAudioFx
+                                            SettingsCategory.PLAYBACK_TRANSITION -> mupaStrings.settingsTransition
+                                        }
+                                        SettingsCategoryRow(
+                                            title = catTitle,
+                                            subtitle = summaryFor(cat),
+                                            icon = cat.icon,
+                                            iconTint = tintFor(cat),
+                                            showDivider = idx < cats.lastIndex,
+                                            onClick = { activeCategory = cat },
+                                        )
                                     }
-                                    SettingsCategory.HAPTIC -> if (preferences.hapticEnabled) {
-                                        "${mupaTr("Aktif", "On", "开启")} · ${preferences.hapticIntensity.label}"
-                                    } else {
-                                        mupaTr("Nonaktif", "Off", "关闭")
-                                    }
-                                    SettingsCategory.LIBRARY -> if (preferences.listenBrainzUsername.isNotBlank()) {
-                                        "Spotify · @${preferences.listenBrainzUsername} · ${preferences.searchRegion.displayName}"
-                                    } else {
-                                        "Spotify · ListenBrainz · ${preferences.searchRegion.displayName}"
-                                    }
-                                    SettingsCategory.DATA -> if (preferences.dataSaverEnabled) {
-                                        mupaTr("Hemat Kuota · Backup", "Data Saver · Backup", "省流模式 · 备份")
-                                    } else {
-                                        mupaTr("Kuota, backup & cache", "Data, backup & cache", "流量、备份与缓存")
-                                    }
-                                    SettingsCategory.ENGINE -> if (preferences.flagshipHyperEngineEnabled) {
-                                        "${hardwareProfile.peakRefreshRateHz} Hz · ${mupaTr("Aktif", "On", "开启")}"
-                                    } else {
-                                        mupaTr("Performa perangkat", "Device performance", "设备性能")
-                                    }
-                                    SettingsCategory.ABOUT -> mupaTr(
-                                        "Mupa by KOVA · v${BuildConfig.VERSION_NAME} & Pembaruan",
-                                        "Mupa by KOVA · v${BuildConfig.VERSION_NAME} & Updates",
-                                        "Mupa by KOVA · v${BuildConfig.VERSION_NAME} 与更新",
-                                    )
-                                    SettingsCategory.AUDIO_FX -> "Reverb · Spatial · 8D · Limiter"
-                                    SettingsCategory.PLAYBACK_TRANSITION -> "Crossfade $crossfadeLabel"
                                 }
-                                val mupaStrings = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current
-                                val catTitle = when (cat) {
-                                    SettingsCategory.APPEARANCE -> mupaStrings.settingsAppearance
-                                    SettingsCategory.AUDIO_LAB -> mupaStrings.settingsAudioLab
-                                    SettingsCategory.HAPTIC -> mupaStrings.settingsHaptic
-                                    SettingsCategory.LIBRARY -> mupaStrings.settingsLibrary
-                                    SettingsCategory.DATA -> mupaStrings.settingsData
-                                    SettingsCategory.ENGINE -> mupaStrings.settingsEngine
-                                    SettingsCategory.ABOUT -> mupaStrings.settingsAbout
-                                    SettingsCategory.AUDIO_FX -> mupaStrings.settingsAudioFx
-                                    SettingsCategory.PLAYBACK_TRANSITION -> mupaStrings.settingsTransition
-                                }
-                                SettingsCategoryBox(
-                                    title = catTitle,
-                                    subtitle = summary,
-                                    icon = cat.icon,
-                                    onClick = { activeCategory = cat },
-                                    modifier = Modifier.weight(1f),
-                                )
                             }
                         }
                     }

@@ -1,6 +1,7 @@
 package com.xeno.mupa.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.ui.draw.clip
@@ -331,12 +332,19 @@ fun MupaApp(
                     .mupaBackdropSource(state = backdropState, active = activeBackdropCapture)
                     .background(bgColor),
             ) {
-                // v8.1.1: jangan tampilkan headerOnly glow global di HOME (hero carousel punya glow & scrim sendiri;
-                // mencegah garis potong keras hitam -> ungu tepat di atas chip Untukmu/Santai/Energi/Viral saat discroll).
-                if (!isPlayerSheetFullyExpanded && currentDestination != MupaTopLevelDestination.HOME) {
+                // v8.3.0: pertahankan UltraDynamicBackground(headerOnly = true) tetap terpasang dan pudar halus
+                // saat berpindah Beranda <-> Cari/Pustaka/Akun agar Aurora atas tidak pernah hilang/berkedip pas transisi!
+                val targetHeaderAuraAlpha = if (currentDestination != MupaTopLevelDestination.HOME) 1f else 0f
+                val headerAuraAlpha by animateFloatAsState(
+                    targetValue = targetHeaderAuraAlpha,
+                    animationSpec = MupaMotion.effectsDefaultSpring(),
+                    label = "globalHeaderAuraAlpha",
+                )
+                if (!isPlayerSheetFullyExpanded) {
                     UltraDynamicBackground(
                         palette = LocalMupaAppearance.current.effectiveUltraDynamicPalette,
                         headerOnly = true,
+                        modifier = Modifier.graphicsLayer { alpha = headerAuraAlpha },
                     )
                 }
 

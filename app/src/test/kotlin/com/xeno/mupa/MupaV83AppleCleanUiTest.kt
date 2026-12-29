@@ -105,8 +105,17 @@ class MupaV83AppleCleanUiTest {
         composeRule.onNodeWithText("Album").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Lagu").performScrollTo().assertIsDisplayed()
 
+        // Tap horizontal hybrid chip Unduhan -> Semua round-trip (regression guard anti-freeze)
+        composeRule.onNodeWithText("Unduhan").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(LibraryFilterChip.DOWNLOADS, filterState)
+
+        composeRule.onAllNodesWithText("Semua").onFirst().performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(LibraryFilterChip.ALL, filterState)
+
         // Tap horizontal hybrid chip Playlist -> switches directly to PLAYLISTS tab
-        composeRule.onNodeWithText("Playlist").performScrollTo().performClick()
+        composeRule.onAllNodesWithText("Playlist").onFirst().performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(LibraryFilterChip.PLAYLISTS, filterState)
         composeRule.onAllNodesWithText("Pustaka").onFirst().assertIsDisplayed()

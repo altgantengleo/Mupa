@@ -740,79 +740,61 @@ fun <T> MupaLiquidSlidingPillBar(
     trailingFadeDp: Dp = 0.dp,
     endSpacerDp: Dp = 0.dp,
     horizontalSpacing: Dp = 8.dp,
-    pillXState: Animatable<Float, AnimationVector1D>? = null,
-    pillWidthState: Animatable<Float, AnimationVector1D>? = null,
+    initialPillX: Float = -1f,
+    initialPillWidth: Float = 0f,
+    isActive: Boolean = true,
+    onPillBoundsSettled: ((Float, Float) -> Unit)? = null,
 ) {
     val appearance = LocalMupaAppearance.current
     val isThermalSaver = LocalMupaThermalSaver.current
     val allowLiquidPhysics = !appearance.isPerformanceMode && !isThermalSaver
     val primary = MaterialTheme.colorScheme.primary
+    val bgFadeColor = MaterialTheme.colorScheme.background
     val unselectedBg = mupaAppleTonalFill()
     val boundsMap = remember { mutableStateMapOf<T, Pair<Float, Float>>() }
-    val pillX = pillXState ?: remember { Animatable(-1f) }
-    val pillWidth = pillWidthState ?: remember { Animatable(0f) }
+    val pillX = remember { Animatable(initialPillX) }
+    val pillWidth = remember { Animatable(initialPillWidth) }
     val targetBounds = boundsMap[selectedItem]
 
-    LaunchedEffect(selectedItem, targetBounds) {
+    LaunchedEffect(selectedItem, targetBounds, isActive) {
+        if (!isActive) return@LaunchedEffect
         val (tx, tw) = targetBounds ?: return@LaunchedEffect
         if (tw <= 0f) return@LaunchedEffect
         if (pillX.value < 0f || pillWidth.value <= 0f || !allowLiquidPhysics) {
             pillX.snapTo(tx)
             pillWidth.snapTo(tw)
-        } else {
+        } else if (kotlin.math.abs(pillX.value - tx) > 0.5f || kotlin.math.abs(pillWidth.value - tw) > 0.5f) {
             coroutineScope {
                 launch { pillX.animateTo(tx, animationSpec = MupaMotion.spatialFastSpring()) }
                 launch { pillWidth.animateTo(tw, animationSpec = MupaMotion.spatialFastSpring()) }
             }
         }
+        onPillBoundsSettled?.invoke(tx, tw)
     }
 
-    val containerMod = if (trailingFadeDp > 0.dp) {
-        modifier
-            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-            .drawWithContent {
-                drawContent()
-                val fadePx = trailingFadeDp.toPx().coerceAtMost(size.width * 0.25f)
-                if (fadePx > 0.5f) {
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(Color.Black, Color.Transparent),
-                            startX = size.width - fadePx,
-                            endX = size.width,
-                        ),
-                        topLeft = Offset(size.width - fadePx, 0f),
-                        size = Size(fadePx, size.height),
-                        blendMode = BlendMode.DstIn,
-                    )
-                }
-            }
-            .horizontalScroll(scrollState)
-    } else {
-        modifier.horizontalScroll(scrollState)
-    }
-
-    Box(modifier = containerMod) {
+    Box(modifier = modifier) {
         Row(
-            modifier = Modifier.drawBehind {
-                val x = pillX.value
-                val w = pillWidth.value
-                if (x >= 0f && w > 1f && size.height > 1f) {
-                    // Sedikit peregangan gel horizontal berdasarkan kecepatan geser kapsul
-                    val velStretch = (kotlin.math.abs(pillX.velocity) / 4800f).coerceIn(0f, 0.09f)
-                    val stretchPx = w * velStretch
-                    val drawW = w + stretchPx
-                    val drawX = (x - stretchPx * 0.5f).coerceIn(0f, (size.width - drawW).coerceAtLeast(0f))
-                    val squashY = size.height * (velStretch * 0.35f)
-                    val drawH = (size.height - squashY * 2f).coerceAtLeast(2f)
-                    val r = drawH / 2f
-                    drawRoundRect(
-                        color = primary,
-                        topLeft = Offset(drawX, squashY),
-                        size = Size(drawW, drawH),
-                        cornerRadius = CornerRadius(r, r),
-                    )
-                }
-            },
+            modifier = Modifier
+                .horizontalScroll(scrollState)
+                .drawBehind {
+                    val x = pillX.value
+                    val w = pillWidth.value
+                    if (x >= 0f && w > 1f && size.height > 1f) {
+                        val velStretch = (kotlin.math.abs(pillX.velocity) / 4800f).coerceIn(0f, 0.09f)
+                        val stretchPx = w * velStretch
+                        val drawW = w + stretchPx
+                        val drawX = (x - stretchPx * 0.5f).coerceIn(0f, (size.width - drawW).coerceAtLeast(0f))
+                        val squashY = size.height * (velStretch * 0.35f)
+                        val drawH = (size.height - squashY * 2f).coerceAtLeast(2f)
+                        val r = drawH / 2f
+                        drawRoundRect(
+                            color = primary,
+                            topLeft = Offset(drawX, squashY),
+                            size = Size(drawW, drawH),
+                            cornerRadius = CornerRadius(r, r),
+                        )
+                    }
+                },
             horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -840,7 +822,7 @@ fun <T> MupaLiquidSlidingPillBar(
                             val newX = coords.positionInParent().x
                             val newW = coords.size.width.toFloat()
                             val prev = boundsMap[item]
-                            if (prev == null || kotlin.math.abs(prev.first - newX) > 0.5f || kotlin.math.abs(prev.second - newW) > 0.5f) {
+                            if (prev == null || kotlin.math.abs(prev.first - newX) > 1f || kotlin.math.abs(prev.second - newW) > 1f) {
                                 boundsMap[item] = newX to newW
                             }
                         }
@@ -879,6 +861,19 @@ fun <T> MupaLiquidSlidingPillBar(
             if (endSpacerDp > 0.dp) {
                 Spacer(modifier = Modifier.width(endSpacerDp))
             }
+        }
+        if (trailingFadeDp > 0.dp) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(trailingFadeDp)
+                    .height(38.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, bgFadeColor),
+                        ),
+                    ),
+            )
         }
     }
 }
