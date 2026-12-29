@@ -13,7 +13,7 @@
 
 ---
 
-## Fitur Utama (v8.3.0)
+## Fitur Utama (v8.4.0)
 
 ### Visual 3-Tier Glass, Tema Default Liquid & Silky 120 Hz (V8.3)
 - **KovaGlass (Signature) + Soft Glass (Dominan) + Frosted/Tonal:** Kaca AGSL optik real-time pada Bottom Nav loupe, Mini-Player, Switch Awan/Lokal, & kontrol Full Player; kaca satin *borderless* pada header Pustaka/Cari/Akun, Hero Beranda & Artis, Pengaturan, Menu `⋮`, & Wrapped; tema default **Liquid (`Default · Glass`)**.
@@ -52,7 +52,7 @@
 
 ### Android (Android 8.0+ / API 26+)
 1. Buka halaman [**GitHub Releases**](https://github.com/altgantengleo/Mupa/releases).
-2. Unduh **`Mupa-arm64-v8.3.0.apk`** (disarankan untuk hampir semua HP Android modern 64-bit) atau **`Mupa-universal-v8.3.0.apk`**.
+2. Unduh **`Mupa-arm64-v8.4.0.apk`** (disarankan untuk hampir semua HP Android modern 64-bit) atau **`Mupa-universal-v8.4.0.apk`**.
 3. Pasang APK. Selanjutnya, Mupa dapat memperbarui dirinya langsung dari **Pengaturan → Tentang → Pembaruan GitHub**.
 
 ---

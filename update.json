@@ -1,22 +1,22 @@
 {
   "enabled": true,
   "forceUpdate": false,
-  "latestVersion": "8.3.0",
-  "versionCode": 129,
-  "tag": "v8.3.0",
-  "title": "Mupa v8.3.0 — Liquid Glass, Silky 120 Hz Zero-Blink UI, HRTF 3D & Hardening Jaringan",
-  "publishedAt": "2026-12-29T10:05:00Z",
+  "latestVersion": "8.4.0",
+  "versionCode": 131,
+  "tag": "v8.4.0",
+  "title": "Mupa v8.4.0 — Pulih Sendiri Saat Sinyal Mati, Tombol Coba Lagi & Privasi",
+  "publishedAt": "2026-12-29T15:50:54Z",
   "changelog": [
-    "Bahasa 3 Kaca & Tema Default Liquid: KovaGlass AGSL optik (Bottom Nav, Mini-Player, Switch Awan/Lokal, Full Player), Soft Glass borderless (header Pustaka/Cari/Akun, Hero Beranda & Artis, Pengaturan, Menu titik tiga, Wrapped), & Frosted/Tonal Glass ringan",
-    "Silky Liquid Spring 120 Hz & Zero-Blink Chips: 2-domain motion engine, kapsul chip meluncur cair tanpa kedip/fade hitam, Frame-0 artwork RAM cache, Hero scroll-collapse, Aurora persisten, & auto-pin Baru Diputar",
-    "Halaman Artis Flagship, Pustaka Hybrid Cepat, Akun Interaktif & Audio Lab 3D: metrik artis merata (ID/EN/ZH), Playlist Otomatis Offline eksklusif di tab Unduhan, statistik Diputar/Favorit/Artis Diikuti bisa diketuk, dialog modern Hapus Foto, & Dummy-Head HRTF 3D berputar otomatis",
-    "Smart Queue, Gestur Geser 120 Hz & Hardening Jaringan: logic antrean Up Next FIFO + Play Next presisi, geser kanan Putar Berikutnya (ikon + teks 3x awal lalu ikon saja) & tekan-tahan buka menu titik tiga di Pencarian/Riwayat/Pustaka, 6 fix Shuffle/Repeat, serta 10 fix jaringan (deadlock DEGRADED, VPN Wi-Fi/5G handover, SimpleCache, & watchdog unduhan)"
+    "Pulih Sendiri Saat Sinyal Mati: ketika sinyal ada tetapi internet macet, Mupa mencoba lagi berkala sekitar 5 menit dan melanjutkan lagu dari posisi terakhir",
+    "Pesan Jelas & Tombol Coba Lagi: pemutar mini dan pemutar penuh memberi tahu saat menunggu jaringan atau gagal memutar, dan tombol lagu berikutnya di headset tetap berfungsi setelah galat",
+    "Streaming Lebih Tahan: perbaikan untuk lagu yang terhenti di tengah (HTTP 403), sumber cadangan yang tetap dicoba, dan geseran posisi yang tidak lagi hilang saat pemulihan",
+    "Privasi & Keamanan: Bagikan Aktivitas ke KOVA kini mati secara bawaan, memutuskan akun Spotify juga menghapus sesi login, dan token server lossless hanya dikirim ke server pilihanmu"
   ],
   "android": {
-    "arm64Url": "https://github.com/altgantengleo/Mupa/releases/download/v8.3.0/Mupa-arm64-v8.3.0.apk",
-    "universalUrl": "https://github.com/altgantengleo/Mupa/releases/download/v8.3.0/Mupa-universal-v8.3.0.apk",
-    "arm64FileName": "Mupa-arm64-v8.3.0.apk",
-    "universalFileName": "Mupa-universal-v8.3.0.apk"
+    "arm64Url": "https://github.com/altgantengleo/Mupa/releases/download/v8.4.0/Mupa-arm64-v8.4.0.apk",
+    "universalUrl": "https://github.com/altgantengleo/Mupa/releases/download/v8.4.0/Mupa-universal-v8.4.0.apk",
+    "arm64FileName": "Mupa-arm64-v8.4.0.apk",
+    "universalFileName": "Mupa-universal-v8.4.0.apk"
   },
-  "releasePageUrl": "https://github.com/altgantengleo/Mupa/releases/tag/v8.3.0"
+  "releasePageUrl": "https://github.com/altgantengleo/Mupa/releases/tag/v8.4.0"
 }
