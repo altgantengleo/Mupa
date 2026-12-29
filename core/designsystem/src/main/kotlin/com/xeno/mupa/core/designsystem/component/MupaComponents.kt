@@ -218,10 +218,12 @@ fun MupaArtworkBox(
                     .data(dataModel)
                     .size(decodePx)
                     .apply {
-                        if (!memoryCacheKey.isNullOrBlank()) {
-                            memoryCacheKey(memoryCacheKey)
-                            placeholderMemoryCacheKey(memoryCacheKey)
-                        }
+                        // v8.3.0: selalu set memoryCacheKey + placeholderMemoryCacheKey agar Coil 3 me-render
+                        // cover dari RAM secara sinkron di Frame 0 (0 kedipan abu-abu 1-frame saat ganti chip/tab!).
+                        val effectiveCacheKey = memoryCacheKey?.takeIf { it.isNotBlank() }
+                            ?: "mupa_art_${decodePx}_$artworkUrl"
+                        memoryCacheKey(effectiveCacheKey)
+                        placeholderMemoryCacheKey(effectiveCacheKey)
                         if (enableCrossfade && crossfadeDuration > 0) {
                             crossfade(crossfadeDuration)
                         } else {

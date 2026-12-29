@@ -154,12 +154,18 @@ class MupaAppViewModel @Inject constructor(
         // (Cold-start & reconnect ProviderPrewarmer dimiliki tunggal oleh MupaApplication + MupaNetworkStateCoordinator)
         viewModelScope.launch {
             networkMonitor.isOnline.collect { online ->
-                _uiState.update { it.copy(isDeviceOffline = !online) }
                 offlineSwitchDebounceJob?.cancel()
                 if (!online) {
                     offlineSwitchDebounceJob = viewModelScope.launch {
-                        // Tunggu 1,6 dtk agar perpindahan Wi-Fi <-> 5G sesaat tidak salah dianggap mati
-                        delay(1_600L)
+                        // Tunggu 650ms sebelum menampilkan banner offline agar 400ms RECOVERING handover tidak berkedip
+                        delay(650L)
+                        if (networkMonitor.checkCurrentlyOnline()) {
+                            _uiState.update { it.copy(isDeviceOffline = false) }
+                            return@launch
+                        }
+                        _uiState.update { it.copy(isDeviceOffline = true) }
+                        // Tunggu total 1,6 dtk agar perpindahan Wi-Fi <-> 5G sesaat tidak salah dianggap mati
+                        delay(950L)
                         if (networkMonitor.checkCurrentlyOnline()) {
                             _uiState.update { it.copy(isDeviceOffline = false) }
                             return@launch
@@ -170,10 +176,13 @@ class MupaAppViewModel @Inject constructor(
                             postConnectivityNotice("Koneksi terputus · Dialihkan otomatis ke Lokal & Unduhan")
                         }
                     }
-                } else if (autoSwitchedToLocalByOffline && _uiState.value.preferences.activeSource == AudioSourceType.LOCAL) {
-                    autoSwitchedToLocalByOffline = false
-                    preferencesRepository.setActiveSource(AudioSourceType.STREAMING)
-                    postConnectivityNotice("Koneksi kembali · Beralih ke Streaming", durationMs = 3_000L)
+                } else {
+                    _uiState.update { it.copy(isDeviceOffline = false) }
+                    if (autoSwitchedToLocalByOffline && _uiState.value.preferences.activeSource == AudioSourceType.LOCAL) {
+                        autoSwitchedToLocalByOffline = false
+                        preferencesRepository.setActiveSource(AudioSourceType.STREAMING)
+                        postConnectivityNotice("Koneksi kembali · Beralih ke Streaming", durationMs = 3_000L)
+                    }
                 }
             }
         }

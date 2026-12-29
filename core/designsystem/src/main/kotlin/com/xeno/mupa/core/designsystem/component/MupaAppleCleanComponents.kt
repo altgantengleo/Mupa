@@ -749,8 +749,9 @@ fun <T> MupaLiquidSlidingPillBar(
     val isThermalSaver = LocalMupaThermalSaver.current
     val allowLiquidPhysics = !appearance.isPerformanceMode && !isThermalSaver
     val primary = MaterialTheme.colorScheme.primary
-    val bgFadeColor = MaterialTheme.colorScheme.background
     val unselectedBg = mupaAppleTonalFill()
+    val unselectedFg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
+    val selectedFg = MupaPalette.LogoCharcoal
     val boundsMap = remember { mutableStateMapOf<T, Pair<Float, Float>>() }
     val pillX = remember { Animatable(initialPillX) }
     val pillWidth = remember { Animatable(initialPillWidth) }
@@ -772,20 +773,48 @@ fun <T> MupaLiquidSlidingPillBar(
         onPillBoundsSettled?.invoke(tx, tw)
     }
 
+    val livePillX = if (pillX.value >= 0f && pillWidth.value > 1f) {
+        pillX.value
+    } else {
+        targetBounds?.first ?: -1f
+    }
+    val livePillW = if (pillX.value >= 0f && pillWidth.value > 1f) {
+        pillWidth.value
+    } else {
+        targetBounds?.second ?: 0f
+    }
+
     Box(modifier = modifier) {
         Row(
             modifier = Modifier
                 .horizontalScroll(scrollState)
                 .drawBehind {
-                    val x = pillX.value
-                    val w = pillWidth.value
-                    if (x >= 0f && w > 1f && size.height > 1f) {
-                        val velStretch = (kotlin.math.abs(pillX.velocity) / 4800f).coerceIn(0f, 0.09f)
+                    val h = size.height
+                    if (h <= 1f) return@drawBehind
+                    val baseR = h / 2f
+                    // Layer 1: Gambar seluruh latar chip tonal (unselectedBg) di bawah kapsul aksen
+                    // agar tidak pernah menutupi kapsul yang sedang meluncur dan tidak pernah blink saat diketuk!
+                    for ((_, b) in boundsMap) {
+                        val (cx, cw) = b
+                        if (cw > 1f) {
+                            drawRoundRect(
+                                color = unselectedBg,
+                                topLeft = Offset(cx, 0f),
+                                size = Size(cw, h),
+                                cornerRadius = CornerRadius(baseR, baseR),
+                            )
+                        }
+                    }
+                    // Layer 2: Gambar kapsul aksen cair di ATAS latar tonal chip & di BAWAH teks/ikon
+                    val x = if (pillX.value >= 0f && pillWidth.value > 1f) pillX.value else (targetBounds?.first ?: -1f)
+                    val w = if (pillX.value >= 0f && pillWidth.value > 1f) pillWidth.value else (targetBounds?.second ?: 0f)
+                    if (x >= 0f && w > 1f) {
+                        val velStretch = (kotlin.math.abs(pillX.velocity) / 4800f).coerceIn(0f, 0.08f)
                         val stretchPx = w * velStretch
                         val drawW = w + stretchPx
                         val drawX = (x - stretchPx * 0.5f).coerceIn(0f, (size.width - drawW).coerceAtLeast(0f))
-                        val squashY = size.height * (velStretch * 0.35f)
-                        val drawH = (size.height - squashY * 2f).coerceAtLeast(2f)
+                        val squashY = h * (velStretch * 0.30f)
+                        val drawH = (h - squashY * 2f).coerceAtLeast(2f)
                         val r = drawH / 2f
                         drawRoundRect(
                             color = primary,
@@ -803,17 +832,27 @@ fun <T> MupaLiquidSlidingPillBar(
                 val label = labelOf(item)
                 val icon = leadingIconOf?.invoke(item)
                 val interaction = remember(item) { MutableInteractionSource() }
-                val fg by animateColorAsState(
-                    targetValue = if (isSelected) {
-                        MupaPalette.LogoCharcoal
-                    } else {
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
-                    },
-                    animationSpec = MupaMotion.effectsFastSpring(),
-                    label = "slidingPillFg_$label",
-                )
-                val fallbackSelectedBg = if (isSelected && pillWidth.value <= 0f) primary else Color.Transparent
-                val itemBg = if (isSelected) fallbackSelectedBg else unselectedBg
+                val itemBounds = boundsMap[item]
+                // Sinkronkan warna teks/ikon langsung dengan overlap fisik kapsul aksen (0 dark-on-dark blink!)
+                val overlapFraction = if (itemBounds != null && itemBounds.second > 1f && livePillW > 1f && livePillX >= 0f) {
+                    val chipStart = itemBounds.first
+                    val chipEnd = chipStart + itemBounds.second
+                    val pillStart = livePillX
+                    val pillEnd = pillStart + livePillW
+                    val inter = (kotlin.math.min(chipEnd, pillEnd) - kotlin.math.max(chipStart, pillStart)).coerceAtLeast(0f)
+                    (inter / itemBounds.second).coerceIn(0f, 1f)
+                } else if (isSelected) {
+                    1f
+                } else {
+                    0f
+                }
+                val fg = androidx.compose.ui.graphics.lerp(unselectedFg, selectedFg, overlapFraction)
+                // Fallback background hanya pada Frame-0 pra-layout sebelum onGloballyPositioned mengisi boundsMap
+                val preMeasureFallbackBg = when {
+                    itemBounds != null -> Color.Transparent
+                    isSelected -> primary
+                    else -> unselectedBg
+                }
 
                 Row(
                     modifier = Modifier
@@ -826,9 +865,9 @@ fun <T> MupaLiquidSlidingPillBar(
                                 boundsMap[item] = newX to newW
                             }
                         }
-                        .mupaTactilePress(interaction, pressedScale = 0.945f)
+                        .mupaTactilePress(interaction, pressedScale = 0.95f)
                         .clip(CircleShape)
-                        .background(itemBg)
+                        .background(preMeasureFallbackBg)
                         .semantics { selected = isSelected }
                         .clickable(
                             interactionSource = interaction,
@@ -848,10 +887,11 @@ fun <T> MupaLiquidSlidingPillBar(
                             modifier = Modifier.size(15.dp),
                         )
                     }
+                    // Gunakan FontWeight.SemiBold konstan agar lebar chip tidak melompat saat berganti tab (anti layout-jitter!)
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            fontWeight = FontWeight.SemiBold,
                         ),
                         color = fg,
                         maxLines = 1,

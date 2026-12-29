@@ -316,10 +316,11 @@ class MupaNetworkStateCoordinatorTest {
             machine.reportTransportError(isNetworkError = true)
             assertEquals(NetworkHealth.ONLINE, machine.snapshot.value.health)
 
-            // Second consecutive network error degrades ONLINE -> DEGRADED
+            // Second consecutive network error degrades ONLINE -> DEGRADED while keeping validated online state!
             machine.reportTransportError(isNetworkError = true)
             assertEquals(NetworkHealth.DEGRADED, machine.snapshot.value.health)
-            assertFalse(machine.isOnline.value)
+            assertTrue(machine.snapshot.value.isValidated)
+            assertTrue("Transport errors on OS-validated link must never flip isOnline to false", machine.isOnline.value)
             assertEquals(0L, machine.currentEpoch)
 
             // RSSI tick while transport-degraded stays strict NO-OP
@@ -334,6 +335,76 @@ class MupaNetworkStateCoordinatorTest {
         }
 
         assertTrue("Transport-only degrade/recover must not emit handover/restored transitions", events.isEmpty())
+    }
+
+    @Test
+    fun `transport degraded on validated link auto-recovers to ONLINE after 10 seconds`() {
+        val scheduler = FakeNetworkTimerScheduler()
+        val machine = MupaNetworkStateMachine(
+            timerScheduler = scheduler,
+            clockMs = { scheduler.nowMs },
+            initialObservation = wifiValidated(handle = 100L),
+        )
+
+        val events = collectTransitions(machine) {
+            machine.reportTransportError(isNetworkError = true)
+            machine.reportTransportError(isNetworkError = true)
+            assertEquals(NetworkHealth.DEGRADED, machine.snapshot.value.health)
+            assertTrue(machine.isOnline.value)
+
+            scheduler.advanceBy(9_999L)
+            assertEquals(NetworkHealth.DEGRADED, machine.snapshot.value.health)
+
+            scheduler.advanceBy(1L)
+            assertEquals(NetworkHealth.ONLINE, machine.snapshot.value.health)
+            assertTrue(machine.isOnline.value)
+            assertEquals(0L, machine.currentEpoch)
+        }
+
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun `VPN underlying physical transport switch on same handle triggers HANDOVER and bumps epoch`() {
+        val scheduler = FakeNetworkTimerScheduler()
+        val vpnOverWifi = NetworkCapabilitiesObservation(
+            handle = 500L,
+            hasInternet = true,
+            isValidated = true,
+            isMetered = false,
+            isOsDataSaverOn = false,
+            transport = TransportKind.WIFI,
+            isVpn = true,
+        )
+        val vpnOverCellular = NetworkCapabilitiesObservation(
+            handle = 500L,
+            hasInternet = true,
+            isValidated = true,
+            isMetered = true,
+            isOsDataSaverOn = false,
+            transport = TransportKind.CELLULAR,
+            isVpn = true,
+        )
+        val machine = MupaNetworkStateMachine(
+            timerScheduler = scheduler,
+            clockMs = { scheduler.nowMs },
+            initialObservation = vpnOverWifi,
+        )
+
+        val events = collectTransitions(machine) {
+            machine.onCapabilitiesChanged(vpnOverCellular)
+            assertEquals(NetworkHealth.RECOVERING, machine.snapshot.value.health)
+            assertTrue(machine.snapshot.value.isVpn)
+            assertEquals(TransportKind.CELLULAR, machine.snapshot.value.transport)
+
+            scheduler.advanceBy(MupaNetworkStateMachine.RECOVERING_SETTLE_MS)
+        }
+
+        assertEquals(NetworkHealth.ONLINE, machine.snapshot.value.health)
+        assertEquals(1L, machine.currentEpoch)
+        assertEquals(1, events.size)
+        assertEquals(TransitionKind.HANDOVER, events.single().kind)
+        assertEquals(1L, events.single().epoch)
     }
 
     @Test

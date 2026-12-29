@@ -196,9 +196,10 @@ class MupaChunkedRangeDataSource(
                 }
                 if (shortChunk && currentChunkRead == 0L) {
                     consecutiveShortChunks += 1
-                    if (consecutiveShortChunks >= MAX_SHORT_CHUNK_RETRIES) {
-                        throw EOFException("Zero-byte short chunk at offset $nextPosition")
+                    if (consecutiveShortChunks < MAX_SHORT_CHUNK_RETRIES) {
+                        continue
                     }
+                    return C.RESULT_END_OF_INPUT
                 }
                 if (shortChunk || currentChunkRead == 0L) {
                     return C.RESULT_END_OF_INPUT

@@ -32,6 +32,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -656,15 +657,17 @@ class MupaPlaybackService : MediaLibraryService() {
                 failureClass == FailureClass.HTTP_5XX
             networkCoordinator.reportTransportError(isNetworkError = isNetworkFailure)
 
+            val snap = networkCoordinator.snapshot.value
             val isSuppressed = active.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
             val action = recoveryPolicy.onPlayerError(
                 trackId = trackId,
                 error = error,
-                networkHealth = networkCoordinator.snapshot.value.health,
+                networkHealth = snap.health,
                 playWhenReady = active.playWhenReady,
                 isSuppressed = isSuppressed,
                 isCatalogTrack = !isDirectYouTubeVideoId(trackId),
                 bytesPlayed = recoveryPositionMs,
+                isNetworkValidated = snap.isValidated,
             )
 
             mediaLibrarySession?.let { session ->
@@ -942,8 +945,14 @@ class MupaPlaybackService : MediaLibraryService() {
                 }
                 bytes
             },
+            buildCacheKey = { track, mime ->
+                audioCache.buildCacheKey(track.id, mime, currentStreamQualityTag())
+            },
         )
     }
+
+    private fun currentStreamQualityTag(): String =
+        if (MupaHyperEngineConfig.effectiveDataSaverEnabled) "low" else "high"
 
     private fun schedulePreloaderForCurrentQueue(active: Player) {
         val preloader = streamPreloader ?: return
@@ -1505,7 +1514,13 @@ class MupaPlaybackService : MediaLibraryService() {
         mediaLibrarySession = null
         crossfadeEngine?.release()
         crossfadeEngine = null
-        runCatching { streamingHttpClient?.connectionPool?.evictAll() }
+        runCatching {
+            streamingHttpClient?.dispatcher?.apply {
+                cancelAll()
+                executorService.shutdown()
+            }
+            streamingHttpClient?.connectionPool?.evictAll()
+        }
         streamingHttpClient = null
         resilientBitmapLoader = null
         player = null
@@ -1559,12 +1574,13 @@ class MupaPlaybackService : MediaLibraryService() {
 
         val shouldForceRefresh = forceRefreshTrackIds.remove(trackId)
         val shouldEvictDiskCache = evictCacheBeforeResumeTrackIds.remove(trackId)
+        val activeQualityTag = currentStreamQualityTag()
         if (shouldEvictDiskCache) {
             runCatching { audioCache.evictTrack(trackId) }
         } else if (!shouldForceRefresh) {
             // v5.4.0 Cache-First 0ms (setara Mochy): bila seluruh lagu sudah tersimpan utuh di SimpleCache disk,
             // langsung putar dari disk dalam 0ms TANPA memanggil InnerTube / jaringan sama sekali!
-            val cachedKey = audioCache.findWholeCachedKey(trackId, dataSpec.position)
+            val cachedKey = audioCache.findWholeCachedKey(trackId, dataSpec.position, activeQualityTag)
             if (cachedKey != null) {
                 return dataSpec.buildUpon()
                     .setKey(cachedKey)
@@ -1600,10 +1616,15 @@ class MupaPlaybackService : MediaLibraryService() {
         // hasil fallback sementara maupun FLAC besar memakai kunci sementara agar cache reguler tidak tergusur!
         val isFlacStream = outcome.providerId == "monochrome" ||
             outcome.stream.mimeType?.contains("flac", ignoreCase = true) == true
+        val resolvedQualityTag = if (lookupRequest.quality == com.xeno.mupa.streaming.api.AudioQualityPreference.LOW) {
+            "low"
+        } else {
+            "high"
+        }
         val cacheKey = when {
             isFlacStream -> "mupa_tmp_flac_${trackId}_${System.currentTimeMillis() / 300_000L}"
             outcome.providerId == "innertube" || outcome.providerId == "cache" ->
-                audioCache.buildCacheKey(trackId, outcome.stream.mimeType)
+                audioCache.buildCacheKey(trackId, outcome.stream.mimeType, resolvedQualityTag)
             else ->
                 "mupa_tmp_${outcome.providerId}_${trackId}_${System.currentTimeMillis() / 60_000L}"
         }
@@ -1618,6 +1639,12 @@ class MupaPlaybackService : MediaLibraryService() {
             .setKey(cacheKey)
             .setHttpRequestHeaders(outcome.stream.headers)
         if (resolvedLength != null && resolvedLength > 0L) {
+            val cachedLength = runCatching {
+                ContentMetadata.getContentLength(audioCache.simpleCache.getContentMetadata(cacheKey))
+            }.getOrDefault(C.LENGTH_UNSET.toLong())
+            if (cachedLength > 0L && cachedLength != resolvedLength) {
+                runCatching { audioCache.simpleCache.removeResource(cacheKey) }
+            }
             specBuilder.setCustomData(ResolvedContentLength(resolvedLength))
         }
         return specBuilder.build()

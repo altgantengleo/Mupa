@@ -266,7 +266,7 @@ class ProviderRegistry(
             if (existing != null &&
                 existing.active &&
                 !existing.deferred.isCompleted &&
-                (isPreload || !existing.isPreload || remainingBudgetMs(existing.deadlineMs, monotonicClockMs()) >= 3_000L)
+                (isPreload || !existing.isPreload)
             ) {
                 existing.waiters++
                 existing

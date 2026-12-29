@@ -231,6 +231,7 @@ class MupaPlaybackRecoveryPolicy(
         isSuppressed: Boolean = false,
         isCatalogTrack: Boolean = false,
         bytesPlayed: Long = 0L,
+        isNetworkValidated: Boolean = networkHealth == NetworkHealth.ONLINE,
     ): RecoveryAction {
         val failureClass = classify(error)
         val retryAfterSec = if (failureClass == FailureClass.HTTP_429) extractRetryAfterSeconds(error) else null
@@ -243,6 +244,7 @@ class MupaPlaybackRecoveryPolicy(
             isCatalogTrack = isCatalogTrack,
             bytesPlayed = bytesPlayed,
             retryAfterSeconds = retryAfterSec,
+            isNetworkValidated = isNetworkValidated,
         )
     }
 
@@ -255,6 +257,7 @@ class MupaPlaybackRecoveryPolicy(
         isCatalogTrack: Boolean = false,
         bytesPlayed: Long = 0L,
         retryAfterSeconds: Long? = null,
+        isNetworkValidated: Boolean = networkHealth == NetworkHealth.ONLINE,
     ): RecoveryAction = synchronized(lock) {
         if (!playWhenReady || isSuppressed) {
             awaitingNetworkRecovery = false
@@ -265,21 +268,18 @@ class MupaPlaybackRecoveryPolicy(
             return RecoveryAction.TerminalFailure("Unsupported audio codec")
         }
 
-        // Offline / degraded waiting rules (do not burn retry budget while network is down).
+        // Offline / unvalidated-degraded waiting rules (do not burn retry budget while network is down).
+        val networkUnavailable = networkHealth == NetworkHealth.OFFLINE ||
+            (networkHealth == NetworkHealth.DEGRADED && !isNetworkValidated)
         when (failureClass) {
-            FailureClass.DNS -> {
-                if (networkHealth == NetworkHealth.OFFLINE || networkHealth == NetworkHealth.DEGRADED) {
-                    armNetworkWaitLocked(trackId)
-                    return RecoveryAction.WaitForNetwork("DNS failure while network is $networkHealth")
-                }
-            }
+            FailureClass.DNS,
             FailureClass.CONNECT,
             FailureClass.READ_TIMEOUT,
             FailureClass.HTTP_5XX,
             FailureClass.OTHER -> {
-                if (networkHealth == NetworkHealth.OFFLINE) {
+                if (networkUnavailable) {
                     armNetworkWaitLocked(trackId)
-                    return RecoveryAction.WaitForNetwork("$failureClass while offline")
+                    return RecoveryAction.WaitForNetwork("$failureClass while network is $networkHealth (validated=$isNetworkValidated)")
                 }
             }
             else -> Unit

@@ -1069,13 +1069,13 @@ class InnerTubeProvider(
                 if (remProbe <= MIN_STEP_BUDGET_MS) {
                     Result.success(SingleVideoOutcome(npStream, 0L, "newpipe"))
                 } else {
-                    val playable = withTimeoutOrNull(minOf(2_500L, remProbe)) {
+                    val probeRes = withTimeoutOrNull(minOf(2_500L, remProbe)) {
                         verifyStreamPlayable(npStream, reqCount)
-                    } == true
-                    if (playable) {
-                        Result.success(SingleVideoOutcome(npStream, 0L, "newpipe"))
-                    } else {
-                        Result.failure(StreamingError.BotCheck("Stream NewPipe ditolak HTTP 403"))
+                    } ?: StreamProbeResult.TRANSIENT_ERROR
+                    when (probeRes) {
+                        StreamProbeResult.PLAYABLE -> Result.success(SingleVideoOutcome(npStream, 0L, "newpipe"))
+                        StreamProbeResult.FORBIDDEN_OR_GONE -> Result.failure(StreamingError.BotCheck("Stream NewPipe ditolak HTTP 403/410"))
+                        StreamProbeResult.TRANSIENT_ERROR -> Result.failure(StreamingError.Network("Probe NewPipe gagal karena gangguan jaringan"))
                     }
                 }
             },
@@ -1156,22 +1156,36 @@ class InnerTubeProvider(
                 }
                 val currentEpoch = networkEpochProvider()
                 val isProvenInEpoch = provenProfileEpochs[profile.id] == currentEpoch
-                if (isProvenInEpoch || verifyStreamPlayable(resolved, reqCount)) {
-                    preferredStreamProfileId = profile.id
-                    provenProfileEpochs[profile.id] = currentEpoch
-                    return@withTimeoutOrNull ProfileAttemptResult.Success(
-                        stream = resolved,
-                        videoLengthSeconds = parsedOk.videoLengthSeconds,
-                        profileId = profile.id,
-                    )
+                val probeResult = if (isProvenInEpoch) {
+                    StreamProbeResult.PLAYABLE
                 } else {
-                    demotedProfilesUntilMs[profile.id] = System.currentTimeMillis() + PROFILE_DEMOTE_COOLDOWN_MS
-                    provenProfileEpochs.remove(profile.id)
-                    if (profile.ownVisitorId) visitorCache.remove(visitorCacheKey(profile))
-                    return@withTimeoutOrNull ProfileAttemptResult.Failed(
-                        error = StreamingError.BotCheck("Stream HTTP 403 dari ${profile.id}"),
-                        isUnplayable = false,
-                    )
+                    verifyStreamPlayable(resolved, reqCount)
+                }
+                when (probeResult) {
+                    StreamProbeResult.PLAYABLE -> {
+                        preferredStreamProfileId = profile.id
+                        provenProfileEpochs[profile.id] = currentEpoch
+                        return@withTimeoutOrNull ProfileAttemptResult.Success(
+                            stream = resolved,
+                            videoLengthSeconds = parsedOk.videoLengthSeconds,
+                            profileId = profile.id,
+                        )
+                    }
+                    StreamProbeResult.FORBIDDEN_OR_GONE -> {
+                        demotedProfilesUntilMs[profile.id] = System.currentTimeMillis() + PROFILE_DEMOTE_COOLDOWN_MS
+                        provenProfileEpochs.remove(profile.id)
+                        if (profile.ownVisitorId) visitorCache.remove(visitorCacheKey(profile))
+                        return@withTimeoutOrNull ProfileAttemptResult.Failed(
+                            error = StreamingError.BotCheck("Stream HTTP 403/410 dari ${profile.id}"),
+                            isUnplayable = false,
+                        )
+                    }
+                    StreamProbeResult.TRANSIENT_ERROR -> {
+                        return@withTimeoutOrNull ProfileAttemptResult.Failed(
+                            error = StreamingError.Network("Probe jaringan transien gagal dari ${profile.id}"),
+                            isUnplayable = false,
+                        )
+                    }
                 }
             }
             if (parsedOk?.hasCipheredAudioOnly == true) {
@@ -1208,6 +1222,18 @@ class InnerTubeProvider(
         return if (cached != null && now < cached.expiresAtMs) cached.visitorData else null
     }
 
+    private enum class StreamProbeResult {
+        PLAYABLE,
+        FORBIDDEN_OR_GONE,
+        TRANSIENT_ERROR,
+    }
+
+    /** Dipanggil saat handover jaringan (Wi-Fi <-> 5G / IP baru) agar demosi profil dari IP lama langsung bersih. */
+    fun onNetworkHandover() {
+        demotedProfilesUntilMs.clear()
+        provenProfileEpochs.clear()
+    }
+
     /**
      * Validasi cepat (Range: bytes=0-1023) sebelum menyerahkan URL audio ke ExoPlayer.
      * Hanya dijalankan bila profil belum terbukti playable pada `networkEpoch` saat ini.
@@ -1215,7 +1241,7 @@ class InnerTubeProvider(
     private suspend fun verifyStreamPlayable(
         stream: ResolvedStream,
         reqCount: AtomicInteger? = null,
-    ): Boolean {
+    ): StreamProbeResult {
         return runSuspendCatching {
             reqCount?.incrementAndGet()
             val builder = Request.Builder()
@@ -1224,9 +1250,13 @@ class InnerTubeProvider(
                 .get()
             stream.headers.forEach { (k, v) -> builder.header(k, v) }
             probeFastClient.newCall(builder.build()).awaitResponse().use { resp ->
-                resp.code == 200 || resp.code == 206
+                when (resp.code) {
+                    200, 206 -> StreamProbeResult.PLAYABLE
+                    401, 403, 410 -> StreamProbeResult.FORBIDDEN_OR_GONE
+                    else -> StreamProbeResult.TRANSIENT_ERROR
+                }
             }
-        }.getOrDefault(false)
+        }.getOrDefault(StreamProbeResult.TRANSIENT_ERROR)
     }
 
     private suspend fun getOrFetchVisitorData(

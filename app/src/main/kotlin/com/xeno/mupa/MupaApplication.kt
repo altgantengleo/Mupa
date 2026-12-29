@@ -198,6 +198,10 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                     TransitionKind.HANDOVER -> {
                         runCatching { client.connectionPool.evictAll() }
                         registry?.clearCachedStreamsForOldEpoch(ev.epoch)
+                        registry?.clearRateLimits()
+                        if (::innerTubeProvider.isInitialized) {
+                            runCatching { innerTubeProvider.get().onNetworkHandover() }
+                        }
                         if (::catalogAggregator.isInitialized) {
                             catalogAggregator.get().resetCircuitBreakers()
                         }

@@ -110,6 +110,42 @@ class MupaPlaybackRecoveryPolicyTest {
         assertTrue(r2 is RecoveryAction.TerminalFailure)
     }
 
+    @Test
+    fun `unvalidated DEGRADED during lost grace waits for network instead of burning retry budget`() {
+        val policy = newPolicy()
+
+        for (failureClass in listOf(
+            FailureClass.DNS,
+            FailureClass.CONNECT,
+            FailureClass.READ_TIMEOUT,
+            FailureClass.HTTP_5XX,
+            FailureClass.OTHER,
+        )) {
+            val trackId = "lost_grace_${failureClass.name}"
+            val waitAction = policy.onPlayerError(
+                trackId = trackId,
+                failureClass = failureClass,
+                networkHealth = NetworkHealth.DEGRADED,
+                playWhenReady = true,
+                isNetworkValidated = false,
+            )
+            assertTrue("Expected WaitForNetwork for $failureClass on unvalidated DEGRADED", waitAction is RecoveryAction.WaitForNetwork)
+            assertTrue(policy.isAwaitingNetworkRecovery)
+            assertEquals("Must burn 0 retry budget during lost grace", 0, policy.getTrackRetryCount(trackId))
+        }
+
+        // Validated DEGRADED (transport error on active Wi-Fi/5G) MUST still retry rather than deadlock waiting for network
+        val validatedDegradedRetry = policy.onPlayerError(
+            trackId = "validated_degraded_t",
+            failureClass = FailureClass.READ_TIMEOUT,
+            networkHealth = NetworkHealth.DEGRADED,
+            playWhenReady = true,
+            isNetworkValidated = true,
+        )
+        assertTrue(validatedDegradedRetry is RecoveryAction.RetryTrack)
+        assertEquals(1, policy.getTrackRetryCount("validated_degraded_t"))
+    }
+
     // --- Row 4: HTTP 403 ---
 
     @Test

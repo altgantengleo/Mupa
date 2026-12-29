@@ -693,7 +693,7 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(MupaSpacing.SectionGap),
         ) {
             when {
-                isCloudOffline -> {
+                isCloudOffline && !hasContent -> {
                     if (heroPages.isNotEmpty()) {
                         item(key = "home_hero_carousel", contentType = "home_hero") {
                             HomeEdgeToEdgeHeroCarousel(
@@ -973,45 +973,37 @@ fun HomeScreen(
                         }
                     }
 
-                    // Mupa v6.1.0 + v8.3 Liquid Morph: Grid Lompat Cepat 2-kolom dengan transisi mood cair (Spatial Spring)
+                    // Mupa v6.1.0 + v8.3 Zero-Blink Liquid Glide: Grid Lompat Cepat 2-kolom tanpa AnimatedContent fade-out blink
                     if (quickAccessTracks.size >= 2) {
                         item(key = "home_quick_access_grid", contentType = "quick_grid") {
-                            AnimatedContent(
-                                targetState = Triple(uiState.selectedMood, uiState.activeSource, quickAccessTracks),
-                                transitionSpec = {
-                                    val dir = if (targetState.first.ordinal >= initialState.first.ordinal) 1 else -1
-                                    (slideInHorizontally(
-                                        animationSpec = MupaMotion.spatialDefaultSpring(),
-                                        initialOffsetX = { (it * 0.06f * dir).toInt() },
-                                    ) + fadeIn(
-                                        animationSpec = MupaMotion.effectsDefaultSpring(),
-                                    ) + scaleIn(
-                                        initialScale = 0.982f,
-                                        animationSpec = MupaMotion.spatialDefaultSpring(),
-                                    )) togetherWith (slideOutHorizontally(
-                                        animationSpec = MupaMotion.spatialDefaultSpring(),
-                                        targetOffsetX = { (-it * 0.04f * dir).toInt() },
-                                    ) + fadeOut(
-                                        animationSpec = MupaMotion.effectsFastSpring(),
-                                    ))
-                                },
-                                contentKey = { it.first to it.second },
-                                label = "homeQuickAccessMorph",
-                            ) { (_, _, moodTracks) ->
-                                HomeQuickAccessGrid(
-                                    tracks = moodTracks,
-                                    stripArtistName = stripArtistName,
-                                    onPlay = { idx, tr ->
-                                        if (uiState.activeSource == AudioSourceType.STREAMING && onPlaySingleRadio != null) {
-                                            onPlaySingleRadio(tr)
-                                        } else {
-                                            onPlayTrack(moodTracks, idx)
-                                        }
-                                    },
-                                    onLongClick = { contextTrack = it },
-                                    modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
-                                )
+                            var prevMoodOrdinal by remember { androidx.compose.runtime.mutableIntStateOf(uiState.selectedMood.ordinal) }
+                            val moodGlidePx = remember { androidx.compose.animation.core.Animatable(0f) }
+                            val moodOffsetPx = with(LocalDensity.current) { 10.dp.toPx() }
+                            LaunchedEffect(uiState.selectedMood) {
+                                val prev = prevMoodOrdinal
+                                val curr = uiState.selectedMood.ordinal
+                                if (prev != curr) {
+                                    prevMoodOrdinal = curr
+                                    val dir = if (curr > prev) 1f else -1f
+                                    moodGlidePx.snapTo(moodOffsetPx * dir)
+                                    moodGlidePx.animateTo(0f, animationSpec = MupaMotion.spatialFastSpring())
+                                }
                             }
+                            HomeQuickAccessGrid(
+                                tracks = quickAccessTracks,
+                                stripArtistName = stripArtistName,
+                                onPlay = { idx, tr ->
+                                    if (uiState.activeSource == AudioSourceType.STREAMING && onPlaySingleRadio != null) {
+                                        onPlaySingleRadio(tr)
+                                    } else {
+                                        onPlayTrack(quickAccessTracks, idx)
+                                    }
+                                },
+                                onLongClick = { contextTrack = it },
+                                modifier = Modifier
+                                    .padding(horizontal = MupaSpacing.ScreenHorizontal)
+                                    .graphicsLayer { translationX = moodGlidePx.value },
+                            )
                         }
                     }
 

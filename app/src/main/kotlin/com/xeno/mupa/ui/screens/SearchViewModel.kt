@@ -267,6 +267,7 @@ class SearchViewModel @Inject constructor(
     private val userPlaylistStore: UserPlaylistStore,
     private val offlineDownloadRepository: OfflineDownloadRepository,
     private val listeningStatsRepository: ListeningStatsRepository,
+    private val networkMonitor: com.xeno.mupa.performance.NetworkConnectivityMonitor,
 ) : ViewModel() {
 
     private val recentStoreFile = File(appContext.filesDir, "mupa_recent_searches.json")
@@ -400,6 +401,30 @@ class SearchViewModel @Inject constructor(
                         }
                     }
                 }
+        }
+        viewModelScope.launch {
+            networkMonitor.isOnline.collect { online ->
+                if (online) {
+                    if (_uiState.value.trendingTracks.isEmpty()) {
+                        launch {
+                            val refreshedCharts = runCatching { catalogAggregator.getLiveChartTracks(limit = 10) }
+                                .getOrDefault(emptyList())
+                            if (refreshedCharts.isNotEmpty()) {
+                                _uiState.update { it.copy(trendingTracks = refreshedCharts) }
+                            }
+                        }
+                    }
+                    if (_uiState.value.trendingArtists.isEmpty()) {
+                        launch {
+                            val refreshedArtists = runCatching { catalogAggregator.getLiveChartArtists(limit = 10) }
+                                .getOrDefault(emptyList())
+                            if (refreshedArtists.isNotEmpty()) {
+                                _uiState.update { it.copy(trendingArtists = refreshedArtists) }
+                            }
+                        }
+                    }
+                }
+            }
         }
         var initializedSource = false
         viewModelScope.launch {

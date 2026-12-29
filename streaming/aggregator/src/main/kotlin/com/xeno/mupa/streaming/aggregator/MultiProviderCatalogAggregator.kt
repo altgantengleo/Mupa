@@ -291,8 +291,11 @@ class MultiProviderCatalogAggregator(
                             send(snapshot)
                         }
                     } else {
-                        // v8.1.1: catat kegagalan juga saat timeout (result == null) agar circuit breaker membuka provider macet
-                        circuitBreaker.recordFailure(provider.providerId)
+                        // v8.3.0: jangan trip circuit breaker untuk StreamingError non-breaker (mis. 0 hasil pencarian / Unavailable)
+                        val err = result?.exceptionOrNull()
+                        if (result == null || err !is com.xeno.mupa.streaming.api.StreamingError || err.tripsCircuitBreaker) {
+                            circuitBreaker.recordFailure(provider.providerId)
+                        }
                     }
                 }
             }
@@ -416,8 +419,11 @@ class MultiProviderCatalogAggregator(
                             }
                             send(snapshot)
                         }
-                    } else if (result?.exceptionOrNull() != null) {
-                        circuitBreaker.recordFailure(provider.providerId)
+                    } else {
+                        val err = result?.exceptionOrNull()
+                        if (err != null && (err !is com.xeno.mupa.streaming.api.StreamingError || err.tripsCircuitBreaker)) {
+                            circuitBreaker.recordFailure(provider.providerId)
+                        }
                     }
                 }
             }

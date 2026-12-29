@@ -51,26 +51,28 @@ class MupaAudioCache(
         }, "MupaCacheClean").apply { isDaemon = true }.start()
     }
 
-    fun buildCacheKey(trackId: String, mimeType: String?): String =
-        buildStreamCacheKey(trackId, mimeType)
+    fun buildCacheKey(trackId: String, mimeType: String?, qualityTag: String? = null): String =
+        buildStreamCacheKey(trackId, mimeType, qualityTag)
 
     /**
-     * v5.4.0 Cache-First 0ms: cek apakah lagu sudah tersimpan UTUH di SimpleCache disk.
-     * Jika utuh (contentLength diketahui & semua byte dari `position` hingga akhir sudah ada),
-     * kembalikan cacheKey sehingga MupaPlaybackService langsung memutar 0ms TANPA memanggil InnerTube!
+     * v5.4.0 Cache-First 0ms: cek apakah lagu sudah tersimpan UTUH `[0, totalLen)` di SimpleCache disk.
+     * Selalu memverifikasi seluruh rentang `[0, totalLen)` agar backward seek extractor (mis. `moov` MP4)
+     * tidak pernah bocor ke `OkHttpDataSource` dengan skema `mupa-stream://`.
      */
-    fun findWholeCachedKey(trackId: String, position: Long = 0L): String? {
+    fun findWholeCachedKey(
+        trackId: String,
+        position: Long = 0L,
+        preferredQualityTag: String? = null,
+    ): String? {
         if (trackId.isBlank()) return null
         val safePos = position.coerceAtLeast(0L)
-        for (tag in listOf("m4a", "opus", "aud")) {
-            val key = "${CACHE_KEY_PREFIX}${tag}_$trackId"
+        for (key in candidateStreamKeys(trackId, preferredQualityTag)) {
             val totalLen = runCatching {
                 ContentMetadata.getContentLength(simpleCache.getContentMetadata(key))
             }.getOrDefault(C.LENGTH_UNSET.toLong())
             if (totalLen > 16_384L && safePos < totalLen) {
-                val remaining = totalLen - safePos
                 val wholeCached = runCatching {
-                    simpleCache.isCached(key, safePos, remaining)
+                    simpleCache.isCached(key, 0L, totalLen)
                 }.getOrDefault(false)
                 if (wholeCached) return key
             }
@@ -116,8 +118,10 @@ class MupaAudioCache(
 
     fun evictTrack(trackId: String) {
         if (trackId.isBlank()) return
-        listOf("m4a", "opus", "aud").forEach { tag ->
-            runCatching { simpleCache.removeResource("${CACHE_KEY_PREFIX}${tag}_$trackId") }
+        candidateStreamKeys(trackId).forEach { key ->
+            runCatching { simpleCache.removeResource(key) }
+        }
+        STREAM_MIME_TAGS.forEach { tag ->
             runCatching { simpleCache.removeResource("mupa_stream_v2_${tag}_$trackId") }
             runCatching { simpleCache.removeResource("mupa_stream_${tag}_$trackId") }
         }
@@ -142,10 +146,15 @@ class MupaAudioCache(
         private const val TAG = "MupaAudioCache"
         // v4.1.0: Naik ke v3 agar cache audio lama sebelum perbaikan durasi hl="id" & strict artist guard otomatis bersih!
         private const val CACHE_KEY_PREFIX = "mupa_stream_v3_"
+        private val STREAM_MIME_TAGS = listOf("m4a", "opus", "aud")
         const val PREWARM_YIELD_DELAY_MS: Long = 500L
         const val PREWARM_READ_CHUNK_BYTES: Int = 32_768
 
-        fun buildStreamCacheKey(trackId: String, mimeType: String?): String {
+        fun buildStreamCacheKey(
+            trackId: String,
+            mimeType: String?,
+            qualityTag: String? = null,
+        ): String {
             val tag = when {
                 mimeType.orEmpty().contains("mp4", ignoreCase = true) ||
                     mimeType.orEmpty().contains("aac", ignoreCase = true) -> "m4a"
@@ -153,7 +162,36 @@ class MupaAudioCache(
                     mimeType.orEmpty().contains("opus", ignoreCase = true) -> "opus"
                 else -> "aud"
             }
-            return "${CACHE_KEY_PREFIX}${tag}_$trackId"
+            val normQuality = qualityTag?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+            return if (normQuality != null) {
+                "${CACHE_KEY_PREFIX}${tag}_${normQuality}_$trackId"
+            } else {
+                "${CACHE_KEY_PREFIX}${tag}_$trackId"
+            }
+        }
+
+        fun candidateStreamKeys(
+            trackId: String,
+            preferredQualityTag: String? = null,
+        ): List<String> {
+            if (trackId.isBlank()) return emptyList()
+            val normPref = preferredQualityTag?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+            val qualityOrder = buildList {
+                if (normPref != null) add(normPref)
+                if (normPref != "high") add("high")
+                if (normPref != "low") add("low")
+            }
+            val keys = ArrayList<String>(12)
+            for (q in qualityOrder) {
+                for (tag in STREAM_MIME_TAGS) {
+                    keys.add("${CACHE_KEY_PREFIX}${tag}_${q}_$trackId")
+                }
+            }
+            // Legacy untagged keys remain readable so existing cached songs still hit.
+            for (tag in STREAM_MIME_TAGS) {
+                keys.add("${CACHE_KEY_PREFIX}${tag}_$trackId")
+            }
+            return keys
         }
 
         internal suspend fun warmWithDataSourceLoop(

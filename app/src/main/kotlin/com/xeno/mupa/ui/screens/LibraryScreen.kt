@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -783,9 +784,22 @@ fun LibraryScreen(
                 val startPad = contentPadding.calculateStartPadding(layoutDir)
                 val endPad = contentPadding.calculateEndPadding(layoutDir)
                 val bottomPad = contentPadding.calculateBottomPadding()
+                var prevFilterOrdinal by remember { mutableIntStateOf(effectiveActiveFilter.ordinal) }
+                val tabGlidePx = remember { Animatable(0f) }
+                val glideOffsetPx = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.toPx() }
+                LaunchedEffect(effectiveActiveFilter) {
+                    val prev = prevFilterOrdinal
+                    val curr = effectiveActiveFilter.ordinal
+                    if (prev != curr) {
+                        prevFilterOrdinal = curr
+                        val dir = if (curr > prev) 1f else -1f
+                        tabGlidePx.snapTo(glideOffsetPx * dir)
+                        tabGlidePx.animateTo(0f, animationSpec = MupaMotion.spatialFastSpring())
+                    }
+                }
                 Column(modifier = Modifier.fillMaxSize()) {
-                    // v8.3.0: Header & chip bar Pustaka persisten di luar AnimatedContent agar tidak pernah
-                    // kedip/flash saat pindah tab dan kapsul MupaLiquidSlidingPillBar meluncur mulus 1 instance.
+                    // v8.3.0 Zero-Blink: Header + 1 LazyColumn persisten tanpa AnimatedContent teardown/fade-out,
+                    // digerakkan micro-glide draw-phase murni pada alpha 1.0f sambil menjaga tabListStates per tab!
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -793,28 +807,14 @@ fun LibraryScreen(
                     ) {
                         renderLibraryHeader(effectiveActiveFilter, true)
                     }
-                    AnimatedContent(
-                        targetState = effectiveActiveFilter,
-                        transitionSpec = {
-                            val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
-                            (slideInHorizontally(
-                                animationSpec = MupaMotion.spatialDefaultSpring(),
-                                initialOffsetX = { (it * 0.05f * dir).toInt() },
-                            ) + fadeIn(
-                                animationSpec = MupaMotion.effectsDefaultSpring(),
-                            )) togetherWith (slideOutHorizontally(
-                                animationSpec = MupaMotion.spatialDefaultSpring(),
-                                targetOffsetX = { (-it * 0.03f * dir).toInt() },
-                            ) + fadeOut(
-                                animationSpec = MupaMotion.effectsFastSpring(),
-                            ))
-                        },
-                        label = "library_filter_crossfade",
+                    Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .clipToBounds(),
-                    ) { tabFilter ->
+                            .clipToBounds()
+                            .graphicsLayer { translationX = tabGlidePx.value },
+                    ) {
+                    val tabFilter = effectiveActiveFilter
                     val tabListState = tabListStates.getValue(tabFilter)
 
                     val filteredTracks = remember(sortedTracks, inlineQ, stripArtistName) {

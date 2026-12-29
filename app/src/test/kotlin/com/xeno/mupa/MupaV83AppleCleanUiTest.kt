@@ -280,4 +280,73 @@ class MupaV83AppleCleanUiTest {
         spatialConfig = spatialConfig.copy(enabled = false)
         composeRule.waitForIdle()
     }
+
+    @Test
+    fun rapidLibraryChipCyclingAcrossAllTabsPreservesHeaderWithoutTeardown() {
+        var filterState by mutableStateOf(LibraryFilterChip.ALL)
+        val tracks = (1..8).map { idx ->
+            Track(
+                id = "chip_t_$idx",
+                title = "Track $idx",
+                artistName = "Artist $idx",
+                albumTitle = "Album $idx",
+                durationMs = 180_000L,
+                sourceType = AudioSourceType.STREAMING,
+                isFavorite = idx % 2 == 0,
+            )
+        }
+
+        composeRule.setContent {
+            MupaTheme(appearance = MupaAppearance()) {
+                LibraryScreen(
+                    uiState = LibraryUiState(
+                        activeSource = AudioSourceType.STREAMING,
+                        activeFilter = filterState,
+                        tracks = tracks,
+                        offlineTracks = tracks.take(3),
+                        offlineTrackIds = tracks.take(3).mapTo(HashSet()) { it.id },
+                        streamingFavorites = tracks.filter { it.isFavorite },
+                        recentlyPlayedTracks = tracks.take(4),
+                        isLoading = false,
+                    ),
+                    stripArtistName = false,
+                    currentPlayingTrackId = tracks.first().id,
+                    contentPadding = PaddingValues(0.dp),
+                    onSwitchSource = {},
+                    onOpenCategory = {},
+                    onCloseCategory = {},
+                    onSelectSort = {},
+                    onSetFavoritesOnly = {},
+                    onImportLocalFiles = {},
+                    onImportLocalFolder = {},
+                    onRescanFolders = {},
+                    onRemoveLocalTrack = {},
+                    onToggleFavoriteTrack = {},
+                    onCreatePlaylist = {},
+                    onPlayTrack = { _, _ -> },
+                    onRetry = {},
+                    onSelectFilterChip = { filterState = it },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        val sequence = listOf(
+            LibraryFilterChip.DOWNLOADS,
+            LibraryFilterChip.PLAYLISTS,
+            LibraryFilterChip.ARTISTS,
+            LibraryFilterChip.ALBUMS,
+            LibraryFilterChip.SONGS,
+            LibraryFilterChip.ALL,
+            LibraryFilterChip.DOWNLOADS,
+            LibraryFilterChip.ALL,
+        )
+        for (chip in sequence) {
+            filterState = chip
+            composeRule.mainClock.advanceTimeBy(48L) // Mid-spring frame check: header & chips stay mounted!
+            composeRule.onAllNodesWithText("Pustaka").onFirst().assertIsDisplayed()
+            composeRule.waitForIdle()
+            assertEquals(chip, filterState)
+        }
+    }
 }

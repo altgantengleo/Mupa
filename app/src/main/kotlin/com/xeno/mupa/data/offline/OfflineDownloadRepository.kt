@@ -146,6 +146,7 @@ class OfflineDownloadRepository @Inject constructor(
     private val recordsById = LinkedHashMap<String, OfflineTrackRecord>()
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val activeTracksMeta = ConcurrentHashMap<String, Track>()
+    private val cancelledTrackIds = java.util.Collections.synchronizedSet(HashSet<String>())
 
     private val _offlineTracks = MutableStateFlow<List<Track>>(emptyList())
     val offlineTracks: StateFlow<List<Track>> = _offlineTracks.asStateFlow()
@@ -350,6 +351,7 @@ class OfflineDownloadRepository @Inject constructor(
         if (track.sourceType == AudioSourceType.LOCAL) {
             return DownloadStartResult.UNSUPPORTED_LOCAL
         }
+        cancelledTrackIds.remove(track.id)
         if (isDownloaded(track.id)) {
             android.util.Log.i("MupaDownloadBench", "SKIP_ALREADY_DL \"${track.title}\"")
             if (showFeedback) showToast("\"${track.title}\" sudah tersimpan offline")
@@ -428,6 +430,7 @@ class OfflineDownloadRepository @Inject constructor(
                 val trackStartMs = System.currentTimeMillis()
                 val lastProgressAdvanceMs = AtomicLong(trackStartMs)
                 val lastReportedFrac = java.util.concurrent.atomic.AtomicReference(0f)
+                val streamResolved = java.util.concurrent.atomic.AtomicBoolean(false)
                 val deferredByStall = java.util.concurrent.atomic.AtomicBoolean(false)
                 var trackOk = false
                 var resolveMs = 0L
@@ -463,11 +466,17 @@ class OfflineDownloadRepository @Inject constructor(
                         var attempt = 0
                         val maxAttempts = if (nextItem.deferCount > 0) 2 else 3
                         while (attempt < maxAttempts && !success) {
+                            lastReportedFrac.set(0f)
+                            lastProgressAdvanceMs.set(System.currentTimeMillis())
+                            streamResolved.set(false)
                             val forceRefresh = attempt > 0 || nextItem.deferCount > 0
                             if (forceRefresh) {
                                 providerRegistry.invalidateCachedStream(track.id)
                                 innerTubeProvider.invalidateVideoMatch(track.id)
-                                if (attempt > 0) delay(if (attempt == 1) 1_100L else 2_800L)
+                                if (attempt > 0) {
+                                    delay(if (attempt == 1) 1_100L else 2_800L)
+                                    lastProgressAdvanceMs.set(System.currentTimeMillis())
+                                }
                             }
                             val attemptResult = runCatching {
                                 val resStart = System.currentTimeMillis()
@@ -478,6 +487,7 @@ class OfflineDownloadRepository @Inject constructor(
                                     resolveTrackStreamPaced(track, forceRefresh = forceRefresh)
                                 }
                                 resolveMs = System.currentTimeMillis() - resStart
+                                streamResolved.set(true)
                                 markProgress(0.08f)
 
                                 // Lookahead pre-resolve 1 lagu berikutnya secara senyap saat audio lagu ini mulai ditarik
@@ -586,7 +596,7 @@ class OfflineDownloadRepository @Inject constructor(
                         delay(600L)
                         val hasWaitingSongs = synchronized(queueLock) { downloadQueue.isNotEmpty() }
                         val stalledMs = System.currentTimeMillis() - lastProgressAdvanceMs.get()
-                        if (hasWaitingSongs && stalledMs >= 4_200L && nextItem.deferCount < 2) {
+                        if (hasWaitingSongs && streamResolved.get() && stalledMs >= 4_200L && nextItem.deferCount < 2) {
                             deferredByStall.set(true)
                             singleJob.cancel()
                             break
@@ -607,7 +617,7 @@ class OfflineDownloadRepository @Inject constructor(
                     stallWatchdogJob.cancel()
                     activeJobs.remove(track.id, singleJob)
                     if (currentActiveTrackJob === singleJob) currentActiveTrackJob = null
-                    if (deferredByStall.get()) {
+                    if (deferredByStall.get() && !cancelledTrackIds.contains(track.id)) {
                         // Kembalikan ke ujung antrean untuk dicoba lagi nanti setelah lagu lain selesai
                         providerRegistry.invalidateCachedStream(track.id)
                         updateProgress(track.id, 0.02f)
@@ -681,6 +691,7 @@ class OfflineDownloadRepository @Inject constructor(
 
     fun cancelDownload(trackId: String) {
         synchronized(queueLock) {
+            cancelledTrackIds.add(trackId)
             downloadQueue.removeAll { it.track.id == trackId }
             if (currentActiveTrackId == trackId) {
                 currentActiveTrackJob?.cancel()

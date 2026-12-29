@@ -47,6 +47,8 @@ data class NetworkSnapshot(
     val isMetered: Boolean,
     val isOsDataSaverOn: Boolean,
     val transport: TransportKind,
+    val isValidated: Boolean = false,
+    val isVpn: Boolean = false,
 )
 
 data class NetworkTransitionEvent(
@@ -66,6 +68,7 @@ data class NetworkCapabilitiesObservation(
     val isMetered: Boolean,
     val isOsDataSaverOn: Boolean,
     val transport: TransportKind,
+    val isVpn: Boolean = false,
 ) {
     val isValidatedOnline: Boolean
         get() = hasInternet && isValidated
@@ -111,9 +114,11 @@ class MupaNetworkStateMachine(
     private var wasMetered: Boolean = false
     private var wasOsDataSaverOn: Boolean = initialOsDataSaverOn
     private var wasTransport: TransportKind = TransportKind.NONE
+    private var wasVpn: Boolean = false
     private var consecutiveNetworkErrors: Int = 0
     private var lostGraceTimer: CancellableNetworkTimer? = null
     private var settleTimer: CancellableNetworkTimer? = null
+    private var transportDegradedResetJob: CancellableNetworkTimer? = null
     private var pendingTransitionKind: TransitionKind? = null
     private var lastStableHealth: NetworkHealth = NetworkHealth.OFFLINE
     private var lastTransitionAtMs: Long = 0L
@@ -141,7 +146,10 @@ class MupaNetworkStateMachine(
         val initialSnap = buildInitialSnapshot(initialObservation, initialOsDataSaverOn)
         _snapshot = MutableStateFlow(initialSnap)
         snapshot = _snapshot.asStateFlow()
-        _isOnline = MutableStateFlow(initialSnap.health == NetworkHealth.ONLINE)
+        _isOnline = MutableStateFlow(
+            initialSnap.health == NetworkHealth.ONLINE ||
+                (initialSnap.health == NetworkHealth.DEGRADED && initialSnap.isValidated),
+        )
         isOnline = _isOnline.asStateFlow()
         _isMetered = MutableStateFlow(initialSnap.isMetered)
         isMetered = _isMetered.asStateFlow()
@@ -160,6 +168,8 @@ class MupaNetworkStateMachine(
                 isMetered = false,
                 isOsDataSaverOn = defaultOsDataSaverOn,
                 transport = TransportKind.NONE,
+                isValidated = false,
+                isVpn = false,
             )
         }
         currentHandle = obs.handle
@@ -167,6 +177,7 @@ class MupaNetworkStateMachine(
         wasMetered = obs.isMetered
         wasOsDataSaverOn = obs.isOsDataSaverOn
         wasTransport = obs.transport
+        wasVpn = obs.isVpn
         val health = when {
             obs.isValidatedOnline -> {
                 lastValidatedHandle = obs.handle
@@ -182,6 +193,7 @@ class MupaNetworkStateMachine(
                 currentHandle = NO_NETWORK_HANDLE
                 wasTransport = TransportKind.NONE
                 wasMetered = false
+                wasVpn = false
                 lastStableHealth = NetworkHealth.OFFLINE
                 NetworkHealth.OFFLINE
             }
@@ -193,6 +205,8 @@ class MupaNetworkStateMachine(
             isMetered = if (health == NetworkHealth.OFFLINE) false else obs.isMetered,
             isOsDataSaverOn = obs.isOsDataSaverOn,
             transport = if (health == NetworkHealth.OFFLINE) TransportKind.NONE else obs.transport,
+            isValidated = obs.isValidatedOnline,
+            isVpn = if (health == NetworkHealth.OFFLINE) false else obs.isVpn,
         )
     }
 
@@ -204,14 +218,18 @@ class MupaNetworkStateMachine(
         synchronized(lock) {
             if (handle == currentHandle) return
             cancelSettleTimerLocked()
+            cancelTransportDegradedResetLocked()
             currentHandle = handle
             wasValidated = false
+            wasVpn = false
             // Never declare ONLINE before INTERNET && VALIDATED is observed.
             if (_snapshot.value.health == NetworkHealth.ONLINE || _snapshot.value.health == NetworkHealth.RECOVERING) {
                 updateSnapshotLocked(
                     _snapshot.value.copy(
                         health = NetworkHealth.DEGRADED,
                         activeNetworkHandle = handle,
+                        isValidated = false,
+                        isVpn = false,
                     ),
                 )
             }
@@ -227,6 +245,7 @@ class MupaNetworkStateMachine(
                 validated == wasValidated &&
                 observation.isMetered == wasMetered &&
                 observation.transport == wasTransport &&
+                observation.isVpn == wasVpn &&
                 observation.isOsDataSaverOn == wasOsDataSaverOn
             ) {
                 return
@@ -234,10 +253,16 @@ class MupaNetworkStateMachine(
 
             if (validated) {
                 cancelLostGraceTimerLocked()
+                cancelTransportDegradedResetLocked()
                 consecutiveNetworkErrors = 0
 
                 val isRisingEdge = !wasValidated
                 val isHandleSwitch = observation.handle != lastValidatedHandle
+                val isPhysicalTransportSwitch = wasValidated &&
+                    observation.isValidated &&
+                    _snapshot.value.transport != TransportKind.NONE &&
+                    observation.transport != TransportKind.NONE &&
+                    _snapshot.value.transport != observation.transport
                 val wasAlreadySettling = _snapshot.value.health == NetworkHealth.RECOVERING
 
                 currentHandle = observation.handle
@@ -245,23 +270,27 @@ class MupaNetworkStateMachine(
                 wasMetered = observation.isMetered
                 wasOsDataSaverOn = observation.isOsDataSaverOn
                 wasTransport = observation.transport
+                wasVpn = observation.isVpn
 
-                if (!isRisingEdge && !isHandleSwitch && !wasAlreadySettling) {
-                    // Metadata-only update (e.g. OS Data Saver / metered / transport flag flip on same validated handle).
+                if (!isRisingEdge && !isHandleSwitch && !isPhysicalTransportSwitch && !wasAlreadySettling) {
+                    // Metadata-only update (e.g. OS Data Saver / metered / VPN flag flip on same validated handle & physical transport).
                     updateSnapshotLocked(
                         _snapshot.value.copy(
                             activeNetworkHandle = observation.handle,
                             isMetered = observation.isMetered,
                             isOsDataSaverOn = observation.isOsDataSaverOn,
                             transport = observation.transport,
+                            isValidated = true,
+                            isVpn = observation.isVpn,
                         ),
                     )
                     return
                 }
 
                 val transitionKind = when {
+                    wasAlreadySettling && pendingTransitionKind == TransitionKind.HANDOVER -> TransitionKind.HANDOVER
                     lastValidatedHandle != NO_NETWORK_HANDLE &&
-                        observation.handle != lastValidatedHandle &&
+                        (isHandleSwitch || isPhysicalTransportSwitch) &&
                         lastStableHealth != NetworkHealth.OFFLINE -> TransitionKind.HANDOVER
                     else -> TransitionKind.RESTORED
                 }
@@ -271,6 +300,8 @@ class MupaNetworkStateMachine(
                     isMetered = observation.isMetered,
                     isOsDataSaverOn = observation.isOsDataSaverOn,
                     transport = observation.transport,
+                    isValidated = true,
+                    isVpn = observation.isVpn,
                 )
                 updateSnapshotLocked(recoveringSnap)
                 scheduleSettleLocked(
@@ -280,12 +311,14 @@ class MupaNetworkStateMachine(
             } else {
                 // Captive portal (hasInternet && !isValidated) or no internet at all.
                 cancelSettleTimerLocked()
+                cancelTransportDegradedResetLocked()
                 val previousHealth = _snapshot.value.health
                 currentHandle = observation.handle
                 wasValidated = false
                 wasMetered = observation.isMetered
                 wasOsDataSaverOn = observation.isOsDataSaverOn
                 wasTransport = observation.transport
+                wasVpn = observation.isVpn
 
                 if (observation.hasInternet) {
                     // Captive portal without VALIDATED stays DEGRADED and never enters ONLINE.
@@ -298,6 +331,8 @@ class MupaNetworkStateMachine(
                             isMetered = observation.isMetered,
                             isOsDataSaverOn = observation.isOsDataSaverOn,
                             transport = observation.transport,
+                            isValidated = false,
+                            isVpn = observation.isVpn,
                         ),
                     )
                 } else {
@@ -305,6 +340,7 @@ class MupaNetworkStateMachine(
                         updateSnapshotLocked(
                             _snapshot.value.copy(
                                 isOsDataSaverOn = observation.isOsDataSaverOn,
+                                isValidated = false,
                             ),
                         )
                     } else {
@@ -315,6 +351,8 @@ class MupaNetworkStateMachine(
                                 isMetered = observation.isMetered,
                                 isOsDataSaverOn = observation.isOsDataSaverOn,
                                 transport = observation.transport,
+                                isValidated = false,
+                                isVpn = observation.isVpn,
                             ),
                         )
                         scheduleLostGraceLocked()
@@ -330,13 +368,16 @@ class MupaNetworkStateMachine(
             if (handle != currentHandle) return
 
             cancelSettleTimerLocked()
+            cancelTransportDegradedResetLocked()
             wasValidated = false
+            wasVpn = false
             if (_snapshot.value.health == NetworkHealth.OFFLINE) return
 
             updateSnapshotLocked(
                 _snapshot.value.copy(
                     health = NetworkHealth.DEGRADED,
                     activeNetworkHandle = handle,
+                    isValidated = false,
                 ),
             )
             scheduleLostGraceLocked()
@@ -348,10 +389,12 @@ class MupaNetworkStateMachine(
         synchronized(lock) {
             cancelSettleTimerLocked()
             cancelLostGraceTimerLocked()
+            cancelTransportDegradedResetLocked()
             currentHandle = NO_NETWORK_HANDLE
             wasValidated = false
             wasMetered = false
             wasTransport = TransportKind.NONE
+            wasVpn = false
             consecutiveNetworkErrors = 0
             val wasOffline = _snapshot.value.health == NetworkHealth.OFFLINE
             lastStableHealth = NetworkHealth.OFFLINE
@@ -360,6 +403,8 @@ class MupaNetworkStateMachine(
                 activeNetworkHandle = NO_NETWORK_HANDLE,
                 isMetered = false,
                 transport = TransportKind.NONE,
+                isValidated = false,
+                isVpn = false,
             )
             updateSnapshotLocked(offlineSnap)
             if (!wasOffline) {
@@ -383,8 +428,14 @@ class MupaNetworkStateMachine(
                 _snapshot.value.health == NetworkHealth.ONLINE
             ) {
                 updateSnapshotLocked(
-                    _snapshot.value.copy(health = NetworkHealth.DEGRADED),
+                    _snapshot.value.copy(
+                        health = NetworkHealth.DEGRADED,
+                        isValidated = wasValidated,
+                    ),
                 )
+                if (wasValidated) {
+                    scheduleTransportDegradedResetLocked()
+                }
             }
         }
     }
@@ -392,6 +443,7 @@ class MupaNetworkStateMachine(
     fun reportTransportSuccess() {
         synchronized(lock) {
             consecutiveNetworkErrors = 0
+            cancelTransportDegradedResetLocked()
             if (
                 _snapshot.value.health == NetworkHealth.DEGRADED &&
                 wasValidated &&
@@ -401,7 +453,10 @@ class MupaNetworkStateMachine(
                 // Recover DEGRADED -> ONLINE without bumping networkEpoch when handle did not change.
                 lastStableHealth = NetworkHealth.ONLINE
                 updateSnapshotLocked(
-                    _snapshot.value.copy(health = NetworkHealth.ONLINE),
+                    _snapshot.value.copy(
+                        health = NetworkHealth.ONLINE,
+                        isValidated = true,
+                    ),
                 )
             }
         }
@@ -411,6 +466,7 @@ class MupaNetworkStateMachine(
         synchronized(lock) {
             cancelSettleTimerLocked()
             cancelLostGraceTimerLocked()
+            cancelTransportDegradedResetLocked()
         }
     }
 
@@ -438,6 +494,7 @@ class MupaNetworkStateMachine(
                     val onlineSnap = _snapshot.value.copy(
                         health = NetworkHealth.ONLINE,
                         networkEpoch = newEpoch,
+                        isValidated = true,
                     )
                     updateSnapshotLocked(onlineSnap)
                     eventToEmit = NetworkTransitionEvent(
@@ -464,6 +521,7 @@ class MupaNetworkStateMachine(
                     currentHandle = NO_NETWORK_HANDLE
                     wasMetered = false
                     wasTransport = TransportKind.NONE
+                    wasVpn = false
                     consecutiveNetworkErrors = 0
                     lastStableHealth = NetworkHealth.OFFLINE
                     lastTransitionAtMs = clockMs()
@@ -472,6 +530,8 @@ class MupaNetworkStateMachine(
                         activeNetworkHandle = NO_NETWORK_HANDLE,
                         isMetered = false,
                         transport = TransportKind.NONE,
+                        isValidated = false,
+                        isVpn = false,
                     )
                     updateSnapshotLocked(offlineSnap)
                     lostEvent = NetworkTransitionEvent(
@@ -482,6 +542,29 @@ class MupaNetworkStateMachine(
                 }
             }
             lostEvent?.let { _transitions.tryEmit(it) }
+        }
+    }
+
+    private fun scheduleTransportDegradedResetLocked() {
+        cancelTransportDegradedResetLocked()
+        transportDegradedResetJob = timerScheduler.schedule(TRANSPORT_DEGRADED_AUTO_RESET_MS) {
+            synchronized(lock) {
+                transportDegradedResetJob = null
+                if (
+                    wasValidated &&
+                    _snapshot.value.health == NetworkHealth.DEGRADED &&
+                    currentHandle != NO_NETWORK_HANDLE
+                ) {
+                    consecutiveNetworkErrors = 0
+                    lastStableHealth = NetworkHealth.ONLINE
+                    updateSnapshotLocked(
+                        _snapshot.value.copy(
+                            health = NetworkHealth.ONLINE,
+                            isValidated = true,
+                        ),
+                    )
+                }
+            }
         }
     }
 
@@ -496,9 +579,15 @@ class MupaNetworkStateMachine(
         lostGraceTimer = null
     }
 
+    private fun cancelTransportDegradedResetLocked() {
+        transportDegradedResetJob?.cancel()
+        transportDegradedResetJob = null
+    }
+
     private fun updateSnapshotLocked(next: NetworkSnapshot) {
         _snapshot.value = next
-        _isOnline.value = next.health == NetworkHealth.ONLINE
+        _isOnline.value = next.health == NetworkHealth.ONLINE ||
+            (next.health == NetworkHealth.DEGRADED && next.isValidated)
         _isMetered.value = next.isMetered
     }
 
@@ -506,6 +595,7 @@ class MupaNetworkStateMachine(
         const val NO_NETWORK_HANDLE: Long = -1L
         const val LOST_GRACE_MS: Long = 1_200L
         const val RECOVERING_SETTLE_MS: Long = 400L
+        const val TRANSPORT_DEGRADED_AUTO_RESET_MS: Long = 10_000L
         const val CONSECUTIVE_ERROR_THRESHOLD: Int = 2
     }
 }
@@ -617,7 +707,9 @@ class MupaNetworkStateCoordinator @Inject constructor(
      */
     fun isCurrentlyOnline(): Boolean {
         if (started.get()) {
-            return isOnline.value
+            val snap = snapshot.value
+            return snap.health == NetworkHealth.ONLINE ||
+                (snap.health == NetworkHealth.DEGRADED && snap.isValidated)
         }
         return readCurrentObservation()?.isValidatedOnline ?: false
     }
@@ -643,11 +735,12 @@ class MupaNetworkStateCoordinator @Inject constructor(
         val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         val isValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         val isMetered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        val isVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
         val transport = when {
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> TransportKind.VPN
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> TransportKind.WIFI
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> TransportKind.ETHERNET
             caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> TransportKind.CELLULAR
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> TransportKind.ETHERNET
+            isVpn -> TransportKind.VPN
             else -> TransportKind.NONE
         }
         return NetworkCapabilitiesObservation(
@@ -657,6 +750,7 @@ class MupaNetworkStateCoordinator @Inject constructor(
             isMetered = isMetered,
             isOsDataSaverOn = readOsDataSaverEnabled(),
             transport = transport,
+            isVpn = isVpn,
         )
     }
 

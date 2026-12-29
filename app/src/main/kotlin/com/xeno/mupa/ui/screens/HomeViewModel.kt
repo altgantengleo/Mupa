@@ -439,23 +439,34 @@ class HomeViewModel @Inject constructor(
                 }
             }
         }
+        var homeOfflineDebounceJob: Job? = null
         viewModelScope.launch {
             networkMonitor.isOnline.collect { online ->
-                val wasOffline = _uiState.value.isOffline
-                _uiState.update { it.copy(isOffline = !online) }
-                if (online && wasOffline && _uiState.value.activeSource == AudioSourceType.STREAMING &&
-                    (_uiState.value.shelves.isEmpty() || _uiState.value.errorMessage != null)
-                ) {
-                    val state = _uiState.value
-                    loadShelves(
-                        seedIds = latestSeeds,
-                        source = AudioSourceType.STREAMING,
-                        seed = state.mixSeed,
-                        mood = state.selectedMood,
-                        refreshNonce = state.refreshNonce,
-                        forceRefresh = false,
-                        keepExistingContent = false,
-                    )
+                homeOfflineDebounceJob?.cancel()
+                if (!online) {
+                    homeOfflineDebounceJob = viewModelScope.launch {
+                        kotlinx.coroutines.delay(650L)
+                        if (!networkMonitor.checkCurrentlyOnline()) {
+                            _uiState.update { it.copy(isOffline = true) }
+                        }
+                    }
+                } else {
+                    val wasOffline = _uiState.value.isOffline
+                    _uiState.update { it.copy(isOffline = false) }
+                    if (wasOffline && _uiState.value.activeSource == AudioSourceType.STREAMING &&
+                        (_uiState.value.shelves.isEmpty() || _uiState.value.errorMessage != null)
+                    ) {
+                        val state = _uiState.value
+                        loadShelves(
+                            seedIds = latestSeeds,
+                            source = AudioSourceType.STREAMING,
+                            seed = state.mixSeed,
+                            mood = state.selectedMood,
+                            refreshNonce = state.refreshNonce,
+                            forceRefresh = false,
+                            keepExistingContent = false,
+                        )
+                    }
                 }
             }
         }
