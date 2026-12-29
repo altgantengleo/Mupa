@@ -301,7 +301,7 @@ class MupaChunkedRangeDataSource(
     }
 
     companion object {
-        const val DEFAULT_CHUNK_SIZE_BYTES: Long = 1_048_576L // 1 MB — optimal throughput on googlevideo.com
+        const val DEFAULT_CHUNK_SIZE_BYTES: Long = 4_194_304L // 4 MB — 1 request penuh untuk lagu standar (cegah 403 di batas chunk 1 MB), tetap chunked untuk mix panjang
         const val MAX_SHORT_CHUNK_RETRIES: Int = 3
         const val MAX_MID_CHUNK_RESUME_ATTEMPTS: Int = 2
         private val CONTENT_RANGE_TOTAL_REGEX = Regex("""bytes\s+\d+-\d+/(\d+)""", RegexOption.IGNORE_CASE)

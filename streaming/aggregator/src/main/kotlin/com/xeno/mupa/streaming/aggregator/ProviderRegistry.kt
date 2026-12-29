@@ -453,6 +453,9 @@ class ProviderRegistry(
             rateLimitedUntilMs[providerId] = monotonicClockMs() + clampedSeconds * 1_000L + jitterMs
             return
         }
+        // v8.3.1: InnerTube mengelola demosi per-profil secara internal; jangan buka circuit breaker global
+        // untuk BotCheck per-lagu agar retry mid-song 403 tidak terlempar ke JioSaavn!
+        if (providerId == "innertube" && err is StreamingError.BotCheck) return
         if (err !is StreamingError || err.tripsCircuitBreaker) {
             circuitBreaker.recordFailure(providerId)
         }

@@ -736,6 +736,7 @@ class MupaPlaybackService : MediaLibraryService() {
             try {
                 if (action.demoteProfileAndClearVisitor) {
                     runCatching { MupaMediaSessionBridge.onStreamForbidden?.invoke() }
+                    runCatching { providerRegistry.resetCircuitBreakers() }
                 } else if (action.rotateProfile) {
                     runCatching { MupaMediaSessionBridge.onRotateStreamProfile?.invoke() }
                 }

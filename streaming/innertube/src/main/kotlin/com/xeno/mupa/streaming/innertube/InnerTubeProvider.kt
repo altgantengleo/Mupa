@@ -909,6 +909,11 @@ class InnerTubeProvider(
         val walkOrder = buildProfileWalkOrder(nowWall)
         val nonDemoted = walkOrder.filter { (demotedProfilesUntilMs[it.id] ?: 0L) <= nowWall }
             .ifEmpty { walkOrder }
+        val demotedFallback = if (nonDemoted.size < walkOrder.size) {
+            walkOrder.filter { (demotedProfilesUntilMs[it.id] ?: 0L) > nowWall }
+        } else {
+            emptyList()
+        }
 
         val effectiveQuality = if (MupaHyperEngineConfig.effectiveDataSaverEnabled) {
             AudioQualityPreference.LOW
@@ -1049,6 +1054,40 @@ class InnerTubeProvider(
 
         if (unplayableFamilies.size >= 2) {
             return Result.failure(lastError)
+        }
+
+        // B2. v8.3.1: Jika seluruh profil nonDemoted gagal (mis. ANDROID_VR LOGIN_REQUIRED & WEB_REMIX ciphered)
+        // dan sisa budget masih cukup, coba ulang profil demoted (mis. VISIONOS/IPADOS/IOS) dengan visitorId segar
+        // daripada langsung gagal dan jatuh ke JioSaavn!
+        if (demotedFallback.isNotEmpty()) {
+            for (fallbackProfile in demotedFallback) {
+                if (unplayableFamilies.size >= 2) break
+                val fbBudget = minOf(PREFERRED_PROFILE_TIMEOUT_MS, remainingMs(deadlineMs))
+                if (fbBudget <= MIN_STEP_BUDGET_MS) break
+                if (fallbackProfile.ownVisitorId) visitorCache.remove(visitorCacheKey(fallbackProfile))
+                when (
+                    val res = attemptProfile(
+                        profile = fallbackProfile,
+                        videoId = videoId,
+                        request = request,
+                        verifyVideoMeta = verifyVideoMeta,
+                        effectiveQuality = effectiveQuality,
+                        timeoutMs = fbBudget,
+                        reqCount = reqCount,
+                    )
+                ) {
+                    is ProfileAttemptResult.Success -> {
+                        demotedProfilesUntilMs.remove(fallbackProfile.id)
+                        return Result.success(SingleVideoOutcome(res.stream, res.videoLengthSeconds, res.profileId))
+                    }
+                    is ProfileAttemptResult.Mismatch -> return Result.failure(res.error)
+                    is ProfileAttemptResult.Failed -> {
+                        if (res.error is StreamingError.RateLimited) return Result.failure(res.error)
+                        lastError = res.error
+                        if (res.isUnplayable) unplayableFamilies.add(clientFamily(fallbackProfile))
+                    }
+                }
+            }
         }
 
         // C. Fallback NewPipe cancellable strictly dalam sisa budget (>= 2.000 ms)
@@ -1428,7 +1467,7 @@ class InnerTubeProvider(
         private const val ARTISTS_FILTER_PARAMS = "EgWKAQIgAWoKEAkQBRAKEAMQBA=="
         private const val ALBUMS_FILTER_PARAMS = "EgWKAQIYAWoKEAkQBRAKEAMQBA=="
         private const val COMMUNITY_PLAYLISTS_FILTER_PARAMS = "EgeKAQQoAEABagoQAxAEEAkQBRAK"
-        private const val PROFILE_DEMOTE_COOLDOWN_MS = 180_000L
+        private const val PROFILE_DEMOTE_COOLDOWN_MS = 45_000L
         const val DEFAULT_RESOLVE_BUDGET_MS: Long = 12_000L
         const val PROFILE_RACE_GRACE_MS: Long = 550L
         private const val PREFERRED_PROFILE_TIMEOUT_MS: Long = 3_000L
