@@ -106,13 +106,12 @@ class MupaPlayerSheetState(
 
     fun expand() {
         isDragging = false
-        val dur = MupaPlayerMorphMath.proportionalReleaseDurationMs(animatable.value, 1f)
         scope.launch {
             animatable.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = if (animatable.value < 0.02f) MupaPlayerMorphMath.OPEN_DURATION_MS else dur,
-                    easing = MupaPlayerMorphMath.COVER_MORPH_EASING,
+                animationSpec = spring(
+                    dampingRatio = 0.86f,
+                    stiffness = 310f,
                 ),
             )
         }
@@ -120,13 +119,12 @@ class MupaPlayerSheetState(
 
     fun collapse() {
         isDragging = false
-        val dur = MupaPlayerMorphMath.proportionalReleaseDurationMs(animatable.value, 0f)
         scope.launch {
             animatable.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(
-                    durationMillis = if (animatable.value > 0.98f) MupaPlayerMorphMath.CLOSE_DURATION_MS else dur,
-                    easing = MupaPlayerMorphMath.COVER_MORPH_EASING,
+                animationSpec = spring(
+                    dampingRatio = 0.88f,
+                    stiffness = 360f,
                 ),
             )
         }
@@ -182,8 +180,8 @@ class MupaPlayerSheetState(
             animatable.animateTo(
                 targetValue = target,
                 animationSpec = spring(
-                    dampingRatio = 0.98f,
-                    stiffness = 320f,
+                    dampingRatio = 0.88f,
+                    stiffness = 340f,
                 ),
                 initialVelocity = initialProgressVelocity,
             )

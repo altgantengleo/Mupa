@@ -158,6 +158,8 @@ import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaKineticFavoriteButton
 import com.xeno.mupa.core.designsystem.component.MupaGlassSurface
 import com.xeno.mupa.core.designsystem.component.UltraDynamicBackground
+import com.xeno.mupa.core.designsystem.component.mupaInteractiveLiquidTouch
+import com.xeno.mupa.core.designsystem.component.mupaTactilePress
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaAppearance
@@ -191,6 +193,7 @@ fun MiniPlayerBar(
     isBuffering: Boolean = false,
     showArtwork: Boolean = true,
     swipeContentOffsetPx: Float = 0f,
+    trackTransitionDir: Int = 1,
     onArtworkSlotPositioned: ((Float, Float) -> Unit)? = null,
 ) {
     val disp = remember(track, stripArtistName) { TrackDisplayRules.formatTrack(track, stripArtistName) }
@@ -286,39 +289,66 @@ fun MiniPlayerBar(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .then(Modifier.let { m ->
-                            m.graphicsLayer { clip = true }
-                        }),
+                        .graphicsLayer {
+                            clip = true
+                            translationX = swipeContentOffsetPx
+                        },
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .graphicsLayer { translationX = swipeContentOffsetPx },
-                    ) {
-                        Text(
-                            text = disp.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Text(
-                            text = disp.subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    AnimatedContent(
+                        targetState = Pair(track.id, disp),
+                        transitionSpec = {
+                            val dir = if (trackTransitionDir >= 0) 1 else -1
+                            (slideInHorizontally(
+                                animationSpec = MupaMotion.spatialFastSpring(),
+                                initialOffsetX = { (it * 0.22f * dir).toInt() },
+                            ) + fadeIn(
+                                animationSpec = MupaMotion.effectsFastSpring(),
+                            ) + scaleIn(
+                                initialScale = 0.96f,
+                                animationSpec = MupaMotion.spatialFastSpring(),
+                            )) togetherWith (slideOutHorizontally(
+                                animationSpec = MupaMotion.spatialFastSpring(),
+                                targetOffsetX = { (-it * 0.16f * dir).toInt() },
+                            ) + fadeOut(
+                                animationSpec = MupaMotion.effectsFastSpring(),
+                            ))
+                        },
+                        contentKey = { it.first },
+                        label = "miniPlayerTrackMorph",
+                    ) { (_, itemDisp) ->
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = itemDisp.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                text = itemDisp.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
 
+                val playInteraction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
                         .size(40.dp)
+                        .mupaTactilePress(playInteraction, pressedScale = 0.89f)
                         .clip(CircleShape)
+                        .mupaInteractiveLiquidTouch(causticColor = Color.White)
                         .background(MaterialTheme.colorScheme.primary)
-                        .clickable(onClick = onTogglePlayPause),
+                        .clickable(
+                            interactionSource = playInteraction,
+                            indication = androidx.compose.foundation.LocalIndication.current,
+                            onClick = onTogglePlayPause,
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (isBuffering) {
@@ -328,22 +358,41 @@ fun MiniPlayerBar(
                             modifier = Modifier.size(18.dp),
                         )
                     } else {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (isPlaying) {
-                                mupaTr(id = "Jeda", en = "Pause", zh = "暂停")
-                            } else {
-                                mupaTr(id = "Putar", en = "Play", zh = "播放")
+                        AnimatedContent(
+                            targetState = isPlaying,
+                            transitionSpec = {
+                                (scaleIn(
+                                    initialScale = 0.72f,
+                                    animationSpec = MupaMotion.spatialFastSpring(),
+                                ) + fadeIn(MupaMotion.effectsFastSpring())) togetherWith
+                                    (scaleOut(
+                                        targetScale = 0.72f,
+                                        animationSpec = MupaMotion.effectsFastSpring(),
+                                    ) + fadeOut(MupaMotion.effectsFastSpring()))
                             },
-                            tint = MupaPalette.LogoCharcoal,
-                            modifier = Modifier.size(20.dp),
-                        )
+                            label = "miniPlayPauseMorph",
+                        ) { playingNow ->
+                            Icon(
+                                imageVector = if (playingNow) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (playingNow) {
+                                    mupaTr(id = "Jeda", en = "Pause", zh = "暂停")
+                                } else {
+                                    mupaTr(id = "Putar", en = "Play", zh = "播放")
+                                },
+                                tint = MupaPalette.LogoCharcoal,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 }
 
+                val nextInteraction = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = onSkipNext,
-                    modifier = Modifier.size(40.dp),
+                    interactionSource = nextInteraction,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .mupaTactilePress(nextInteraction, pressedScale = 0.88f),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,

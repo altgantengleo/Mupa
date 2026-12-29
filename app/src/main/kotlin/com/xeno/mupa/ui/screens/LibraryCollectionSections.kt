@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -66,7 +67,9 @@ import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
 import com.xeno.mupa.core.designsystem.component.MupaSectionHeader
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
+import com.xeno.mupa.core.designsystem.component.mupaHorizontalShelfItemMotion
 import com.xeno.mupa.core.designsystem.component.mupaInteractiveLiquidTouch
+import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.mupaText
@@ -344,7 +347,9 @@ internal fun LazyListScope.libraryAllHybridItems(
         }
     } else if (isGridView) {
         item(key = "lib_all_playlists_shelf") {
+            val plRowState = rememberLazyListState()
             LazyRow(
+                state = plRowState,
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -352,6 +357,7 @@ internal fun LazyListScope.libraryAllHybridItems(
                     items = orderedPlaylists.take(8),
                     key = { pl -> "lib_all_pl_card_${pl.id}" },
                 ) { pl ->
+                    val itemKey = "lib_all_pl_card_${pl.id}"
                     val subtitle = if (pl.isPinned) {
                         mupaTr(
                             id = "Disematkan · ${pl.tracks.size} lagu",
@@ -367,6 +373,8 @@ internal fun LazyListScope.libraryAllHybridItems(
                     }
                     Column(
                         modifier = Modifier
+                            .animateItem(placementSpec = MupaMotion.spatialDefaultSpring())
+                            .mupaHorizontalShelfItemMotion(plRowState, itemKey)
                             .width(156.dp)
                             .clip(MupaAppleCleanTokens.ShelfArtworkShape)
                             .mupaInteractiveLiquidTouch()
@@ -481,7 +489,9 @@ internal fun LazyListScope.libraryAllHybridItems(
             )
         }
         item(key = "lib_all_saved_collections_shelf") {
+            val colRowState = rememberLazyListState()
             LazyRow(
+                state = colRowState,
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -489,11 +499,15 @@ internal fun LazyListScope.libraryAllHybridItems(
                     items = orderedSavedAlbums.take(8),
                     key = { col -> "lib_all_col_${col.id}" },
                 ) { col ->
+                    val itemKey = "lib_all_col_${col.id}"
                     MupaCoverCard(
                         title = col.title,
                         subtitle = col.subtitle.ifBlank { localizeCollectionType(col.collectionType) },
                         artworkUrl = col.artworkUrl,
                         size = 156.dp,
+                        modifier = Modifier
+                            .animateItem(placementSpec = MupaMotion.spatialDefaultSpring())
+                            .mupaHorizontalShelfItemMotion(colRowState, itemKey),
                         onClick = { onOpenSavedCollection(col) },
                     )
                 }
@@ -501,11 +515,15 @@ internal fun LazyListScope.libraryAllHybridItems(
                     items = derivedAlbums.take(8),
                     key = { (albumTitle, artistName, _) -> "lib_all_alb_${albumTitle.lowercase()}_${artistName.lowercase()}" },
                 ) { (albumTitle, artistName, grpTracks) ->
+                    val itemKey = "lib_all_alb_${albumTitle.lowercase()}_${artistName.lowercase()}"
                     MupaCoverCard(
                         title = albumTitle,
                         subtitle = artistName,
                         artworkUrl = grpTracks.firstNotNullOfOrNull { it.artworkUrl },
                         size = 156.dp,
+                        modifier = Modifier
+                            .animateItem(placementSpec = MupaMotion.spatialDefaultSpring())
+                            .mupaHorizontalShelfItemMotion(colRowState, itemKey),
                         onClick = { onPlayTrack(grpTracks, 0) },
                     )
                 }
@@ -527,7 +545,9 @@ internal fun LazyListScope.libraryAllHybridItems(
             )
         }
         item(key = "lib_all_recent_played_shelf") {
+            val rpRowState = rememberLazyListState()
             LazyRow(
+                state = rpRowState,
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -535,12 +555,16 @@ internal fun LazyListScope.libraryAllHybridItems(
                     items = recentPlayedTracks.take(12),
                     key = { idx, tr -> "lib_all_rp_${idx}_${tr.id}" },
                 ) { idx, tr ->
+                    val itemKey = "lib_all_rp_${idx}_${tr.id}"
                     val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
                     MupaCoverCard(
                         title = disp.title,
                         subtitle = disp.subtitle,
                         artworkUrl = tr.artworkUrl,
                         size = 156.dp,
+                        modifier = Modifier
+                            .animateItem(placementSpec = MupaMotion.spatialDefaultSpring())
+                            .mupaHorizontalShelfItemMotion(rpRowState, itemKey),
                         onClick = { onPlayTrack(recentPlayedTracks, idx) },
                         onLongClick = { onTrackMore(tr) },
                     )

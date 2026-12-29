@@ -2,12 +2,17 @@ package com.xeno.mupa.core.designsystem.component
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -29,8 +34,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -41,13 +48,20 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -61,6 +75,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
+import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.PlusJakartaSansFontFamily
@@ -557,7 +572,9 @@ fun Modifier.mupaInteractiveLiquidTouch(
     enabled: Boolean = true,
     causticColor: Color = Color.White,
 ): Modifier {
-    if (!enabled) return this
+    val appearance = LocalMupaAppearance.current
+    val isThermalSaver = LocalMupaThermalSaver.current
+    if (!enabled || appearance.isPerformanceMode || isThermalSaver) return this
     val scope = rememberCoroutineScope()
     val pressAnim = remember { Animatable(0f) }
     var touchX by remember { mutableFloatStateOf(-1f) }
@@ -571,7 +588,7 @@ fun Modifier.mupaInteractiveLiquidTouch(
                 scope.launch {
                     pressAnim.animateTo(
                         targetValue = 1f,
-                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
+                        animationSpec = spring(dampingRatio = 0.74f, stiffness = 680f),
                     )
                 }
                 while (true) {
@@ -586,7 +603,7 @@ fun Modifier.mupaInteractiveLiquidTouch(
                 scope.launch {
                     pressAnim.animateTo(
                         targetValue = 0f,
-                        animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
+                        animationSpec = spring(dampingRatio = 0.62f, stiffness = 440f),
                     )
                 }
             }
@@ -594,8 +611,8 @@ fun Modifier.mupaInteractiveLiquidTouch(
         .graphicsLayer {
             val p = pressAnim.value
             // Gel-squish organik: sedikit memadat vertikal & melebar horizontal saat ditekan
-            scaleX = 1f + p * 0.032f
-            scaleY = 1f - p * 0.038f
+            scaleX = 1f + p * 0.028f
+            scaleY = 1f - p * 0.036f
         }
         .drawWithContent {
             drawContent()
@@ -607,8 +624,8 @@ fun Modifier.mupaInteractiveLiquidTouch(
                 drawRect(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            causticColor.copy(alpha = 0.30f * p),
-                            causticColor.copy(alpha = 0.10f * p),
+                            causticColor.copy(alpha = 0.28f * p),
+                            causticColor.copy(alpha = 0.09f * p),
                             Color.Transparent,
                         ),
                         center = Offset(cx, cy),
@@ -807,5 +824,211 @@ fun MupaAppleActionButton(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/**
+ * Bar chip horizontal dengan **Shared Sliding Liquid Pill** (iOS 26 / M3 Expressive):
+ * Satu kapsul aksen cair meluncur & memanjang halus mengikuti arah perpindahan chip aktif
+ * menggunakan Silky Spatial Spring di draw-phase (`drawBehind`, 0 rekomposisi per frame).
+ */
+@Composable
+fun <T> MupaLiquidSlidingPillBar(
+    items: List<T>,
+    selectedItem: T,
+    labelOf: @Composable (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIconOf: ((T) -> ImageVector?)? = null,
+    scrollState: ScrollState = rememberScrollState(),
+    trailingFadeDp: Dp = 0.dp,
+    endSpacerDp: Dp = 0.dp,
+    horizontalSpacing: Dp = 8.dp,
+    pillXState: Animatable<Float, AnimationVector1D>? = null,
+    pillWidthState: Animatable<Float, AnimationVector1D>? = null,
+) {
+    val appearance = LocalMupaAppearance.current
+    val isThermalSaver = LocalMupaThermalSaver.current
+    val allowLiquidPhysics = !appearance.isPerformanceMode && !isThermalSaver
+    val primary = MaterialTheme.colorScheme.primary
+    val unselectedBg = mupaAppleTonalFill()
+    val boundsMap = remember { mutableStateMapOf<T, Pair<Float, Float>>() }
+    val pillX = pillXState ?: remember { Animatable(-1f) }
+    val pillWidth = pillWidthState ?: remember { Animatable(0f) }
+    val targetBounds = boundsMap[selectedItem]
+
+    LaunchedEffect(selectedItem, targetBounds) {
+        val (tx, tw) = targetBounds ?: return@LaunchedEffect
+        if (tw <= 0f) return@LaunchedEffect
+        if (pillX.value < 0f || pillWidth.value <= 0f || !allowLiquidPhysics) {
+            pillX.snapTo(tx)
+            pillWidth.snapTo(tw)
+        } else {
+            coroutineScope {
+                launch { pillX.animateTo(tx, animationSpec = MupaMotion.spatialFastSpring()) }
+                launch { pillWidth.animateTo(tw, animationSpec = MupaMotion.spatialFastSpring()) }
+            }
+        }
+    }
+
+    val containerMod = if (trailingFadeDp > 0.dp) {
+        modifier
+            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+            .drawWithContent {
+                drawContent()
+                val fadePx = trailingFadeDp.toPx().coerceAtMost(size.width * 0.25f)
+                if (fadePx > 0.5f) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color.Black, Color.Transparent),
+                            startX = size.width - fadePx,
+                            endX = size.width,
+                        ),
+                        topLeft = Offset(size.width - fadePx, 0f),
+                        size = Size(fadePx, size.height),
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
+            }
+            .horizontalScroll(scrollState)
+    } else {
+        modifier.horizontalScroll(scrollState)
+    }
+
+    Box(modifier = containerMod) {
+        Row(
+            modifier = Modifier.drawBehind {
+                val x = pillX.value
+                val w = pillWidth.value
+                if (x >= 0f && w > 1f && size.height > 1f) {
+                    // Sedikit peregangan gel horizontal berdasarkan kecepatan geser kapsul
+                    val velStretch = (kotlin.math.abs(pillX.velocity) / 4800f).coerceIn(0f, 0.09f)
+                    val stretchPx = w * velStretch
+                    val drawW = w + stretchPx
+                    val drawX = (x - stretchPx * 0.5f).coerceIn(0f, (size.width - drawW).coerceAtLeast(0f))
+                    val squashY = size.height * (velStretch * 0.35f)
+                    val drawH = (size.height - squashY * 2f).coerceAtLeast(2f)
+                    val r = drawH / 2f
+                    drawRoundRect(
+                        color = primary,
+                        topLeft = Offset(drawX, squashY),
+                        size = Size(drawW, drawH),
+                        cornerRadius = CornerRadius(r, r),
+                    )
+                    // Specular rim halus di tepi atas kapsul aktif
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.34f),
+                                Color.Transparent,
+                            ),
+                            startY = squashY,
+                            endY = squashY + drawH,
+                        ),
+                        topLeft = Offset(drawX + 0.5.dp.toPx(), squashY + 0.5.dp.toPx()),
+                        size = Size((drawW - 1.dp.toPx()).coerceAtLeast(1f), (drawH - 1.dp.toPx()).coerceAtLeast(1f)),
+                        cornerRadius = CornerRadius(r, r),
+                        style = Stroke(width = 0.75.dp.toPx()),
+                    )
+                }
+            },
+            horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items.forEach { item ->
+                val isSelected = item == selectedItem
+                val label = labelOf(item)
+                val icon = leadingIconOf?.invoke(item)
+                val interaction = remember(item) { MutableInteractionSource() }
+                val fg by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        MupaPalette.LogoCharcoal
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
+                    },
+                    animationSpec = MupaMotion.effectsFastSpring(),
+                    label = "slidingPillFg_$label",
+                )
+                val fallbackSelectedBg = if (isSelected && pillWidth.value <= 0f) primary else Color.Transparent
+                val itemBg = if (isSelected) fallbackSelectedBg else unselectedBg
+
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 36.dp)
+                        .onGloballyPositioned { coords ->
+                            val newX = coords.positionInParent().x
+                            val newW = coords.size.width.toFloat()
+                            val prev = boundsMap[item]
+                            if (prev == null || kotlin.math.abs(prev.first - newX) > 0.5f || kotlin.math.abs(prev.second - newW) > 0.5f) {
+                                boundsMap[item] = newX to newW
+                            }
+                        }
+                        .mupaTactilePress(interaction, pressedScale = 0.945f)
+                        .clip(CircleShape)
+                        .background(itemBg)
+                        .semantics { selected = isSelected }
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = androidx.compose.foundation.LocalIndication.current,
+                            role = Role.Checkbox,
+                            onClick = { onSelect(item) },
+                        )
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (icon != null) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = fg,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        ),
+                        color = fg,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (endSpacerDp > 0.dp) {
+                Spacer(modifier = Modifier.width(endSpacerDp))
+            }
+        }
+    }
+}
+
+/**
+ * Smart 120Hz Horizontal Shelf Micro-Parallax & Edge Breathing (100% draw-phase `graphicsLayer`, 0 rekomposisi):
+ * Kartu di `LazyRow` (`Baru Diputar`, `Daily Mix`, `Playlist`) bernapas halus saat mendekati tepi layar,
+ * dan otomatis nonaktif tanpa overhead saat Mode Performa / Thermal Saver aktif.
+ */
+@Composable
+fun Modifier.mupaHorizontalShelfItemMotion(
+    listState: LazyListState,
+    itemKey: Any,
+): Modifier {
+    val appearance = LocalMupaAppearance.current
+    val isThermalSaver = LocalMupaThermalSaver.current
+    if (appearance.isPerformanceMode || isThermalSaver) return this
+    return this.graphicsLayer {
+        val layoutInfo = listState.layoutInfo
+        val viewportW = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset).toFloat()
+        if (viewportW <= 1f) return@graphicsLayer
+        val info = layoutInfo.visibleItemsInfo.firstOrNull { it.key == itemKey } ?: return@graphicsLayer
+        val itemCenter = info.offset + info.size * 0.5f
+        val vpCenter = layoutInfo.viewportStartOffset + viewportW * 0.5f
+        val normDist = ((itemCenter - vpCenter) / (viewportW * 0.58f)).coerceIn(-1.2f, 1.2f)
+        val edgeAmt = ((kotlin.math.abs(normDist) - 0.55f) / 0.65f).coerceIn(0f, 1f)
+        val smoothEdge = edgeAmt * edgeAmt * (3f - 2f * edgeAmt)
+        val s = 1f - smoothEdge * 0.042f
+        scaleX = s
+        scaleY = s
+        alpha = 1f - smoothEdge * 0.14f
+        translationX = -normDist * smoothEdge * 5f
     }
 }

@@ -7,6 +7,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -110,6 +112,8 @@ import com.xeno.mupa.core.designsystem.component.MupaAppleCleanTokens
 import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
+import com.xeno.mupa.core.designsystem.component.MupaLiquidSlidingPillBar
+import com.xeno.mupa.core.designsystem.component.mupaHorizontalShelfItemMotion
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
 import com.xeno.mupa.core.designsystem.component.MupaChipRow
@@ -932,15 +936,13 @@ fun HomeScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    MupaChipRow(modifier = Modifier.weight(1f)) {
-                                        HomeMood.entries.forEach { mood ->
-                                            MupaAppleTonalPill(
-                                                label = mood.localizedLabel(),
-                                                selected = uiState.selectedMood == mood,
-                                                onClick = { onSelectMood(mood) },
-                                            )
-                                        }
-                                    }
+                                    MupaLiquidSlidingPillBar(
+                                        items = HomeMood.entries,
+                                        selectedItem = uiState.selectedMood,
+                                        labelOf = { it.localizedLabel() },
+                                        onSelect = onSelectMood,
+                                        modifier = Modifier.weight(1f),
+                                    )
                                     MupaGlassIconButton(
                                         icon = Icons.Rounded.Refresh,
                                         contentDescription = mupaTr(
@@ -971,28 +973,52 @@ fun HomeScreen(
                         }
                     }
 
-                    // Mupa v6.1.0: Grid Lompat Cepat 2-kolom ala flagship (posisi konsisten tepat di bawah chip bar untuk Awan & Offline!)
+                    // Mupa v6.1.0 + v8.3 Liquid Morph: Grid Lompat Cepat 2-kolom dengan transisi mood cair (Spatial Spring)
                     if (quickAccessTracks.size >= 2) {
                         item(key = "home_quick_access_grid", contentType = "quick_grid") {
-                            HomeQuickAccessGrid(
-                                tracks = quickAccessTracks,
-                                stripArtistName = stripArtistName,
-                                onPlay = { idx, tr ->
-                                    if (uiState.activeSource == AudioSourceType.STREAMING && onPlaySingleRadio != null) {
-                                        onPlaySingleRadio(tr)
-                                    } else {
-                                        onPlayTrack(quickAccessTracks, idx)
-                                    }
+                            AnimatedContent(
+                                targetState = Triple(uiState.selectedMood, uiState.activeSource, quickAccessTracks),
+                                transitionSpec = {
+                                    val dir = if (targetState.first.ordinal >= initialState.first.ordinal) 1 else -1
+                                    (slideInHorizontally(
+                                        animationSpec = MupaMotion.spatialDefaultSpring(),
+                                        initialOffsetX = { (it * 0.06f * dir).toInt() },
+                                    ) + fadeIn(
+                                        animationSpec = MupaMotion.effectsDefaultSpring(),
+                                    ) + scaleIn(
+                                        initialScale = 0.982f,
+                                        animationSpec = MupaMotion.spatialDefaultSpring(),
+                                    )) togetherWith (slideOutHorizontally(
+                                        animationSpec = MupaMotion.spatialDefaultSpring(),
+                                        targetOffsetX = { (-it * 0.04f * dir).toInt() },
+                                    ) + fadeOut(
+                                        animationSpec = MupaMotion.effectsFastSpring(),
+                                    ))
                                 },
-                                onLongClick = { contextTrack = it },
-                                modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
-                            )
+                                contentKey = { it.first to it.second },
+                                label = "homeQuickAccessMorph",
+                            ) { (_, _, moodTracks) ->
+                                HomeQuickAccessGrid(
+                                    tracks = moodTracks,
+                                    stripArtistName = stripArtistName,
+                                    onPlay = { idx, tr ->
+                                        if (uiState.activeSource == AudioSourceType.STREAMING && onPlaySingleRadio != null) {
+                                            onPlaySingleRadio(tr)
+                                        } else {
+                                            onPlayTrack(moodTracks, idx)
+                                        }
+                                    },
+                                    onLongClick = { contextTrack = it },
+                                    modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
+                                )
+                            }
                         }
                     }
 
                     // Rak Baru Diputar (tersedia di Mode Streaming & Mode Lokal!)
                     if (uiState.recentlyPlayedTracks.isNotEmpty()) {
                         item(key = "home_recently_played", contentType = "shelf_row") {
+                            val recentRowState = rememberLazyListState()
                             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 MupaSectionHeader(
                                     title = mupaTr(id = "Baru Diputar", en = "Recently Played", zh = "最近播放"),
@@ -1013,6 +1039,7 @@ fun HomeScreen(
                                     modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                 )
                                 LazyRow(
+                                    state = recentRowState,
                                     contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
@@ -1020,11 +1047,17 @@ fun HomeScreen(
                                         items = uiState.recentlyPlayedTracks,
                                         key = { _, track -> "home_recent_${track.id}" },
                                     ) { index, track ->
+                                        val itemKey = "home_recent_${track.id}"
                                         val display = TrackDisplayRules.formatTrack(track, stripArtistName)
                                         MupaCoverCard(
                                             title = display.title,
                                             subtitle = display.subtitle,
                                             artworkUrl = track.artworkUrl,
+                                            modifier = Modifier
+                                                .animateItem(
+                                                    placementSpec = MupaMotion.spatialDefaultSpring(),
+                                                )
+                                                .mupaHorizontalShelfItemMotion(recentRowState, itemKey),
                                             onClick = {
                                                 // Mupa v3.5.0: Di mode Streaming, ketuk 1 lagu dari Baru Diputar memulai Radio selaras vibe (bukan mengantrekan seluruh riwayat campur aduk)
                                                 if (uiState.activeSource == AudioSourceType.STREAMING && onPlaySingleRadio != null) {
@@ -1142,7 +1175,9 @@ fun HomeScreen(
                                     showChevron = true,
                                     modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                 )
+                                val dailyMixRowState = rememberLazyListState()
                                 LazyRow(
+                                    state = dailyMixRowState,
                                     contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
@@ -1150,18 +1185,24 @@ fun HomeScreen(
                                         items = uiState.dailyMixes,
                                         key = { _, mix -> mix.id },
                                     ) { mixIdx, mix ->
-                                        HomeDailyMixMosaicCard(
-                                            index = mixIdx,
-                                            mix = mix,
-                                            onClick = {
-                                                val seedTracks = mix.seedTrackIds.mapNotNull { allKnownTracks[it] }
-                                                when {
-                                                    seedTracks.size >= 2 -> onPlayTrack(seedTracks, 0)
-                                                    seedTracks.size == 1 && onPlaySingleRadio != null -> onPlaySingleRadio(seedTracks.first())
-                                                    seedTracks.size == 1 -> onPlayTrack(seedTracks, 0)
-                                                }
-                                            },
-                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .animateItem(placementSpec = MupaMotion.spatialDefaultSpring())
+                                                .mupaHorizontalShelfItemMotion(dailyMixRowState, mix.id),
+                                        ) {
+                                            HomeDailyMixMosaicCard(
+                                                index = mixIdx,
+                                                mix = mix,
+                                                onClick = {
+                                                    val seedTracks = mix.seedTrackIds.mapNotNull { allKnownTracks[it] }
+                                                    when {
+                                                        seedTracks.size >= 2 -> onPlayTrack(seedTracks, 0)
+                                                        seedTracks.size == 1 && onPlaySingleRadio != null -> onPlaySingleRadio(seedTracks.first())
+                                                        seedTracks.size == 1 -> onPlayTrack(seedTracks, 0)
+                                                    }
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1182,7 +1223,9 @@ fun HomeScreen(
                                     showChevron = true,
                                     modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                 )
+                                val repeatRowState = rememberLazyListState()
                                 LazyRow(
+                                    state = repeatRowState,
                                     contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
@@ -1190,11 +1233,15 @@ fun HomeScreen(
                                         items = uiState.onRepeatTracks,
                                         key = { _, track -> "home_repeat_${track.id}" },
                                     ) { index, track ->
+                                        val itemKey = "home_repeat_${track.id}"
                                         val display = TrackDisplayRules.formatTrack(track, stripArtistName)
                                         MupaCoverCard(
                                             title = display.title,
                                             subtitle = display.subtitle,
                                             artworkUrl = track.artworkUrl,
+                                            modifier = Modifier
+                                                .animateItem(placementSpec = MupaMotion.spatialDefaultSpring())
+                                                .mupaHorizontalShelfItemMotion(repeatRowState, itemKey),
                                             onClick = {
                                                 if (uiState.activeSource == AudioSourceType.STREAMING && onPlaySingleRadio != null) {
                                                     onPlaySingleRadio(track)
@@ -1402,7 +1449,9 @@ fun HomeScreen(
                                     showChevron = true,
                                     modifier = Modifier.padding(horizontal = MupaSpacing.ScreenHorizontal),
                                 )
+                                val shelfRowState = rememberLazyListState()
                                 LazyRow(
+                                    state = shelfRowState,
                                     contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
@@ -1410,11 +1459,15 @@ fun HomeScreen(
                                         items = shelf.tracks,
                                         key = { _, track -> "${shelf.id}_${track.id}" },
                                     ) { index, track ->
+                                        val itemKey = "${shelf.id}_${track.id}"
                                         val display = TrackDisplayRules.formatTrack(track, stripArtistName)
                                         MupaCoverCard(
                                             title = display.title,
                                             subtitle = display.subtitle,
                                             artworkUrl = track.artworkUrl,
+                                            modifier = Modifier
+                                                .animateItem(placementSpec = MupaMotion.spatialDefaultSpring())
+                                                .mupaHorizontalShelfItemMotion(shelfRowState, itemKey),
                                             onClick = { onPlayTrack(shelf.tracks, index) },
                                             onLongClick = { contextTrack = track },
                                         )

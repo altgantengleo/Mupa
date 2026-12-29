@@ -747,6 +747,7 @@ fun MupaPlayerOverlayHost(
                         progressFraction = playerState.progressFraction,
                         showArtwork = false,
                         swipeContentOffsetPx = animatedMiniSwipePx,
+                        trackTransitionDir = trackTransitionDir,
                         onArtworkSlotPositioned = { rootX, rootY ->
                             measuredMiniX = rootX - hostOriginX
                             measuredMiniY = rootY - hostOriginY

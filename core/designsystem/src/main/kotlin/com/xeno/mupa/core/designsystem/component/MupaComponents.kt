@@ -335,6 +335,7 @@ fun MupaCoverCard(
             size = size,
             shape = MupaAppleCleanTokens.ShelfArtworkShape,
             iconSize = 36.dp,
+            modifier = Modifier.mupaInteractiveLiquidTouch(),
         )
         Column(
             modifier = Modifier.fillMaxWidth(),

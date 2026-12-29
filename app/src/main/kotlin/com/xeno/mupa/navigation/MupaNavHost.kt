@@ -217,12 +217,7 @@ fun MupaNavHost(
                 val from = tabOrder[initialState.destination.route] ?: 0
                 val to = tabOrder[targetRoute] ?: 0
                 val direction = if (to >= from) 1 else -1
-                slideInHorizontally(
-                    animationSpec = MupaMotion.emphasizedTween(MupaMotion.DurationMediumMs),
-                    initialOffsetX = { fullWidth -> (fullWidth / 12) * direction },
-                ) + fadeIn(
-                    animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs),
-                )
+                MupaMotion.tabDepthEnterTransition(direction)
             }
         },
         exitTransition = {
@@ -233,12 +228,7 @@ fun MupaNavHost(
                 val from = tabOrder[initialState.destination.route] ?: 0
                 val to = tabOrder[targetRoute] ?: 0
                 val direction = if (to >= from) -1 else 1
-                slideOutHorizontally(
-                    animationSpec = MupaMotion.emphasizedTween(MupaMotion.DurationMediumMs),
-                    targetOffsetX = { fullWidth -> (fullWidth / 12) * direction },
-                ) + fadeOut(
-                    animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs),
-                )
+                MupaMotion.tabDepthExitTransition(direction)
             }
         },
         popEnterTransition = {
@@ -246,7 +236,8 @@ fun MupaNavHost(
             if (initialRoute in subRoutes) {
                 MupaMotion.popEnterTransition()
             } else {
-                fadeIn(animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs))
+                fadeIn(animationSpec = MupaMotion.effectsDefaultSpring()) +
+                    scaleIn(initialScale = 0.985f, animationSpec = MupaMotion.spatialDefaultSpring())
             }
         },
         popExitTransition = {
@@ -254,7 +245,7 @@ fun MupaNavHost(
             if (initialRoute in subRoutes) {
                 MupaMotion.popExitTransition()
             } else {
-                fadeOut(animationSpec = MupaMotion.standardTween(MupaMotion.DurationShortMs))
+                fadeOut(animationSpec = MupaMotion.effectsFastSpring())
             }
         },
     ) {

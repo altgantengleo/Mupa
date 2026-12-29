@@ -1,6 +1,8 @@
 package com.xeno.mupa.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -80,6 +82,7 @@ import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
 import com.xeno.mupa.core.designsystem.component.MupaAppleTonalSurface
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
+import com.xeno.mupa.core.designsystem.component.MupaLiquidSlidingPillBar
 import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
 import com.xeno.mupa.core.designsystem.component.MupaSourceSwitch
 import com.xeno.mupa.core.designsystem.component.MupaTextButton
@@ -246,6 +249,8 @@ internal fun LibraryHeaderSection(
     isGridView: Boolean,
     initialChipScrollPx: Int,
     onChipScrollOffsetChange: (Int) -> Unit,
+    sharedPillX: Animatable<Float, AnimationVector1D>? = null,
+    sharedPillWidth: Animatable<Float, AnimationVector1D>? = null,
     onToggleInlineSearch: () -> Unit,
     onInlineSearchQueryChange: (String) -> Unit,
     onCloseInlineSearch: () -> Unit,
@@ -362,30 +367,11 @@ internal fun LibraryHeaderSection(
             val folderCount = uiState.connectedFolders.size +
                 if (uiState.localTracksByFolder[OfflineArtistGrouping.SINGLE_IMPORTS_FOLDER_KEY]?.isNotEmpty() == true) 1 else 0
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                    .drawWithContent {
-                        drawContent()
-                        val fadePx = 28.dp.toPx().coerceAtMost(size.width * 0.25f)
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(Color.Black, Color.Transparent),
-                                startX = size.width - fadePx,
-                                endX = size.width,
-                            ),
-                            topLeft = Offset(size.width - fadePx, 0f),
-                            size = Size(fadePx, size.height),
-                            blendMode = BlendMode.DstIn,
-                        )
-                    }
-                    .horizontalScroll(chipScrollState),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                visibleChips.forEach { chip ->
-                    val label = when (chip) {
+            MupaLiquidSlidingPillBar(
+                items = visibleChips,
+                selectedItem = effectiveActiveFilter,
+                labelOf = { chip ->
+                    when (chip) {
                         LibraryFilterChip.DOWNLOADS -> when {
                             uiState.activeDownloads.isNotEmpty() -> mupaTr(
                                 id = "Unduhan · ↓${uiState.activeDownloads.size}",
@@ -406,14 +392,15 @@ internal fun LibraryHeaderSection(
                         }
                         else -> chip.localizedLabel()
                     }
-                    MupaAppleTonalPill(
-                        label = label,
-                        selected = chip == effectiveActiveFilter,
-                        onClick = { onSelectFilterChip(chip) },
-                    )
-                }
-                Spacer(modifier = Modifier.width(20.dp))
-            }
+                },
+                onSelect = onSelectFilterChip,
+                scrollState = chipScrollState,
+                trailingFadeDp = 28.dp,
+                endSpacerDp = 20.dp,
+                pillXState = sharedPillX,
+                pillWidthState = sharedPillWidth,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

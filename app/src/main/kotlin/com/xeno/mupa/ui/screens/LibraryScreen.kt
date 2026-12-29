@@ -5,9 +5,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -688,6 +691,9 @@ fun LibraryScreen(
                 inlineSearchQuery = ""
             }
 
+            val libraryPillX = remember { Animatable(-1f) }
+            val libraryPillWidth = remember { Animatable(0f) }
+
             val renderLibraryHeader: @Composable (LibraryFilterChip, Boolean) -> Unit = { currentChip, showChips ->
                 LibraryHeaderSection(
                     uiState = uiState,
@@ -701,6 +707,8 @@ fun LibraryScreen(
                     isGridView = isGridView,
                     initialChipScrollPx = savedChipScrollPx,
                     onChipScrollOffsetChange = { savedChipScrollPx = it },
+                    sharedPillX = libraryPillX,
+                    sharedPillWidth = libraryPillWidth,
                     onToggleInlineSearch = onToggleInlineSearch,
                     onInlineSearchQueryChange = { inlineSearchQuery = it },
                     onCloseInlineSearch = onCloseInlineSearch,
@@ -762,11 +770,21 @@ fun LibraryScreen(
                 AnimatedContent(
                     targetState = effectiveActiveFilter,
                     transitionSpec = {
-                        (fadeIn(animationSpec = MupaMotion.standardTween(200)) +
-                            scaleIn(
-                                initialScale = 0.985f,
-                                animationSpec = MupaMotion.emphasizedTween(220),
-                            )) togetherWith fadeOut(animationSpec = MupaMotion.standardTween(140))
+                        val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                        (slideInHorizontally(
+                            animationSpec = MupaMotion.spatialDefaultSpring(),
+                            initialOffsetX = { (it * 0.06f * dir).toInt() },
+                        ) + fadeIn(
+                            animationSpec = MupaMotion.effectsDefaultSpring(),
+                        ) + scaleIn(
+                            initialScale = 0.985f,
+                            animationSpec = MupaMotion.spatialDefaultSpring(),
+                        )) togetherWith (slideOutHorizontally(
+                            animationSpec = MupaMotion.spatialDefaultSpring(),
+                            targetOffsetX = { (-it * 0.04f * dir).toInt() },
+                        ) + fadeOut(
+                            animationSpec = MupaMotion.effectsFastSpring(),
+                        ))
                     },
                     label = "library_filter_crossfade",
                     modifier = Modifier.fillMaxSize(),

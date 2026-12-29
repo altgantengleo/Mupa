@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.Canvas
@@ -360,16 +361,22 @@ fun MupaActiveTrackMicroEq(
 }
 
 /**
- * Modifier tekan taktil critically-damped (1.0 -> 0.97) tanpa layout pass.
+ * Modifier tekan taktil Silky Liquid Spring (tanpa layout pass, 120Hz graphicsLayer):
+ * Menekan cepat & memantul elastis halus saat dilepas; otomatis ringan di Mode Performa.
  */
 fun Modifier.mupaTactilePress(
     interactionSource: MutableInteractionSource,
-    pressedScale: Float = 0.97f,
+    pressedScale: Float = 0.962f,
 ): Modifier = composed {
+    val perfMode = com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance.current.isPerformanceMode
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
-        animationSpec = MupaMotion.standardTween(110),
+        animationSpec = when {
+            perfMode -> MupaMotion.standardTween(90)
+            pressed -> spring(dampingRatio = 0.82f, stiffness = 780f)
+            else -> spring(dampingRatio = 0.66f, stiffness = 500f)
+        },
         label = "tactilePress",
     )
     graphicsLayer {
@@ -379,12 +386,12 @@ fun Modifier.mupaTactilePress(
 }
 
 /**
- * Mupa v3.8.0 — 3D Spatial Press Tilt (terinspirasi Mochy v10 Press3D, 0 overshoot):
+ * Mupa v8.3 — 3D Spatial Press Tilt berbasis Silky Spatial Spring:
  * Memiringkan kartu/tombol halus (maks ±6°) ke arah titik sentuh jari.
  */
 fun Modifier.mupaPress3D(
     maxTiltDeg: Float = 6f,
-    pressedScale: Float = 0.975f,
+    pressedScale: Float = 0.972f,
 ): Modifier = composed {
     var size by remember { mutableStateOf(IntSize.Zero) }
     var targetTiltX by remember { mutableStateOf(0f) }
@@ -393,17 +400,17 @@ fun Modifier.mupaPress3D(
 
     val tiltX by animateFloatAsState(
         targetValue = targetTiltX,
-        animationSpec = tween(140, easing = EditorialKineticEase),
+        animationSpec = MupaMotion.spatialFastSpring(),
         label = "tilt3dX",
     )
     val tiltY by animateFloatAsState(
         targetValue = targetTiltY,
-        animationSpec = tween(140, easing = EditorialKineticEase),
+        animationSpec = MupaMotion.spatialFastSpring(),
         label = "tilt3dY",
     )
     val scale by animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
-        animationSpec = tween(130, easing = EditorialKineticEase),
+        animationSpec = MupaMotion.spatialFastSpring(),
         label = "tilt3dScale",
     )
     val density = LocalDensity.current.density

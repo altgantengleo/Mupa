@@ -619,6 +619,10 @@ internal fun HomeEdgeToEdgeHeroCarousel(
     val extractedPalettes = remember { mutableStateMapOf<String, UltraDynamicPalette>() }
     val heroScope = rememberCoroutineScope()
     val heroWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }.coerceAtLeast(1f)
+    val heroHeightPx = with(density) { heroHeight.toPx() }.coerceAtLeast(1f)
+    val heroControlsCollapseStartPx = (heroHeightPx * 0.22f).coerceAtLeast(1f)
+    val heroControlsCollapseSpanPx = (heroHeightPx * 0.38f).coerceAtLeast(1f)
+    val heroTopBarCollapseSpanPx = (heroHeightPx * 0.24f).coerceAtLeast(1f)
 
     // Tetangga antrean untuk live preview sampul saat Hero digeser kiri (Next) / kanan (Prev)
     val nextHeroTrack = remember(continueQueue, continueIndex) {
@@ -1126,10 +1130,21 @@ internal fun HomeEdgeToEdgeHeroCarousel(
         // Lapisan kontrol overlay Hero dengan LocalMupaBackdropState -> heroBackdrop (AGSL Liquid / Crystal / Solid nyata!)
         CompositionLocalProvider(LocalMupaBackdropState provides heroBackdrop) {
             // Konten kiri-bawah Hero: sapaan, kicker berjarak, judul 32/36 Bold, subjudul 14, Putar + Racik ulang kaca nyata
+            // v8.3 Smart Scroll-Collapse: meluruh halus (fade + micro-scale + lift) sebelum menyentuh status bar
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
+                    .graphicsLayer {
+                        val scrollPx = scrollOffsetProvider().coerceAtLeast(0f)
+                        val p = ((scrollPx - heroControlsCollapseStartPx) / heroControlsCollapseSpanPx).coerceIn(0f, 1f)
+                        val eased = p * p * (3f - 2f * p)
+                        alpha = 1f - eased
+                        val s = 1f - eased * 0.055f
+                        scaleX = s
+                        scaleY = s
+                        translationY = -eased * 18f
+                    }
                     .padding(
                         start = MupaSpacing.ScreenHorizontal,
                         end = MupaSpacing.ScreenHorizontal,
@@ -1250,6 +1265,13 @@ internal fun HomeEdgeToEdgeHeroCarousel(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
+                    .graphicsLayer {
+                        val scrollPx = scrollOffsetProvider().coerceAtLeast(0f)
+                        val p = (scrollPx / heroTopBarCollapseSpanPx).coerceIn(0f, 1f)
+                        val eased = p * p * (3f - 2f * p)
+                        alpha = 1f - eased
+                        translationY = -eased * 12f
+                    }
                     .padding(
                         start = MupaSpacing.ScreenHorizontal,
                         end = MupaSpacing.ScreenHorizontal,
@@ -1273,6 +1295,11 @@ internal fun HomeEdgeToEdgeHeroCarousel(
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
+                    .graphicsLayer {
+                        val scrollPx = scrollOffsetProvider().coerceAtLeast(0f)
+                        val p = ((scrollPx - heroControlsCollapseStartPx) / heroControlsCollapseSpanPx).coerceIn(0f, 1f)
+                        alpha = 1f - p * p * (3f - 2f * p)
+                    }
                     .padding(end = MupaSpacing.ScreenHorizontal, bottom = 32.dp)
                     .testTag("mupa_hero_dots"),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
