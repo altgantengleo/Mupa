@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Folder
@@ -240,6 +241,7 @@ fun AccountScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var showEditProfileDialog by remember { mutableStateOf(false) }
+    var showConfirmRemoveAvatar by remember { mutableStateOf(false) }
     var showMupaWrappedStory by remember { mutableStateOf(false) }
     var activeStatSheet by remember { mutableStateOf<AccountStatSheetType?>(null) }
     var draftName by remember(preferences.profileDisplayName) { mutableStateOf(preferences.profileDisplayName) }
@@ -367,8 +369,8 @@ fun AccountScreen(
                             )
                             if (avatarFile != null) {
                                 MupaTextButton(
-                                    text = mupaTr(id = "Hapus Foto (Pakai Monogram)", en = "Remove Photo (Use Monogram)", zh = "移除照片（使用字母头像）"),
-                                    onClick = onClearProfileAvatar,
+                                    text = mupaTr(id = "Hapus Foto", en = "Remove Photo", zh = "移除头像"),
+                                    onClick = { showConfirmRemoveAvatar = true },
                                 )
                             }
                         }
@@ -425,6 +427,114 @@ fun AccountScreen(
                 MupaTextButton(text = mupaTr(id = "Batal", en = "Cancel", zh = "取消"), onClick = { showEditProfileDialog = false })
             },
         )
+    }
+
+    if (showConfirmRemoveAvatar) {
+        val isOled = com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance.current.isOledMode
+        val cardBg = if (isOled) Color(0xFF0E1118) else Color(0xFF151924)
+        val dangerColor = Color(0xFFE5484D)
+        val cancelInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        val deleteInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showConfirmRemoveAvatar = false },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(cardBg)
+                    .padding(horizontal = 22.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(dangerColor.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = dangerColor,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Text(
+                    text = mupaTr(
+                        id = "Yakin hapus foto?",
+                        en = "Remove profile photo?",
+                        zh = "确定移除头像？",
+                    ),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                Text(
+                    text = mupaTr(
+                        id = "Foto profil akan dihapus dan kembali menggunakan monogram inisialmu.",
+                        en = "Your profile photo will be removed and reverted to your initial monogram.",
+                        zh = "当前头像将被移除并恢复为你的字母徽标。",
+                    ),
+                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .mupaTactilePress(cancelInteraction, pressedScale = 0.96f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(mupaAppleTonalFill(strong = true))
+                            .clickable(
+                                interactionSource = cancelInteraction,
+                                indication = androidx.compose.foundation.LocalIndication.current,
+                                onClick = { showConfirmRemoveAvatar = false },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = mupaTr(id = "Batal", en = "Cancel", zh = "取消"),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .mupaTactilePress(deleteInteraction, pressedScale = 0.96f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(dangerColor)
+                            .clickable(
+                                interactionSource = deleteInteraction,
+                                indication = androidx.compose.foundation.LocalIndication.current,
+                                onClick = {
+                                    showConfirmRemoveAvatar = false
+                                    onClearProfileAvatar()
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = mupaTr(id = "Hapus", en = "Remove", zh = "移除"),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                        )
+                    }
+                }
+            }
+        }
     }
 
     LazyColumn(

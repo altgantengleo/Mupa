@@ -419,14 +419,14 @@ fun MupaWrappedStoryDialog(
                             isPaused = false
                             val dx = dragOffsetX.value
                             scope.launch {
-                                dragOffsetX.animateTo(0f, tween(220, easing = EditorialEase))
+                                dragOffsetX.animateTo(0f, MupaMotion.spatialFastSpring())
                             }
                             if (dx <= -68f) nextBeat()
                             else if (dx >= 68f) prevBeat()
                         },
                         onDragCancel = {
                             isPaused = false
-                            scope.launch { dragOffsetX.animateTo(0f, tween(180)) }
+                            scope.launch { dragOffsetX.animateTo(0f, MupaMotion.spatialFastSpring()) }
                         },
                     )
                 }
@@ -503,20 +503,28 @@ fun MupaWrappedStoryDialog(
                         ),
                         color = EditorialMuted,
                     )
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(34.dp),
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .clickable(onClick = onDismiss),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Tutup Kilas Balik",
+                            contentDescription = com.xeno.mupa.core.designsystem.theme.mupaTr(
+                                id = "Tutup Kilas Balik",
+                                en = "Close Replay",
+                                zh = "关闭年度回顾",
+                            ),
                             tint = EditorialCream,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
 
-                // 3. Choreographed Editorial Beat Body
+                // 3. Choreographed Editorial Beat Body (v8.3.0 Silky Spatial Spring directional glide)
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -526,7 +534,18 @@ fun MupaWrappedStoryDialog(
                     AnimatedContent(
                         targetState = currentBeat,
                         transitionSpec = {
-                            fadeIn(tween(240)) togetherWith fadeOut(tween(180))
+                            val dir = if (targetState >= initialState) 1 else -1
+                            (androidx.compose.animation.slideInHorizontally(
+                                animationSpec = MupaMotion.spatialDefaultSpring(),
+                                initialOffsetX = { (it * 0.08f * dir).toInt() },
+                            ) + fadeIn(
+                                animationSpec = MupaMotion.effectsDefaultSpring(),
+                            )) togetherWith (androidx.compose.animation.slideOutHorizontally(
+                                animationSpec = MupaMotion.spatialDefaultSpring(),
+                                targetOffsetX = { (-it * 0.05f * dir).toInt() },
+                            ) + fadeOut(
+                                animationSpec = MupaMotion.effectsFastSpring(),
+                            ))
                         },
                         label = "wrappedEditorialBeat",
                     ) { beat ->
@@ -620,7 +639,7 @@ fun MupaWrappedStoryDialog(
                     }
                 }
 
-                // 4. Live Soundtrack Strip di bagian bawah (menampilkan lagu pembuka yang sedang diputar)
+                // 4. Live Soundtrack Strip Soft Glass borderless di bagian bawah
                 val playingTrack = activeSoundtrack
                 if (playingTrack != null) {
                     Spacer(modifier = Modifier.height(8.dp))
@@ -628,9 +647,8 @@ fun MupaWrappedStoryDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(MupaRadii.Pill)
-                            .background(Color.White.copy(alpha = 0.06f))
-                            .border(1.dp, Color.White.copy(alpha = 0.10f), MupaRadii.Pill)
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {

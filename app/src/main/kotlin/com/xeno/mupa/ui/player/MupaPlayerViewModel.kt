@@ -1971,10 +1971,17 @@ class MupaPlayerViewModel @Inject constructor(
         val state = _uiState.value
         if (index !in state.queue.indices) return
         val track = state.queue[index].withFavoriteStatus()
+        val delta = index - state.currentIndex
+        val updatedManualCount = when {
+            delta > 0 -> (state.manualQueueCount - delta).coerceAtLeast(0)
+            delta < 0 -> 0
+            else -> state.manualQueueCount
+        }
         _uiState.update {
             it.copy(
                 currentIndex = index,
                 currentTrack = track,
+                manualQueueCount = updatedManualCount,
                 positionMs = 0L,
                 bufferedPositionMs = 0L,
                 durationMs = track.durationMs.coerceAtLeast(0L),

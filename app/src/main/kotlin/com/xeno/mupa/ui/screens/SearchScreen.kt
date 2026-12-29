@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.xeno.mupa.ui.screens
 
 import android.Manifest
@@ -45,6 +47,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -845,18 +848,29 @@ private fun SearchMainResultsView(
                             contentType = { _, _ -> "recent_track" },
                         ) { idx, recentTrack ->
                             val disp = TrackDisplayRules.formatTrack(recentTrack, stripArtistName)
-                            Column(modifier = Modifier.fillMaxWidth()) {
+                            val rowHaptics = com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics.current
+                            com.xeno.mupa.core.designsystem.component.MupaSwipeToQueueRow(
+                                onSwipePlayNext = { onPlayNext(recentTrack) },
+                                onSwipeAddToQueue = { onAddToQueue(recentTrack) },
+                            ) { swipeMod ->
+                            Column(modifier = swipeMod.fillMaxWidth()) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            if (onPlayFromSearch != null) {
-                                                onPlayFromSearch(recentTrack)
-                                            } else {
-                                                onPlayTrack(listOf(recentTrack), 0)
-                                            }
-                                        }
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (onPlayFromSearch != null) {
+                                                    onPlayFromSearch(recentTrack)
+                                                } else {
+                                                    onPlayTrack(listOf(recentTrack), 0)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                rowHaptics.tick()
+                                                onTrackMore(recentTrack)
+                                            },
+                                        )
                                         .padding(vertical = 8.dp, horizontal = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -933,6 +947,7 @@ private fun SearchMainResultsView(
                                 if (idx < recentTracksToShow.lastIndex) {
                                     MupaHairlineDivider(startIndent = 60.dp)
                                 }
+                            }
                             }
                         }
                     }

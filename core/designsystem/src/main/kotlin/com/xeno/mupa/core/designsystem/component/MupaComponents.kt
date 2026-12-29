@@ -367,6 +367,7 @@ fun MupaCoverCard(
  * - Cover 48dp radius 8–10dp (borderless), 2 baris teks, durasi angka tabular, opsional hairline inset 0.5dp.
  * - Baris yang sedang diputar: judul aksen + indikator batang animasi sederhana (tanpa overshoot).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MupaTrackRow(
     title: String,
@@ -383,6 +384,7 @@ fun MupaTrackRow(
     artworkShape: Shape = MupaAppleCleanTokens.RowArtworkShape,
 ) {
     val hasSwipeActions = onSwipePlayNext != null || onSwipeAddToQueue != null
+    val rowHaptics = LocalMupaHaptics.current
     val rowContent: @Composable (Modifier) -> Unit = { rowModifier ->
         val rowInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
         Column(modifier = rowModifier.fillMaxWidth()) {
@@ -392,10 +394,16 @@ fun MupaTrackRow(
                     .heightIn(min = 62.dp)
                     .mupaTactilePress(rowInteraction, pressedScale = 0.985f)
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable(
+                    .combinedClickable(
                         interactionSource = rowInteraction,
                         indication = androidx.compose.foundation.LocalIndication.current,
                         onClick = onClick,
+                        onLongClick = onMoreClick?.let { cb ->
+                            {
+                                rowHaptics.tick()
+                                cb()
+                            }
+                        },
                     )
                     .padding(horizontal = 4.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -473,6 +481,29 @@ fun MupaTrackRow(
         return
     }
 
+    MupaSwipeToQueueRow(
+        onSwipePlayNext = onSwipePlayNext,
+        onSwipeAddToQueue = onSwipeAddToQueue,
+        modifier = modifier,
+        content = rowContent,
+    )
+}
+
+/**
+ * Container geser 120 Hz reusable (geser kanan = Putar Berikutnya, geser kiri = Tambah ke Antrean)
+ * untuk `MupaTrackRow` & baris riwayat pencarian.
+ */
+@Composable
+fun MupaSwipeToQueueRow(
+    onSwipePlayNext: (() -> Unit)? = null,
+    onSwipeAddToQueue: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    content: @Composable (Modifier) -> Unit,
+) {
+    if (onSwipePlayNext == null && onSwipeAddToQueue == null) {
+        content(modifier)
+        return
+    }
     // v6.3.0 Swipe-to-Queue 120 Hz: geser kanan = Putar Berikutnya, geser kiri = Tambah ke Antrean (0 overshoot)
     val swipeScope = androidx.compose.runtime.rememberCoroutineScope()
     val haptics = LocalMupaHaptics.current
@@ -536,7 +567,7 @@ fun MupaTrackRow(
             }
         }
 
-        rowContent(
+        content(
             Modifier
                 .graphicsLayer { translationX = swipeOffset.value }
                 .pointerInput(Unit) {

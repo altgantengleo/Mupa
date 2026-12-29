@@ -128,6 +128,8 @@ internal fun LibraryCategoryDetailList(
     onPlayTrack: (List<Track>, Int) -> Unit,
     onPlayShuffled: ((List<Track>, QueueSource) -> Unit)? = null,
     onTrackMore: (Track) -> Unit = {},
+    onPlayNext: (Track) -> Unit = {},
+    onAddToQueue: (Track) -> Unit = {},
     onRemoveFavoritesBatch: (Set<String>) -> Unit = {},
     onAddTracksToPlaylist: (String, List<Track>) -> Unit = { _, _ -> },
     onDownloadTracks: (List<Track>) -> Unit = {},
@@ -606,6 +608,8 @@ internal fun LibraryCategoryDetailList(
                             showHairlineDivider = index < tracks.lastIndex,
                             onClick = { onPlayTrack(tracks, index) },
                             onMoreClick = { onTrackMore(track) },
+                            onSwipePlayNext = { onPlayNext(track) },
+                            onSwipeAddToQueue = { onAddToQueue(track) },
                         )
                     }
                 }
@@ -634,6 +638,8 @@ internal fun LibraryPlaylistDetailView(
     onDownloadAll: () -> Unit,
     onTogglePin: () -> Unit = {},
     onRenamePlaylist: (String) -> Unit = {},
+    onPlayNext: (Track) -> Unit = {},
+    onAddToQueue: (Track) -> Unit = {},
     onPickCustomCover: () -> Unit = {},
     onMoveTrack: (Int, Int) -> Unit = { _, _ -> },
     onDeletePlaylist: () -> Unit,
@@ -1073,6 +1079,8 @@ internal fun LibraryPlaylistDetailView(
                         showHairlineDivider = idx < playlist.tracks.lastIndex,
                         onClick = { onPlayTrack(playlist.tracks, idx) },
                         onMoreClick = if (isReorderMode) null else ({ onTrackMore(tr) }),
+                        onSwipePlayNext = if (isReorderMode) null else ({ onPlayNext(tr) }),
+                        onSwipeAddToQueue = if (isReorderMode) null else ({ onAddToQueue(tr) }),
                         modifier = Modifier.weight(1f),
                     )
                     if (isReorderMode) {

@@ -583,6 +583,8 @@ fun LibraryScreen(
                 onPlayTrack = onPlayTrack,
                 onPlayShuffled = onPlayShuffled,
                 onTrackMore = { contextTrack = it },
+                onPlayNext = onPlayNext,
+                onAddToQueue = onAddToQueue,
                 modifier = Modifier.fillMaxSize(),
             )
         } else if (openCategory != null) {
@@ -597,6 +599,8 @@ fun LibraryScreen(
                 onPlayTrack = onPlayTrack,
                 onPlayShuffled = onPlayShuffled,
                 onTrackMore = { contextTrack = it },
+                onPlayNext = onPlayNext,
+                onAddToQueue = onAddToQueue,
                 onRemoveFavoritesBatch = onRemoveFavoritesBatch,
                 onAddTracksToPlaylist = onAddTracksToPlaylist,
                 onDownloadTracks = onDownloadTracks,
