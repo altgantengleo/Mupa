@@ -81,6 +81,7 @@ class MupaPlaybackRecoveryPolicy(
         var totalRetries: Int = 0,
         var watchdogRescues: Int = 0,
         var signalRetries: Int = 0,
+        var resumedAfterOutage: Boolean = false,
         val classRetries: MutableMap<FailureClass, Int> = mutableMapOf(),
     )
 
@@ -314,7 +315,10 @@ class MupaPlaybackRecoveryPolicy(
             return RecoveryAction.FailoverRateLimited(cooldownMs = clampedSec * 1_000L + jitterMs)
         }
 
-        val isSignalFailure = isSignalFailure(failureClass)
+        // Lagu yang sudah berbunyi sebelum jaringan putus terbukti tersedia. Tepat setelah pulih (mis. seluler lalu
+        // pindah ke Wi-Fi) penyedia bisa menjawab "tidak tersedia" sesaat: tunggu, jangan langsung menyerah.
+        val isSignalFailure = isSignalFailure(failureClass) ||
+            (failureClass == FailureClass.OTHER && state.resumedAfterOutage && bytesPlayed > 0L)
         if (state.totalRetries >= MAX_RETRY_PER_SONG) {
             if (isSignalFailure) return waitForSignalLocked(trackId, state)
             disarmNetworkWaitLocked()
@@ -572,6 +576,7 @@ class MupaPlaybackRecoveryPolicy(
     ): Boolean = synchronized(lock) {
         if (!awaitingNetworkRecovery) return false
         val shouldResume = playWhenReady && !isSuppressed
+        if (shouldResume) awaitingNetworkTrackId?.let { getOrCreateStateLocked(it).resumedAfterOutage = true }
         awaitingNetworkRecovery = false
         awaitingNetworkTrackId = null
         shouldResume
