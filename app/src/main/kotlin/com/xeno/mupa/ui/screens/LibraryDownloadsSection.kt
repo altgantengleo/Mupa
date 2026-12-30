@@ -38,6 +38,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +74,7 @@ import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.QueueSource
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
+import com.xeno.mupa.data.offline.DownloadStatus
 import com.xeno.mupa.data.lyrics.LyricsRepository
 import com.xeno.mupa.data.offline.OfflineArtistBucket
 import com.xeno.mupa.data.playlists.AutoOfflinePlaylistPrefs
@@ -97,6 +99,7 @@ internal fun LazyListScope.libraryDownloadsItems(
     onPlayShuffled: ((List<Track>, QueueSource) -> Unit)?,
     onDownloadMissingOfflineLyrics: (List<Track>) -> Unit,
     onCancelDownload: (String) -> Unit,
+    onToggleDownloadsPaused: (resume: Boolean) -> Unit,
     onRetryFailedDownloads: () -> Unit,
     onDismissFailedDownloads: () -> Unit,
     onPlayNext: (Track) -> Unit,
@@ -412,20 +415,44 @@ internal fun LazyListScope.libraryDownloadsItems(
         // Sedang Mengunduh (Live Progress per lagu + tombol Batal)
         if (uiState.activeDownloads.isNotEmpty()) {
             item(key = "lib_downloads_active_hdr") {
-                Text(
-                    text = mupaTr(
-                        id = "Sedang Mengunduh (${uiState.activeDownloads.size})",
-                        en = "Downloading (${uiState.activeDownloads.size})",
-                        zh = "正在下载 (${uiState.activeDownloads.size})",
-                    ),
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                val count = uiState.activeDownloads.size
+                val headerStatus = uiState.activeDownloads.first().status
+                val needsResume = headerStatus == DownloadStatus.PAUSED || headerStatus == DownloadStatus.WAITING_WIFI
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = when (headerStatus) {
+                            DownloadStatus.PAUSED, DownloadStatus.WAITING_WIFI, DownloadStatus.WAITING_NETWORK ->
+                                "${downloadStatusLabel(headerStatus)} ($count)"
+                            else -> mupaTr(
+                                id = "Sedang Mengunduh ($count)",
+                                en = "Downloading ($count)",
+                                zh = "正在下载 ($count)",
+                            )
+                        },
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    MupaTextButton(
+                        text = when {
+                            headerStatus == DownloadStatus.WAITING_WIFI ->
+                                mupaTr(id = "Pakai data seluler", en = "Use mobile data", zh = "使用移动数据")
+                            needsResume -> mupaTr(id = "Lanjut semua", en = "Resume all", zh = "全部继续")
+                            else -> mupaTr(id = "Jeda semua", en = "Pause all", zh = "全部暂停")
+                        },
+                        accent = needsResume,
+                        onClick = { onToggleDownloadsPaused(needsResume) },
+                    )
+                }
             }
             items(
                 items = uiState.activeDownloads,
                 key = { "dl_act_${it.track.id}" },
             ) { item ->
+                val isDownloading = item.status == DownloadStatus.DOWNLOADING
                 val pct = (item.progress * 100f).toInt().coerceIn(1, 99)
                 MupaAppleTonalSurface(
                     shape = RoundedCornerShape(14.dp),
@@ -458,20 +485,26 @@ internal fun LazyListScope.libraryDownloadsItems(
                                     modifier = Modifier.weight(1f),
                                 )
                                 Text(
-                                    text = "$pct%",
+                                    text = if (isDownloading) "$pct%" else downloadStatusLabel(item.status),
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontWeight = FontWeight.Bold,
                                         fontFeatureSettings = TABULAR_NUMS_FEATURE,
                                     ),
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = if (isDownloading) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                 )
                             }
-                            LinearProgressIndicator(
-                                progress = { item.progress.coerceIn(0.03f, 0.99f) },
-                                color = MaterialTheme.colorScheme.primary,
-                                trackColor = mupaAppleTonalFill(strong = true),
-                                modifier = Modifier.fillMaxWidth().height(5.dp).clip(MupaRadii.Pill),
-                            )
+                            if (isDownloading) {
+                                LinearProgressIndicator(
+                                    progress = { item.progress.coerceIn(0.03f, 0.99f) },
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = mupaAppleTonalFill(strong = true),
+                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(MupaRadii.Pill),
+                                )
+                            }
                         }
                         IconButton(
                             onClick = { onCancelDownload(item.track.id) },
@@ -507,9 +540,9 @@ internal fun LazyListScope.libraryDownloadsItems(
                 ) {
                     Text(
                         text = mupaTr(
-                            id = "${uiState.failedDownloads.size} unduhan gagal karena jaringan",
-                            en = "${uiState.failedDownloads.size} downloads failed due to network",
-                            zh = "${uiState.failedDownloads.size} 项下载因网络问题失败",
+                            id = "${uiState.failedDownloads.size} unduhan gagal",
+                            en = "${uiState.failedDownloads.size} downloads failed",
+                            zh = "${uiState.failedDownloads.size} 项下载失败",
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MupaPalette.OnErrorContainer,
@@ -895,4 +928,13 @@ internal fun LazyListScope.libraryDownloadsItems(
             }
         }
     }
+}
+
+@Composable
+private fun downloadStatusLabel(status: DownloadStatus): String = when (status) {
+    DownloadStatus.DOWNLOADING -> mupaTr(id = "Mengunduh", en = "Downloading", zh = "正在下载")
+    DownloadStatus.WAITING -> mupaTr(id = "Menunggu", en = "Waiting", zh = "等待中")
+    DownloadStatus.WAITING_WIFI -> mupaTr(id = "Menunggu Wi-Fi", en = "Waiting for Wi-Fi", zh = "等待 Wi-Fi")
+    DownloadStatus.WAITING_NETWORK -> mupaTr(id = "Menunggu jaringan", en = "Waiting for network", zh = "等待网络")
+    DownloadStatus.PAUSED -> mupaTr(id = "Dijeda", en = "Paused", zh = "已暂停")
 }

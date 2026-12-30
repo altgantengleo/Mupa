@@ -1,10 +1,17 @@
 package com.xeno.mupa.ui.player
 
+import com.xeno.mupa.ui.screens.settings.signedDb
+import com.xeno.mupa.ui.screens.settings.LabSlider
+import com.xeno.mupa.ui.screens.settings.LabSegments
+import com.xeno.mupa.ui.screens.settings.LabPanel
+import com.xeno.mupa.ui.screens.settings.EqGraph
+import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
+import androidx.compose.ui.layout.layout
+import androidx.compose.material3.Switch
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -32,15 +39,12 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -170,15 +174,15 @@ fun MupaEqualizerOverlay(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = mupaTr(id = "Equalizer 5-Band", en = "5-Band Equalizer", zh = "5段均衡器"),
-                    style = MaterialTheme.typography.titleLarge,
+                    text = mupaTr(id = "Equalizer", en = "Equalizer", zh = "均衡器"),
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     text = mupaTr(
-                        id = "Preset: $presetLabel · Profil: $profileLabel",
-                        en = "Preset: $presetLabel · Profile: $profileLabel",
-                        zh = "预设：$presetLabel · 配置：$profileLabel",
+                        id = "$presetLabel, untuk $profileLabel",
+                        en = "$presetLabel, for $profileLabel",
+                        zh = "$presetLabel，用于 $profileLabel",
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -193,212 +197,86 @@ fun MupaEqualizerOverlay(
             }
         }
 
-        FlowRow(
+        val haptics = LocalMupaHaptics.current
+        EqGraph(gainsDb = bandGainsDb, subBassDb = subBassPunchDb, height = 264.dp, onGainChange = onBandGainChange)
+
+        // Digulir sampai tepi layar; padding halaman dikembalikan di dalam baris.
+        Row(
+            modifier = Modifier
+                .layout { measurable, constraints ->
+                    val bleed = 20.dp.roundToPx()
+                    val placeable = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + bleed * 2))
+                    layout(constraints.maxWidth, placeable.height) { placeable.place(-bleed, 0) }
+                }
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            FilterChip(
-                selected = isPerSongTuningEnabled,
-                onClick = onTogglePerSongTuning,
-                label = {
-                    Text(
-                        if (isPerSongTuningEnabled) {
-                            mupaTr(id = "Khusus Lagu Ini · Aktif", en = "This Song · On", zh = "仅当前歌曲 · 开启")
-                        } else {
-                            mupaTr(id = "Khusus Lagu Ini", en = "This Song", zh = "仅当前歌曲")
-                        },
-                    )
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-                    selectedLabelColor = MaterialTheme.colorScheme.primary,
-                ),
-            )
-            val eqHaptics = LocalMupaHaptics.current
             EqPreset.entries.filter { it != EqPreset.CUSTOM }.forEach { preset ->
-                FilterChip(
+                MupaAppleTonalPill(
+                    label = preset.label,
                     selected = activePreset == preset,
                     onClick = {
-                        eqHaptics.click()
+                        haptics.click()
                         onSelectPreset(preset)
                     },
-                    label = { Text(preset.label) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedLabelColor = MupaPalette.LogoCharcoal,
-                    ),
                 )
             }
         }
 
-        FiveBandEqualizerProcessor.BAND_LABELS.forEachIndexed { index, label ->
-            val gain = bandGainsDb.getOrElse(index) { 0f }
-            val rounded = gain.roundToInt()
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
+        LabPanel {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f)) {
                     Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge,
+                        mupaTr(id = "Khusus lagu ini", en = "This song only", zh = "仅当前歌曲"),
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "${if (rounded > 0) "+" else ""}$rounded dB",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (rounded != 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                val bandHaptics = LocalMupaHaptics.current
-                Slider(
-                    value = gain,
-                    onValueChange = { value ->
-                        val next = value.roundToInt().toFloat()
-                        if (next != gain) {
-                            if (next == 0f) bandHaptics.confirm() else bandHaptics.tick()
-                            onBandGainChange(index, next)
-                        }
-                    },
-                    valueRange = FiveBandEqualizerProcessor.MIN_GAIN_DB..FiveBandEqualizerProcessor.MAX_GAIN_DB,
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-
-        // Sub-Bass Punch (45 Hz — khusus Phonk, Montagem, Hardtekk; tersimpan per perangkat)
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            val sbRound = subBassPunchDb.roundToInt()
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text(
-                        text = mupaTr(
-                            id = "Sub-Bass Punch (45 Hz)",
-                            en = "Sub-Bass Punch (45 Hz)",
-                            zh = "超低音冲击 (45 Hz)",
-                        ),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = mupaTr(
-                            id = "Tersimpan otomatis untuk $profileLabel",
-                            en = "Auto-saved for $profileLabel",
-                            zh = "已为 $profileLabel 自动保存",
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
+                        mupaTr(id = "Pengaturan ini hanya dipakai untuk lagu yang diputar", en = "Keep these settings for the current song", zh = "这些设置只用于正在播放的歌曲"),
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Text(
-                    text = if (sbRound > 0) "+$sbRound dB" else "0 dB",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (sbRound > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Switch(checked = isPerSongTuningEnabled, onCheckedChange = { onTogglePerSongTuning() })
             }
-            val subBassHaptics = LocalMupaHaptics.current
-            Slider(
+        }
+
+        LabPanel {
+            LabSlider(
+                label = mupaTr(id = "Sub-bass 45 Hz", en = "Sub-bass 45 Hz", zh = "超低音 45 Hz"),
+                valueText = "${signedDb(subBassPunchDb)} dB",
                 value = subBassPunchDb,
-                onValueChange = { raw ->
-                    val next = raw.roundToInt().toFloat().coerceIn(0f, FiveBandEqualizerProcessor.MAX_GAIN_DB)
+                range = 0f..FiveBandEqualizerProcessor.MAX_GAIN_DB,
+                onChange = { raw ->
+                    val next = raw.roundToInt().toFloat()
                     if (next != subBassPunchDb) {
-                        subBassHaptics.tick()
+                        haptics.tick()
                         onSubBassPunchChange(next)
                     }
                 },
-                valueRange = 0f..FiveBandEqualizerProcessor.MAX_GAIN_DB,
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                ),
-                modifier = Modifier.fillMaxWidth(),
             )
-        }
-
-        // Volume Boost 100% - 200% (Soft-Limiter Preamp)
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text(
-                        text = mupaTr(id = "Penguat Volume", en = "Volume Boost", zh = "音量增强"),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = if (volumeBoostPercent > 100) {
-                            mupaTr(
-                                id = "Limiter halus aktif · lebih lantang tanpa retak",
-                                en = "Smooth limiter on · louder without crackle",
-                                zh = "平滑限幅已开启 · 响亮不破音",
-                            )
-                        } else {
-                            mupaTr(
-                                id = "Normal (100% · tanpa penguatan)",
-                                en = "Normal (100% · no boost)",
-                                zh = "正常（100% · 无增益）",
-                            )
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(
-                    text = "$volumeBoostPercent%",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (volumeBoostPercent > 100) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            val boostHaptics = LocalMupaHaptics.current
-            Slider(
+            LabSlider(
+                label = mupaTr(id = "Penguat volume", en = "Volume boost", zh = "音量增强"),
+                valueText = "$volumeBoostPercent%",
                 value = volumeBoostPercent.toFloat(),
-                onValueChange = { raw ->
-                    val stepped = raw.roundToInt().coerceIn(
-                        FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT,
-                        FiveBandEqualizerProcessor.MAX_VOLUME_BOOST_PERCENT,
-                    )
-                    if (stepped != volumeBoostPercent) {
-                        if (stepped == FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT) {
-                            boostHaptics.confirm()
-                        } else if (stepped % 10 == 0) {
-                            boostHaptics.tick()
-                        }
-                        onVolumeBoostChange(stepped)
+                range = FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT.toFloat()..FiveBandEqualizerProcessor.MAX_VOLUME_BOOST_PERCENT.toFloat(),
+                onChange = { raw ->
+                    val next = raw.roundToInt()
+                    if (next != volumeBoostPercent) {
+                        if (next % 10 == 0) haptics.tick()
+                        onVolumeBoostChange(next)
                     }
                 },
-                valueRange = FiveBandEqualizerProcessor.MIN_VOLUME_BOOST_PERCENT.toFloat()..FiveBandEqualizerProcessor.MAX_VOLUME_BOOST_PERCENT.toFloat(),
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                ),
-                modifier = Modifier.fillMaxWidth(),
             )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                listOf(100, 125, 150, 175, 200).forEach { pct ->
-                    FilterChip(
-                        selected = volumeBoostPercent == pct,
-                        onClick = { onVolumeBoostChange(pct) },
-                        label = { Text("$pct%") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MupaPalette.LogoCharcoal,
-                        ),
-                    )
-                }
+            val steps = listOf(100, 125, 150, 175, 200)
+            LabSegments(steps.map { "$it%" }, steps.indexOf(volumeBoostPercent), { onVolumeBoostChange(steps[it]) })
+            if (volumeBoostPercent > 100) {
+                Text(
+                    mupaTr(id = "Limiter menjaga agar suara tidak pecah", en = "A limiter keeps the sound from breaking up", zh = "限制器可防止破音"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 
@@ -415,15 +293,7 @@ fun MupaEqualizerOverlay(
         }
         val isCustomSpeedOrPitch = kotlin.math.abs(draftSpeed - 1.0f) > 0.01f ||
             kotlin.math.abs(draftPitch - 1.0f) > 0.01f
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(MupaRadii.ArtworkMedium)
-                .background(MaterialTheme.colorScheme.surfaceContainer)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.ArtworkMedium)
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        LabPanel {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -436,7 +306,7 @@ fun MupaEqualizerOverlay(
                             en = "Speed & Pitch Studio",
                             zh = "倍速与音调工作室",
                         ),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
@@ -467,145 +337,62 @@ fun MupaEqualizerOverlay(
                 }
             }
 
-            val speedHaptics = LocalMupaHaptics.current
-            // 1 baris 4 preset simetris (Normal · Slowed · Dreamy · Nightcore)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                AudioSpeedPitchPreset.entries.forEach { preset ->
-                    val isSelected = kotlin.math.abs(draftSpeed - preset.speed) < 0.02f &&
-                        kotlin.math.abs(draftPitch - preset.pitch) < 0.02f
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(MupaRadii.Pill)
-                            .background(
-                                if (isSelected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            )
-                            .clickable {
-                                speedHaptics.confirm()
-                                draftSpeed = preset.speed
-                                draftPitch = preset.pitch
-                                onApplySpeedAndPitch(preset.speed, preset.pitch)
-                            }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = preset.label,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            ),
-                            color = if (isSelected) MupaPalette.LogoCharcoal else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                        )
+            val presets = AudioSpeedPitchPreset.entries
+            LabSegments(
+                options = presets.map { it.label },
+                selectedIndex = presets.indexOfFirst {
+                    kotlin.math.abs(draftSpeed - it.speed) < 0.02f && kotlin.math.abs(draftPitch - it.pitch) < 0.02f
+                },
+                onSelect = {
+                    haptics.confirm()
+                    draftSpeed = presets[it].speed
+                    draftPitch = presets[it].pitch
+                    onApplySpeedAndPitch(draftSpeed, draftPitch)
+                },
+            )
+            // Nilai sementara mengikuti jari; mesin audio baru diubah saat jari dilepas supaya tidak patah-patah.
+            LabSlider(
+                label = mupaTr(id = "Kecepatan", en = "Speed", zh = "倍速"),
+                valueText = String.format(java.util.Locale.US, "%.2f×", draftSpeed),
+                value = draftSpeed,
+                range = 0.50f..2.00f,
+                neutral = 1f,
+                onChange = { raw ->
+                    isDraggingSpeed = true
+                    val next = (raw * 20f).roundToInt() / 20f
+                    if (next != draftSpeed) {
+                        draftSpeed = next
+                        haptics.tick()
                     }
-                }
-            }
-
-            // Slider Kecepatan (120Hz draft lokal + coalescing 55ms -> instan & bebas stutter)
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = mupaTr(id = "Kecepatan", en = "Speed", zh = "倍速"),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = String.format(java.util.Locale.US, "%.2f×", draftSpeed),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (kotlin.math.abs(draftSpeed - 1.0f) > 0.01f) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                    )
-                }
-                Slider(
-                    value = draftSpeed.coerceIn(0.50f, 2.00f),
-                    onValueChange = { raw ->
-                        isDraggingSpeed = true
-                        val stepped = ((raw * 20f).roundToInt() / 20f).coerceIn(0.50f, 2.0f)
-                        if (stepped != draftSpeed) {
-                            draftSpeed = stepped
-                            if (stepped == 1.0f) speedHaptics.confirm() else speedHaptics.tick()
-                        }
-                    },
-                    onValueChangeFinished = {
-                        isDraggingSpeed = false
-                        onPlaybackSpeedChange(draftSpeed)
-                    },
-                    valueRange = 0.50f..2.00f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            // Slider Nada / Pitch (120Hz draft lokal + coalescing 55ms -> instan & bebas stutter)
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = mupaTr(id = "Nada (Pitch)", en = "Pitch", zh = "音调"),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = String.format(java.util.Locale.US, "%.2f×", draftPitch),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (kotlin.math.abs(draftPitch - 1.0f) > 0.01f) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                    )
-                }
-                Slider(
-                    value = draftPitch.coerceIn(0.75f, 1.25f),
-                    onValueChange = { raw ->
-                        isDraggingPitch = true
-                        val stepped = ((raw * 100f).roundToInt() / 100f).coerceIn(0.75f, 1.25f)
-                        if (kotlin.math.abs(stepped - draftPitch) >= 0.01f) {
-                            draftPitch = stepped
-                            if (kotlin.math.abs(stepped - 1.0f) < 0.01f) speedHaptics.confirm() else speedHaptics.tick()
-                        }
-                    },
-                    onValueChangeFinished = {
-                        isDraggingPitch = false
-                        onPlaybackPitchChange(draftPitch)
-                    },
-                    valueRange = 0.75f..1.25f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+                },
+                onFinished = {
+                    isDraggingSpeed = false
+                    onPlaybackSpeedChange(draftSpeed)
+                },
+            )
+            LabSlider(
+                label = mupaTr(id = "Nada", en = "Pitch", zh = "音调"),
+                valueText = String.format(java.util.Locale.US, "%.2f×", draftPitch),
+                value = draftPitch,
+                range = 0.75f..1.25f,
+                neutral = 1f,
+                onChange = { raw ->
+                    isDraggingPitch = true
+                    val next = (raw * 100f).roundToInt() / 100f
+                    if (next != draftPitch) {
+                        draftPitch = next
+                        haptics.tick()
+                    }
+                },
+                onFinished = {
+                    isDraggingPitch = false
+                    onPlaybackPitchChange(draftPitch)
+                },
+            )
         }
 
         // v3.8.0 — AutoEQ 9.000+ Profil Headphone / TWS / IEM (terintegrasi ke Per-Device Audio Profile)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(MupaRadii.Card)
-                .background(MaterialTheme.colorScheme.surfaceContainer)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Card)
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        LabPanel {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -623,7 +410,7 @@ fun MupaEqualizerOverlay(
                             en = "AutoEQ Headphones & TWS (9,000+)",
                             zh = "AutoEQ 耳机配置 (9,000+)",
                         ),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
@@ -680,9 +467,9 @@ fun MupaEqualizerOverlay(
                 placeholder = {
                     Text(
                         mupaTr(
-                            id = "mis. OPPO Enco Buds 3 Pro, Redmi Buds, WH-1000XM5...",
-                            en = "e.g. OPPO Enco Buds 3 Pro, Redmi Buds, WH-1000XM5...",
-                            zh = "例如 OPPO Enco Buds 3 Pro、Redmi Buds、WH-1000XM5...",
+                            id = "Contoh: WH-1000XM5",
+                            en = "Example: WH-1000XM5",
+                            zh = "例如：WH-1000XM5",
                         ),
                     )
                 },
@@ -741,22 +528,14 @@ fun MupaEqualizerOverlay(
 
         // v3.8.0 — Stats for Nerds & Active Bluetooth Codec
         val stats = MupaMediaSessionBridge.latestAudioStats
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(MupaRadii.Card)
-                .background(MaterialTheme.colorScheme.surfaceContainer)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Card)
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
+        LabPanel {
             Text(
                 text = mupaTr(
                     id = "Info Audio & Codec Aktif",
                     en = "Active Audio & Codec Info",
                     zh = "当前音频与编解码信息",
                 ),
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(

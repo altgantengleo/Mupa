@@ -1,30 +1,41 @@
 package com.xeno.mupa.ui.screens.settings
 
-import android.os.Build
+import kotlin.math.sin
+import kotlin.math.roundToInt
+import kotlin.math.PI
+import com.xeno.mupa.playback.fx.MupaReverbPreset
+import com.xeno.mupa.core.designsystem.theme.MupaAppLanguageState
+import com.xeno.mupa.core.designsystem.theme.LocalMupaStrings
+import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
+import com.xeno.mupa.core.designsystem.component.mupaTactilePress
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.material3.Switch
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -41,47 +52,25 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
-import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
-import com.xeno.mupa.core.designsystem.theme.LocalMupaLanguage
-import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
-import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
-import com.xeno.mupa.core.designsystem.theme.mupaText
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.playback.fx.MupaAudioFxConfig
 import com.xeno.mupa.playback.fx.MupaFxScenePreset
@@ -90,16 +79,14 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Audio Lab — Hub Audio tunggal (4 baris penuh vertikal ala Mochy v7.3.2):
- * 1. Equalizer (Big Card + panel mixer miring 3-knob aman di dalam batas kartu)
- * 2. Efek & Reverb (Big Card + outline italic "FX" proporsional bebas clipping/overflow!)
- * 3. Transisi & Pemutaran (Compact Card — gabungan lengkap Crossfade, Super Crossfade & kualitas)
- * 4. Signal Path (Compact Card — output aktif + diagnostik real-time)
+ * Audio Lab: suara yang sedang terdengar di atas, lalu suasana, efek, dan jalur suara di bawahnya.
+ * Semua gambar menampilkan keadaan sebenarnya; tidak ada yang sekadar hiasan.
  */
 @Composable
 internal fun AudioLabHubContent(
     eqPresetLabel: String,
     eqGainsDb: List<Float>,
+    eqSubBassDb: Float = 0f,
     audioFxConfig: MupaAudioFxConfig,
     crossfadeLabel: String,
     superCrossfadeEnabled: Boolean,
@@ -114,49 +101,17 @@ internal fun AudioLabHubContent(
     onOpenCrossfade: () -> Unit,
     onOpenSignalPath: () -> Unit,
     onApplyScene: (MupaFxScenePreset) -> Unit,
+    onUpdateConfig: (MupaAudioFxConfig) -> Unit = {},
     onCopyProfileFrom: (String) -> Unit = {},
     onResetActiveProfile: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val s = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current
-    val accent = MaterialTheme.colorScheme.primary
-    val eqActive = eqGainsDb.any { abs(it) > 0.25f } || !eqPresetLabel.equals("Flat", ignoreCase = true)
+    val s = LocalMupaStrings.current
+    val haptics = LocalMupaHaptics.current
+    val eqActive = eqSubBassDb > 0.25f || eqGainsDb.any { abs(it) > 0.25f }
     val fxActive = audioFxConfig.hasAnyEffectEnabled
-    val currentLang = LocalMupaLanguage.current
-    val fxStatus = remember(audioFxConfig, currentLang) { formatFxStatusShort(audioFxConfig) }
-    val transitionActive = crossfadeLabel != "Mati" || superCrossfadeEnabled
-    val speedChanged = abs(playbackSpeed - 1.0f) > 0.01f
-    val localizedCrossfade = when {
-        crossfadeLabel == "Mati" -> mupaTr(id = "Mati", en = "Off", zh = "关闭")
-        crossfadeLabel.endsWith(" dtk") -> {
-            val sec = crossfadeLabel.removeSuffix(" dtk")
-            mupaTr(id = "$sec dtk", en = "${sec}s", zh = "${sec}秒")
-        }
-        else -> crossfadeLabel
-    }
-    val transitionStatus = when {
-        superCrossfadeEnabled -> mupaTr(
-            id = "SUPER CROSSFADE · $crossfadeLabel · KUALITAS",
-            en = "SUPER CROSSFADE · $localizedCrossfade · QUALITY",
-            zh = "超级交叉淡入 · $localizedCrossfade · 音质",
-        ).uppercase(Locale.US)
-        transitionActive -> mupaTr(
-            id = "CROSSFADE $crossfadeLabel · KUALITAS",
-            en = "CROSSFADE $localizedCrossfade · QUALITY",
-            zh = "交叉淡入 $localizedCrossfade · 音质",
-        ).uppercase(Locale.US)
-        else -> mupaTr(
-            id = "CROSSFADE MATI · KUALITAS",
-            en = "CROSSFADE OFF · QUALITY",
-            zh = "交叉淡入关闭 · 音质",
-        )
-    }
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        // Banner memori profil perangkat aktif (TWS 1 ≠ TWS 2)
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ActiveDeviceProfileBanner(
             deviceLabel = outputRouteLabel,
             deviceKind = activeProfileKind,
@@ -167,108 +122,295 @@ internal fun AudioLabHubContent(
             onResetActiveProfile = onResetActiveProfile,
         )
 
-        // Quick Scene 1-tap strip — borderless tonal lembut iOS 26 dengan badge speed aktif
         Column(
-            modifier = Modifier
+            Modifier
                 .fillMaxWidth()
-                .audioLabTonalCard(cornerDp = 22.dp)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .clip(RoundedCornerShape(24.dp))
+                .background(mupaAppleTonalFill())
+                .clickable(role = Role.Button, onClick = onOpenEqualizer)
+                .testTag("audio_lab_equalizer"),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = mupaTr(id = "QUICK SCENE", en = "QUICK SCENE", zh = "快捷场景"),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 1.1.sp,
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(MupaRadii.Pill)
-                        .background(
-                            if (speedChanged) accent.copy(alpha = 0.20f)
-                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
-                        )
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        text = String.format(Locale.US, "%.2f×", playbackSpeed),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        color = if (speedChanged) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                MupaFxScenePreset.entries.forEach { scene ->
-                    val selected = if (scene == MupaFxScenePreset.OFF) {
-                        !fxActive
-                    } else {
-                        fxActive && audioFxConfig.activeSceneId == scene.id
-                    }
-                    MupaAppleTonalPill(
+            EqGraph(gainsDb = eqGainsDb, subBassDb = eqSubBassDb, height = 168.dp)
+            LabRow(
+                title = mupaTr(id = "Equalizer", en = "Equalizer", zh = "均衡器"),
+                detail = if (eqActive) eqPresetLabel else mupaTr(id = "Datar, suara asli lagu", en = "Flat, the original sound", zh = "平直，原声"),
+                isOn = eqActive,
+            ) { Chevron() }
+        }
+
+        LabHeading(
+            mupaTr(id = "Suasana", en = "Scenes", zh = "场景"),
+            Modifier.padding(top = 8.dp),
+        )
+        val scenes = MupaFxScenePreset.entries
+        scenes.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { scene ->
+                    SceneTile(
+                        scene = scene,
                         label = localizedLabSceneLabel(scene),
-                        selected = selected,
-                        onClick = { onApplyScene(scene) },
+                        isSelected = if (scene == MupaFxScenePreset.OFF) !fxActive else fxActive && audioFxConfig.activeSceneId == scene.id,
+                        onClick = {
+                            haptics.click()
+                            onApplyScene(scene)
+                        },
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
         }
 
-        // Row 1 — Big Card: Equalizer
-        BigLabRowCard(
-            title = mupaTr(id = "Equalizer", en = "Equalizer", zh = "均衡器"),
-            subtitle = s.audioLabEqSubtitle,
-            status = "$eqPresetLabel · AUTOEQ".uppercase(Locale.US),
-            active = eqActive,
-            onClick = onOpenEqualizer,
-        ) {
-            EqualizerTiltSketch(eqGainsDb = eqGainsDb, active = eqActive)
+        LabHeading(
+            s.audioLabFxTitle,
+            Modifier.padding(top = 8.dp),
+            action = mupaTr(id = "Atur semua", en = "Adjust all", zh = "全部调整"),
+            onAction = onOpenAudioFx,
+        )
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(mupaAppleTonalFill()).padding(vertical = 4.dp)) {
+            effectRows(audioFxConfig).forEach { effect ->
+                LabRow(
+                    title = effect.title,
+                    detail = effect.detail,
+                    isOn = effect.isOn,
+                    modifier = Modifier.clickable(role = Role.Button, onClick = onOpenAudioFx),
+                ) {
+                    Switch(
+                        checked = effect.isOn,
+                        onCheckedChange = { on ->
+                            haptics.click()
+                            onUpdateConfig(effect.toggled(on).copy(activeSceneId = "custom"))
+                        },
+                        modifier = Modifier.testTag("audio_lab_switch_${effect.key}").semantics { contentDescription = effect.title },
+                    )
+                }
+            }
         }
 
-        // Row 2 — Big Card: Efek & Reverb
-        BigLabRowCard(
-            title = s.audioLabFxTitle,
-            subtitle = "Spatial · Freeverb+ · 8D · Limiter",
-            status = fxStatus,
-            active = fxActive,
-            onClick = onOpenAudioFx,
-        ) {
-            FxOutlineSheenSketch(active = fxActive)
-        }
+        LabHeading(s.audioLabSignalPathTitle, Modifier.padding(top = 8.dp))
+        SignalChain(eqOn = eqActive, fxOn = fxActive, limiterOn = audioFxConfig.loudness.limiterEnabled, onClick = onOpenSignalPath)
 
-        // Row 3 — Compact Card: Transisi & Pemutaran (menggantikan kotak Audio & Pemutaran lama)
-        CompactLabRowCard(
-            title = s.audioLabTransitionTitle,
-            status = transitionStatus,
-            active = transitionActive,
-            onClick = onOpenCrossfade,
-        ) {
-            TransitionWaveSketch(active = transitionActive)
+        val speedChanged = abs(playbackSpeed - 1f) > 0.01f
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(mupaAppleTonalFill()).clickable(role = Role.Button, onClick = onOpenCrossfade)) {
+            LabRow(
+                title = s.audioLabTransitionTitle,
+                detail = transitionDetail(crossfadeLabel, superCrossfadeEnabled) +
+                    if (speedChanged) String.format(labLocale(), " · %.2f×", playbackSpeed) else "",
+                isOn = crossfadeLabel != "Mati" || superCrossfadeEnabled,
+            ) { Chevron() }
         }
+    }
+}
 
-        // Row 4 — Compact Card: Signal Path
-        CompactLabRowCard(
-            title = s.audioLabSignalPathTitle,
-            status = outputRouteLabel.uppercase(Locale.US),
-            active = true,
-            onClick = onOpenSignalPath,
-        ) {
-            SignalNodesSketch(active = fxActive || eqActive)
+@Composable
+private fun transitionDetail(crossfadeLabel: String, superCrossfade: Boolean): String {
+    val seconds = crossfadeLabel.removeSuffix(" dtk")
+    return when {
+        crossfadeLabel == "Mati" && !superCrossfade -> mupaTr(id = "Tanpa crossfade", en = "No crossfade", zh = "无交叉淡入淡出")
+        superCrossfade -> mupaTr(id = "Super Crossfade $seconds detik", en = "Super Crossfade, ${seconds}s", zh = "超级交叉淡入淡出 $seconds 秒")
+        else -> mupaTr(id = "Crossfade $seconds detik", en = "Crossfade, ${seconds}s", zh = "交叉淡入淡出 $seconds 秒")
+    }
+}
+
+private fun labLocale(): Locale = Locale.forLanguageTag(MupaAppLanguageState.current.bcp47Tag)
+
+private class EffectRow(
+    val key: String,
+    val title: String,
+    val detail: String,
+    val isOn: Boolean,
+    val toggled: (Boolean) -> MupaAudioFxConfig,
+)
+
+@Composable
+private fun effectRows(c: MupaAudioFxConfig): List<EffectRow> {
+    val off = mupaTr(id = "Mati", en = "Off", zh = "关闭")
+    val reverb = MupaReverbPreset.entries.firstOrNull { it.id == c.reverb.presetId }?.label ?: mupaTr(id = "Kustom", en = "Custom", zh = "自定义")
+    val seconds = (1f / c.eightD.rotationSpeedHz.coerceAtLeast(0.05f)).roundToInt()
+    return listOf(
+        EffectRow("reverb", mupaTr(id = "Reverb ruang", en = "Room reverb", zh = "空间混响"), if (c.reverb.enabled) "$reverb, ${(c.reverb.mix * 100).roundToInt()}%" else off, c.reverb.enabled) { c.copy(reverb = c.reverb.copy(enabled = it)) },
+        EffectRow("spatial", mupaTr(id = "Spatial audio", en = "Spatial audio", zh = "空间音频"), if (c.spatial.enabled) c.spatial.mode.label else off, c.spatial.enabled) { c.copy(spatial = c.spatial.copy(enabled = it)) },
+        EffectRow(
+            "eight_d", mupaTr(id = "8D Orbit", en = "8D Orbit", zh = "8D 环绕"),
+            if (c.eightD.enabled) mupaTr(id = "Satu putaran $seconds detik", en = "One turn in ${seconds}s", zh = "每圈 $seconds 秒") else off, c.eightD.enabled,
+        ) { c.copy(eightD = c.eightD.copy(enabled = it)) },
+        EffectRow(
+            "loudness", mupaTr(id = "Loudness", en = "Loudness", zh = "响度"),
+            if (c.loudness.enabled) String.format(labLocale(), "+%.1f dB", c.loudness.boostDb) else off, c.loudness.enabled,
+        ) { c.copy(loudness = c.loudness.copy(enabled = it)) },
+        EffectRow(
+            "seat", mupaTr(id = "Posisi duduk", en = "Seat position", zh = "听位"),
+            if (c.seatPan.enabled) mupaTr(id = "Digeser dari tengah", en = "Moved off centre", zh = "偏离中央") else off, c.seatPan.enabled,
+        ) { c.copy(seatPan = c.seatPan.copy(enabled = it)) },
+    )
+}
+
+@Composable
+private fun Chevron() {
+    Icon(
+        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(22.dp),
+    )
+}
+
+@Composable
+private fun LabRow(title: String, detail: String, isOn: Boolean, modifier: Modifier = Modifier, trailing: @Composable () -> Unit) {
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (isOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        trailing()
+    }
+}
+
+@Composable
+private fun SceneTile(scene: MupaFxScenePreset, label: String, isSelected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val accent = MaterialTheme.colorScheme.primary
+    val fill by animateColorAsState(if (isSelected) accent else mupaAppleTonalFill(), tween(220), label = "sceneFill")
+    val ink by animateColorAsState(if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface, tween(220), label = "sceneInk")
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        modifier
+            .height(104.dp)
+            .mupaTactilePress(interaction, pressedScale = 0.96f)
+            .clip(RoundedCornerShape(20.dp))
+            .background(fill)
+            .semantics { selected = isSelected }
+            .clickable(interaction, LocalIndication.current, role = Role.RadioButton, onClick = onClick)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Canvas(Modifier.size(width = 52.dp, height = 34.dp)) { drawScene(scene, ink) }
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold, lineHeight = 17.sp),
+            color = ink,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** Satu gambar kecil per suasana, menggambarkan apa yang terjadi pada suaranya. */
+private fun DrawScope.drawScene(scene: MupaFxScenePreset, ink: Color) {
+    val w = size.width
+    val h = size.height
+    val line = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val faint = ink.copy(alpha = 0.4f)
+    fun wave(cycles: Float, tall: (Float) -> Float, color: Color) {
+        val path = Path()
+        for (i in 0..60) {
+            val t = i / 60f
+            val y = h / 2 - sin(t * cycles * 2 * PI.toFloat()) * h * 0.42f * tall(t)
+            if (i == 0) path.moveTo(0f, y) else path.lineTo(w * t, y)
+        }
+        drawPath(path, color, style = line)
+    }
+    when (scene) {
+        MupaFxScenePreset.OFF -> wave(2f, { 1f }, ink)
+        MupaFxScenePreset.SLOWED_REVERB -> {
+            wave(1f, { 1f }, faint)
+            wave(1.6f, { 1f - it * 0.85f }, ink)
+        }
+        MupaFxScenePreset.STUDIO_WARM -> for (i in 0..5) {
+            val tall = floatArrayOf(1f, 0.86f, 0.7f, 0.55f, 0.42f, 0.32f)[i] * h * 0.94f
+            val x = w * (0.06f + i * 0.17f)
+            drawLine(ink, Offset(x, (h + tall) / 2), Offset(x, (h - tall) / 2), 3.6.dp.toPx(), StrokeCap.Round)
+        }
+        MupaFxScenePreset.HEADPHONE_AIR -> {
+            val c = Offset(w * 0.4f, h / 2)
+            drawCircle(ink, 3.6.dp.toPx(), c)
+            for (k in 1..2) {
+                val r = h * (0.1f + k * 0.19f)
+                val color = if (k == 1) ink else faint
+                drawArc(color, -50f, 100f, false, c - Offset(r, r), Size(r * 2, r * 2), style = line)
+                drawArc(color, 130f, 100f, false, c - Offset(r, r), Size(r * 2, r * 2), style = line)
+            }
+        }
+        MupaFxScenePreset.LATE_NIGHT -> {
+            val r = h * 0.44f
+            val c = Offset(r + 1.dp.toPx(), h / 2)
+            val moon = Path().apply { addOval(Rect(c, r)) }
+            val bite = Path().apply { addOval(Rect(c + Offset(r * 0.62f, -r * 0.32f), r * 0.9f)) }
+            drawPath(Path().apply { op(moon, bite, PathOperation.Difference) }, ink)
+            drawCircle(faint, 1.8.dp.toPx(), Offset(w * 0.78f, h * 0.24f))
+            drawCircle(faint, 1.4.dp.toPx(), Offset(w * 0.92f, h * 0.6f))
+        }
+        MupaFxScenePreset.EIGHT_D_ORBIT -> {
+            val c = Offset(w * 0.42f, h / 2)
+            val rx = w * 0.4f
+            val ry = h * 0.32f
+            drawOval(faint, c - Offset(rx, ry), Size(rx * 2, ry * 2), style = line)
+            drawCircle(ink, 5.dp.toPx(), c)
+            drawCircle(ink, 4.dp.toPx(), c + Offset(rx * 0.72f, ry * 0.7f))
+        }
+    }
+}
+
+/** Urutan yang dilewati suara; tahap yang tidak mengubah apa pun tampil redup. */
+@Composable
+private fun SignalChain(eqOn: Boolean, fxOn: Boolean, limiterOn: Boolean, onClick: () -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    val rail = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
+    val stages = listOf(
+        mupaTr(id = "Lagu", en = "Song", zh = "歌曲") to true,
+        "EQ" to eqOn,
+        mupaTr(id = "Efek", en = "Effects", zh = "音效") to fxOn,
+        "Limiter" to limiterOn,
+        mupaTr(id = "Keluar", en = "Output", zh = "输出") to true,
+    )
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(mupaAppleTonalFill())
+            .clickable(role = Role.Button, onClick = onClick)
+            .testTag("audio_lab_signal_path")
+            .padding(horizontal = 8.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FxStageCanvas(animate = true, modifier = Modifier.height(20.dp)) { clock ->
+            val y = size.height / 2
+            fun x(i: Int) = size.width * (i + 0.5f) / stages.size
+            drawLine(rail, Offset(x(0), y), Offset(x(stages.lastIndex), y), 2.dp.toPx(), StrokeCap.Round)
+            // Titik kecil mengalir hanya saat ada suara.
+            if (clock.isLive) {
+                for (k in 0..3) {
+                    val t = (clock.timeSec * 0.22f + k / 4f) % 1f
+                    drawCircle(accent.copy(alpha = 0.7f), 2.5.dp.toPx(), Offset(x(0) + (x(stages.lastIndex) - x(0)) * t, y))
+                }
+            }
+            stages.forEachIndexed { i, (_, on) ->
+                if (on) {
+                    drawCircle(accent, 7.dp.toPx(), Offset(x(i), y))
+                } else {
+                    drawCircle(rail.copy(alpha = 1f), 4.dp.toPx(), Offset(x(i), y))
+                }
+            }
+        }
+        Row {
+            stages.forEach { (label, on) ->
+                Text(
+                    label,
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal),
+                    color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -281,397 +423,6 @@ private fun localizedLabSceneLabel(scene: MupaFxScenePreset): String = when (sce
     MupaFxScenePreset.HEADPHONE_AIR -> mupaTr(id = scene.label, en = scene.label, zh = "耳机空气感")
     MupaFxScenePreset.LATE_NIGHT -> mupaTr(id = scene.label, en = scene.label, zh = "深夜模式")
     MupaFxScenePreset.EIGHT_D_ORBIT -> mupaTr(id = scene.label, en = scene.label, zh = "8D 环绕")
-}
-
-private fun formatLabSceneLabelNonComposable(scene: MupaFxScenePreset): String = when (scene) {
-    MupaFxScenePreset.OFF -> mupaText(id = scene.label, en = "Off", zh = "关闭")
-    MupaFxScenePreset.SLOWED_REVERB -> mupaText(id = scene.label, en = scene.label, zh = "慢放 + 混响")
-    MupaFxScenePreset.STUDIO_WARM -> mupaText(id = scene.label, en = scene.label, zh = "暖色录音室")
-    MupaFxScenePreset.HEADPHONE_AIR -> mupaText(id = scene.label, en = scene.label, zh = "耳机空气感")
-    MupaFxScenePreset.LATE_NIGHT -> mupaText(id = scene.label, en = scene.label, zh = "深夜模式")
-    MupaFxScenePreset.EIGHT_D_ORBIT -> mupaText(id = scene.label, en = scene.label, zh = "8D 环绕")
-}
-
-private fun formatFxStatusShort(config: MupaAudioFxConfig): String {
-    if (!config.hasAnyEffectEnabled) {
-        return mupaText(
-            id = "ALL OFF · PURE BYPASS",
-            en = "ALL OFF · PURE BYPASS",
-            zh = "全部关闭 · 纯净直通",
-        )
-    }
-    val scene = MupaFxScenePreset.entries.firstOrNull {
-        it.id == config.activeSceneId && it != MupaFxScenePreset.OFF
-    }
-    if (scene != null) {
-        return "${formatLabSceneLabelNonComposable(scene)} · ${config.activeEffectCount} FX".uppercase(Locale.US)
-    }
-    val labels = config.activeStageLabels()
-    return when {
-        labels.size <= 2 -> labels.joinToString(", ").uppercase(Locale.US)
-        else -> "${labels.take(2).joinToString(", ")} +${labels.size - 2}".uppercase(Locale.US)
-    }
-}
-
-@Composable
-private fun Modifier.audioLabTonalCard(cornerDp: Dp): Modifier {
-    val shape = RoundedCornerShape(cornerDp)
-    val fill = mupaAppleTonalFill()
-    return this
-        .clip(shape)
-        .background(fill)
-        .drawBehind {
-            val r = cornerDp.toPx()
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.11f),
-                        Color.Transparent,
-                    ),
-                ),
-                cornerRadius = CornerRadius(r, r),
-                style = Stroke(width = 0.55.dp.toPx()),
-            )
-        }
-}
-
-@Composable
-private fun BigLabRowCard(
-    title: String,
-    subtitle: String,
-    status: String,
-    active: Boolean,
-    onClick: () -> Unit,
-    sketch: @Composable BoxScope.() -> Unit,
-) {
-    val accent = MaterialTheme.colorScheme.primary
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 132.dp)
-            .audioLabTonalCard(cornerDp = 26.dp)
-            .clickable(onClick = onClick),
-    ) {
-        // Pendaran aksen sangat lembut di sudut kanan bawah saat aktif
-        if (active) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(Color.Transparent, Color.Transparent, accent.copy(alpha = 0.12f)),
-                        ),
-                    ),
-            )
-        }
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .clipToBounds(),
-        ) { sketch() }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(0.66f)
-                .padding(start = 22.dp, end = 8.dp, top = 20.dp, bottom = 18.dp),
-        ) {
-            LabStatusLine(status = status, active = active)
-            Spacer(modifier = Modifier.height(22.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 25.sp,
-                    letterSpacing = (-0.03).em,
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.80f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun CompactLabRowCard(
-    title: String,
-    status: String,
-    active: Boolean,
-    onClick: () -> Unit,
-    sketch: @Composable BoxScope.() -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 76.dp)
-            .audioLabTonalCard(cornerDp = 22.dp)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .clipToBounds(),
-        ) { sketch() }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth(0.68f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp,
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                LabStatusLine(status = status, active = active)
-            }
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                modifier = Modifier.size(18.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun LabStatusLine(
-    status: String,
-    active: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val accent = MaterialTheme.colorScheme.primary
-    val dot by animateColorAsState(
-        targetValue = if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
-        animationSpec = tween(280),
-        label = "labStatusDot",
-    )
-    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(dot),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = status,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                letterSpacing = 0.35.sp,
-            ),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-/** Panel mixer miring -12° berskala rapi sehingga seluruh sudut aman berada di dalam kartu. */
-@Composable
-private fun BoxScope.EqualizerTiltSketch(
-    eqGainsDb: List<Float>,
-    active: Boolean,
-) {
-    val accent = MaterialTheme.colorScheme.primary
-    val ink = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.34f)
-    val cardFill = MaterialTheme.colorScheme.surfaceContainerHigh
-    val lowRaw = if (eqGainsDb.size >= 2) (eqGainsDb[0] + eqGainsDb[1]) * 0.5f else 0f
-    val midRaw = if (eqGainsDb.size >= 3) eqGainsDb[2] else 0f
-    val highRaw = if (eqGainsDb.size >= 5) (eqGainsDb[3] + eqGainsDb[4]) * 0.5f else 0f
-    val low by animateFloatAsState(lowRaw, MupaMotion.criticallyDampedSpring(stiffness = 260f), label = "eqLow")
-    val mid by animateFloatAsState(midRaw, MupaMotion.criticallyDampedSpring(stiffness = 260f), label = "eqMid")
-    val high by animateFloatAsState(highRaw, MupaMotion.criticallyDampedSpring(stiffness = 260f), label = "eqHigh")
-
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val panel = size.height * 0.72f
-        val origin = Offset(size.width - panel - 20.dp.toPx(), (size.height - panel) * 0.5f)
-        val panelStroke = Stroke(width = 2.2.dp.toPx())
-        val knobStroke = Stroke(width = 2.8.dp.toPx())
-        rotate(-12f, Offset(origin.x + panel * 0.5f, origin.y + panel * 0.5f)) {
-            drawRoundRect(ink, origin, Size(panel, panel), CornerRadius(panel * 0.22f), style = panelStroke)
-            val top = origin.y + panel * 0.18f
-            val bottom = origin.y + panel * 0.82f
-            val midY = (top + bottom) * 0.5f
-            val halfSpan = (bottom - top) * 0.44f
-            val knobR = 7.5.dp.toPx()
-            val knobColor = if (active) accent else ink.copy(alpha = 0.80f)
-            for (i in 0..2) {
-                val gain = when (i) {
-                    0 -> low
-                    1 -> mid
-                    else -> high
-                }.coerceIn(-12f, 12f)
-                val x = origin.x + panel * (0.26f + i * 0.24f)
-                drawLine(ink, Offset(x, top), Offset(x, bottom), 2.8.dp.toPx(), cap = StrokeCap.Round)
-                val y = midY - (gain / 12f) * halfSpan
-                if (active) {
-                    drawCircle(accent.copy(alpha = 0.22f), knobR + 4.dp.toPx(), Offset(x, y))
-                }
-                drawCircle(cardFill, knobR, Offset(x, y))
-                drawCircle(knobColor, knobR, Offset(x, y), style = knobStroke)
-            }
-        }
-    }
-}
-
-/**
- * Tipografi outline italic "FX" proporsional bebas overflow/clipping (fix v7.3.2):
- * - Ukuran dikunci ~54% tinggi kartu agar penuh ruang tapi aman atas/bawah
- * - Padding kanan 26.dp agar miring italic huruf "X" tidak keluar tepi kanan maupun menabrak judul "Efek & Reverb"
- */
-@Composable
-private fun BoxScope.FxOutlineSheenSketch(active: Boolean) {
-    val accent = MaterialTheme.colorScheme.primary
-    val sketchColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (active) 0.42f else 0.30f)
-    val measurer = rememberTextMeasurer()
-    val appearance = LocalMupaAppearance.current
-    val isThermalSaver = LocalMupaThermalSaver.current
-    val isRobolectric = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
-    val animate = active && !appearance.isPerformanceMode && !isThermalSaver && !isRobolectric
-
-    val glow by animateFloatAsState(if (active) 1f else 0f, tween(380), label = "fxGlow")
-    val sheenPhase = remember { mutableFloatStateOf(0.25f) }
-
-    LaunchedEffect(animate) {
-        if (!animate) return@LaunchedEffect
-        var startNs = 0L
-        while (true) {
-            withFrameNanos { nowNs ->
-                if (startNs == 0L) startNs = nowNs
-                sheenPhase.floatValue = (((nowNs - startNs) / 1_000_000_000f) * 0.28f) % 1f
-            }
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .clipToBounds()
-            .drawWithCache {
-                val maxBoxFontSp = (size.height / density * 0.48f).coerceIn(36f, 68f)
-                val style = TextStyle(
-                    fontWeight = FontWeight.Light,
-                    fontStyle = FontStyle.Italic,
-                    fontSize = maxBoxFontSp.sp,
-                    letterSpacing = (-1.5).sp,
-                    drawStyle = Stroke(width = 1.6.dp.toPx()),
-                )
-                val layout = measurer.measure("FX", style, maxLines = 1, softWrap = false)
-                // Tambah kompensasi overhang miring italic (~12% lebar) agar F & X sama-sama aman di dalam kartu
-                val italicRightMargin = layout.size.width * 0.12f
-                val topLeft = Offset(
-                    x = (size.width - layout.size.width - italicRightMargin - 22.dp.toPx())
-                        .coerceAtLeast(size.width * 0.62f),
-                    y = (size.height - layout.size.height) * 0.5f,
-                )
-                val halfBand = 46.dp.toPx()
-                onDrawBehind {
-                    if (glow > 0.02f) {
-                        drawText(
-                            layout,
-                            color = accent.copy(alpha = 0.12f * glow),
-                            topLeft = topLeft,
-                        )
-                    }
-                    drawText(layout, color = sketchColor, topLeft = topLeft)
-                    val g = glow
-                    if (g > 0.02f) {
-                        val x = topLeft.x + layout.size.width * (sheenPhase.floatValue * 1.6f - 0.3f)
-                        drawText(
-                            layout,
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(Color.Transparent, accent.copy(alpha = 0.90f * g), Color.Transparent),
-                                startX = x - halfBand,
-                                endX = x + halfBand,
-                            ),
-                            topLeft = topLeft,
-                        )
-                    }
-                }
-            },
-    )
-}
-
-/** Sketch dua kurva silang equal-power dengan titik persilangan di tengah. */
-@Composable
-private fun BoxScope.TransitionWaveSketch(active: Boolean) {
-    val accent = MaterialTheme.colorScheme.primary
-    val base = MaterialTheme.colorScheme.onSurfaceVariant
-    val alpha by animateFloatAsState(if (active) 0.92f else 0.34f, tween(300), label = "txSketch")
-    Canvas(
-        modifier = Modifier
-            .fillMaxHeight()
-            .width(64.dp)
-            .align(Alignment.CenterEnd)
-            .padding(end = 40.dp, top = 22.dp, bottom = 22.dp),
-    ) {
-        val w = size.width
-        val h = size.height
-        val outPath = Path().apply {
-            moveTo(0f, 0f)
-            cubicTo(w * 0.5f, 0f, w * 0.5f, h, w, h)
-        }
-        val inPath = Path().apply {
-            moveTo(0f, h)
-            cubicTo(w * 0.5f, h, w * 0.5f, 0f, w, 0f)
-        }
-        drawPath(outPath, base.copy(alpha = alpha * 0.50f), style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
-        drawPath(inPath, (if (active) accent else base).copy(alpha = alpha), style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round))
-        if (active) {
-            drawCircle(accent.copy(alpha = 0.85f), 2.8.dp.toPx(), Offset(w * 0.5f, h * 0.5f))
-        }
-    }
-}
-
-/** Sketch 4 node rantai sinyal audio untuk Signal Path. */
-@Composable
-private fun BoxScope.SignalNodesSketch(active: Boolean) {
-    val accent = MaterialTheme.colorScheme.primary
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
-    Canvas(
-        modifier = Modifier
-            .fillMaxHeight()
-            .width(74.dp)
-            .align(Alignment.CenterEnd)
-            .padding(end = 40.dp),
-    ) {
-        val y = size.height * 0.5f
-        val xs = listOf(0.08f, 0.36f, 0.64f, 0.92f).map { size.width * it }
-        drawLine(accent.copy(alpha = 0.40f), Offset(xs.first(), y), Offset(xs.last(), y), 2.dp.toPx(), StrokeCap.Round)
-        xs.forEachIndexed { i, x ->
-            val lit = i == 0 || i == xs.lastIndex || active
-            if (lit && active) {
-                drawCircle(accent.copy(alpha = 0.18f), 7.5.dp.toPx(), Offset(x, y))
-            }
-            drawRoundRect(
-                color = if (lit) accent else muted,
-                topLeft = Offset(x - 4.dp.toPx(), y - 4.dp.toPx()),
-                size = Size(8.dp.toPx(), 8.dp.toPx()),
-                cornerRadius = CornerRadius(2.8.dp.toPx(), 2.8.dp.toPx()),
-            )
-        }
-    }
 }
 
 @Composable
@@ -699,14 +450,13 @@ private fun ActiveDeviceProfileBanner(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .audioLabTonalCard(cornerDp = 20.dp)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(34.dp)
+                .size(44.dp)
                 .clip(CircleShape)
                 .background(
                     if (isProfileSaved) accent.copy(alpha = 0.18f)
@@ -718,13 +468,13 @@ private fun ActiveDeviceProfileBanner(
                 imageVector = deviceIcon,
                 contentDescription = null,
                 tint = if (isProfileSaved) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(22.dp),
             )
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
                 text = deviceLabel,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -735,7 +485,7 @@ private fun ActiveDeviceProfileBanner(
                 } else {
                     com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current.deviceDefaultProfile
                 },
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = if (isProfileSaved) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -748,7 +498,7 @@ private fun ActiveDeviceProfileBanner(
                         .clip(MupaRadii.Pill)
                         .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
                         .clickable { showCopyMenu = true }
-                        .padding(horizontal = 9.dp, vertical = 6.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -756,11 +506,11 @@ private fun ActiveDeviceProfileBanner(
                         imageVector = Icons.Rounded.ContentCopy,
                         contentDescription = mupaTr(id = "Salin profil dari perangkat lain", en = "Copy profile from another device", zh = "从其他设备复制配置"),
                         tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(13.dp),
+                        modifier = Modifier.size(16.dp),
                     )
                     Text(
                         text = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current.copyAction,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
@@ -783,7 +533,7 @@ private fun ActiveDeviceProfileBanner(
         if (isProfileSaved) {
             Box(
                 modifier = Modifier
-                    .size(30.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
                     .clickable(onClick = onResetActiveProfile),
@@ -793,7 +543,7 @@ private fun ActiveDeviceProfileBanner(
                     imageVector = Icons.Rounded.RestartAlt,
                     contentDescription = mupaTr(id = "Reset dan hapus profil perangkat ini", en = "Reset and remove this device profile", zh = "重置并删除此设备配置"),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }

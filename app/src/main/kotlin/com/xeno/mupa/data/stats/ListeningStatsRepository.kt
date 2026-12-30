@@ -92,18 +92,40 @@ data class TasteProfileSnapshot(
 )
 
 @Serializable
+private data class RecentTrackRecord(
+    val id: String,
+    val title: String,
+    val artistName: String,
+    val albumTitle: String? = null,
+    val artworkUrl: String? = null,
+    val sourceType: String,
+)
+
+@Serializable
 private data class TasteNegativeSignals(
     val skippedTrackIds: List<String> = emptyList(),
     val skippedSceneCounts: Map<String, Int> = emptyMap(),
     val skippedArtistCounts: Map<String, Int> = emptyMap(),
 )
 
+/** Satu hari di Jurnal Musik, lagu paling sering diputar di depan. */
+@Immutable
+data class ListeningDay(
+    val epochDay: Int,
+    val plays: Int,
+    val seconds: Long,
+    val tracks: List<TrackListeningStat>,
+)
+
 @Immutable
 data class ListeningStatsSnapshot(
     val dailyMinutesLast7Days: List<DayListeningStat> = emptyList(),
     val totalPlays: Int = 0,
+    /** Pemutaran di riwayat rinci; pembagi untuk [topArtists] & [topTracks], yang hanya dihitung dari sana. */
+    val historyPlays: Int = totalPlays,
     val totalMinutes: Int = 0,
     val weeklyMinutes: Int = 0,
+    val weeklyPlays: Int = 0,
     val streakDays: Int = 0,
     val topArtists: List<ArtistListeningStat> = emptyList(),
     val topTracks: List<TrackListeningStat> = emptyList(),
@@ -127,11 +149,16 @@ data class ListeningStatsSnapshot(
     val personaAuraArgb: List<Long> = listOf(0xFFFF5A3C, 0xFFFFB067, 0xFF7C3AED),
     // v3.6 On-Device Taste Profile Engine (selera genre, energi, suasana, skip persisten)
     val tasteProfile: TasteProfileSnapshot = TasteProfileSnapshot(),
+    /** Urut dari hari terlama. */
+    val days: List<ListeningDay> = emptyList(),
+    /** Kunci `yyyy-MM`; mencakup pemutaran lama yang rincian hariannya sudah tidak ada. */
+    val monthTotals: Map<String, ListeningMonthTotal> = emptyMap(),
 )
 
 /**
  * Penyimpanan statistik mendengarkan lokal (100% di perangkat, tanpa login/server).
- * Menyimpan hingga 600 riwayat putar terakhir secara atomik di JSON (`mupa_listening_stats.json`)
+ * Menyimpan 2.500 riwayat putar terakhir secara atomik di JSON (`mupa_listening_stats.json`), sisanya
+ * diringkas per bulan di `mupa_listening_archive.json`,
  * dan menghitung grafik 7 hari, streak, top artis, top lagu, serta recap bulanan secara reaktif.
  */
 @Singleton
@@ -139,6 +166,8 @@ class ListeningStatsRepository @Inject constructor(
     @ApplicationContext appContext: Context,
 ) {
     private val storeFile = File(appContext.filesDir, "mupa_listening_stats.json")
+    private val archiveFile = File(appContext.filesDir, "mupa_listening_archive.json")
+    private val recentFile = File(appContext.filesDir, "mupa_recent_tracks.json")
     private val signalsFile = File(appContext.filesDir, "mupa_taste_signals.json")
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -146,15 +175,25 @@ class ListeningStatsRepository @Inject constructor(
     private val lock = Any()
 
     private val events = mutableListOf<PlayEventRecord>()
+    private var archive = ListeningArchive()
     private val skippedTrackIds = LinkedHashSet<String>()
     private val skippedSceneCounts = HashMap<String, Int>()
     private val skippedArtistCounts = HashMap<String, Int>()
+
+    /** Hanya disentuh dari [ioScope]. */
+    private var savedArchive: ListeningArchive? = null
 
     private var snapshotDebounceJob: Job? = null
     private var pendingPersistEvents = false
     private var pendingPersistSignals = false
 
-    private val _stats = MutableStateFlow(computeSnapshot(emptyList()))
+    /** Hanya disentuh dari [ioScope]. */
+    private var savedRecent: List<RecentTrackRecord>? = null
+
+    // Riwayat penuh perlu dibaca dan dihitung dulu. Sampai itu selesai, pakai daftar pendek dari sesi terakhir.
+    private val _stats = MutableStateFlow(
+        computeSnapshot(emptyList(), ListeningArchive()).copy(recentlyPlayed = readRecentFromDisk()),
+    )
     val stats: StateFlow<ListeningStatsSnapshot> = _stats.asStateFlow()
 
     init {
@@ -179,10 +218,12 @@ class ListeningStatsRepository @Inject constructor(
         snapshotDebounceJob = ioScope.launch {
             delay(SNAPSHOT_DEBOUNCE_MS)
             val eventsCopy: List<PlayEventRecord>
+            val archiveCopy: ListeningArchive
             val signalsCopy: TasteNegativeSignals?
             val shouldPersistEvents: Boolean
             synchronized(lock) {
                 eventsCopy = events.toList()
+                archiveCopy = archive
                 shouldPersistEvents = pendingPersistEvents
                 pendingPersistEvents = false
                 signalsCopy = if (pendingPersistSignals) {
@@ -196,15 +237,33 @@ class ListeningStatsRepository @Inject constructor(
                     null
                 }
             }
-            _stats.value = computeSnapshot(eventsCopy)
+            publish(computeSnapshot(eventsCopy, archiveCopy))
             if (shouldPersistEvents) {
-                writeEventsToDisk(eventsCopy)
+                writeHistoryToDisk(eventsCopy, archiveCopy)
             }
             if (signalsCopy != null) {
                 writeSignalsToDisk(signalsCopy)
             }
         }
     }
+
+    private fun publish(snapshot: ListeningStatsSnapshot) {
+        _stats.value = snapshot
+        ioScope.launch {
+            val recent = snapshot.recentlyPlayed.map {
+                RecentTrackRecord(it.id, it.title, it.artistName, it.albumTitle, it.artworkUrl, it.sourceType.name)
+            }
+            if (recent == savedRecent) return@launch
+            runCatching { writeTextReplacing(recentFile, json.encodeToString(recent)) }.onSuccess { savedRecent = recent }
+        }
+    }
+
+    private fun readRecentFromDisk(): List<Track> = runCatching {
+        if (!recentFile.exists()) return emptyList()
+        json.decodeFromString<List<RecentTrackRecord>>(recentFile.readText()).map {
+            PlayEventRecord(it.id, it.title, it.artistName, it.albumTitle, it.artworkUrl, it.sourceType, 0L).toTrack(playCount = 1)
+        }
+    }.getOrDefault(emptyList())
 
     fun recordTrackPlay(track: Track) {
         val now = System.currentTimeMillis()
@@ -230,9 +289,7 @@ class ListeningStatsRepository @Inject constructor(
                         durationSec = 0,
                     ),
                 )
-                if (events.size > MAX_EVENTS) {
-                    events.subList(0, events.size - MAX_EVENTS).clear()
-                }
+                archiveOverflowLocked()
                 mutated = true
             }
             if (mutated) {
@@ -267,9 +324,7 @@ class ListeningStatsRepository @Inject constructor(
                             durationSec = clampedDelta,
                         ),
                     )
-                    if (events.size > MAX_EVENTS) {
-                        events.subList(0, events.size - MAX_EVENTS).clear()
-                    }
+                    archiveOverflowLocked()
                 }
             }
             scheduleSnapshotAndPersistOnIo(persistEvents = true)
@@ -313,9 +368,12 @@ class ListeningStatsRepository @Inject constructor(
         }
     }
 
+    fun exportArchiveForBackup(): ListeningArchive? = synchronized(lock) { archive.takeIf { it.plays > 0 } }
+
     fun restorePlayEventsFromBackup(
         incoming: List<BackupPlayEventRecord>,
         replaceExisting: Boolean = false,
+        incomingArchive: ListeningArchive? = null,
     ) {
         if (incoming.isEmpty()) return
         val mapped = incoming.map { e ->
@@ -331,18 +389,47 @@ class ListeningStatsRepository @Inject constructor(
             )
         }
         synchronized(lock) {
+            var keepLocalArchive = true
             if (replaceExisting) {
                 events.clear()
+                archive = incomingArchive ?: ListeningArchive()
+                keepLocalArchive = false
+            } else if (incomingArchive != null && incomingArchive.plays > archive.plays) {
+                // Riwayat yang sama: catatan rinci lokal di rentang ini sudah ada di ringkasan cadangan.
+                val incomingKeys = mapped.mapTo(HashSet()) { it.key }
+                if (events.any { it.key in incomingKeys }) {
+                    events.removeAll { incomingArchive.covers(it.startedAtMs) }
+                }
+                archive = incomingArchive
+                keepLocalArchive = false
             }
-            events.addAll(mapped)
+            val knownKeys = events.mapTo(HashSet()) { it.key }
+            events.addAll(
+                mapped.filter { !(keepLocalArchive && archive.covers(it.startedAtMs)) && knownKeys.add(it.key) },
+            )
             events.sortBy { it.startedAtMs }
-            if (events.size > MAX_EVENTS) {
-                events.subList(0, events.size - MAX_EVENTS).clear()
-            }
-            val copy = events.toList()
-            _stats.value = computeSnapshot(copy)
-            persistAsync(copy)
+            archiveOverflowLocked()
+            val eventsCopy = events.toList()
+            val archiveCopy = archive
+            publish(computeSnapshot(eventsCopy, archiveCopy))
+            ioScope.launch { writeHistoryToDisk(eventsCopy, archiveCopy) }
         }
+    }
+
+    /** Pindahkan catatan tertua ke ringkasan, bukan membuangnya. Panggil di dalam [lock]. */
+    private fun archiveOverflowLocked() {
+        val overflow = events.size - MAX_EVENTS
+        if (overflow <= 0) return
+        val oldest = events.subList(0, overflow)
+        archive = oldest.fold(archive) { acc, e ->
+            acc.plus(
+                trackId = e.trackId,
+                startedAtMs = e.startedAtMs,
+                durationSec = e.durationSec,
+                track = ArchivedDayTrack(e.trackId, e.title, e.artistName, e.artworkUrl, e.sourceType),
+            )
+        }
+        oldest.clear()
     }
 
     /** v7.0.0 Artwork Self-Healing: perbaiki artworkUrl mati (/mupa_offline_covers/ dsb) di riwayat putar. */
@@ -384,52 +471,57 @@ class ListeningStatsRepository @Inject constructor(
             }
         }
         runCatching {
+            if (archiveFile.exists()) {
+                val parsedArchive = json.decodeFromString<ListeningArchive>(archiveFile.readText())
+                synchronized(lock) { archive = parsedArchive }
+            }
+        }
+        runCatching {
             if (!storeFile.exists()) return
             val parsed = json.decodeFromString<List<PlayEventRecord>>(storeFile.readText())
             synchronized(lock) {
                 val coldStartEvents = events.toList()
                 events.clear()
-                events.addAll(parsed)
+                // Ringkasan ditulis lebih dulu: buang catatan yang ternyata sudah terhitung di sana.
+                val archivedIdx = archive.lastArchivedKey?.let { k -> parsed.indexOfFirst { it.key == k } } ?: -1
+                events.addAll(parsed.drop(archivedIdx + 1))
                 if (coldStartEvents.isNotEmpty()) {
                     events.addAll(coldStartEvents)
                 }
-                while (events.size > MAX_EVENTS) events.removeAt(0)
-                _stats.value = computeSnapshot(events.toList())
+                archiveOverflowLocked()
+                publish(computeSnapshot(events.toList(), archive))
             }
         }
     }
 
     private fun writeSignalsToDisk(signals: TasteNegativeSignals) {
+        runCatching { writeTextReplacing(signalsFile, json.encodeToString(signals)) }
+    }
+
+    /** Ringkasan harus tersimpan lebih dulu; bila gagal, riwayat rinci lama dibiarkan utuh. */
+    private fun writeHistoryToDisk(events: List<PlayEventRecord>, archive: ListeningArchive) {
         runCatching {
-            val encoded = json.encodeToString(signals)
-            val tmp = File(signalsFile.parentFile, "${signalsFile.name}.tmp")
-            tmp.writeText(encoded)
-            if (!tmp.renameTo(signalsFile)) {
-                signalsFile.writeText(encoded)
-                tmp.delete()
+            if (archive != savedArchive) {
+                writeTextReplacing(archiveFile, json.encodeToString(archive))
+                savedArchive = archive
             }
+            writeTextReplacing(storeFile, json.encodeToString(events))
         }
     }
 
-    private fun writeEventsToDisk(snapshot: List<PlayEventRecord>) {
-        runCatching {
-            val encoded = json.encodeToString(snapshot)
-            val tmp = File(storeFile.parentFile, "${storeFile.name}.tmp")
-            tmp.writeText(encoded)
-            if (!tmp.renameTo(storeFile)) {
-                storeFile.writeText(encoded)
-                tmp.delete()
-            }
+    private fun writeTextReplacing(target: File, text: String) {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        tmp.writeText(text)
+        if (!tmp.renameTo(target)) {
+            target.writeText(text)
+            tmp.delete()
         }
     }
 
-    private fun persistAsync(snapshot: List<PlayEventRecord>) {
-        ioScope.launch {
-            writeEventsToDisk(snapshot)
-        }
-    }
-
-    private fun computeSnapshot(records: List<PlayEventRecord>): ListeningStatsSnapshot {
+    private fun computeSnapshot(
+        records: List<PlayEventRecord>,
+        archive: ListeningArchive,
+    ): ListeningStatsSnapshot {
         val cal = Calendar.getInstance()
         val dayLabels = arrayOf("Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab")
 
@@ -443,13 +535,14 @@ class ListeningStatsRepository @Inject constructor(
         }
 
         val secByDayKey = HashMap<Int, Int>()
-        val activeDayKeys = HashSet<Int>()
         val timeBucketCounts = IntArray(4) // 0=Pagi, 1=Siang, 2=Sore, 3=Malam
         val secByWeekday = IntArray(7) // 0=Sen .. 6=Min
         val secByHour = IntArray(24) // 0..23
         val dayTrackCounts = HashMap<Pair<Int, String>, MutableList<PlayEventRecord>>()
 
-        var totalSec = 0
+        var totalSec = archive.seconds
+        var weeklyPlays = 0
+        val weekKeys = dayKeys.mapTo(HashSet()) { it.first }
         for (rec in records) {
             // Jika event baru tercatat tanpa delta detik (misal baru mulai putar), beri bobot minimal 30 dtk untuk distribusi jam/hari
             val weightSec = if (rec.durationSec > 0) rec.durationSec else 30
@@ -457,7 +550,7 @@ class ListeningStatsRepository @Inject constructor(
             cal.timeInMillis = rec.startedAtMs
             val key = cal.get(Calendar.YEAR) * 1000 + cal.get(Calendar.DAY_OF_YEAR)
             secByDayKey[key] = (secByDayKey[key] ?: 0) + rec.durationSec
-            activeDayKeys.add(key)
+            if (key in weekKeys) weeklyPlays++
 
             val dow = cal.get(Calendar.DAY_OF_WEEK) // Sun=1, Mon=2..Sat=7
             val mondayIdx = if (dow == Calendar.SUNDAY) 6 else (dow - Calendar.MONDAY).coerceIn(0, 6)
@@ -483,36 +576,25 @@ class ListeningStatsRepository @Inject constructor(
         val weeklyMinutes = dailyStats.sumOf { it.minutes }
 
         // Hitung streak harian berturut-turut mulai hari ini (atau kemarin jika hari ini belum putar)
+        val activeEpochDays = archive.activeDays.toHashSet()
+        records.mapTo(activeEpochDays) { ListeningArchive.localEpochDay(it.startedAtMs) }
+        val today = ListeningArchive.localEpochDay(System.currentTimeMillis())
+        var streakDay = if (today in activeEpochDays) today else today - 1
         var streak = 0
-        val checkCal = Calendar.getInstance()
-        val todayKey = checkCal.get(Calendar.YEAR) * 1000 + checkCal.get(Calendar.DAY_OF_YEAR)
-        if (todayKey !in activeDayKeys) {
-            checkCal.add(Calendar.DAY_OF_YEAR, -1)
-        }
-        while (true) {
-            val k = checkCal.get(Calendar.YEAR) * 1000 + checkCal.get(Calendar.DAY_OF_YEAR)
-            if (k in activeDayKeys) {
-                streak++
-                checkCal.add(Calendar.DAY_OF_YEAR, -1)
-            } else {
-                break
-            }
+        while (streakDay in activeEpochDays) {
+            streak++
+            streakDay--
         }
 
         // Hitung rekor streak terpanjang sepanjang riwayat lokal
-        val sortedActiveEpochDays = records
-            .map { (it.startedAtMs / 86_400_000L).toInt() }
-            .distinct()
-            .sorted()
         var longestStreak = 0
         var runStreak = 0
         var prevEpochDay = Int.MIN_VALUE
-        for (d in sortedActiveEpochDays) {
+        for (d in activeEpochDays.sorted()) {
             runStreak = if (d == prevEpochDay + 1) runStreak + 1 else 1
             if (runStreak > longestStreak) longestStreak = runStreak
             prevEpochDay = d
         }
-        longestStreak = maxOf(longestStreak, streak)
 
         // Top 5 Artis
         val groupedArtists = records
@@ -745,15 +827,17 @@ class ListeningStatsRepository @Inject constructor(
 
         return ListeningStatsSnapshot(
             dailyMinutesLast7Days = dailyStats,
-            totalPlays = totalPlays,
-            totalMinutes = totalSec / 60,
+            totalPlays = archive.plays + totalPlays,
+            historyPlays = totalPlays,
+            totalMinutes = (totalSec / 60).toInt(),
             weeklyMinutes = weeklyMinutes,
+            weeklyPlays = weeklyPlays,
             streakDays = streak,
             topArtists = topArtists,
             topTracks = topTracks,
             recentlyPlayed = recentTracks.values.toList(),
             dominantTimeOfDay = dominantTime,
-            firstEventEpochMs = records.firstOrNull()?.startedAtMs ?: 0L,
+            firstEventEpochMs = archive.firstEventMs.takeIf { it > 0L } ?: records.firstOrNull()?.startedAtMs ?: 0L,
             uniqueTrackCount = uniqueTracks,
             uniqueArtistCount = uniqueArtists,
             weekdayMinutes = weekdayMinutesList,
@@ -769,8 +853,61 @@ class ListeningStatsRepository @Inject constructor(
             personaTagline = personaTagline,
             personaAuraArgb = personaAura,
             tasteProfile = tasteProfile,
+            days = journalDays(records, archive),
+            monthTotals = monthTotals(records, archive),
         )
     }
+
+    private fun journalDays(records: List<PlayEventRecord>, archive: ListeningArchive): List<ListeningDay> {
+        val live = records.groupBy { ListeningArchive.localEpochDay(it.startedAtMs) }
+        return (archive.days.keys + live.keys).sorted().map { day ->
+            val archived = archive.days[day]
+            val events = live[day].orEmpty()
+            val counts = LinkedHashMap<String, TrackListeningStat>()
+            archived?.tracks?.forEach { t ->
+                val track = Track(
+                    id = t.id,
+                    title = t.title,
+                    artistName = t.artistName,
+                    artworkUrl = t.artworkUrl,
+                    sourceType = sourceTypeOf(t.sourceType),
+                    playCount = t.plays,
+                )
+                counts[t.id] = TrackListeningStat(track, t.plays)
+            }
+            events.groupBy { it.trackId }.forEach { (id, plays) ->
+                val total = (counts[id]?.playCount ?: 0) + plays.size
+                counts[id] = TrackListeningStat(plays.last().toTrack(playCount = total), total)
+            }
+            ListeningDay(
+                epochDay = day,
+                plays = (archived?.plays ?: 0) + events.size,
+                seconds = (archived?.seconds ?: 0L) + events.sumOf { it.durationSec.toLong() },
+                tracks = counts.values.sortedByDescending { it.playCount },
+            )
+        }
+    }
+
+    private fun monthTotals(
+        records: List<PlayEventRecord>,
+        archive: ListeningArchive,
+    ): Map<String, ListeningMonthTotal> {
+        val totals = HashMap(archive.months)
+        records.groupBy { java.time.YearMonth.from(java.time.LocalDate.ofEpochDay(ListeningArchive.localEpochDay(it.startedAtMs).toLong())).toString() }
+            .forEach { (month, events) ->
+                val before = totals[month] ?: ListeningMonthTotal()
+                totals[month] = ListeningMonthTotal(
+                    plays = before.plays + events.size,
+                    seconds = before.seconds + events.sumOf { it.durationSec.toLong() },
+                )
+            }
+        return totals
+    }
+
+    private fun sourceTypeOf(name: String): AudioSourceType =
+        runCatching { AudioSourceType.valueOf(name) }.getOrDefault(AudioSourceType.STREAMING)
+
+    private val PlayEventRecord.key: String get() = ListeningArchive.eventKey(trackId, startedAtMs)
 
     private fun PlayEventRecord.toTrack(playCount: Int): Track = Track(
         id = trackId,
@@ -779,7 +916,7 @@ class ListeningStatsRepository @Inject constructor(
         albumTitle = albumTitle,
         durationMs = durationSec * 1000L,
         artworkUrl = artworkUrl,
-        sourceType = runCatching { AudioSourceType.valueOf(sourceType) }.getOrDefault(AudioSourceType.STREAMING),
+        sourceType = sourceTypeOf(sourceType),
         playCount = playCount,
         lastPlayedEpochMs = startedAtMs,
     )

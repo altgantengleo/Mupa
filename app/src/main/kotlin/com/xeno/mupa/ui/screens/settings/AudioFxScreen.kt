@@ -6,16 +6,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -27,7 +27,6 @@ import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,13 +42,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
-import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.playback.fx.MupaAudioFxConfig
 import com.xeno.mupa.playback.fx.MupaEightDConfig
@@ -62,12 +59,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/**
- * Layar Efek & Reverb Mupa v7.3.1 — pola EffectCard visual interaktif ala Mochy:
- * - Panggung visual real-time (0-GC, otomatis pause 0% CPU saat OFF / offscreen / Thermal Saver)
- * - Saat OFF: kartu terlipat bersih hanya menampilkan visual statis + judul + switch
- * - Saat ON: mengembang halus menampilkan preset 1 baris + inset panel slider + Lanjutan terlipat
- */
+/** Efek & Reverb: tiap efek punya panggung yang bergerak mengikuti lagu, dan pengaturannya terbuka saat dinyalakan. */
 @Composable
 internal fun AudioFxContent(
     config: MupaAudioFxConfig,
@@ -87,79 +79,20 @@ internal fun AudioFxContent(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Ringkasan profil output aktif + tombol Reset global (iOS 26 borderless tonal lembut)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(mupaAppleTonalFill())
-                .drawBehind {
-                    val r = 18.dp.toPx()
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.10f), Color.Transparent),
-                        ),
-                        cornerRadius = CornerRadius(r, r),
-                        style = Stroke(width = 0.55.dp.toPx()),
-                    )
-                }
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = activeDeviceLabel,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = if (config.hasAnyEffectEnabled) {
-                        val speedStr = String.format(Locale.US, "%.2f×", playbackSpeed)
-                        mupaTr(
-                            id = "${config.activeEffectCount} FX aktif · $speedStr · 32-bit Float",
-                            en = "${config.activeEffectCount} FX active · $speedStr · 32-bit Float",
-                            zh = "已启用 ${config.activeEffectCount} 项 FX · $speedStr · 32-bit Float",
-                        )
-                    } else {
-                        val speedStr = String.format(Locale.US, "%.2f×", playbackSpeed)
-                        mupaTr(
-                            id = "Pure Bypass · 0% CPU · $speedStr",
-                            en = "Pure Bypass · 0% CPU · $speedStr",
-                            zh = "纯净直通 · 0% CPU · $speedStr",
-                        )
-                    },
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
-                    color = if (config.hasAnyEffectEnabled) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .clip(MupaRadii.Pill)
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-                    .clickable(onClick = onResetFx)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Icon(
-                    Icons.Rounded.RestartAlt,
-                    contentDescription = mupaTr(id = "Reset semua efek", en = "Reset all effects", zh = "重置所有音效"),
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(mupaTr(id = "Reset", en = "Reset", zh = "重置"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
-            }
-        }
+        LabHeading(
+            text = activeDeviceLabel,
+            action = if (config.hasAnyEffectEnabled) mupaTr(id = "Matikan semua", en = "Turn all off", zh = "全部关闭") else null,
+            onAction = onResetFx,
+        )
 
         // Scene Preset 1-Tap (1 baris scroll horizontal rapi)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+        val activeScene = if (config.hasAnyEffectEnabled) MupaFxScenePreset.entries.indexOfFirst { it.id == config.activeSceneId } else 0
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            state = rememberLazyListState((activeScene - 1).coerceAtLeast(0)),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            MupaFxScenePreset.entries.forEach { scene ->
+            items(MupaFxScenePreset.entries) { scene ->
                 val selected = if (scene == MupaFxScenePreset.OFF) {
                     !config.hasAnyEffectEnabled
                 } else {
@@ -215,13 +148,14 @@ internal fun AudioFxContent(
             } else null,
             expanded = rev.enabled,
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+            // Dibuka langsung pada pilihan yang aktif, supaya tidak tersembunyi di luar layar.
+            val chosen = MupaReverbPreset.entries.indexOfFirst { it.id == rev.presetId }
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                state = rememberLazyListState((chosen - 1).coerceAtLeast(0)),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                MupaReverbPreset.entries.forEach { preset ->
+                items(MupaReverbPreset.entries) { preset ->
                     FxChip(
                         label = localizedReverbPresetLabel(preset),
                         selected = rev.presetId == preset.id,
@@ -230,8 +164,8 @@ internal fun AudioFxContent(
                         },
                     )
                 }
-                if (MupaReverbPreset.entries.none { it.id == rev.presetId }) {
-                    FxChip(label = mupaTr(id = "Custom", en = "Custom", zh = "自定义"), selected = true, onClick = {})
+                if (chosen < 0) {
+                    item { FxChip(label = mupaTr(id = "Kustom", en = "Custom", zh = "自定义"), selected = true, onClick = {}) }
                 }
             }
             FxInsetPanel {
@@ -651,30 +585,15 @@ private fun EffectVisualCard(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(androidx.compose.foundation.shape.CircleShape)
-                            .background(
-                                if (checked) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.40f),
-                            ),
-                    )
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 15.dp),
                 )
             }
             if (onReset != null) {
@@ -704,15 +623,7 @@ private fun EffectVisualCard(
 
 @Composable
 private fun FxInsetPanel(content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(mupaAppleTonalFill())
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-        content = content,
-    )
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), content = content)
 }
 
 @Composable
@@ -721,39 +632,7 @@ private fun FxSegmentedRow(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
 ) {
-    val accent = MaterialTheme.colorScheme.primary
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(40.dp)
-            .clip(MupaRadii.Pill)
-            .background(mupaAppleTonalFill())
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        options.forEachIndexed { idx, label ->
-            val selected = idx == selectedIndex
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .height(34.dp)
-                    .clip(MupaRadii.Pill)
-                    .background(if (selected) accent.copy(alpha = 0.22f) else Color.Transparent)
-                    .clickable { onSelect(idx) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    ),
-                    color = if (selected) accent else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
+    LabSegments(options, selectedIndex, onSelect)
 }
 
 @Composable
@@ -768,11 +647,11 @@ private fun FxCollapsibleLink(
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onToggle)
-            .padding(vertical = 6.dp),
+            .padding(vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = accent)
+        Text(label, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = accent)
         Icon(
             imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
             contentDescription = null,
@@ -803,25 +682,5 @@ private fun FxSliderRow(
     range: ClosedFloatingPointRange<Float>,
     onChange: (Float) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
-            Text(
-                valueText,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onChange,
-            valueRange = range,
-        )
-    }
+    LabSlider(label, valueText, value, range, onChange, neutral = if (range.start < 0f) 0f else range.start)
 }

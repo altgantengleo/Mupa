@@ -44,6 +44,9 @@ object MupaPlayerMorphMath {
     fun udBackdropAlpha(progress: Float): Float =
         (progress.coerceIn(0f, 1f) / 0.70f).coerceIn(0f, 1f)
 
+    /** Latar pemutar sudah buram penuh, jadi layar di belakangnya tidak perlu digambar. */
+    fun hidesScreenBehind(progress: Float): Boolean = udBackdropAlpha(progress) >= 1f
+
     /** Bottom Nav turun & memudar 0% -> 40%. */
     fun bottomNavAlpha(progress: Float): Float =
         (1f - progress.coerceIn(0f, 1f) / 0.40f).coerceIn(0f, 1f)

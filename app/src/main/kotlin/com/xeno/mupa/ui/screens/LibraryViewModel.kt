@@ -631,6 +631,10 @@ class LibraryViewModel @Inject constructor(
         offlineDownloadRepository.cancelDownload(trackId)
     }
 
+    fun toggleDownloadsPaused(resume: Boolean) {
+        if (resume) offlineDownloadRepository.resumeDownloads() else offlineDownloadRepository.pauseDownloads()
+    }
+
     fun retryFailedDownloads() {
         offlineDownloadRepository.retryFailedDownloads()
     }

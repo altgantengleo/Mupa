@@ -145,6 +145,7 @@ import com.xeno.mupa.core.model.TrackDisplayRules
 import com.xeno.mupa.data.local.LocalLibraryRepository
 import com.xeno.mupa.data.offline.OfflineDownloadRepository
 import com.xeno.mupa.data.stats.ListeningStatsRepository
+import com.xeno.mupa.data.stats.ListeningStatsSnapshot
 import com.xeno.mupa.data.streaming.StreamingMusicSource
 import com.xeno.mupa.performance.NetworkConnectivityMonitor
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -337,6 +338,32 @@ data class HomeUiState(
     val dailyMixes: List<com.xeno.mupa.data.brain.MupaDailyMixCluster> = emptyList(),
 )
 
+/**
+ * Enam lagu di grid Beranda: riwayat terbaru dulu, termasuk lagu yang sedang diputar, supaya grid langsung berubah
+ * begitu lagu berganti. Hanya lagu pengisi yang tidak boleh sama dengan [heroTracks].
+ */
+internal fun quickAccessTracks(state: HomeUiState, heroTracks: List<Track>): List<Track> {
+    fun key(track: Track) = com.xeno.mupa.core.model.SmartQueueFilter.canonicalTrackKey(track, preserveOfficialVariants = true)
+    val recent = state.recentlyPlayedTracks.distinctBy(::key)
+    if (recent.size >= QUICK_ACCESS_COUNT) return recent.take(QUICK_ACCESS_COUNT)
+    val heroKeys = heroTracks.mapTo(HashSet(), ::key)
+    val fillers = sequence {
+        yieldAll(state.onRepeatTracks)
+        state.mixHero?.let { yieldAll(it.tracks) }
+        state.shelves.forEach { yieldAll(it.tracks) }
+        yieldAll(state.allOfflinePlayableTracks)
+    }.filter { key(it) !in heroKeys }
+    return (recent.asSequence() + fillers).distinctBy(::key).take(QUICK_ACCESS_COUNT).toList()
+}
+
+private const val QUICK_ACCESS_COUNT = 6
+
+private fun ListeningStatsSnapshot.cloudRecent(): List<Track> =
+    recentlyPlayed.filter { it.sourceType == AudioSourceType.STREAMING }.take(12)
+
+private fun ListeningStatsSnapshot.localRecent(offlineIds: Set<String>): List<Track> =
+    recentlyPlayed.filter { it.sourceType == AudioSourceType.LOCAL || it.id in offlineIds }.take(12)
+
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val musicSource: MusicSource,
@@ -359,6 +386,8 @@ class HomeViewModel @Inject constructor(
             greeting = computeGreeting(),
             isOffline = !networkMonitor.checkCurrentlyOnline(),
             refreshNonce = initialSlot,
+            // Riwayat singkat sudah ada sejak frame pertama, jadi grid tidak muncul belakangan.
+            recentlyPlayedTracks = listeningStatsRepository.stats.value.cloudRecent(),
         ),
     )
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
@@ -480,12 +509,8 @@ class HomeViewModel @Inject constructor(
             }.flowOn(kotlinx.coroutines.Dispatchers.Default).collect { (stats, localTracks, offlineTracks) ->
                 val computed = withContext(Dispatchers.Default) {
                     val offlineIds = offlineTracks.mapTo(HashSet()) { it.id }
-                    val localRecent = stats.recentlyPlayed
-                        .filter { it.sourceType == AudioSourceType.LOCAL || it.id in offlineIds }
-                        .take(12)
-                    val cloudRecent = stats.recentlyPlayed
-                        .filter { it.sourceType == AudioSourceType.STREAMING }
-                        .take(12)
+                    val localRecent = stats.localRecent(offlineIds)
+                    val cloudRecent = stats.cloudRecent()
                     val localTopFromStats = stats.topTracks
                         .map { it.track }
                         .filter { it.sourceType == AudioSourceType.LOCAL || it.id in offlineIds }
@@ -783,7 +808,8 @@ class HomeViewModel @Inject constructor(
                     localTracks = localTracks,
                     offlineTracks = offlineTracks,
                     seed = seed,
-                    recent = cachedLocalSnapshot?.recentlyPlayed ?: _uiState.value.recentlyPlayedTracks,
+                    recent = cachedLocalSnapshot?.recentlyPlayed
+                        ?: listeningStatsRepository.stats.value.localRecent(offlineTracks.mapTo(HashSet()) { it.id }),
                     repeat = cachedLocalSnapshot?.onRepeat ?: _uiState.value.onRepeatTracks,
                 )
             }

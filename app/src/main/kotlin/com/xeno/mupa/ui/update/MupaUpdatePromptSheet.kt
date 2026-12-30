@@ -27,12 +27,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,11 +36,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.xeno.mupa.BuildConfig
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.data.update.GitHubReleaseInfo
 import com.xeno.mupa.data.update.MupaGitHubUpdater
-import kotlinx.coroutines.launch
-import java.io.File
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,18 +48,14 @@ fun MupaUpdatePromptSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val themePrimary = MaterialTheme.colorScheme.primary
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var isDownloading by remember { mutableStateOf(false) }
-    var progress by remember { mutableFloatStateOf(0f) }
-    var statusText by remember { mutableStateOf<String?>(null) }
-    var downloadedApk by remember { mutableStateOf<File?>(null) }
+    val update = rememberMupaApkUpdateState()
 
     ModalBottomSheet(
         onDismissRequest = {
-            if (!isDownloading && !release.forceUpdate) onDismiss()
+            if (!update.isDownloading && !release.forceUpdate) onDismiss()
         },
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -102,13 +90,15 @@ fun MupaUpdatePromptSheet(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = release.title.ifBlank { "Pembaruan Mupa ${release.tagName}" },
+                        text = release.title.ifBlank {
+                            mupaTr("Pembaruan Mupa ", "Mupa Update ", "Mupa 更新 ") + release.tagName
+                        },
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
                         text = "v${BuildConfig.VERSION_NAME} → ${release.tagName}" +
-                            if (release.isPrerelease) " · Beta" else " · Stabil",
+                            if (release.isPrerelease) " · Beta" else mupaTr(" · Stabil", " · Stable", " · 稳定版"),
                         style = MaterialTheme.typography.labelMedium,
                         color = themePrimary,
                     )
@@ -127,7 +117,7 @@ fun MupaUpdatePromptSheet(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "Yang Baru",
+                        text = mupaTr("Yang Baru", "What's New", "更新内容"),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -139,9 +129,9 @@ fun MupaUpdatePromptSheet(
                 }
             }
 
-            if (isDownloading) {
+            if (update.isDownloading) {
                 LinearProgressIndicator(
-                    progress = { progress.coerceIn(0f, 1f) },
+                    progress = { update.progress.coerceIn(0f, 1f) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(6.dp)
@@ -151,7 +141,7 @@ fun MupaUpdatePromptSheet(
                 )
             }
 
-            statusText?.let { msg ->
+            update.statusText?.let { msg ->
                 Text(
                     text = msg,
                     style = MaterialTheme.typography.labelSmall,
@@ -170,7 +160,7 @@ fun MupaUpdatePromptSheet(
                             .clip(MupaRadii.Pill)
                             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))
                             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MupaRadii.Pill)
-                            .clickable(enabled = !isDownloading) {
+                            .clickable(enabled = !update.isDownloading) {
                                 MupaGitHubUpdater.snoozeVersion(context, release.tagName)
                                 onSnooze()
                             }
@@ -178,7 +168,7 @@ fun MupaUpdatePromptSheet(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "Nanti",
+                            text = mupaTr("Nanti", "Later", "稍后"),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -190,60 +180,22 @@ fun MupaUpdatePromptSheet(
                         .weight(1f)
                         .clip(MupaRadii.Pill)
                         .background(themePrimary)
-                        .clickable(enabled = !isDownloading) {
+                        .clickable(enabled = !update.isDownloading) {
                             if (release.apkDownloadUrl == null) {
                                 MupaGitHubUpdater.openReleasesPage(context, release.htmlUrl)
                                 return@clickable
                             }
-                            val cached = downloadedApk
-                            if (cached != null && cached.exists()) {
-                                val started = MupaGitHubUpdater.launchApkInstaller(context, cached)
-                                statusText = if (started) {
-                                    "Installer dibuka · Ketuk Pasang untuk memperbarui."
-                                } else {
-                                    "Aktifkan izin pasang aplikasi lalu ketuk Pasang APK lagi."
-                                }
-                                return@clickable
-                            }
-                            isDownloading = true
-                            progress = 0f
-                            statusText = "Mengunduh ${release.apkFileName ?: "APK"}..."
-                            scope.launch {
-                                val dl = MupaGitHubUpdater.downloadReleaseApk(context, release) { done, total ->
-                                    if (total > 0L) {
-                                        progress = (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                                        statusText = String.format(
-                                            Locale.US,
-                                            "Mengunduh %.1f / %.1f MB",
-                                            done / (1024f * 1024f),
-                                            total / (1024f * 1024f),
-                                        )
-                                    }
-                                }
-                                isDownloading = false
-                                dl.onSuccess { apk ->
-                                    downloadedApk = apk
-                                    val conflict = MupaGitHubUpdater.hasSignatureConflict(context, apk)
-                                    val started = MupaGitHubUpdater.launchApkInstaller(context, apk)
-                                    statusText = when {
-                                        conflict -> "Kunci tanda tangan diperbarui. Jika gagal pasang, copot Mupa lama dulu sekali — update selanjutnya otomatis tanpa konflik."
-                                        started -> "Installer dibuka · Ketuk Pasang untuk memperbarui."
-                                        else -> "Izinkan sumber tidak dikenal, lalu ketuk Pasang APK."
-                                    }
-                                }.onFailure { err ->
-                                    statusText = err.message ?: "Unduhan gagal. Coba buka halaman GitHub."
-                                }
-                            }
+                            update.downloadOrInstall(release)
                         }
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = when {
-                            isDownloading -> "Mengunduh..."
-                            downloadedApk?.exists() == true -> "Pasang APK"
-                            release.apkDownloadUrl != null -> "Unduh & Pasang"
-                            else -> "Buka Rilis GitHub"
+                            update.isDownloading -> mupaTr("Mengunduh...", "Downloading...", "下载中...")
+                            update.isReadyToInstall -> mupaTr("Pasang APK", "Install APK", "安装 APK")
+                            release.apkDownloadUrl != null -> mupaTr("Unduh & Pasang", "Download & Install", "下载并安装")
+                            else -> mupaTr("Buka Rilis GitHub", "Open GitHub Release", "打开 GitHub 发布页")
                         },
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = Color.Black,
@@ -263,7 +215,7 @@ fun MupaUpdatePromptSheet(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                        contentDescription = "Buka di GitHub",
+                        contentDescription = mupaTr("Buka di GitHub", "Open on GitHub", "在 GitHub 打开"),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
                     )

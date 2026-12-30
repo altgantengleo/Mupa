@@ -13,6 +13,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.xeno.mupa.MainActivity
 import com.xeno.mupa.R
+import com.xeno.mupa.core.designsystem.theme.mupaText
 
 /**
  * Smart 3x Update Notification (v2.5 — Clean-Room, 0 Background Job, 0% Baterai Idle).
@@ -79,11 +80,19 @@ object MupaUpdateNotifier {
             .firstOrNull { it.isNotBlank() }
             ?.removePrefix("•")
             ?.trim()
-            ?: "Ketuk untuk mengunduh dan memasang pembaruan terbaru."
+            ?: mupaText(
+                "Ketuk untuk mengunduh dan memasang pembaruan terbaru.",
+                "Tap to download and install the latest update.",
+                "点击下载并安装最新版本。",
+            )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Mupa ${release.tagName} Tersedia")
+            .setContentTitle(mupaText(
+                "Mupa ${release.tagName} Tersedia",
+                "Mupa ${release.tagName} Available",
+                "Mupa ${release.tagName} 可更新",
+            ))
             .setContentText(subtitle)
             .setStyle(NotificationCompat.BigTextStyle().bigText(subtitle))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -111,10 +120,14 @@ object MupaUpdateNotifier {
         if (mgr.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Pembaruan Mupa",
+            mupaText("Pembaruan Mupa", "Mupa Updates", "Mupa 更新"),
             NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
-            description = "Pemberitahuan rilis versi baru Mupa (maksimal 3 pengingat per rilis)."
+            description = mupaText(
+                "Pemberitahuan rilis versi baru Mupa (maksimal 3 pengingat per rilis).",
+                "New Mupa version alerts (up to 3 reminders per release).",
+                "Mupa 新版本提醒（每个版本最多 3 次）。",
+            )
         }
         mgr.createNotificationChannel(channel)
     }

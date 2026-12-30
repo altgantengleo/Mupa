@@ -111,6 +111,11 @@ class MupaAppViewModel @Inject constructor(
     private val artworkSelfHealer: MupaArtworkSelfHealer,
 ) : ViewModel() {
 
+    val mobileDownloadRequest = offlineDownloadRepository.mobileDownloadRequest
+
+    fun answerMobileDownload(choice: com.xeno.mupa.data.offline.MobileDownloadChoice?, remember: Boolean = false) =
+        offlineDownloadRepository.answerMobileDownload(choice, remember)
+
     private val _uiState = MutableStateFlow(MupaAppUiState())
     val uiState: StateFlow<MupaAppUiState> = _uiState.asStateFlow()
     private var statusAutoClearJob: Job? = null
@@ -984,6 +989,7 @@ class MupaAppViewModel @Inject constructor(
             val rawFavoriteTracks = favoritesRepository.favorites.value
             val rawSavedCollections = userPlaylistStore.savedCollections.value
             val rawListeningEvents = listeningStatsRepository.exportPlayEventsForBackup()
+            val listeningArchive = listeningStatsRepository.exportArchiveForBackup()
 
             // v7.0.0 Portable Backup Sanitizer: konversi path lokal privat (/mupa_offline_covers/)
             // kembali ke URL HTTPS portabel sebelum menulis JSON agar cadangan tidak pernah kehilangan art.
@@ -1031,6 +1037,7 @@ class MupaAppViewModel @Inject constructor(
                 favoriteTracks = favoriteTracks,
                 savedCollections = savedCollections,
                 listeningEvents = listeningEvents,
+                listeningArchive = listeningArchive,
             )
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -1075,6 +1082,7 @@ class MupaAppViewModel @Inject constructor(
                         listeningStatsRepository.restorePlayEventsFromBackup(
                             incoming = restored.listeningEvents,
                             replaceExisting = restored.replaceExistingStats,
+                            incomingArchive = restored.listeningArchive,
                         )
                     }
                     if (restored.savedCollections.isNotEmpty()) {

@@ -55,7 +55,7 @@ import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
 import com.xeno.mupa.core.designsystem.theme.mupaTr
-import com.xeno.mupa.core.model.MupaLiveAudioTelemetry
+import com.xeno.mupa.playback.MupaLiveSpectrum
 import com.xeno.mupa.playback.fx.MupaEightDConfig
 import com.xeno.mupa.playback.fx.MupaLoudnessConfig
 import com.xeno.mupa.playback.fx.MupaReverbConfig
@@ -102,10 +102,11 @@ internal class FxStageClock {
         dtSec = dt
         timeSec += dt
 
-        val sub = MupaLiveAudioTelemetry.currentSubBass(nowNs)
-        val mid = MupaLiveAudioTelemetry.currentMidVocal(nowNs)
-        val treble = MupaLiveAudioTelemetry.currentTrebleAir(nowNs)
-        val beat = MupaLiveAudioTelemetry.currentBeatTransient(nowNs)
+        MupaLiveSpectrum.update()
+        val sub = MupaLiveSpectrum.low
+        val mid = MupaLiveSpectrum.mid
+        val treble = MupaLiveSpectrum.high
+        val beat = MupaLiveSpectrum.beat
         val rawLevel = (sub * 0.45f + mid * 0.40f + treble * 0.15f).coerceIn(0f, 1.2f)
         isLive = rawLevel > 0.015f || beat > 0.03f
         val decay = exp(-dt * 7.5f)

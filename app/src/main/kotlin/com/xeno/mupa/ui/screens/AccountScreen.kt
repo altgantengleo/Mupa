@@ -243,6 +243,7 @@ fun AccountScreen(
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showConfirmRemoveAvatar by remember { mutableStateOf(false) }
     var showMupaWrappedStory by remember { mutableStateOf(false) }
+    var showMusicJournal by remember { mutableStateOf(false) }
     var activeStatSheet by remember { mutableStateOf<AccountStatSheetType?>(null) }
     var draftName by remember(preferences.profileDisplayName) { mutableStateOf(preferences.profileDisplayName) }
     var draftAccent by remember(preferences.profileAccentIndex) { mutableIntStateOf(preferences.profileAccentIndex) }
@@ -295,6 +296,14 @@ fun AccountScreen(
     val playedStatLabel = mupaTr(id = "Diputar", en = "Played", zh = "已播放")
     val recentPlayedTracks = remember(listeningStats.recentlyPlayed, listeningStats.topTracks) {
         listeningStats.recentlyPlayed.ifEmpty { listeningStats.topTracks.map { it.track } }
+    }
+
+    if (showMusicJournal) {
+        com.xeno.mupa.ui.wrapped.MusicJournalDialog(
+            stats = listeningStats,
+            onPlay = { queue -> onPlayTrack(queue, 0) },
+            onDismiss = { showMusicJournal = false },
+        )
     }
 
     if (showMupaWrappedStory) {
@@ -675,7 +684,7 @@ fun AccountScreen(
                     if (listeningStats.totalPlays > 0) {
                         val personaKind = remember(listeningStats.peakHour, listeningStats.longestStreakDays, listeningStats.totalPlays, listeningStats.topArtists) {
                             val topArtistPlays = listeningStats.topArtists.firstOrNull()?.playCount ?: 0
-                            val loyalty = topArtistPlays.toFloat() / listeningStats.totalPlays.coerceAtLeast(1).toFloat()
+                            val loyalty = topArtistPlays.toFloat() / listeningStats.historyPlays.coerceAtLeast(1).toFloat()
                             when {
                                 listeningStats.peakHour >= 22 || listeningStats.peakHour <= 3 -> 0
                                 listeningStats.peakHour in 5..10 -> 1
@@ -745,6 +754,10 @@ fun AccountScreen(
             }
         }
 
+        item(key = "acc_music_journal") {
+            com.xeno.mupa.ui.wrapped.MusicJournalCard(stats = listeningStats, onOpen = { showMusicJournal = true })
+        }
+
         // 2.5. Kilas Balik (Mupa Wrapped) — Kartu Editorial Gradien/Kaca Halus Tanpa Border Kasar
         item(key = "acc_mupa_wrapped_banner") {
             val year = remember { Calendar.getInstance().get(Calendar.YEAR) }
@@ -802,9 +815,9 @@ fun AccountScreen(
                         )
                         Text(
                             text = mupaTr(
-                                id = "Struk & Rekap Musikmu",
-                                en = "Your Music Replay & Receipt",
-                                zh = "你的音乐小票与回顾",
+                                id = "Kilas Balik Musikmu",
+                                en = "Your Music Replay",
+                                zh = "你的音乐回顾",
                             ),
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
@@ -830,9 +843,9 @@ fun AccountScreen(
                                 }
                             } else {
                                 mupaTr(
-                                    id = "Riwayat lokal, top lagu, ritme jam & struk audio",
-                                    en = "Local history, top tracks, hourly rhythm & audio receipt",
-                                    zh = "本地记录、热门歌曲、听歌节律与音乐小票",
+                                    id = "Riwayat lokal, top lagu, ritme jam & gelarmu",
+                                    en = "Local history, top tracks, hourly rhythm & your title",
+                                    zh = "本地记录、热门歌曲、听歌节律与称号",
                                 )
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -932,9 +945,9 @@ fun AccountScreen(
                         title = mupaTr(id = "Minggu Ini", en = "This Week", zh = "本周"),
                         subtitle = if (listeningStats.weeklyMinutes > 0) {
                             mupaTr(
-                                id = "${listeningStats.weeklyMinutes} menit mendengarkan · ${listeningStats.totalPlays} putar",
-                                en = "${listeningStats.weeklyMinutes} min listened · ${listeningStats.totalPlays} plays",
-                                zh = "收听 ${listeningStats.weeklyMinutes} 分钟 · ${listeningStats.totalPlays} 次播放",
+                                id = "${listeningStats.weeklyMinutes} menit mendengarkan · ${listeningStats.weeklyPlays} putar",
+                                en = "${listeningStats.weeklyMinutes} min listened · ${listeningStats.weeklyPlays} plays",
+                                zh = "收听 ${listeningStats.weeklyMinutes} 分钟 · ${listeningStats.weeklyPlays} 次播放",
                             )
                         } else {
                             mupaTr(

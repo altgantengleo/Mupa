@@ -1,63 +1,38 @@
 package com.xeno.mupa.ui.wrapped
 
-import android.content.Context
-import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Paint
-import android.graphics.Path as AndroidPath
-import android.graphics.Typeface
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,157 +41,106 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.ImageShader
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
-import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.core.content.FileProvider
-import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import coil3.request.allowHardware
-import coil3.request.crossfade
-import coil3.toBitmap
-import com.xeno.mupa.core.designsystem.theme.MupaMotion
+import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
-import com.xeno.mupa.core.designsystem.theme.UltraDynamicExtractor
+import com.xeno.mupa.core.designsystem.theme.mupaText
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.data.stats.ListeningStatsSnapshot
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
+import java.text.NumberFormat
+import java.time.format.TextStyle as DateTextStyle
 import java.util.Calendar
-import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlin.math.sin
-
-
-internal const val BEAT_COUNT = 7
-internal const val BEAT_DURATION_MS = 6_600L
-
-internal val ObsidianCanvas = Color(0xFF0A0A0C)
-internal val DotInk = Color(0xFF1A1A20)
-internal val EditorialCream = Color(0xFFF4F2EC)
-internal val EditorialMuted = Color(0x8CF4F2EC)
-internal val PaperBg = Color(0xFFEEECE6)
-internal val PaperInk = Color(0xFF17171B)
-internal val PaperMuted = Color(0xFF62605A)
 
 internal val EditorialEase = CubicBezierEasing(0.18f, 0f, 0f, 1f)
 
-internal fun easeOutCubic(t: Float): Float {
-    val c = 1f - t.coerceIn(0f, 1f)
-    return 1f - c * c * c
+/** [seconds] 0 berarti berhenti di sini sampai disentuh. */
+internal enum class WrappedBeat(val scene: CoverScene, val seconds: Float) {
+    OPENING(CoverScene.TUNNEL, 5f),
+    YEAR(CoverScene.YEAR, 4.8f),
+    MINUTES(CoverScene.WALL, 5.4f),
+    RHYTHM(CoverScene.BARS, 6.2f),
+    PERSONA(CoverScene.CLOCK, 6.6f),
+    ARTIST(CoverScene.HELIX, 6.6f),
+    SONG(CoverScene.ORBIT, 6f),
+    TOP_FIVE(CoverScene.FIVE, 7f),
+    TASTE(CoverScene.GLOBE, 6.6f),
+    FINALE(CoverScene.HEART, 0f),
+    ;
+
+    /** Videonya harus di bawah 60 detik, batas satu story di WhatsApp dan Instagram. */
+    val videoSeconds: Float get() = if (seconds > 0f) seconds else 4.6f
 }
 
-internal fun stagger(progress: Float, index: Int, count: Int, window: Float = 0.52f): Float {
-    if (count <= 1) return progress.coerceIn(0f, 1f)
-    val start = index * (1f - window) / (count - 1)
-    return ((progress - start) / window).coerceIn(0f, 1f)
-}
-
-internal fun Modifier.staggeredRise(
-    progress: () -> Float,
-    index: Int,
-    count: Int,
-    riseDp: Float = 26f,
-    dragX: () -> Float = { 0f },
-): Modifier = graphicsLayer {
-    val e = easeOutCubic(stagger(progress(), index, count))
-    alpha = e
-    translationY = (1f - e) * riseDp.dp.toPx()
-    translationX = dragX() * (0.28f + index * 0.05f)
-}
-
-internal fun Modifier.mupaDotMatrix(
-    dotColor: Color = DotInk,
-    spacing: Dp = 18.dp,
-    radius: Dp = 1.15.dp,
-): Modifier = drawWithCache {
-    val step = spacing.toPx().roundToInt().coerceAtLeast(6)
-    val tile = ImageBitmap(step, step)
-    androidx.compose.ui.graphics.Canvas(tile).drawCircle(
-        center = Offset(step / 2f, step / 2f),
-        radius = radius.toPx(),
-        paint = androidx.compose.ui.graphics.Paint().apply {
-            color = dotColor
-            isAntiAlias = true
-        },
-    )
-    val shaderBrush = ShaderBrush(ImageShader(tile, TileMode.Repeated, TileMode.Repeated))
-    onDrawBehind {
-        drawRect(brush = shaderBrush)
-    }
-}
-
-internal object ZigzagReceiptShape : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val toothW = with(density) { 18.dp.toPx() }
-        val toothH = with(density) { 8.dp.toPx() }
-        val teeth = (size.width / toothW).roundToInt().coerceAtLeast(8)
-        val step = size.width / teeth
-        val path = Path().apply {
-            moveTo(0f, toothH)
-            for (i in 0 until teeth) {
-                lineTo(i * step + step / 2f, 0f)
-                lineTo((i + 1) * step, toothH)
-            }
-            lineTo(size.width, size.height - toothH)
-            for (i in teeth downTo 1) {
-                lineTo(i * step - step / 2f, size.height)
-                lineTo((i - 1) * step, size.height - toothH)
-            }
-            close()
+/** Perpindahan ke bagian [beat], sama untuk layar dan video. */
+internal fun MemoryCoverField.enter(beat: WrappedBeat) {
+    when (val next = beat.scene) {
+        CoverScene.TUNNEL -> {
+            go(next, 0.25f)
+            rush()
         }
-        return Outline.Generic(path)
+        CoverScene.YEAR, CoverScene.HELIX, CoverScene.GLOBE, CoverScene.BARS, CoverScene.CLOCK -> go(next, 0.6f, byIndex = true)
+        else -> go(next, 0.35f)
     }
 }
+
+/** Lagu teratas dan lagu harian yang mengisi layar; lima besar selalu ikut. */
+internal fun wrappedCovers(stats: ListeningStatsSnapshot): List<MemoryCover> {
+    val plays = LinkedHashMap<String, Pair<Track, Int>>()
+    stats.days.forEach { day ->
+        day.tracks.forEach { plays[it.track.id] = it.track to (plays[it.track.id]?.second ?: 0) + it.playCount }
+    }
+    val daily = plays.values.sortedByDescending { it.second }.map { it.first }
+    return (stats.topTracks.map { it.track } + daily + stats.recentlyPlayed)
+        .distinctBy { it.id }
+        .take(MAX_COVERS)
+        .map(::MemoryCover)
+}
+
+internal fun MemoryCoverField.fillFrom(covers: List<MemoryCover>, stats: ListeningStatsSnapshot) {
+    this.covers.fill(null)
+    featured.fill(false)
+    if (covers.isEmpty()) return
+    val artist = stats.topArtists.firstOrNull()?.artistName?.lowercase()
+    val artistCovers = covers.filter { artist != null && it.track.artistName.trim().lowercase() == artist }
+    for (i in 0 until MemoryCoverField.COUNT) {
+        this.covers[i] = covers[i % covers.size]
+        if (i % 5 == 1 && artistCovers.isNotEmpty()) {
+            this.covers[i] = artistCovers[i / 5 % artistCovers.size]
+            featured[i] = true
+        }
+    }
+    stats.topTracks.take(5).forEachIndexed { rank, top ->
+        this.covers[MemoryCoverField.HERO + rank] = covers.firstOrNull { it.track.id == top.track.id }
+        featured[MemoryCoverField.HERO + rank] = false
+    }
+}
+
+private const val MAX_COVERS = 40
 
 /**
- * Mupa Kilas Balik (Wrapped) v3.4 — Editorial Kinetik + Auto-Play Soundtrack + Interaksi Sentuh:
- * - Langsung memutar lagu teratas (#1) sebagai soundtrack pembuka begitu story dibuka!
- * - Geser horizontal (swipe + live parallax) atau ketuk sisi layar untuk navigasi antar-beat, tahan untuk jeda.
- * - Bar hari interaktif di Beat 2, piringan vinyl bisa diputar sentuh di Beat 4, serta efek print struk thermal di Beat 6.
+ * Kilas Balik: sampul lagu menyebar ke seluruh layar, lalu berubah bentuk di tiap bagian.
+ * Lagu teratas diputar sebagai pengiring. Ketuk kanan/kiri untuk pindah, tahan untuk jeda, geser untuk memutar.
  */
 @Composable
 fun MupaWrappedStoryDialog(
@@ -230,456 +154,294 @@ fun MupaWrappedStoryDialog(
     val context = LocalContext.current
     val haptics = LocalMupaHaptics.current
     val scope = rememberCoroutineScope()
-    val yearLabel = remember { Calendar.getInstance().get(Calendar.YEAR).toString() }
+    // Dikunci saat dibuka: lagu pengiring ikut tercatat dan tidak boleh mengubah cerita di tengah jalan.
+    val shown = remember { stats }
+    val year = remember { Calendar.getInstance().get(Calendar.YEAR) }
+    val field = rememberMemoryCoverField()
+    val covers = remember { wrappedCovers(shown) }
+    val beats = WrappedBeat.entries
 
-    var currentBeat by remember { mutableIntStateOf(0) }
-    var isPaused by remember { mutableStateOf(false) }
-    var isSharingReceipt by remember { mutableStateOf(false) }
-    var receiptTheme by remember { mutableStateOf(WrappedReceiptTheme.THERMAL) }
-    val beatBarProgress = remember { Animatable(0f) }
-    val beatEnterAnim = remember { Animatable(0f) }
-    val dragOffsetX = remember { Animatable(0f) }
+    var beatIndex by remember { mutableIntStateOf(0) }
+    var isHeld by remember { mutableStateOf(false) }
+    var progress by remember { mutableFloatStateOf(0f) }
+    var sinceAutoAdvance by remember { mutableFloatStateOf(1f) }
+    var isSharing by remember { mutableStateOf(false) }
+    // -1 = tidak sedang membuat video.
+    var videoProgress by remember { mutableFloatStateOf(-1f) }
+    var video by remember { mutableStateOf<File?>(null) }
+    val texts = remember { WrappedTexts(shown, displayName, year) }
 
-    // Soundtrack pembuka: otomatis putar lagu #1 (atau lagu terakhir diputar) begitu Kilas Balik dibuka!
-    val soundtrackTrack = remember(stats) {
-        stats.topTracks.firstOrNull()?.track ?: stats.recentlyPlayed.firstOrNull()
-    }
-    var activeSoundtrack by remember(soundtrackTrack) { mutableStateOf(soundtrackTrack) }
-    LaunchedEffect(soundtrackTrack?.id) {
-        if (soundtrackTrack != null) {
-            onPlayTrack(soundtrackTrack)
-        }
-    }
-
-    // Ekstrak warna editorial asli dari cover lagu/artis #1 lewat OKLab UltraDynamicExtractor
-    var extractedAccent by remember { mutableStateOf(MupaPalette.LogoCoral) }
-    val heroArtUrl = stats.topTracks.firstOrNull()?.track?.artworkUrl
-        ?: stats.topArtists.firstOrNull()?.artworkUrl
-    LaunchedEffect(heroArtUrl) {
-        if (heroArtUrl.isNullOrBlank()) {
-            extractedAccent = MupaPalette.LogoCoral
-            return@LaunchedEffect
-        }
-        val picked = withContext(Dispatchers.IO) {
-            runCatching {
-                val loader = SingletonImageLoader.get(context)
-                val req = ImageRequest.Builder(context)
-                    .data(heroArtUrl)
-                    .size(160)
-                    .allowHardware(false)
-                    .build()
-                val bmp = loader.execute(req).image?.toBitmap() ?: return@runCatching null
-                val pal = UltraDynamicExtractor.extractFromBitmap(bmp)
-                if (pal.glowIntensity > 0.08f) pal.glow1 else MupaPalette.LogoCoral
-            }.getOrNull()
-        }
-        if (picked != null) extractedAccent = picked
+    val soundtrack = remember { shown.topTracks.firstOrNull()?.track ?: shown.recentlyPlayed.firstOrNull() }
+    LaunchedEffect(Unit) {
+        soundtrack?.let(onPlayTrack)
+        field.setYear(year)
+        field.setBars(shown.weekdayMinutes)
+        field.setHours(shown.hourlyMinutes)
+        field.fillFrom(covers, shown)
+        launch { covers.loadAll(context) }
+        launch { field.covers[MemoryCoverField.HERO]?.loadHero(context) }
     }
 
-    val activeAccent by animateColorAsState(
-        targetValue = when (currentBeat) {
-            0 -> MupaPalette.LogoCoral
-            5 -> PaperBg
-            else -> extractedAccent
+    fun show(index: Int) {
+        val next = index.coerceIn(0, beats.lastIndex)
+        progress = 0f
+        beatIndex = next
+        field.enter(beats[next])
+    }
+
+    MemoryStage(
+        field = field,
+        tag = "wrapped_story_root",
+        onDismiss = onDismiss,
+        onHold = { isHeld = it },
+        onTap = { forward ->
+            // Ketukan yang datang tepat setelah pindah otomatis ditujukan untuk bagian sebelumnya.
+            val isLate = forward && sinceAutoAdvance < 0.25f
+            when {
+                isLate || (forward && beatIndex == beats.lastIndex) -> Unit
+                !forward && beatIndex == 0 -> progress = 0f
+                else -> {
+                    haptics.tick()
+                    show(beatIndex + if (forward) 1 else -1)
+                }
+            }
         },
-        animationSpec = MupaMotion.standardTween(620),
-        label = "wrappedEditorialAccent",
-    )
-
-    // v4.6.0 GPU Diet + v8.1.1 Hardening: berhenti total saat paused (0 wakeup/CPU) & lanjut halus tanpa lompat
-    var clockNanos by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(isPaused) {
-        if (isPaused) return@LaunchedEffect
-        var lastNanos = System.nanoTime()
-        while (true) {
-            delay(33L)
-            val now = System.nanoTime()
-            clockNanos += (now - lastNanos).coerceIn(0L, 100_000_000L)
-            lastNanos = now
-        }
-    }
-
-    LaunchedEffect(currentBeat) {
-        beatEnterAnim.snapTo(0f)
-        beatEnterAnim.animateTo(1f, tween(durationMillis = 820, easing = EditorialEase))
-    }
-
-    var lastBeatForBar by remember { mutableIntStateOf(currentBeat) }
-    LaunchedEffect(currentBeat, isPaused) {
-        if (lastBeatForBar != currentBeat) {
-            lastBeatForBar = currentBeat
-            beatBarProgress.snapTo(0f)
-        }
-        if (currentBeat >= BEAT_COUNT - 1) {
-            beatBarProgress.snapTo(1f)
-            return@LaunchedEffect
-        }
-        if (isPaused) return@LaunchedEffect
-        if (beatBarProgress.value >= 0.99f) beatBarProgress.snapTo(0f)
-        while (beatBarProgress.value < 1f) {
-            val stepMs = 40L
-            delay(stepMs)
-            val next = (beatBarProgress.value + stepMs.toFloat() / BEAT_DURATION_MS).coerceAtMost(1f)
-            beatBarProgress.snapTo(next)
-            if (next >= 1f) {
-                currentBeat = (currentBeat + 1).coerceAtMost(BEAT_COUNT - 1)
-                lastBeatForBar = currentBeat
-                beatBarProgress.snapTo(0f)
-                break
+        onFrame = { seconds ->
+            if (field.width > 0f && !field.isOpened) field.burstOpen()
+            sinceAutoAdvance += seconds
+            val length = beats[beatIndex].seconds
+            if (!isHeld && length > 0f) {
+                progress += seconds / length
+                if (progress >= 1f) {
+                    show(beatIndex + 1)
+                    sinceAutoAdvance = 0f
+                }
+            }
+        },
+    ) {
+        AnimatedContent(
+            targetState = beats[beatIndex],
+            transitionSpec = {
+                fadeIn(tween(360, delayMillis = 90)) togetherWith fadeOut(tween(140)) using null
+            },
+            contentAlignment = Alignment.Center,
+            label = "wrappedBeat",
+            modifier = Modifier.fillMaxSize(),
+        ) { beat ->
+            when (beat) {
+                WrappedBeat.OPENING -> OpeningBeat(texts, avatarFile, initials)
+                WrappedBeat.YEAR -> BottomText(texts.year)
+                WrappedBeat.MINUTES -> MinutesBeat(shown, texts)
+                WrappedBeat.RHYTHM -> RhythmBeat(texts, field)
+                WrappedBeat.ARTIST -> ArtistBeat(shown, texts)
+                WrappedBeat.SONG -> SongBeat(shown, texts) {
+                    haptics.confirm()
+                    onPlayTrack(it)
+                }
+                WrappedBeat.TOP_FIVE -> TopFiveBeat(shown, texts) {
+                    haptics.confirm()
+                    onPlayTrack(it)
+                }
+                WrappedBeat.TASTE -> TasteBeat(shown, texts)
+                WrappedBeat.PERSONA -> PersonaBeat(texts, field)
+                WrappedBeat.FINALE -> FinaleBeat(
+                    texts = texts,
+                    isSharing = isSharing,
+                    videoProgress = videoProgress,
+                    onShareVideo = {
+                        if (videoProgress < 0f) {
+                            haptics.confirm()
+                            videoProgress = 0f
+                            scope.launch {
+                                val ready = video?.takeIf { it.exists() }
+                                val song = if (ready == null) soundtrack?.let { soundtrackFor(context, it, WrappedVideoFrames.SECONDS, FPS) } else null
+                                if (ready == null && soundtrack != null && song == null) {
+                                    videoProgress = -1f
+                                    Toast.makeText(
+                                        context,
+                                        mupaText("Lagunya belum bisa diambil. Cek internetmu, lalu coba lagi.", "Couldn't get the song. Check your internet and try again.", "无法获取歌曲。请检查网络后重试。"),
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                    return@launch
+                                }
+                                val file = ready ?: renderWrappedVideo(
+                                    context, shown, covers, year, displayName, initials, avatarFile, song,
+                                ) { videoProgress = it.coerceAtLeast(0.01f) }
+                                video = file
+                                if (ready == null && file != null && saveVideoToGallery(context, file) != null) {
+                                    Toast.makeText(context, mupaText("Video tersimpan di galeri", "Video saved to gallery", "视频已保存到相册"), Toast.LENGTH_SHORT).show()
+                                }
+                                videoProgress = -1f
+                                if (file == null || !shareStoryFile(context, file, "video/mp4")) {
+                                    Toast.makeText(context, mupaText("Gagal membuat video", "Couldn't make the video", "无法生成视频"), Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    },
+                    onPlayTop = shown.topTracks.firstOrNull()?.track?.let { top ->
+                        {
+                            haptics.confirm()
+                            onPlayTrack(top)
+                        }
+                    },
+                    onReplay = {
+                        haptics.tick()
+                        show(0)
+                    },
+                    onShare = {
+                        if (!isSharing) {
+                            isSharing = true
+                            scope.launch {
+                                val ok = shareWrappedPoster(context, shown, field, year)
+                                isSharing = false
+                                if (!ok) {
+                                    Toast.makeText(context, mupaText("Gagal menyiapkan poster", "Couldn't prepare the poster", "无法生成海报"), Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    },
+                )
             }
         }
+
+        StoryBar(
+            count = beats.size,
+            current = beatIndex,
+            progress = { if (beatIndex == beats.lastIndex) 1f else progress.coerceIn(0f, 1f) },
+            onSkip = if (beatIndex < beats.lastIndex) ({ show(beats.lastIndex) }) else null,
+            onDismiss = onDismiss,
+        )
     }
+}
 
-    fun nextBeat() {
-        haptics.tick()
-        if (currentBeat < BEAT_COUNT - 1) {
-            currentBeat++
-            scope.launch { beatBarProgress.snapTo(0f) }
-        } else {
-            onDismiss()
-        }
-    }
-
-    fun prevBeat() {
-        haptics.tick()
-        if (currentBeat > 0) {
-            currentBeat--
-            scope.launch { beatBarProgress.snapTo(0f) }
-        } else {
-            scope.launch { beatBarProgress.snapTo(0f) }
-        }
-    }
-
-    val watermarkWord = remember(currentBeat, stats, yearLabel) {
-        when (currentBeat) {
-            0 -> yearLabel
-            1 -> stats.favoriteWeekdayLabel.uppercase()
-            2 -> (stats.topArtists.firstOrNull()?.artistName ?: "ARTIS").uppercase().take(12)
-            3 -> (stats.topTracks.firstOrNull()?.track?.title ?: "LAGU").uppercase().take(12)
-            4 -> "TOP 05"
-            else -> "KOVA"
-        }
-    }
-
-    val textMeasurer = rememberTextMeasurer()
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-        ),
+@Composable
+internal fun StoryBar(count: Int, current: Int, progress: () -> Float, onSkip: (() -> Unit)?, onDismiss: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("wrapped_story_root")
-                .background(ObsidianCanvas)
-                .mupaDotMatrix()
-                .drawBehind {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.0f to activeAccent.copy(alpha = if (currentBeat == 5) 0.08f else 0.22f),
-                            0.42f to Color.Transparent,
-                            1.0f to Color.Black.copy(alpha = 0.45f),
-                        ),
-                    )
-                    val sec = ((clockNanos % 1_000_000_000_000L) / 1_000_000_000.0).toFloat()
-                    val layoutResult = textMeasurer.measure(
-                        text = watermarkWord,
-                        style = TextStyle(
-                            fontSize = 112.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = (-4).sp,
-                            color = Color.White.copy(alpha = 0.032f),
-                        ),
+        repeat(count) { i ->
+            val fill = { if (i < current) 1f else if (i == current) progress() else 0f }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .testTag("wrapped_beat_progress_$i")
+                    .semantics { progressBarRangeInfo = ProgressBarRangeInfo(fill(), 0f..1f) }
+                    .drawBehind {
+                        drawRect(Color.White.copy(alpha = 0.28f))
+                        drawRect(MemoryInk, size = Size(size.width * fill(), size.height))
+                    },
+            )
+        }
+        if (onSkip != null) {
+            Box(
+                Modifier.heightIn(min = 48.dp).clip(MupaRadii.Pill).clickable(onClick = onSkip).padding(start = 10.dp, end = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(mupaTr("Lewati", "Skip", "跳过"), style = MemoryBody.copy(fontSize = 15.sp))
+            }
+        }
+        MemoryCloseButton(onDismiss)
+    }
+}
+
+@Composable
+internal fun CenterText(content: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) { content() }
+}
+
+@Composable
+internal fun BottomText(title: String, body: String? = null, extra: @Composable () -> Unit = {}) {
+    Column(
+        modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 40.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        RisingTitle(title)
+        if (body != null) Text(body, style = MemoryBody, modifier = Modifier.widthIn(max = 340.dp))
+        extra()
+    }
+}
+
+/** Angka besar yang menghitung naik. */
+@Composable
+internal fun CountingNumber(value: Int) {
+    val count = remember(value) { Animatable(0f) }
+    LaunchedEffect(value) { count.animateTo(1f, tween(1_300, delayMillis = 250, easing = CubicBezierEasing(0.1f, 0.8f, 0.2f, 1f))) }
+    val format = NumberFormat.getIntegerInstance(memoryLocale())
+    val finalText = format.format(value)
+    Text(
+        text = format.format((value * count.value).roundToInt()),
+        style = MemoryTitle.copy(
+            fontSize = if (finalText.length > 6) 72.sp else 92.sp,
+            lineHeight = 94.sp,
+            letterSpacing = (-4).sp,
+            fontFeatureSettings = TABULAR_NUMS_FEATURE,
+        ),
+        maxLines = 1,
+        softWrap = false,
+    )
+}
+
+@Composable
+private fun OpeningBeat(texts: WrappedTexts, avatarFile: File?, initials: String) {
+    val context = LocalContext.current
+    CenterText {
+        Box(Modifier.size(72.dp).clip(CircleShape).background(MupaPalette.Surface2), contentAlignment = Alignment.Center) {
+            if (avatarFile != null) {
+                AsyncImage(
+                    model = remember(avatarFile) { ImageRequest.Builder(context).data(avatarFile).size(256).build() },
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Text(initials, style = MemoryBody.copy(fontSize = 22.sp, fontWeight = FontWeight.Black))
+            }
+        }
+        RisingTitle(texts.hello)
+        RisingTitle(texts.intro)
+        Text(texts.summary, style = MemoryBody)
+    }
+}
+
+@Composable
+private fun MinutesBeat(stats: ListeningStatsSnapshot, texts: WrappedTexts) = CenterText {
+    Text(texts.minutesIntro, style = MemoryBody)
+    CountingNumber(stats.totalMinutes)
+    Text(texts.minutesBody, style = MemoryBody, modifier = Modifier.widthIn(max = 320.dp))
+}
+
+@Composable
+private fun RhythmBeat(texts: WrappedTexts, field: MemoryCoverField) {
+    var selected by remember { mutableIntStateOf(texts.peakDay) }
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(start = 24.dp, end = 24.dp, top = 68.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(texts.rhythmTitle(selected), style = MemoryTitle)
+            texts.rhythmBody(selected)?.let { Text(it, style = MemoryBody) }
+        }
+        val step = with(LocalDensity.current) { field.barStep().toDp() }
+        val base = with(LocalDensity.current) { field.barBase().toDp() }
+        Row(Modifier.align(Alignment.TopCenter).offset(y = base)) {
+            repeat(7) { i ->
+                Box(Modifier.width(step).height(48.dp).clip(MupaRadii.Pill).clickable { selected = i }, contentAlignment = Alignment.Center) {
+                    Text(
+                        text = texts.dayName(i, DateTextStyle.SHORT),
+                        style = MemoryBody.copy(fontSize = 14.sp, fontWeight = if (i == selected) FontWeight.ExtraBold else FontWeight.Medium),
+                        color = if (i == selected) MemoryInk else MemoryMuted,
                         maxLines = 1,
                     )
-                    val rowH = layoutResult.size.height * 0.92f
-                    val scrollOffset = (sec * 22f) % rowH.coerceAtLeast(1f)
-                    var y = -rowH + scrollOffset
-                    while (y < size.height + rowH) {
-                        drawText(
-                            textLayoutResult = layoutResult,
-                            topLeft = Offset(x = -12f + dragOffsetX.value * 0.16f, y = y),
-                        )
-                        y += rowH
-                    }
-                }
-                .pointerInput(currentBeat) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { isPaused = true },
-                        onHorizontalDrag = { _, dragAmount ->
-                            scope.launch {
-                                val nextX = (dragOffsetX.value + dragAmount).coerceIn(-160f, 160f)
-                                dragOffsetX.snapTo(nextX)
-                            }
-                        },
-                        onDragEnd = {
-                            isPaused = false
-                            val dx = dragOffsetX.value
-                            scope.launch {
-                                dragOffsetX.animateTo(0f, MupaMotion.spatialFastSpring())
-                            }
-                            if (dx <= -68f) nextBeat()
-                            else if (dx >= 68f) prevBeat()
-                        },
-                        onDragCancel = {
-                            isPaused = false
-                            scope.launch { dragOffsetX.animateTo(0f, MupaMotion.spatialFastSpring()) }
-                        },
-                    )
-                }
-                .pointerInput(currentBeat) {
-                    detectTapGestures(
-                        onPress = {
-                            isPaused = true
-                            tryAwaitRelease()
-                            isPaused = false
-                        },
-                        onLongPress = {
-                            // Tahan lama = jeda baca tanpa melompati beat saat jari dilepas
-                        },
-                        onTap = { pos ->
-                            if (pos.x < size.width * 0.30f) prevBeat() else nextBeat()
-                        },
-                    )
-                },
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
-            ) {
-                // 1. Segmented Progress Hairlines
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    for (i in 0 until BEAT_COUNT) {
-                        val fill = when {
-                            i < currentBeat -> 1f
-                            i == currentBeat -> beatBarProgress.value
-                            else -> 0f
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(2.5.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.16f))
-                                .testTag("wrapped_beat_progress_$i")
-                                .semantics {
-                                    progressBarRangeInfo = ProgressBarRangeInfo(fill.coerceIn(0f, 1f), 0f..1f)
-                                },
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(fill.coerceIn(0f, 1f))
-                                    .background(EditorialCream),
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // 2. Minimal Monospace Top Strip
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "MUPA BY KOVA // $yearLabel · 0${currentBeat + 1}/0$BEAT_COUNT",
-                        style = TextStyle(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 1.1.sp,
-                        ),
-                        color = EditorialMuted,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.10f))
-                            .clickable(onClick = onDismiss),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = com.xeno.mupa.core.designsystem.theme.mupaTr(
-                                id = "Tutup Kilas Balik",
-                                en = "Close Replay",
-                                zh = "关闭年度回顾",
-                            ),
-                            tint = EditorialCream,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-
-                // 3. Choreographed Editorial Beat Body (v8.3.0 Silky Spatial Spring directional glide)
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    AnimatedContent(
-                        targetState = currentBeat,
-                        transitionSpec = {
-                            val dir = if (targetState >= initialState) 1 else -1
-                            (androidx.compose.animation.slideInHorizontally(
-                                animationSpec = MupaMotion.spatialDefaultSpring(),
-                                initialOffsetX = { (it * 0.08f * dir).toInt() },
-                            ) + fadeIn(
-                                animationSpec = MupaMotion.effectsDefaultSpring(),
-                            )) togetherWith (androidx.compose.animation.slideOutHorizontally(
-                                animationSpec = MupaMotion.spatialDefaultSpring(),
-                                targetOffsetX = { (-it * 0.05f * dir).toInt() },
-                            ) + fadeOut(
-                                animationSpec = MupaMotion.effectsFastSpring(),
-                            ))
-                        },
-                        label = "wrappedEditorialBeat",
-                    ) { beat ->
-                        val p = { beatEnterAnim.value }
-                        val dx = { dragOffsetX.value }
-                        when (beat) {
-                            0 -> BeatOpeningEditorial(
-                                stats = stats,
-                                displayName = displayName,
-                                avatarFile = avatarFile,
-                                initials = initials,
-                                accent = activeAccent,
-                                enterProgress = p,
-                                dragX = dx,
-                            )
-                            1 -> BeatTimeRhythmEditorial(
-                                stats = stats,
-                                accent = activeAccent,
-                                enterProgress = p,
-                                dragX = dx,
-                            )
-                            2 -> BeatTopArtistsEditorial(
-                                stats = stats,
-                                accent = activeAccent,
-                                enterProgress = p,
-                                dragX = dx,
-                            )
-                            3 -> BeatHeroTrackVinylEditorial(
-                                stats = stats,
-                                accent = activeAccent,
-                                enterProgress = p,
-                                dragX = dx,
-                                clockNanosProvider = { clockNanos },
-                                onPlayTrack = { t ->
-                                    activeSoundtrack = t
-                                    onPlayTrack(t)
-                                },
-                            )
-                            4 -> BeatTopTracksAndObsessionEditorial(
-                                stats = stats,
-                                accent = activeAccent,
-                                enterProgress = p,
-                                dragX = dx,
-                                onPlayTrack = { t ->
-                                    activeSoundtrack = t
-                                    onPlayTrack(t)
-                                    Toast.makeText(context, "Memutar ${t.title}", Toast.LENGTH_SHORT).show()
-                                },
-                            )
-                            5 -> BeatTasteDnaEditorial(
-                                stats = stats,
-                                accent = activeAccent,
-                                enterProgress = p,
-                                dragX = dx,
-                            )
-                            else -> BeatThermalReceiptEditorial(
-                                stats = stats,
-                                displayName = displayName,
-                                yearLabel = yearLabel,
-                                theme = receiptTheme,
-                                onSelectTheme = { receiptTheme = it },
-                                enterProgress = p,
-                                isSharing = isSharingReceipt,
-                                onPlayTop5 = stats.topTracks.firstOrNull()?.track?.let { top1 ->
-                                    {
-                                        haptics.confirm()
-                                        activeSoundtrack = top1
-                                        onPlayTrack(top1)
-                                    }
-                                },
-                                onShareReceipt = {
-                                    if (!isSharingReceipt) {
-                                        isSharingReceipt = true
-                                        scope.launch {
-                                            val ok = shareThermalReceiptPng(
-                                                context = context,
-                                                stats = stats,
-                                                displayName = displayName,
-                                                yearLabel = yearLabel,
-                                                theme = receiptTheme,
-                                            )
-                                            isSharingReceipt = false
-                                            if (!ok) {
-                                                Toast.makeText(context, "Gagal menyiapkan struk PNG", Toast.LENGTH_SHORT).show()
-                                            }
-                                        }
-                                    }
-                                },
-                            )
-                        }
-                    }
-                }
-
-                // 4. Live Soundtrack Strip Soft Glass borderless di bagian bawah
-                val playingTrack = activeSoundtrack
-                if (playingTrack != null) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(MupaRadii.Pill)
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        // 3-bar equalizer minimalis berbasis clockNanos (0 rekomposisi)
-                        Canvas(modifier = Modifier.size(width = 14.dp, height = 12.dp)) {
-                            val t = ((clockNanos % 1_000_000_000_000L) / 1_000_000_000.0).toFloat()
-                            val barW = size.width / 5f
-                            for (i in 0..2) {
-                                val wave = (0.35f + 0.65f * abs(sin(t * (4.2f + i * 1.1f) + i * 1.3f)))
-                                val h = size.height * wave
-                                drawLine(
-                                    color = activeAccent,
-                                    start = Offset(x = barW * (i * 2 + 0.5f), y = size.height),
-                                    end = Offset(x = barW * (i * 2 + 0.5f), y = size.height - h),
-                                    strokeWidth = barW,
-                                    cap = StrokeCap.Round,
-                                )
-                            }
-                        }
-                        Text(
-                            text = "${playingTrack.title} — ${playingTrack.artistName}",
-                            style = TextStyle(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                            ),
-                            color = EditorialCream.copy(alpha = 0.82f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
                 }
             }
         }
@@ -687,19 +449,158 @@ fun MupaWrappedStoryDialog(
 }
 
 @Composable
-internal fun MupaOdometerNumber(
-    targetNumber: Int,
-    style: TextStyle,
-    color: Color,
-    progress: () -> Float,
-    modifier: Modifier = Modifier,
-) {
-    val value = (targetNumber * easeOutCubic(progress())).roundToInt()
-    Text(
-        text = value.toString(),
-        style = style.copy(fontFeatureSettings = TABULAR_NUMS_FEATURE),
-        color = color,
-        modifier = modifier,
-    )
+private fun ArtistBeat(stats: ListeningStatsSnapshot, texts: WrappedTexts) {
+    BottomText(texts.artistTitle, texts.artistBody) {
+        Column(Modifier.widthIn(max = 380.dp).padding(top = 6.dp)) {
+            stats.topArtists.drop(1).take(4).forEach { artist ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(artist.artistName, style = MemoryBody.copy(textAlign = TextAlign.Start), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(texts.plays(artist.playCount), style = MemoryBody.copy(fontSize = 14.sp), color = MemoryMuted)
+                }
+            }
+        }
+    }
 }
 
+@Composable
+internal fun playsLabel(count: String): String = mupaTr("$count kali", "$count plays", "$count 次")
+
+@Composable
+private fun SongBeat(stats: ListeningStatsSnapshot, texts: WrappedTexts, onPlay: (Track) -> Unit) {
+    val top = stats.topTracks.firstOrNull() ?: return BottomText(texts.songTitle)
+    BottomText(texts.songTitle, texts.songBody) {
+        MemoryButton(mupaTr("Putar dari awal", "Play from the start", "从头播放"), onClick = { onPlay(top.track) }, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+@Composable
+private fun TopFiveBeat(stats: ListeningStatsSnapshot, texts: WrappedTexts, onPlay: (Track) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val span = minOf(maxWidth, 480.dp)
+        val left = (maxWidth - span) / 2 + span * 0.4f
+        RisingTitle(
+            texts.fiveTitle,
+            style = MemoryTitle.copy(fontSize = 30.sp, lineHeight = 34.sp),
+            modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(start = 24.dp, end = 24.dp, top = 60.dp),
+        )
+        stats.topTracks.take(5).forEachIndexed { rank, item ->
+            Column(
+                modifier = Modifier
+                    .offset(x = left - 10.dp, y = maxHeight * MemoryCoverField.fiveRowCenter(rank) - 32.dp)
+                    .widthIn(max = span * 0.6f)
+                    .height(64.dp)
+                    .clip(MupaRadii.Card)
+                    .clickable { onPlay(item.track) }
+                    .padding(horizontal = 10.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(item.track.title, style = MemoryBody.copy(fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Start), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    "${item.track.artistName}, ${texts.plays(item.playCount)}",
+                    style = MemoryBody.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Start),
+                    color = MemoryMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        texts.record?.let { record ->
+            Text(
+                text = record,
+                style = MemoryBody.copy(fontSize = 15.sp),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 24.dp, vertical = 24.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TasteBeat(stats: ListeningStatsSnapshot, texts: WrappedTexts) {
+    val taste = stats.tasteProfile
+    val top = taste.topGenres.firstOrNull()
+        ?: return BottomText(texts.tasteTitle)
+    BottomText(texts.tasteTitle) {
+        Column(Modifier.widthIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            taste.topGenres.take(4).forEach { genre ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(genre.scene.label, style = MemoryBody.copy(fontSize = 15.sp, lineHeight = 19.sp, textAlign = TextAlign.Start), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Box(
+                        Modifier.weight(1f).height(9.dp).clip(CircleShape).drawBehind {
+                            drawRect(Color.White.copy(alpha = 0.16f))
+                            drawRect(MupaPalette.LogoCoral, size = Size(size.width * genre.percentage / top.percentage.coerceAtLeast(1), size.height))
+                        },
+                    )
+                    Text("${genre.percentage}%", style = MemoryBody.copy(fontSize = 14.sp, textAlign = TextAlign.End), color = MemoryMuted, modifier = Modifier.width(40.dp))
+                }
+            }
+            Text(
+                texts.tasteMood,
+                style = MemoryBody.copy(fontSize = 14.sp),
+                color = MemoryMuted,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PersonaBeat(texts: WrappedTexts, field: MemoryCoverField) {
+    Box(Modifier.fillMaxSize()) {
+        val center = with(LocalDensity.current) { field.clockCenter().toDp() }
+        Column(
+            Modifier.align(Alignment.TopCenter).offset(y = center - 36.dp).height(72.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(texts.peakHour, style = MemoryTitle.copy(fontSize = 30.sp, lineHeight = 34.sp))
+            Text(texts.peakHourLabel, style = MemoryBody.copy(fontSize = 13.sp, lineHeight = 17.sp), color = MemoryMuted)
+        }
+        BottomText(texts.persona.first, texts.persona.second)
+    }
+}
+
+@Composable
+private fun FinaleBeat(
+    texts: WrappedTexts,
+    isSharing: Boolean,
+    videoProgress: Float,
+    onShareVideo: () -> Unit,
+    onPlayTop: (() -> Unit)?,
+    onReplay: () -> Unit,
+    onShare: () -> Unit,
+) {
+    BottomText(texts.finaleTitle) {
+        Row(Modifier.widthIn(max = 420.dp).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            texts.figures.forEach { (value, label) -> FinaleFigure(value, label, Modifier.weight(1f)) }
+        }
+        val percent = (videoProgress * 100).roundToInt()
+        MemoryButton(
+            if (videoProgress < 0f) {
+                mupaTr("Bagikan video", "Share video", "分享视频")
+            } else {
+                if (percent == 0) {
+                    mupaTr("Menyiapkan lagu...", "Preparing the song...", "正在准备歌曲...")
+                } else mupaTr("Membuat video $percent%", "Making video $percent%", "生成视频 $percent%")
+            },
+            onShareVideo, Modifier.widthIn(max = 420.dp).fillMaxWidth(), primary = true,
+        )
+        Row(Modifier.widthIn(max = 420.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MemoryButton(
+                if (isSharing) mupaTr("Menyiapkan...", "Preparing...", "生成中...") else mupaTr("Poster", "Poster", "海报"),
+                onShare, Modifier.weight(1f),
+            )
+            if (onPlayTop != null) MemoryButton(mupaTr("Putar top 5", "Play top 5", "播放前五"), onPlayTop, Modifier.weight(1f))
+            MemoryButton(mupaTr("Ulangi", "Replay", "重看"), onReplay, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun FinaleFigure(value: String, label: String, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, style = MemoryTitle.copy(fontSize = 21.sp, lineHeight = 26.sp, letterSpacing = (-0.5).sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, style = MemoryBody.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium), color = MemoryMuted, maxLines = 1)
+    }
+}

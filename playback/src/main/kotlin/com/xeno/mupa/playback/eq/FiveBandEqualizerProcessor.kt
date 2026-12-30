@@ -410,6 +410,30 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
             return 10.0.pow(db / 20.0)
         }
 
+        /**
+         * Respons gabungan yang benar-benar diterapkan ke audio, dalam dB, untuk setiap [frequenciesHz].
+         * Memakai koefisien filter yang sama dengan pemrosesan, jadi grafiknya bukan perkiraan.
+         */
+        fun responseDb(gainsDb: FloatArray, subBassDb: Float, frequenciesHz: FloatArray, into: FloatArray, sampleRate: Int = 48_000) {
+            val filters = computeAllCoeffs(sampleRate, gainsDb) + lowShelf(sampleRate.toDouble(), SUB_BASS_FREQ_HZ, subBassDb.toDouble())
+            for (i in frequenciesHz.indices) {
+                val w = 2.0 * PI * frequenciesHz[i] / sampleRate
+                val c1 = cos(w)
+                val s1 = sin(w)
+                val c2 = cos(2 * w)
+                val s2 = sin(2 * w)
+                var power = 1.0
+                for (f in filters) {
+                    val nr = f.b0 + f.b1 * c1 + f.b2 * c2
+                    val ni = f.b1 * s1 + f.b2 * s2
+                    val dr = 1.0 + f.a1 * c1 + f.a2 * c2
+                    val di = f.a1 * s1 + f.a2 * s2
+                    power *= (nr * nr + ni * ni) / (dr * dr + di * di)
+                }
+                into[i] = (10.0 * ln(power) / ln(10.0)).toFloat()
+            }
+        }
+
         private fun computeAllCoeffs(sampleRate: Int, gains: FloatArray): Array<BiquadCoeffs> {
             return Array(BAND_COUNT) { idx ->
                 val freq = BAND_FREQUENCIES_HZ[idx].toDouble().coerceAtMost(sampleRate * 0.45)

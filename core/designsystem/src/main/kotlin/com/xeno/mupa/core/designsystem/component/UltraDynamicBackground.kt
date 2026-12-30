@@ -173,7 +173,7 @@ fun UltraDynamicBackground(
         }
     }
 
-    val grainTile = remember { createStaticGrainTile() }
+    val grainTile = staticGrainTile
     val downscaledLayer = if (useDownscaledAgsl) rememberGraphicsLayer() else null
     val agslHolder = remember(useDownscaledAgsl) {
         if (useDownscaledAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -375,6 +375,8 @@ fun UltraDynamicBackground(
 /**
  * Tile grain monokrom 64x64 deterministik (1x alokasi di memori, mencegah banding di layar OLED/AMOLED).
  */
+private val staticGrainTile: ImageBitmap by lazy { createStaticGrainTile() }
+
 private fun createStaticGrainTile(): ImageBitmap {
     val size = 64
     val pixels = IntArray(size * size)

@@ -60,6 +60,7 @@ import com.xeno.mupa.playback.MupaPlaybackService
 import com.xeno.mupa.ui.MupaApp
 import com.xeno.mupa.ui.MupaAppViewModel
 import com.xeno.mupa.ui.player.MupaPlayerViewModel
+import com.xeno.mupa.ui.screens.MobileDownloadDialog
 import com.xeno.mupa.ui.update.MupaUpdatePromptSheet
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.delay
@@ -467,6 +468,15 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+                }
+
+                val mobileDownloadRequest by appViewModel.mobileDownloadRequest.collectAsStateWithLifecycle()
+                mobileDownloadRequest?.let { request ->
+                    MobileDownloadDialog(
+                        request = request,
+                        onChoose = { choice, remember -> appViewModel.answerMobileDownload(choice, remember) },
+                        onCancel = { appViewModel.answerMobileDownload(null) },
+                    )
                 }
 
                 pendingUpdateRelease?.let { release ->

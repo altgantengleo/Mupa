@@ -11,6 +11,7 @@ import com.xeno.mupa.core.model.UserPreferences
 import com.xeno.mupa.data.playlists.MupaSavedCollection
 import com.xeno.mupa.data.playlists.MupaUserPlaylist
 import com.xeno.mupa.data.stats.BackupPlayEventRecord
+import com.xeno.mupa.data.stats.ListeningArchive
 import com.xeno.mupa.playback.eq.EqPreset
 import com.xeno.mupa.playback.eq.FiveBandEqualizerProcessor
 import kotlinx.serialization.Serializable
@@ -81,6 +82,7 @@ data class MupaBackupPayload(
     val playlists: List<BackupPlaylistItem> = emptyList(),
     val savedCollections: List<BackupSavedCollectionItem> = emptyList(),
     val listeningEvents: List<BackupPlayEventRecord> = emptyList(),
+    val listeningArchive: ListeningArchive? = null,
     val statsOnlyImport: Boolean = false,
     val replaceExistingStats: Boolean = false,
     val mascotEnabled: Boolean = true,
@@ -109,6 +111,7 @@ object MupaBackupCodec {
         favoriteTracks: List<Track> = emptyList(),
         savedCollections: List<MupaSavedCollection> = emptyList(),
         listeningEvents: List<BackupPlayEventRecord> = emptyList(),
+        listeningArchive: ListeningArchive? = null,
         nowEpochMs: Long = System.currentTimeMillis(),
     ): String {
         val payload = MupaBackupPayload(
@@ -163,6 +166,7 @@ object MupaBackupCodec {
                 )
             },
             listeningEvents = listeningEvents,
+            listeningArchive = listeningArchive,
             mascotEnabled = preferences.mascotEnabled,
             appIconStyle = preferences.appIconStyle.name,
         )
@@ -183,6 +187,7 @@ object MupaBackupCodec {
         val playlists: List<RestoredPlaylist> = emptyList(),
         val savedCollections: List<MupaSavedCollection> = emptyList(),
         val listeningEvents: List<BackupPlayEventRecord> = emptyList(),
+        val listeningArchive: ListeningArchive? = null,
         val statsOnlyImport: Boolean = false,
         val replaceExistingStats: Boolean = false,
     )
@@ -287,6 +292,9 @@ object MupaBackupCodec {
                         )
                     },
                 listeningEvents = payload.listeningEvents.filter { it.trackId.isNotBlank() && it.title.isNotBlank() },
+                listeningArchive = payload.listeningArchive?.takeIf { a ->
+                    a.plays > 0 && a.months.values.all { it.plays >= 0 && it.seconds >= 0L }
+                },
                 statsOnlyImport = payload.statsOnlyImport,
                 replaceExistingStats = payload.replaceExistingStats,
             ),

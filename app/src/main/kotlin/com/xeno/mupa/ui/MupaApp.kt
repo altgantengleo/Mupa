@@ -347,7 +347,7 @@ fun MupaApp(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        alpha = if (playerSheetState.progress > 0.995f) 0f else 1f
+                        alpha = if (MupaPlayerMorphMath.hidesScreenBehind(playerSheetState.progress)) 0f else 1f
                     }
                     .mupaBackdropSource(
                         state = backdropState,

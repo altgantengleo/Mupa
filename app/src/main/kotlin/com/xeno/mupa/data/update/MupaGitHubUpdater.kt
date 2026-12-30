@@ -2,11 +2,14 @@ package com.xeno.mupa.data.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.xeno.mupa.BuildConfig
+import com.xeno.mupa.core.designsystem.theme.mupaText
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.CancellationException
@@ -19,6 +22,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
@@ -41,6 +45,8 @@ data class GitHubReleaseInfo(
     val forceUpdate: Boolean = false,
     val iosIpaUrl: String? = null,
     val altStoreSourceUrl: String? = null,
+    val apkSha256: String? = null,
+    val fallbackApkSha256: String? = null,
 )
 
 sealed interface MupaUpdateCheckResult {
@@ -209,7 +215,7 @@ object MupaGitHubUpdater {
             throw ce
         } catch (t: Throwable) {
             MupaUpdateCheckResult.Error(
-                t.message?.takeIf { it.isNotBlank() } ?: "Gagal memeriksa pembaruan",
+                t.message?.takeIf { it.isNotBlank() } ?: mupaText("Gagal memeriksa pembaruan", "Couldn't check for updates", "检查更新失败"),
             )
         }
 
@@ -237,10 +243,29 @@ object MupaGitHubUpdater {
         }
         val manifestInfo = (manifest as? ManifestFetchOutcome.Ready)?.info
         if (manifestInfo != null && github != null) {
-            return if (isNewerVersion(github.tagName, manifestInfo.tagName)) github else manifestInfo
+            if (isNewerVersion(github.tagName, manifestInfo.tagName)) return github
+            // Lengkapi sidik jari dari GitHub API bila update.json tidak mencantumkannya.
+            return manifestInfo.copy(
+                apkSha256 = manifestInfo.apkSha256 ?: github.sha256For(manifestInfo.apkDownloadUrl),
+                fallbackApkSha256 = manifestInfo.fallbackApkSha256
+                    ?: github.sha256For(manifestInfo.fallbackApkDownloadUrl),
+            )
         }
         return manifestInfo ?: github
     }
+
+    private fun GitHubReleaseInfo.sha256For(url: String?): String? = when (url) {
+        null -> null
+        apkDownloadUrl -> apkSha256
+        fallbackApkDownloadUrl -> fallbackApkSha256
+        else -> null
+    }
+
+    /** Terima `sha256:<hex>` (GitHub API) atau `<hex>` (update.json); selain itu dianggap tidak ada. */
+    internal fun parseSha256(raw: String?): String? =
+        raw?.trim()?.lowercase()?.removePrefix("sha256:")?.takeIf { SHA256_HEX.matches(it) }
+
+    private val SHA256_HEX = Regex("[0-9a-f]{64}")
 
     private suspend fun fetchStaticUpdateManifest(): ManifestFetchOutcome? {
         // Prioritaskan raw.githubusercontent.com terlebih dahulu dengan cache-buster 5 menit agar
@@ -279,6 +304,8 @@ object MupaGitHubUpdater {
             val universalUrl = androidObj?.optString("universalUrl")?.takeIf { it.isNotBlank() }
             val apkUrl = if (preferredArm64) (arm64Url ?: universalUrl) else (universalUrl ?: arm64Url)
             val fallbackUrl = if (apkUrl == arm64Url) universalUrl else arm64Url
+            val arm64Sha = parseSha256(androidObj?.optString("arm64Sha256"))
+            val universalSha = parseSha256(androidObj?.optString("universalSha256"))
             val apkName = if (preferredArm64 && arm64Url != null) {
                 androidObj?.optString("arm64FileName")?.takeIf { it.isNotBlank() } ?: "Mupa-arm64-$tag.apk"
             } else {
@@ -302,6 +329,8 @@ object MupaGitHubUpdater {
                     forceUpdate = forceUpdate,
                     iosIpaUrl = iosObj?.optString("ipaUrl")?.takeIf { it.isNotBlank() },
                     altStoreSourceUrl = iosObj?.optString("altStoreSourceUrl")?.takeIf { it.isNotBlank() },
+                    apkSha256 = if (apkUrl == arm64Url) arm64Sha else universalSha,
+                    fallbackApkSha256 = if (apkUrl == arm64Url) universalSha else arm64Sha,
                 ),
             )
         }
@@ -313,91 +342,139 @@ object MupaGitHubUpdater {
         release: GitHubReleaseInfo,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ): Result<File> = withContext(Dispatchers.IO) {
-        val candidateUrls = listOfNotNull(release.apkDownloadUrl, release.fallbackApkDownloadUrl).distinct()
-        if (candidateUrls.isEmpty()) {
-            return@withContext Result.failure(IllegalStateException("APK tidak ditemukan pada rilis ini."))
+        val sources = listOfNotNull(
+            release.apkDownloadUrl?.let { it to release.apkSha256 },
+            release.fallbackApkDownloadUrl?.let { it to release.fallbackApkSha256 },
+        ).distinctBy { it.first }
+        if (sources.isEmpty()) {
+            return@withContext Result.failure(
+                IllegalStateException(
+                    mupaText("APK tidak ditemukan pada rilis ini.", "No APK found in this release.", "此版本中没有 APK。"),
+                ),
+            )
         }
+        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+        updatesDir.listFiles()?.forEach { old -> if (old.isFile) runCatching { old.delete() } }
+        val safeName = (release.apkFileName ?: "Mupa-${release.tagName}.apk").replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val targetFile = File(updatesDir, safeName)
+        // Nama .part baru diganti setelah lolos pemeriksaan, jadi berkas setengah jadi tidak pernah bisa dipasang.
+        val partFile = File(updatesDir, "$safeName.part")
         var lastError: Throwable? = null
-        for (url in candidateUrls) {
+        for ((url, expectedSha256) in sources) {
             try {
-                val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-                updatesDir.listFiles()?.forEach { old ->
-                    if (old.isFile && old.name.endsWith(".apk")) runCatching { old.delete() }
+                val actualSha256 = downloadTo(partFile, url, release.apkSizeBytes, onProgress)
+                val isIntact = if (expectedSha256 != null) {
+                    actualSha256 == expectedSha256
+                } else {
+                    context.packageManager.getPackageArchiveInfo(partFile.absolutePath, 0) != null
                 }
-                val safeName = (release.apkFileName ?: "Mupa-${release.tagName}.apk")
-                    .replace(Regex("[^A-Za-z0-9._-]"), "_")
-                val targetFile = File(updatesDir, safeName)
-
-                val request = Request.Builder()
-                    .url(url)
-                    .header("Accept", "application/octet-stream")
-                    .header("User-Agent", "Mupa-Android/${BuildConfig.VERSION_NAME}")
-                    .build()
-
-                activeHttpClient().newCall(request).awaitResponse().use { response ->
-                    if (!response.isSuccessful) {
-                        throw IllegalStateException("Unduhan gagal (HTTP ${response.code})")
-                    }
-                    val body = response.body
-                        ?: throw IllegalStateException("Respon APK kosong")
-                    val total = body.contentLength().takeIf { it > 0L } ?: release.apkSizeBytes
-                    var downloaded = 0L
-                    val buffer = ByteArray(16 * 1024)
-                    body.byteStream().use { input ->
-                        FileOutputStream(targetFile).use { output ->
-                            while (true) {
-                                coroutineContext.ensureActive()
-                                val read = input.read(buffer)
-                                if (read == -1) break
-                                output.write(buffer, 0, read)
-                                downloaded += read
-                                onProgress(downloaded, total)
-                            }
-                            output.flush()
-                        }
-                    }
+                if (!isIntact) {
+                    throw IllegalStateException(
+                        mupaText(
+                            "APK yang diunduh rusak dan sudah dihapus. Coba lagi.",
+                            "The downloaded APK was damaged and has been deleted. Try again.",
+                            "下载的 APK 已损坏并已删除，请重试。",
+                        ),
+                    )
+                }
+                if (!partFile.renameTo(targetFile)) {
+                    partFile.copyTo(targetFile, overwrite = true)
+                    partFile.delete()
                 }
                 return@withContext Result.success(targetFile)
-            } catch (ce: CancellationException) {
-                throw ce
             } catch (t: Throwable) {
+                partFile.delete()
+                if (t is CancellationException) throw t
                 lastError = t
             }
         }
-        Result.failure(lastError ?: IllegalStateException("Gagal mengunduh APK pembaruan."))
+        // Galat jaringan bawaan OkHttp berbahasa Inggris teknis; tampilkan kalimat yang bisa ditindaklanjuti.
+        Result.failure(
+            lastError as? IllegalStateException ?: IllegalStateException(
+                mupaText(
+                    "Unduhan terputus. Periksa internet lalu coba lagi.",
+                    "Download interrupted. Check your connection and try again.",
+                    "下载中断，请检查网络后重试。",
+                ),
+                lastError,
+            ),
+        )
+    }
+
+    /** @return SHA-256 dari byte yang benar-benar ditulis. */
+    private suspend fun downloadTo(
+        target: File,
+        url: String,
+        knownSize: Long,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
+    ): String {
+        val request = Request.Builder()
+            .url(url)
+            .header("Accept", "application/octet-stream")
+            .header("User-Agent", "Mupa-Android/${BuildConfig.VERSION_NAME}")
+            .build()
+        val digest = MessageDigest.getInstance("SHA-256")
+        activeHttpClient().newCall(request).awaitResponse().use { response ->
+            val body = response.body
+            if (!response.isSuccessful || body == null) {
+                throw IllegalStateException(
+                    mupaText(
+                        "Unduhan gagal (HTTP ${response.code}).",
+                        "Download failed (HTTP ${response.code}).",
+                        "下载失败（HTTP ${response.code}）。",
+                    ),
+                )
+            }
+            val total = body.contentLength().takeIf { it > 0L } ?: knownSize
+            var downloaded = 0L
+            val buffer = ByteArray(16 * 1024)
+            body.byteStream().use { input ->
+                FileOutputStream(target).use { output ->
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        digest.update(buffer, 0, read)
+                        downloaded += read
+                        onProgress(downloaded, total)
+                    }
+                }
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     /**
-     * Cek apakah APK yang diunduh memiliki tanda tangan (signing certificate) berbeda dengan
-     * aplikasi Mupa yang sedang terpasang. Berguna saat transisi dari build lama ke kunci rilis terpadu.
+     * Apakah Android akan menolak [apkFile] sebagai pembaruan karena kuncinya berbeda. Di Android 9+ APK bisa
+     * membawa riwayat rotasi kunci; selama kunci terpasang ada di riwayat itu, pembaruan tetap diterima.
      */
     @Suppress("DEPRECATION")
-    fun hasSignatureConflict(context: Context, apkFile: File): Boolean {
-        return runCatching {
-            val pm = context.packageManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val installed = pm.getPackageInfo(
-                    context.packageName,
-                    android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES,
-                ).signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet().orEmpty()
-                val archive = pm.getPackageArchiveInfo(
-                    apkFile.absolutePath,
-                    android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES,
-                )?.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet().orEmpty()
-                installed.isNotEmpty() && archive.isNotEmpty() && installed.intersect(archive).isEmpty()
-            } else {
-                val installed = pm.getPackageInfo(
-                    context.packageName,
-                    android.content.pm.PackageManager.GET_SIGNATURES,
-                ).signatures?.map { it.toCharsString() }?.toSet().orEmpty()
-                val archive = pm.getPackageArchiveInfo(
-                    apkFile.absolutePath,
-                    android.content.pm.PackageManager.GET_SIGNATURES,
-                )?.signatures?.map { it.toCharsString() }?.toSet().orEmpty()
-                installed.isNotEmpty() && archive.isNotEmpty() && installed.intersect(archive).isEmpty()
-            }
-        }.getOrDefault(false)
-    }
+    fun hasSignatureConflict(context: Context, apkFile: File): Boolean = runCatching {
+        val pm = context.packageManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val flag = PackageManager.GET_SIGNING_CERTIFICATES
+            val installed = pm.getPackageInfo(context.packageName, flag).signingInfo
+            val archive = pm.getPackageArchiveInfo(apkFile.absolutePath, flag)?.signingInfo
+            val archiveHistory = archive?.takeIf { !it.hasMultipleSigners() }?.signingCertificateHistory
+            isSignerRejected(
+                installed = installed?.apkContentsSigners.toKeySet(),
+                archiveWithHistory = archive?.apkContentsSigners.toKeySet() + archiveHistory.toKeySet(),
+            )
+        } else {
+            val flag = PackageManager.GET_SIGNATURES
+            isSignerRejected(
+                installed = pm.getPackageInfo(context.packageName, flag).signatures.toKeySet(),
+                archiveWithHistory = pm.getPackageArchiveInfo(apkFile.absolutePath, flag)?.signatures.toKeySet(),
+            )
+        }
+    }.getOrDefault(false)
+
+    private fun Array<Signature>?.toKeySet(): Set<String> = this?.mapTo(HashSet()) { it.toCharsString() }.orEmpty()
+
+    /** Data kunci yang tidak terbaca bukan bukti konflik; Android tetap memeriksanya saat memasang. */
+    internal fun isSignerRejected(installed: Set<String>, archiveWithHistory: Set<String>): Boolean =
+        installed.isNotEmpty() && archiveWithHistory.isNotEmpty() && installed.none { it in archiveWithHistory }
 
     fun launchApkInstaller(context: Context, apkFile: File): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
@@ -496,7 +573,7 @@ object MupaGitHubUpdater {
         }
     }
 
-    private fun parseGitHubRelease(obj: JSONObject): GitHubReleaseInfo {
+    internal fun parseGitHubRelease(obj: JSONObject): GitHubReleaseInfo {
         val tagName = obj.optString("tag_name").ifBlank { "v0.0.0" }
         val title = obj.optString("name").ifBlank { "Mupa $tagName" }
         val body = obj.optString("body").trim()
@@ -511,6 +588,7 @@ object MupaGitHubUpdater {
         var bestAsset: JSONObject? = null
         var bestScore = -1
         var universalFallbackUrl: String? = null
+        var universalFallbackSha: String? = null
         var iosIpaUrl: String? = null
         if (assets != null) {
             for (i in 0 until assets.length()) {
@@ -523,6 +601,7 @@ object MupaGitHubUpdater {
                 if (!name.endsWith(".apk")) continue
                 if (name.contains("universal") && !name.contains("debug")) {
                     universalFallbackUrl = asset.optString("browser_download_url").takeIf { it.isNotBlank() }
+                    universalFallbackSha = parseSha256(asset.optString("digest"))
                 }
                 val score = when {
                     preferredArm64 && name.contains("arm64") && !name.contains("debug") -> 100
@@ -551,6 +630,8 @@ object MupaGitHubUpdater {
             apkSizeBytes = bestAsset?.optLong("size", 0L) ?: 0L,
             isPrerelease = isPrerelease,
             iosIpaUrl = iosIpaUrl,
+            apkSha256 = parseSha256(bestAsset?.optString("digest")),
+            fallbackApkSha256 = universalFallbackSha,
         )
     }
 }

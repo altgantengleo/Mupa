@@ -2,13 +2,17 @@ package com.xeno.mupa.data.offline
 
 import android.content.Context
 import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
 import com.xeno.mupa.data.local.LocalLibraryRepository
 import com.xeno.mupa.data.lyrics.LyricsRepository
 import com.xeno.mupa.data.lyrics.OfflineLyricsStore
+import com.xeno.mupa.performance.NetworkConnectivityMonitor
 import com.xeno.mupa.playback.MupaMediaSessionBridge
+import com.xeno.mupa.playback.NetworkHealth
+import com.xeno.mupa.playback.NetworkSnapshot
 import com.xeno.mupa.streaming.aggregator.ProviderRegistry
 import com.xeno.mupa.streaming.api.StreamLookupRequest
 import com.xeno.mupa.streaming.innertube.InnerTubeProvider
@@ -25,6 +29,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -61,6 +68,7 @@ enum class DownloadStartResult {
 data class ActiveDownloadItem(
     val track: Track,
     val progress: Float,
+    val status: DownloadStatus = DownloadStatus.DOWNLOADING,
 )
 
 @Serializable
@@ -94,6 +102,7 @@ class OfflineDownloadRepository @Inject constructor(
     private val localLibraryRepository: LocalLibraryRepository,
     private val lyricsRepository: LyricsRepository,
     private val offlineLyricsStore: OfflineLyricsStore,
+    private val networkMonitor: NetworkConnectivityMonitor,
 ) {
     private val audioDir = File(appContext.filesDir, "mupa_offline_audio").apply { mkdirs() }
     private val coverDir = File(appContext.filesDir, "mupa_offline_covers").apply { mkdirs() }
@@ -106,16 +115,8 @@ class OfflineDownloadRepository @Inject constructor(
     private val lock = Any()
     private val queueLock = Any()
 
-    private data class QueuedDownload(
-        val track: Track,
-        val showFeedback: Boolean,
-        val deferCount: Int = 0,
-    )
-
-    private val downloadQueue = ArrayDeque<QueuedDownload>()
-    private var queueRunnerJob: Job? = null
-    @Volatile
-    private var currentActiveTrackId: String? = null
+    private val queue = OfflineDownloadQueue(File(appContext.filesDir, "mupa_download_queue.json"), ioScope)
+    private var queueRunnerActive = false
     @Volatile
     private var currentActiveTrackJob: Job? = null
 
@@ -145,8 +146,6 @@ class OfflineDownloadRepository @Inject constructor(
 
     private val recordsById = LinkedHashMap<String, OfflineTrackRecord>()
     private val activeJobs = ConcurrentHashMap<String, Job>()
-    private val activeTracksMeta = ConcurrentHashMap<String, Track>()
-    private val cancelledTrackIds = java.util.Collections.synchronizedSet(HashSet<String>())
 
     private val _offlineTracks = MutableStateFlow<List<Track>>(emptyList())
     val offlineTracks: StateFlow<List<Track>> = _offlineTracks.asStateFlow()
@@ -160,8 +159,7 @@ class OfflineDownloadRepository @Inject constructor(
     private val _activeDownloads = MutableStateFlow<List<ActiveDownloadItem>>(emptyList())
     val activeDownloads: StateFlow<List<ActiveDownloadItem>> = _activeDownloads.asStateFlow()
 
-    private val _failedDownloads = MutableStateFlow<List<Track>>(emptyList())
-    val failedDownloads: StateFlow<List<Track>> = _failedDownloads.asStateFlow()
+    val failedDownloads: StateFlow<List<Track>> = queue.failed
 
     private val _trackFileSizes = MutableStateFlow<Map<String, Long>>(emptyMap())
     val trackFileSizes: StateFlow<Map<String, Long>> = _trackFileSizes.asStateFlow()
@@ -212,14 +210,56 @@ class OfflineDownloadRepository @Inject constructor(
 
     private fun updateProgress(trackId: String, value: Float?) {
         if (value == null) {
-            activeTracksMeta.remove(trackId)
             _activeProgress.update { it - trackId }
         } else {
             _activeProgress.update { it + (trackId to value) }
         }
-        val progMap = _activeProgress.value
-        _activeDownloads.value = progMap.entries.mapNotNull { (id, p) ->
-            activeTracksMeta[id]?.let { tr -> ActiveDownloadItem(tr, p) }
+        publishActiveDownloads()
+    }
+
+    private fun publishActiveDownloads() {
+        val progress = _activeProgress.value
+        val network = downloadNetwork()
+        _activeDownloads.value = queue.tracks().map { tr ->
+            ActiveDownloadItem(tr, progress[tr.id] ?: QUEUED_PROGRESS, queue.statusOf(tr.id, network))
+        }
+    }
+
+    private fun downloadNetwork(snapshot: NetworkSnapshot = networkMonitor.snapshot.value): DownloadNetwork = when {
+        snapshot.health == NetworkHealth.OFFLINE -> DownloadNetwork.OFFLINE
+        snapshot.isMetered -> DownloadNetwork.METERED
+        else -> DownloadNetwork.UNMETERED
+    }
+
+    private fun startQueueIfPossible() {
+        synchronized(queueLock) {
+            if (!queueRunnerActive && queue.peekNext(downloadNetwork()) != null) {
+                queueRunnerActive = true
+                ioScope.launch { runHyperSequentialQueue() }
+            }
+        }
+    }
+
+    /** Lanjutkan antrean dari sesi sebelumnya, lalu ikuti perubahan jaringan. */
+    private fun restoreQueue() {
+        queue.tracks().forEach { if (isDownloaded(it.id)) queue.remove(it.id) }
+        _activeProgress.value = queue.tracks().associate { it.id to QUEUED_PROGRESS }
+        ioScope.launch {
+            networkMonitor.snapshot.map { downloadNetwork(it) }.distinctUntilChanged().collect {
+                if (queue.currentMustWait(it)) currentActiveTrackJob?.cancel()
+                publishActiveDownloads()
+                startQueueIfPossible()
+            }
+        }
+        MobileDownloadPolicy.load(appContext)
+        ioScope.launch {
+            MobileDownloadPolicy.choice.collect { choice ->
+                if (choice == MobileDownloadChoice.USE_MOBILE) {
+                    queue.allowMetered()
+                    publishActiveDownloads()
+                    startQueueIfPossible()
+                }
+            }
         }
     }
 
@@ -228,6 +268,7 @@ class OfflineDownloadRepository @Inject constructor(
         MupaMediaSessionBridge.resolveOfflineFilePath = { id, title, artist ->
             resolveOfflineMediaUri(id, title, artist)
         }
+        restoreQueue()
         ioScope.launch {
             localLibraryRepository.localTracksFlow.collect { locals ->
                 val keys = HashSet<String>(locals.size * 2)
@@ -351,7 +392,6 @@ class OfflineDownloadRepository @Inject constructor(
         if (track.sourceType == AudioSourceType.LOCAL) {
             return DownloadStartResult.UNSUPPORTED_LOCAL
         }
-        cancelledTrackIds.remove(track.id)
         if (isDownloaded(track.id)) {
             android.util.Log.i("MupaDownloadBench", "SKIP_ALREADY_DL \"${track.title}\"")
             if (showFeedback) showToast("\"${track.title}\" sudah tersimpan offline")
@@ -373,18 +413,7 @@ class OfflineDownloadRepository @Inject constructor(
         }
 
         if (showFeedback) showToast("Mengunduh \"${track.title}\"...")
-        _failedDownloads.update { list -> list.filterNot { it.id == track.id } }
-        activeTracksMeta[track.id] = track
-        updateProgress(track.id, 0.02f)
-
-        synchronized(queueLock) {
-            if (downloadQueue.none { it.track.id == track.id } && currentActiveTrackId != track.id) {
-                downloadQueue.addLast(QueuedDownload(track, showFeedback))
-            }
-            if (queueRunnerJob?.isActive != true) {
-                queueRunnerJob = ioScope.launch { runHyperSequentialQueue() }
-            }
-        }
+        if (!askBeforeMobileData(listOf(track))) enqueue(listOf(track), MobileDownloadPolicy.choice.value)
         return DownloadStartResult.STARTED
     }
 
@@ -400,22 +429,21 @@ class OfflineDownloadRepository @Inject constructor(
         var batchFail = 0
         var preResolvedTrackId: String? = null
         var preResolvedDeferred: Deferred<ProviderRegistry.ResolutionOutcome?>? = null
+        var endedNormally = false
 
         try {
             while (true) {
                 val nextItem = synchronized(queueLock) {
-                    if (downloadQueue.isEmpty()) {
-                        currentActiveTrackId = null
-                        null
-                    } else {
-                        val item = downloadQueue.removeFirst()
-                        currentActiveTrackId = item.track.id
-                        item
+                    queue.takeNext(downloadNetwork()).also {
+                        if (it == null) {
+                            queueRunnerActive = false
+                            endedNormally = true
+                        }
                     }
                 } ?: break
 
                 val track = nextItem.track
-                val isSingleMode = synchronized(queueLock) { downloadQueue.isEmpty() } && batchOk == 0 && batchFail == 0
+                val isSingleMode = queue.peekNext(downloadNetwork()) == null && batchOk == 0 && batchFail == 0
 
                 // Ambil hasil pre-resolve jika cocok dengan lagu saat ini
                 val preDeferredForCurrent = if (preResolvedTrackId == track.id) {
@@ -432,6 +460,7 @@ class OfflineDownloadRepository @Inject constructor(
                 val lastReportedFrac = java.util.concurrent.atomic.AtomicReference(0f)
                 val streamResolved = java.util.concurrent.atomic.AtomicBoolean(false)
                 val deferredByStall = java.util.concurrent.atomic.AtomicBoolean(false)
+                val hardStalled = java.util.concurrent.atomic.AtomicBoolean(false)
                 var trackOk = false
                 var resolveMs = 0L
                 var downloadMs = 0L
@@ -491,7 +520,7 @@ class OfflineDownloadRepository @Inject constructor(
                                 markProgress(0.08f)
 
                                 // Lookahead pre-resolve 1 lagu berikutnya secara senyap saat audio lagu ini mulai ditarik
-                                val peekNext = synchronized(queueLock) { downloadQueue.firstOrNull()?.track }
+                                val peekNext = queue.peekNext(downloadNetwork())?.track
                                 if (peekNext != null && preResolvedTrackId != peekNext.id) {
                                     preResolvedTrackId = peekNext.id
                                     preResolvedDeferred = ioScope.async {
@@ -578,9 +607,6 @@ class OfflineDownloadRepository @Inject constructor(
                             coverDeferred.cancel()
                             eagerLyricsJob?.cancel()
                             runCatching { tmpFile.delete() }
-                            _failedDownloads.update { list ->
-                                (list.filterNot { it.id == track.id } + track).takeLast(100)
-                            }
                             if (nextItem.showFeedback) showToast("Gagal mengunduh \"${track.title}\" — cek koneksi")
                         }
                     } finally {
@@ -594,7 +620,7 @@ class OfflineDownloadRepository @Inject constructor(
                 val stallWatchdogJob = ioScope.launch {
                     while (singleJob.isActive) {
                         delay(600L)
-                        val hasWaitingSongs = synchronized(queueLock) { downloadQueue.isNotEmpty() }
+                        val hasWaitingSongs = queue.peekNext(downloadNetwork()) != null
                         val stalledMs = System.currentTimeMillis() - lastProgressAdvanceMs.get()
                         if (hasWaitingSongs && streamResolved.get() && stalledMs >= 4_200L && nextItem.deferCount < 2) {
                             deferredByStall.set(true)
@@ -603,6 +629,7 @@ class OfflineDownloadRepository @Inject constructor(
                         }
                         if (stalledMs >= 16_000L) {
                             android.util.Log.w("MupaDownloadBench", "TRACK_HARD_STALL \"${track.title}\" (${stalledMs}ms)")
+                            hardStalled.set(true)
                             singleJob.cancel()
                             break
                         }
@@ -611,36 +638,38 @@ class OfflineDownloadRepository @Inject constructor(
 
                 currentActiveTrackJob = singleJob
                 activeJobs[track.id] = singleJob
+                // Jeda/batal bisa datang tepat sebelum job ini terdaftar.
+                if (queue.paused.value || !queue.isCurrent(nextItem)) singleJob.cancel()
                 try {
                     singleJob.join()
                 } finally {
                     stallWatchdogJob.cancel()
                     activeJobs.remove(track.id, singleJob)
                     if (currentActiveTrackJob === singleJob) currentActiveTrackJob = null
-                    if (deferredByStall.get() && !cancelledTrackIds.contains(track.id)) {
+                    val interrupted = !trackOk && queue.isCurrent(nextItem) && (
+                        deferredByStall.get() || downloadNetwork() == DownloadNetwork.OFFLINE ||
+                            (singleJob.isCancelled && !hardStalled.get())
+                        )
+                    if (interrupted && deferredByStall.get()) {
                         // Kembalikan ke ujung antrean untuk dicoba lagi nanti setelah lagu lain selesai
                         providerRegistry.invalidateCachedStream(track.id)
-                        updateProgress(track.id, 0.02f)
-                        synchronized(queueLock) {
-                            if (downloadQueue.none { it.track.id == track.id }) {
-                                downloadQueue.addLast(
-                                    nextItem.copy(
-                                        showFeedback = false,
-                                        deferCount = nextItem.deferCount + 1,
-                                    ),
-                                )
-                            }
-                        }
+                        queue.moveToEnd(nextItem)
                         android.util.Log.i(
                             "MupaDownloadBench",
                             "TRACK_DEFERRED \"${track.title}\" (stall >= 4.2s, defer #${nextItem.deferCount + 1} -> lanjut lagu berikutnya)",
                         )
+                    } else if (interrupted) {
+                        // Dijeda atau jaringan putus: bukan kegagalan, lagu ini didahulukan saat lanjut.
+                        queue.putBackFirst(nextItem)
+                    } else if (trackOk || !queue.isCurrent(nextItem)) {
+                        queue.finish(nextItem)
                     } else {
-                        updateProgress(track.id, null)
+                        queue.fail(nextItem)
                     }
+                    updateProgress(track.id, if (queue.isQueued(track.id)) QUEUED_PROGRESS else null)
                 }
 
-                if (deferredByStall.get()) continue
+                if (queue.isQueued(track.id)) continue
 
                 val totalMs = System.currentTimeMillis() - trackStartMs
                 if (trackOk) {
@@ -658,6 +687,7 @@ class OfflineDownloadRepository @Inject constructor(
                 }
             }
         } finally {
+            if (!endedNormally) synchronized(queueLock) { queueRunnerActive = false }
             preResolvedDeferred?.cancel()
             val totalCount = batchOk + batchFail
             if (totalCount > 0) {
@@ -689,26 +719,45 @@ class OfflineDownloadRepository @Inject constructor(
         ).getOrThrow()
     }
 
-    fun cancelDownload(trackId: String) {
-        synchronized(queueLock) {
-            cancelledTrackIds.add(trackId)
-            downloadQueue.removeAll { it.track.id == trackId }
-            if (currentActiveTrackId == trackId) {
-                currentActiveTrackJob?.cancel()
-            }
+    /** Mengambil audio [track] ke [target] tanpa mencatatnya sebagai unduhan; melempar galat bila gagal. */
+    internal suspend fun fetchAudioTo(track: Track, target: File) {
+        suspend fun attempt(forceRefresh: Boolean) {
+            val stream = resolveTrackStreamPaced(track, forceRefresh).stream
+            downloadFastWithChunking(track.id, stream.url, stream.headers, target, onProgressAdvance = {})
         }
+        runSuspendCatching { attempt(forceRefresh = false) }.onFailure {
+            providerRegistry.invalidateCachedStream(track.id)
+            delay(600L)
+            attempt(forceRefresh = true)
+        }
+    }
+
+    fun cancelDownload(trackId: String) {
+        queue.remove(trackId)
         activeJobs.remove(trackId)?.cancel()
         updateProgress(trackId, null)
     }
 
+    fun pauseDownloads() {
+        queue.pause()
+        currentActiveTrackJob?.cancel()
+        publishActiveDownloads()
+    }
+
+    fun resumeDownloads() {
+        queue.resume()
+        publishActiveDownloads()
+        startQueueIfPossible()
+    }
+
     fun retryFailedDownloads() {
-        val toRetry = _failedDownloads.value
-        _failedDownloads.value = emptyList()
-        toRetry.forEach { downloadTrack(it) }
+        // Tetap di daftar gagal sampai benar-benar masuk antrean, jadi tidak hilang bila pertanyaan kuota dibatalkan.
+        queue.dropFailed { isAlreadyOnDevice(it) }
+        downloadTracks(queue.failed.value)
     }
 
     fun dismissFailedDownloads() {
-        _failedDownloads.value = emptyList()
+        queue.takeFailed()
     }
 
     /**
@@ -879,10 +928,47 @@ class OfflineDownloadRepository @Inject constructor(
         if (uniqueCandidates.isEmpty()) return
         // Jalankan antrean batch di IO agar 30-100+ lagu tidak memblokir main thread UI sama sekali!
         ioScope.launch {
-            uniqueCandidates.forEach { tr ->
-                downloadTrack(tr, showFeedback = false)
+            val missing = uniqueCandidates.filter { !queue.isQueued(it.id) && !isAlreadyOnDevice(it) }
+            if (missing.isNotEmpty() && !askBeforeMobileData(missing)) {
+                enqueue(missing, MobileDownloadPolicy.choice.value)
             }
         }
+    }
+
+    private val _mobileDownloadRequest = MutableStateFlow<MobileDownloadRequest?>(null)
+    val mobileDownloadRequest: StateFlow<MobileDownloadRequest?> = _mobileDownloadRequest.asStateFlow()
+
+    /** @return true bila lagu ditahan sampai pengguna menjawab lewat [answerMobileDownload]. */
+    private fun askBeforeMobileData(tracks: List<Track>): Boolean {
+        val mustAsk = MobileDownloadPolicy.shouldAsk(
+            choice = MobileDownloadPolicy.choice.value,
+            network = downloadNetwork(),
+            trackCount = tracks.size,
+            isDataSaverOn = MupaHyperEngineConfig.isDataSaverEnabled,
+        )
+        if (mustAsk) {
+            _mobileDownloadRequest.update { pending ->
+                MobileDownloadRequest((pending?.tracks.orEmpty() + tracks).distinctBy { it.id })
+            }
+        }
+        return mustAsk
+    }
+
+    /** [choice] null berarti batal: tidak ada yang diunduh. */
+    fun answerMobileDownload(choice: MobileDownloadChoice?, remember: Boolean = false) {
+        val request = _mobileDownloadRequest.getAndUpdate { null } ?: return
+        if (choice == null) return
+        if (remember) MobileDownloadPolicy.set(appContext, choice)
+        ioScope.launch { enqueue(request.tracks, choice) }
+    }
+
+    private fun enqueue(tracks: List<Track>, choice: MobileDownloadChoice) {
+        val needsUnmetered =
+            MobileDownloadPolicy.needsUnmetered(choice, tracks.size, MupaHyperEngineConfig.isDataSaverEnabled)
+        tracks.forEach { queue.add(it, showFeedback = tracks.size == 1, needsUnmetered = needsUnmetered) }
+        _activeProgress.update { progress -> tracks.associate { it.id to QUEUED_PROGRESS } + progress }
+        publishActiveDownloads()
+        startQueueIfPossible()
     }
 
     fun downloadMissingOfflineLyrics(tracks: List<Track>) {
@@ -937,11 +1023,10 @@ class OfflineDownloadRepository @Inject constructor(
     }
 
     fun clearAllDownloads() {
-        synchronized(queueLock) {
-            downloadQueue.clear()
-        }
-        queueRunnerJob?.cancel()
-        queueRunnerJob = null
+        queue.clear()
+        currentActiveTrackJob?.cancel()
+        _activeProgress.value = emptyMap()
+        publishActiveDownloads()
         synchronized(lock) {
             recordsById.values.forEach { rec ->
                 runCatching { File(rec.audioFilePath).delete() }
@@ -1077,6 +1162,7 @@ class OfflineDownloadRepository @Inject constructor(
     }
 
     companion object {
+        private const val QUEUED_PROGRESS = 0.02f
         private const val ONE_MB: Long = 1_048_576L
         private val clenParamRegex = Regex("""[?&]clen=(\d+)""")
 

@@ -263,6 +263,10 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
         if (remaining == 0) return
 
         val activeRole = role
+        // Prosesor ini yang terakhir di rantai, jadi yang direkam sudah melewati EQ dan efek.
+        if (activeRole != MixDeckRole.OUTGOING && MupaSpectrumTap.isWanted()) {
+            MupaSpectrumTap.capture(inputBuffer, isFloatEncoding, channelCount, sampleRateHz)
+        }
         val superOn = MupaCrossfadeConfig.isSuperCrossfadeEnabled()
 
         // Fast-path: 0% CPU saat tidak crossfade, Super Crossfade mati, LyricsAutoSync tidak merekam,

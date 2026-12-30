@@ -663,27 +663,8 @@ fun HomeScreen(
         uiState.allOfflinePlayableTracks,
         heroPages,
     ) {
-        // Lagu di Hero (dan Mini Player) tidak diulang di grid.
-        val heroTrackKeys = heroPages.mapNotNullTo(HashSet()) { page ->
-            page.tracks.getOrNull(page.initialTrackIndex)?.let {
-                com.xeno.mupa.core.model.SmartQueueFilter.canonicalTrackKey(it, preserveOfficialVariants = true)
-            }
-        }
-        buildList {
-            addAll(uiState.recentlyPlayedTracks)
-            addAll(uiState.onRepeatTracks)
-            uiState.mixHero?.tracks?.let { addAll(it) }
-            if (size < 12) {
-                uiState.shelves.forEach { addAll(it.tracks) }
-            }
-            if (size < 12) {
-                addAll(uiState.allOfflinePlayableTracks)
-            }
-        }.distinctBy {
-            com.xeno.mupa.core.model.SmartQueueFilter.canonicalTrackKey(it, preserveOfficialVariants = true)
-        }.filterNot {
-            com.xeno.mupa.core.model.SmartQueueFilter.canonicalTrackKey(it, preserveOfficialVariants = true) in heroTrackKeys
-        }.take(6)
+        val heroTracks = heroPages.mapNotNull { it.tracks.getOrNull(it.initialTrackIndex) }
+        quickAccessTracks(uiState, heroTracks)
     }
     val visibleShelves = remember(uiState.shelves, uiState.onRepeatTracks) {
         uiState.shelves

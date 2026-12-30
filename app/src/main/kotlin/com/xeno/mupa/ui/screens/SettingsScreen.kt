@@ -208,6 +208,7 @@ fun SettingsScreen(
     onOpenEqualizer: () -> Unit,
     eqPresetLabel: String = "Flat",
     eqGainsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f),
+    eqSubBassDb: Float = 0f,
     audioFxConfig: com.xeno.mupa.playback.fx.MupaAudioFxConfig = com.xeno.mupa.playback.fx.MupaAudioFxConfig(),
     activeOutputRouteName: String = "Speaker HP",
     activeAudioProfileKey: String = "speaker",
@@ -675,6 +676,7 @@ fun SettingsScreen(
                         com.xeno.mupa.ui.screens.settings.AudioLabHubContent(
                             eqPresetLabel = eqPresetLabel,
                             eqGainsDb = eqGainsDb,
+                            eqSubBassDb = eqSubBassDb,
                             audioFxConfig = audioFxConfig,
                             crossfadeLabel = crossfadeLabel,
                             superCrossfadeEnabled = preferences.superCrossfadeEnabled,
@@ -689,6 +691,7 @@ fun SettingsScreen(
                             onOpenCrossfade = { activeCategory = SettingsCategory.PLAYBACK_TRANSITION },
                             onOpenSignalPath = { showSignalPathSheet = true },
                             onApplyScene = onApplyFxScenePreset,
+                            onUpdateConfig = onUpdateAudioFxConfig,
                             onCopyProfileFrom = onCopyAudioProfileFrom,
                             onResetActiveProfile = onResetAndDeleteActiveAudioProfile,
                         )

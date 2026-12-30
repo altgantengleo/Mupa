@@ -160,15 +160,11 @@ internal fun MupaGitHubUpdateBlock(
     var selectedChannel by remember { mutableStateOf(com.xeno.mupa.data.update.MupaGitHubUpdater.getChannel(context)) }
     var isChecking by remember { mutableStateOf(false) }
     var checkResult by remember { mutableStateOf<com.xeno.mupa.data.update.MupaUpdateCheckResult?>(null) }
-    var isDownloading by remember { mutableStateOf(false) }
-    var downloadProgress by remember { mutableStateOf(0f) }
-    var downloadStatusText by remember { mutableStateOf<String?>(null) }
-    var downloadedApk by remember { mutableStateOf<java.io.File?>(null) }
+    val update = com.xeno.mupa.ui.update.rememberMupaApkUpdateState()
 
     fun triggerCheck(channelOverride: com.xeno.mupa.data.update.MupaUpdateChannel = selectedChannel) {
-        if (isChecking || isDownloading) return
+        if (isChecking || update.isDownloading) return
         isChecking = true
-        downloadStatusText = null
         scope.launch {
             checkResult = com.xeno.mupa.data.update.MupaGitHubUpdater.checkLatestRelease(
                 channel = channelOverride,
@@ -265,7 +261,7 @@ internal fun MupaGitHubUpdateBlock(
                 modifier = Modifier
                     .clip(MupaRadii.Pill)
                     .background(themePrimaryTint)
-                    .clickable(enabled = !isChecking && !isDownloading) { triggerCheck() }
+                    .clickable(enabled = !isChecking && !update.isDownloading) { triggerCheck() }
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -292,7 +288,7 @@ internal fun MupaGitHubUpdateBlock(
                             if (isSelected) themePrimaryTint
                             else mupaAppleTonalFill(),
                         )
-                        .clickable(enabled = !isChecking && !isDownloading) {
+                        .clickable(enabled = !isChecking && !update.isDownloading) {
                             selectedChannel = channel
                             com.xeno.mupa.data.update.MupaGitHubUpdater.setChannel(context, channel)
                             triggerCheck(channel)
@@ -301,7 +297,10 @@ internal fun MupaGitHubUpdateBlock(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = channel.label,
+                        text = when (channel) {
+                            com.xeno.mupa.data.update.MupaUpdateChannel.RELEASE -> mupaTr("Stabil", "Stable", "稳定版")
+                            com.xeno.mupa.data.update.MupaUpdateChannel.BETA -> "Beta"
+                        },
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                         ),
@@ -337,9 +336,9 @@ internal fun MupaGitHubUpdateBlock(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (isDownloading) {
+                if (update.isDownloading) {
                     androidx.compose.material3.LinearProgressIndicator(
-                        progress = { downloadProgress.coerceIn(0f, 1f) },
+                        progress = { update.progress.coerceIn(0f, 1f) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(5.dp)
@@ -348,7 +347,7 @@ internal fun MupaGitHubUpdateBlock(
                         trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
                     )
                 }
-                downloadStatusText?.let { msg ->
+                update.statusText?.let { msg ->
                     Text(
                         text = msg,
                         style = MaterialTheme.typography.labelSmall,
@@ -366,57 +365,16 @@ internal fun MupaGitHubUpdateBlock(
                                 .weight(1f)
                                 .clip(MupaRadii.Pill)
                                 .background(themePrimary)
-                                .clickable(enabled = !isDownloading) {
-                                    val cached = downloadedApk
-                                    if (cached != null && cached.exists()) {
-                                        val started = com.xeno.mupa.data.update.MupaGitHubUpdater.launchApkInstaller(context, cached)
-                                        if (!started) {
-                                            downloadStatusText = "Aktifkan izin pasang aplikasi lalu ketuk Pasang lagi."
-                                        }
-                                        return@clickable
-                                    }
-                                    isDownloading = true
-                                    downloadProgress = 0f
-                                    downloadStatusText = "Mengunduh ${rel.apkFileName ?: "APK"}..."
-                                    scope.launch {
-                                        val dl = com.xeno.mupa.data.update.MupaGitHubUpdater.downloadReleaseApk(
-                                            context = context,
-                                            release = rel,
-                                        ) { done, total ->
-                                            if (total > 0L) {
-                                                downloadProgress = (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                                                val doneMb = done / (1024f * 1024f)
-                                                val totalMb = total / (1024f * 1024f)
-                                                downloadStatusText = String.format(
-                                                    java.util.Locale.US,
-                                                    "Mengunduh %.1f / %.1f MB",
-                                                    doneMb,
-                                                    totalMb,
-                                                )
-                                            }
-                                        }
-                                        isDownloading = false
-                                        dl.onSuccess { apk ->
-                                            downloadedApk = apk
-                                            val conflict = com.xeno.mupa.data.update.MupaGitHubUpdater.hasSignatureConflict(context, apk)
-                                            val started = com.xeno.mupa.data.update.MupaGitHubUpdater.launchApkInstaller(context, apk)
-                                            downloadStatusText = when {
-                                                conflict -> "Kunci tanda tangan diperbarui. Jika gagal pasang, copot Mupa lama dulu sekali — update berikutnya otomatis tanpa konflik."
-                                                started -> "Installer dibuka · Ketuk Pasang untuk memperbarui."
-                                                else -> "Izinkan sumber tidak dikenal, lalu ketuk Pasang APK."
-                                            }
-                                        }.onFailure { err ->
-                                            downloadStatusText = err.message ?: "Gagal mengunduh APK."
-                                        }
-                                    }
+                                .clickable(enabled = !update.isDownloading) {
+                                    update.downloadOrInstall(rel)
                                 }
                                 .padding(vertical = 9.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = when {
-                                    isDownloading -> mupaTr("Mengunduh...", "Downloading...", "下载中...")
-                                    downloadedApk?.exists() == true -> mupaTr("Pasang APK", "Install APK", "安装 APK")
+                                    update.isDownloading -> mupaTr("Mengunduh...", "Downloading...", "下载中...")
+                                    update.isReadyToInstall -> mupaTr("Pasang APK", "Install APK", "安装 APK")
                                     else -> mupaTr("Unduh & Pasang", "Download & Install", "下载并安装")
                                 },
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),

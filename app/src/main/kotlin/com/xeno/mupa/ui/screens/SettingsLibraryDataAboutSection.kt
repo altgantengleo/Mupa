@@ -590,6 +590,32 @@ internal fun LazyListScope.settingsLibraryDataAboutItems(
                     },
                 )
 
+                val mobileDownloadChoice by com.xeno.mupa.data.offline.MobileDownloadPolicy.choice.collectAsStateWithLifecycle()
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = mupaTr("Unduh Banyak Lagu di Data Seluler", "Bulk Downloads on Mobile Data", "移动数据下批量下载"),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    MupaSegmentedTabs(
+                        items = listOf(
+                            mupaTr("Tanya", "Ask", "询问"),
+                            mupaTr("Tunggu Wi-Fi", "Wait for Wi-Fi", "等待 Wi-Fi"),
+                            mupaTr("Pakai data", "Use data", "使用流量"),
+                        ),
+                        selectedIndex = mobileDownloadChoice.ordinal,
+                        onSelect = { index ->
+                            com.xeno.mupa.data.offline.MobileDownloadPolicy.set(
+                                dsCtx,
+                                com.xeno.mupa.data.offline.MobileDownloadChoice.entries[index],
+                            )
+                        },
+                    )
+                }
+
                 LaunchedEffect(dsCtx) {
                     com.xeno.mupa.data.playlists.AutoOfflinePlaylistPrefs.ensureLoaded(dsCtx)
                 }

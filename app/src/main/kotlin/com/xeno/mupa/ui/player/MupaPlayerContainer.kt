@@ -215,6 +215,13 @@ fun MupaPlayerOverlayHost(
 
         val progressProvider = remember(sheetState) { { sheetState.progress } }
         val showFullLayer = sheetState.isVisible || playerState.isCinemaMode
+        // Isi pemutar masih transparan sampai progres 35%, jadi disusun satu frame setelah latar
+        // supaya frame pertama animasi tidak menanggung semuanya sekaligus.
+        var fullContentReady by remember { mutableStateOf(showFullLayer && !sheetState.isCollapsed) }
+        LaunchedEffect(showFullLayer) {
+            if (showFullLayer) withFrameNanos { }
+            fullContentReady = showFullLayer
+        }
         val showInlineLyrics = playerState.activeOverlay == PlayerOverlayPane.LYRICS
 
         val miniCoverSizeDp = 44.dp
@@ -829,7 +836,9 @@ fun MupaPlayerOverlayHost(
                         statusBarTopDp = statusBarTopDp,
                         progressProvider = progressProvider,
                     )
+                }
 
+                if (showFullLayer && fullContentReady) {
                     FullNowPlayingContent(
                         track = track,
                         stripArtistName = stripArtistName,
