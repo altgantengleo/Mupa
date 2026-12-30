@@ -1,22 +1,22 @@
 {
   "enabled": true,
   "forceUpdate": false,
-  "latestVersion": "8.4.0",
-  "versionCode": 131,
-  "tag": "v8.4.0",
-  "title": "Mupa v8.4.0 — Pulih Sendiri Saat Sinyal Mati, Tombol Coba Lagi & Privasi",
-  "publishedAt": "2026-12-29T15:50:54Z",
+  "latestVersion": "8.4.1",
+  "versionCode": 132,
+  "tag": "v8.4.1",
+  "title": "Mupa v8.4.1 — Lagu Lebih Jarang Terhenti & Beranda Baru",
+  "publishedAt": "2026-12-30T06:16:23Z",
   "changelog": [
-    "Pulih Sendiri Saat Sinyal Mati: ketika sinyal ada tetapi internet macet, Mupa mencoba lagi berkala sekitar 5 menit dan melanjutkan lagu dari posisi terakhir",
-    "Pesan Jelas & Tombol Coba Lagi: pemutar mini dan pemutar penuh memberi tahu saat menunggu jaringan atau gagal memutar, dan tombol lagu berikutnya di headset tetap berfungsi setelah galat",
-    "Streaming Lebih Tahan: perbaikan untuk lagu yang terhenti di tengah (HTTP 403), sumber cadangan yang tetap dicoba, dan geseran posisi yang tidak lagi hilang saat pemulihan",
-    "Privasi & Keamanan: Bagikan Aktivitas ke KOVA kini mati secara bawaan, memutuskan akun Spotify juga menghapus sesi login, dan token server lossless hanya dikirim ke server pilihanmu"
+    "Lagu Lebih Jarang Terhenti: Mupa mengecek dulu apakah sumber lagu melayani seluruh lagu. Kalau ditolak di tengah jalan, Mupa mencari sumber lain dan melanjutkan dari posisi yang sama",
+    "Pulih di Latar Belakang: saat internet putus dengan layar mati, Mupa tetap aktif sampai 10 menit untuk melanjutkan lagu begitu jaringan kembali",
+    "Beranda Lebih Lega: gambar utama lebih pendek, 6 lagu cepat tanpa kotak, dan lagu di gambar utama tidak muncul dua kali",
+    "Lebih Mengalir: kapsul kategori memanjang halus saat berpindah, dan rekomendasi disegarkan dengan menarik Beranda ke bawah"
   ],
   "android": {
-    "arm64Url": "https://github.com/altgantengleo/Mupa/releases/download/v8.4.0/Mupa-arm64-v8.4.0.apk",
-    "universalUrl": "https://github.com/altgantengleo/Mupa/releases/download/v8.4.0/Mupa-universal-v8.4.0.apk",
-    "arm64FileName": "Mupa-arm64-v8.4.0.apk",
-    "universalFileName": "Mupa-universal-v8.4.0.apk"
+    "arm64Url": "https://github.com/altgantengleo/Mupa/releases/download/v8.4.1/Mupa-arm64-v8.4.1.apk",
+    "universalUrl": "https://github.com/altgantengleo/Mupa/releases/download/v8.4.1/Mupa-universal-v8.4.1.apk",
+    "arm64FileName": "Mupa-arm64-v8.4.1.apk",
+    "universalFileName": "Mupa-universal-v8.4.1.apk"
   },
-  "releasePageUrl": "https://github.com/altgantengleo/Mupa/releases/tag/v8.4.0"
+  "releasePageUrl": "https://github.com/altgantengleo/Mupa/releases/tag/v8.4.1"
 }

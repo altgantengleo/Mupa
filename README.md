@@ -1,6 +1,6 @@
 # Mupa
 
-**Mupa by KOVA** adalah pemutar musik modern *open-source* untuk **Android (100% Pure Kotlin + Jetpack Compose + Native AGSL + Media3)** dengan fokus pada pengalaman visual **KovaGlass & Soft Glass** 120 Hz, animasi **Silky Liquid Spring**, mesin jaringan streaming bersih (*Single Retry Table* + handover Wi-Fi/5G/VPN instan), DSP Audio Lab Pro 32-bit Float + HRTF 3D murni Kotlin, ukuran APK ultra-ringan (**~4,79 MB** arm64, **0 custom `.so`**), serta pembaruan otomatis tanpa server 24/7.
+**Mupa by KOVA** adalah pemutar musik modern *open-source* untuk **Android (100% Pure Kotlin + Jetpack Compose + Native AGSL + Media3)** dengan fokus pada pengalaman visual **KovaGlass & Soft Glass** 120 Hz, animasi **Silky Liquid Spring**, mesin jaringan streaming bersih (*Single Retry Table* + handover Wi-Fi/5G/VPN instan), DSP Audio Lab Pro 32-bit Float + HRTF 3D murni Kotlin, ukuran APK ultra-ringan (**~4,82 MB** arm64, **0 custom `.so`**), serta pembaruan otomatis tanpa server 24/7.
 
 [![Release](https://img.shields.io/github/v/release/altgantengleo/Mupa?style=flat-square&color=FF5A3C)](https://github.com/altgantengleo/Mupa/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/altgantengleo/Mupa/android-ci.yml?branch=main&style=flat-square&label=Android%20CI)](https://github.com/altgantengleo/Mupa/actions)
@@ -13,7 +13,7 @@
 
 ---
 
-## Fitur Utama (v8.4.0)
+## Fitur Utama (v8.4.1)
 
 ### Visual 3-Tier Glass, Tema Default Liquid & Silky 120 Hz (V8.3)
 - **KovaGlass (Signature) + Soft Glass (Dominan) + Frosted/Tonal:** Kaca AGSL optik real-time pada Bottom Nav loupe, Mini-Player, Switch Awan/Lokal, & kontrol Full Player; kaca satin *borderless* pada header Pustaka/Cari/Akun, Hero Beranda & Artis, Pengaturan, Menu `⋮`, & Wrapped; tema default **Liquid (`Default · Glass`)**.
@@ -52,7 +52,7 @@
 
 ### Android (Android 8.0+ / API 26+)
 1. Buka halaman [**GitHub Releases**](https://github.com/altgantengleo/Mupa/releases).
-2. Unduh **`Mupa-arm64-v8.4.0.apk`** (disarankan untuk hampir semua HP Android modern 64-bit) atau **`Mupa-universal-v8.4.0.apk`**.
+2. Unduh **`Mupa-arm64-v8.4.1.apk`** (disarankan untuk hampir semua HP Android modern 64-bit) atau **`Mupa-universal-v8.4.1.apk`**.
 3. Pasang APK. Selanjutnya, Mupa dapat memperbarui dirinya langsung dari **Pengaturan → Tentang → Pembaruan GitHub**.
 
 ---
