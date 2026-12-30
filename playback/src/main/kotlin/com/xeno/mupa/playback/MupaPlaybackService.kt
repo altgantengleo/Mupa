@@ -291,6 +291,7 @@ private class MupaResilientBitmapLoader(
 private class MupaIslandMediaNotificationProvider(
     private val delegate: DefaultMediaNotificationProvider,
     private val shouldKeepIslandAlive: () -> Boolean,
+    private val isForegroundHeld: () -> Boolean,
 ) : MediaNotification.Provider {
     override fun createNotification(
         mediaSession: MediaSession,
@@ -302,7 +303,10 @@ private class MupaIslandMediaNotificationProvider(
             mediaSession,
             customLayout,
             actionFactory,
-            onNotificationChangedCallback,
+            // Sampul yang selesai dimuat saat player IDLE juga membuat Media3 melepas foreground.
+            { notification ->
+                if (!isForegroundHeld()) onNotificationChangedCallback.onNotificationChanged(notification)
+            },
         )
         val p = mediaSession.player
         val keepAlive = shouldKeepIslandAlive() ||
@@ -394,6 +398,26 @@ class MupaPlaybackService : MediaLibraryService() {
             recoveryExecutionsInFlight > 0 ||
             resumeRecoveryAfterSuppression ||
             recoveryPolicy.isAwaitingNetworkRecovery
+
+    private val foregroundHold = MupaRecoveryForegroundHold()
+    private val foregroundHoldTimeoutRunnable = Runnable {
+        mediaLibrarySession?.let { onUpdateNotification(it, /* startInForegroundRequired = */ false) }
+    }
+
+    private fun foregroundHoldRemainingMs(p: Player): Long = foregroundHold.remainingMs(
+        playWhenReady = p.playWhenReady,
+        playbackState = p.playbackState,
+        isRecoveryPending = isRecoveryPending(),
+        nowMs = android.os.SystemClock.elapsedRealtime(),
+    )
+
+    /** Pemulihan bisa berakhir tanpa perubahan status player; tanpa ini foreground baru lepas saat batas waktu habis. */
+    private fun releaseForegroundIfRecoveryEnded() {
+        val session = mediaLibrarySession ?: return
+        if (session.player.playbackState == Player.STATE_IDLE && !isRecoveryPending()) {
+            onUpdateNotification(session, /* startInForegroundRequired = */ false)
+        }
+    }
 
     private val stallWatchdogRunnable = object : Runnable {
         override fun run() {
@@ -511,6 +535,7 @@ class MupaPlaybackService : MediaLibraryService() {
         } else {
             android.util.Log.w("MupaNet", "play $trackId STALL -> stop")
             pendingRetryAction = null
+            resumeRecoveryAfterSuppression = false
             MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.FAILED_NETWORK)
         }
         active.stop()
@@ -532,6 +557,7 @@ class MupaPlaybackService : MediaLibraryService() {
         if (action != null) {
             performScheduledRetry(action)
         }
+        releaseForegroundIfRecoveryEnded()
     }
 
     private val serviceRecoveryListener = object : Player.Listener {
@@ -902,40 +928,50 @@ class MupaPlaybackService : MediaLibraryService() {
                 }
             } finally {
                 mainHandler.post {
-                    recoveryExecutionsInFlight = (recoveryExecutionsInFlight - 1).coerceAtLeast(0)
                     if (isStallRescue) {
                         stallRescueInFlight = false
                     }
-                    val p = mediaLibrarySession?.player ?: player ?: return@post
-                    if (!p.playWhenReady || p.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
-                        return@post
-                    }
-                    if (isStallRescue) {
-                        if (p.currentMediaItem?.mediaId != targetMediaId) return@post
-                        if (p.playbackState == Player.STATE_READY && p.isPlaying && p.currentPosition > stallStartPosMs + 200L) {
-                            return@post
-                        }
-                    } else if (p.playbackState == Player.STATE_READY && p.isPlaying) {
-                        return@post
-                    }
-                    val resolvedIdx = if (targetMediaId.isNotBlank()) {
-                        (0 until p.mediaItemCount).firstOrNull { p.getMediaItemAt(it).mediaId == targetMediaId } ?: -1
-                    } else {
-                        fallbackIdx
-                    }
-                    if (resolvedIdx !in 0 until p.mediaItemCount) return@post
-                    val seekPos = if (action.restartFromZero) 0L else basePositionMs.coerceAtLeast(0L)
-                    p.stop()
-                    p.seekTo(resolvedIdx, seekPos)
-                    p.prepare()
-                    if (p.playWhenReady) p.play()
-                    mediaLibrarySession?.let { session ->
-                        val allowFg = MupaMediaSessionBridge.isAppForeground || p.isPlaying
-                        runCatching { onUpdateNotification(session, /* startInForegroundRequired = */ allowFg) }
+                    try {
+                        restartPlayerForRecovery(action, targetMediaId, fallbackIdx, basePositionMs, isStallRescue, stallStartPosMs)
+                    } finally {
+                        // Baru setelah prepare(): sebelum itu player masih IDLE dan foreground akan terlepas.
+                        recoveryExecutionsInFlight = (recoveryExecutionsInFlight - 1).coerceAtLeast(0)
+                        releaseForegroundIfRecoveryEnded()
                     }
                 }
             }
         }
+    }
+
+    private fun restartPlayerForRecovery(
+        action: RecoveryAction.RetryTrack,
+        targetMediaId: String,
+        fallbackIdx: Int,
+        basePositionMs: Long,
+        isStallRescue: Boolean,
+        stallStartPosMs: Long,
+    ) {
+        val p = mediaLibrarySession?.player ?: player ?: return
+        if (!p.playWhenReady || p.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) return
+        if (isStallRescue) {
+            if (p.currentMediaItem?.mediaId != targetMediaId) return
+            if (p.playbackState == Player.STATE_READY && p.isPlaying && p.currentPosition > stallStartPosMs + 200L) return
+        } else if (p.playbackState == Player.STATE_READY && p.isPlaying) {
+            return
+        }
+        val resolvedIdx = if (targetMediaId.isNotBlank()) {
+            (0 until p.mediaItemCount).firstOrNull { p.getMediaItemAt(it).mediaId == targetMediaId } ?: -1
+        } else {
+            fallbackIdx
+        }
+        if (resolvedIdx !in 0 until p.mediaItemCount) return
+        val seekPos = if (action.restartFromZero) 0L else basePositionMs.coerceAtLeast(0L)
+        p.stop()
+        p.seekTo(resolvedIdx, seekPos)
+        p.prepare()
+        if (p.playWhenReady) p.play()
+        // Tanpa onUpdateNotification di sini: controller Media3 bisa masih melihat IDLE sesaat dan melepas foreground.
+        // Media3 memanggilnya sendiri begitu status BUFFERING sampai ke controller.
     }
 
     private fun observeNetworkCoordinatorTransitions() {
@@ -992,6 +1028,7 @@ class MupaPlaybackService : MediaLibraryService() {
                     stallStartPosMs = 0L,
                 )
             }
+            releaseForegroundIfRecoveryEnded()
         }
     }
 
@@ -1278,6 +1315,9 @@ class MupaPlaybackService : MediaLibraryService() {
             MupaIslandMediaNotificationProvider(
                 delegate = baseNotificationProvider,
                 shouldKeepIslandAlive = { recoveryPolicy.isAwaitingNetworkRecovery },
+                isForegroundHeld = {
+                    (mediaLibrarySession?.player ?: player)?.let { foregroundHoldRemainingMs(it) > 0L } ?: false
+                },
             ),
         )
 
@@ -1578,12 +1618,19 @@ class MupaPlaybackService : MediaLibraryService() {
 
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
         val p = session.player
+        // Saat IDLE, Media3 melepas foreground apa pun nilai yang dikirim: jangan teruskan selama menunggu pemulihan.
+        mainHandler.removeCallbacks(foregroundHoldTimeoutRunnable)
+        val holdMs = foregroundHoldRemainingMs(p)
+        if (holdMs > 0L) {
+            mainHandler.postDelayed(foregroundHoldTimeoutRunnable, holdMs)
+            return
+        }
         // Hindari memaksa startForegroundService() dari latar belakang saat pemutaran tidak aktif
         // (mencegah FATAL ForegroundServiceStartNotAllowedException pada Android 12-16 / HyperOS OS3).
         val isAllowedInBg = MupaMediaSessionBridge.isAppForeground || p.isPlaying
         // v8.4.1: selama pemulihan/buffering di latar belakang, layanan HARUS tetap foreground. Bila lepas, OS boleh
         // membekukan proses (retry tidak pernah jalan) dan Android 15+ menolak permintaan fokus audio berikutnya.
-        val holdForRecovery = p.playWhenReady &&
+        val holdForRecovery = p.playWhenReady && p.playbackState != Player.STATE_ENDED &&
             (isRecoveryPending() || p.playbackState == Player.STATE_BUFFERING)
         val keepForeground = when {
             holdForRecovery -> true
