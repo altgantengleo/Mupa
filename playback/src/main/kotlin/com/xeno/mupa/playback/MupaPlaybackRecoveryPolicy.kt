@@ -67,7 +67,7 @@ sealed class RecoveryAction {
  * - Per-class backoff & cache/URL/profile eviction rules for all 11 failure rows.
  * - Track budget resets ONLY on smooth playback >= 5,000 ms or explicit user play/skip (never on
  *   connectivity capability ticks).
- * - Watchdog thresholds strictly exceed streaming readTimeout (>= 12s buffering / >= 10s ready-freeze)
+ * - Watchdog thresholds strictly exceed streaming readTimeout and resolver budgets (>= 25s buffering / >= 10s ready-freeze)
  *   and pause when offline, paused, or audio-focus suppressed.
  * - Network restoration NEVER auto-resumes paused or suppressed playback.
  * - ExoPlayer LoadErrorHandlingPolicy performs 0 retries on classified streaming errors so Recovery
@@ -491,7 +491,9 @@ class MupaPlaybackRecoveryPolicy(
 
     /**
      * Coordinated stall watchdog decision.
-     * Returns `null` if offline, paused, suppressed, below threshold, or rescue/track budget exhausted.
+     * Returns `null` if offline, paused, suppressed, or below threshold.
+     * v8.4.1: once the fast budget is spent it moves to the bounded slow backoff ([RecoveryAction.WaitForSignal],
+     * then [RecoveryAction.TerminalFailure]) instead of leaving the player buffering forever.
      */
     fun onStallDetected(
         trackId: String,
@@ -508,8 +510,9 @@ class MupaPlaybackRecoveryPolicy(
         if (stalledMs < thresholdMs) return null
 
         val state = getOrCreateStateLocked(trackId)
-        if (state.watchdogRescues >= MAX_WATCHDOG_RESCUES_PER_SONG) return null
-        if (state.totalRetries >= MAX_RETRY_PER_SONG) return null
+        if (state.watchdogRescues >= MAX_WATCHDOG_RESCUES_PER_SONG || state.totalRetries >= MAX_RETRY_PER_SONG) {
+            return waitForSignalLocked(trackId, state)
+        }
 
         state.watchdogRescues += 1
         state.totalRetries += 1
@@ -646,7 +649,8 @@ class MupaPlaybackRecoveryPolicy(
             listOf(5_000L, 10_000L, 15_000L, 20_000L) + List(8) { 30_000L }
         const val MAX_WATCHDOG_RESCUES_PER_SONG: Int = 2
         const val SMOOTH_PLAYBACK_RESET_MS: Long = 5_000L
-        const val STALL_BUFFERING_THRESHOLD_MS: Long = 12_000L
+        /** Must exceed one legitimate slow load: 12.5s resolve + 4s connect + 8s read. */
+        const val STALL_BUFFERING_THRESHOLD_MS: Long = 25_000L
         const val STALL_READY_FREEZE_THRESHOLD_MS: Long = 10_000L
         const val RATE_LIMIT_DEFAULT_RETRY_AFTER_SEC: Long = 30L
         const val RATE_LIMIT_MIN_RETRY_AFTER_SEC: Long = 5L

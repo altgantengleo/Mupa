@@ -385,6 +385,16 @@ class MupaPlaybackService : MediaLibraryService() {
     @Volatile
     private var stallRescueInFlight: Boolean = false
 
+    // v8.4.1: hanya diakses dari main thread.
+    private var recoveryExecutionsInFlight: Int = 0
+    private var resumeRecoveryAfterSuppression: Boolean = false
+
+    private fun isRecoveryPending(): Boolean =
+        pendingRetryAction != null ||
+            recoveryExecutionsInFlight > 0 ||
+            resumeRecoveryAfterSuppression ||
+            recoveryPolicy.isAwaitingNetworkRecovery
+
     private val stallWatchdogRunnable = object : Runnable {
         override fun run() {
             val active = mediaLibrarySession?.player ?: player ?: return
@@ -457,9 +467,13 @@ class MupaPlaybackService : MediaLibraryService() {
                     networkHealth = networkCoordinator.snapshot.value.health,
                     playWhenReady = active.playWhenReady,
                     isSuppressed = isAudioFocusSuppressed,
-                ) as? RecoveryAction.RetryTrack
+                )
 
-                if (stallAction != null) {
+                if (stallAction is RecoveryAction.WaitForSignal || stallAction is RecoveryAction.TerminalFailure) {
+                    handleExhaustedStall(active, mediaId, curPos, stallAction)
+                    return
+                }
+                if (stallAction is RecoveryAction.RetryTrack) {
                     stallRescueInFlight = true
                     stallSinceElapsedMs = now
                     MupaHyperEngineConfig.recordStallRescue()
@@ -481,6 +495,25 @@ class MupaPlaybackService : MediaLibraryService() {
             }
             mainHandler.postDelayed(this, STALL_POLL_INTERVAL_MS)
         }
+    }
+
+    /** Jatah rescue cepat habis: hentikan buffering yang macet, lalu coba lagi pelan-pelan atau laporkan gagal. */
+    private fun handleExhaustedStall(active: Player, trackId: String, positionMs: Long, action: RecoveryAction) {
+        recoveryMediaIndex = active.currentMediaItemIndex.takeIf { it >= 0 } ?: 0
+        recoveryMediaId = trackId
+        resumePosition.onFailure(positionMs)
+        mainHandler.removeCallbacks(pendingRecoveryRunnable)
+        if (action is RecoveryAction.WaitForSignal) {
+            android.util.Log.w("MupaNet", "play $trackId STALL -> wait-signal#${action.attempt} in ${action.retry.delayMs}ms")
+            pendingRetryAction = action.retry
+            MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.WAITING_FOR_NETWORK)
+            mainHandler.postDelayed(pendingRecoveryRunnable, action.retry.delayMs)
+        } else {
+            android.util.Log.w("MupaNet", "play $trackId STALL -> stop")
+            pendingRetryAction = null
+            MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.FAILED_NETWORK)
+        }
+        active.stop()
     }
 
     private fun startStallWatchdog() {
@@ -528,6 +561,7 @@ class MupaPlaybackService : MediaLibraryService() {
             lastPlaybackStateTrackId = currentMediaId
 
             if (playbackState == Player.STATE_READY) {
+                resumeRecoveryAfterSuppression = false
                 networkCoordinator.reportTransportSuccess()
                 pendingRetryAction = null
                 mainHandler.removeCallbacks(pendingRecoveryRunnable)
@@ -563,6 +597,7 @@ class MupaPlaybackService : MediaLibraryService() {
                 MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.NONE)
                 recoveryPolicy.onUserPause()
                 pendingRetryAction = null
+                resumeRecoveryAfterSuppression = false
                 readyPlayingSinceElapsedMs = 0L
                 stopStallWatchdog()
                 mainHandler.removeCallbacks(pendingRecoveryRunnable)
@@ -588,6 +623,8 @@ class MupaPlaybackService : MediaLibraryService() {
             val active = mediaLibrarySession?.player ?: player
             updateGlobalPlaybackActive(active)
             if (playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                // Game/notifikasi mengambil audio sebentar: ingat pemulihan yang tertunda, lanjutkan saat fokus kembali.
+                if (active?.playWhenReady == true && isRecoveryPending()) resumeRecoveryAfterSuppression = true
                 MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.NONE)
                 recoveryPolicy.onUserPause()
                 pendingRetryAction = null
@@ -595,6 +632,14 @@ class MupaPlaybackService : MediaLibraryService() {
                 stopStallWatchdog()
                 mainHandler.removeCallbacks(pendingRecoveryRunnable)
                 streamPreloader?.cancel()
+            } else if (
+                active?.playWhenReady == true &&
+                active.playbackState == Player.STATE_IDLE &&
+                resumeRecoveryAfterSuppression
+            ) {
+                resumeRecoveryAfterSuppression = false
+                MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.RETRYING)
+                performScheduledRetry(RecoveryAction.RetryTrack(delayMs = 0L, evictUrlCache = true))
             } else if (active?.playWhenReady == true &&
                 (active.playbackState == Player.STATE_BUFFERING || active.playbackState == Player.STATE_READY)
             ) {
@@ -633,6 +678,7 @@ class MupaPlaybackService : MediaLibraryService() {
             stallSinceElapsedMs = 0L
             readyPlayingSinceElapsedMs = 0L
             pendingRetryAction = null
+            resumeRecoveryAfterSuppression = false
             mainHandler.removeCallbacks(pendingRecoveryRunnable)
             streamPreloader?.cancel()
 
@@ -692,11 +738,6 @@ class MupaPlaybackService : MediaLibraryService() {
 
             logRecovery(trackId, failureClass, error, action, snap.health)
 
-            mediaLibrarySession?.let { session ->
-                val allowFg = MupaMediaSessionBridge.isAppForeground || active.isPlaying
-                runCatching { onUpdateNotification(session, /* startInForegroundRequired = */ allowFg) }
-            }
-
             when (action) {
                 is RecoveryAction.WaitForNetwork -> {
                     MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.WAITING_FOR_NETWORK)
@@ -736,8 +777,17 @@ class MupaPlaybackService : MediaLibraryService() {
                         },
                     )
                     pendingRetryAction = null
+                    // Galat saat fokus audio diambil aplikasi lain bukan kegagalan akhir: lanjutkan ketika fokus kembali.
+                    resumeRecoveryAfterSuppression =
+                        active.playWhenReady && isSuppressed && failureClass != FailureClass.UNSUPPORTED_CODEC
                     mainHandler.removeCallbacks(pendingRecoveryRunnable)
                 }
+            }
+
+            // Setelah status pemulihan tercatat, supaya layanan tidak lepas dari foreground saat menunggu retry.
+            mediaLibrarySession?.let { session ->
+                val allowFg = MupaMediaSessionBridge.isAppForeground || active.isPlaying
+                runCatching { onUpdateNotification(session, /* startInForegroundRequired = */ allowFg) }
             }
         }
     }
@@ -824,6 +874,7 @@ class MupaPlaybackService : MediaLibraryService() {
         isStallRescue: Boolean,
         stallStartPosMs: Long,
     ) {
+        recoveryExecutionsInFlight += 1
         serviceScope.launch {
             try {
                 if (action.demoteProfileAndClearVisitor) {
@@ -851,6 +902,7 @@ class MupaPlaybackService : MediaLibraryService() {
                 }
             } finally {
                 mainHandler.post {
+                    recoveryExecutionsInFlight = (recoveryExecutionsInFlight - 1).coerceAtLeast(0)
                     if (isStallRescue) {
                         stallRescueInFlight = false
                     }
@@ -1529,7 +1581,12 @@ class MupaPlaybackService : MediaLibraryService() {
         // Hindari memaksa startForegroundService() dari latar belakang saat pemutaran tidak aktif
         // (mencegah FATAL ForegroundServiceStartNotAllowedException pada Android 12-16 / HyperOS OS3).
         val isAllowedInBg = MupaMediaSessionBridge.isAppForeground || p.isPlaying
+        // v8.4.1: selama pemulihan/buffering di latar belakang, layanan HARUS tetap foreground. Bila lepas, OS boleh
+        // membekukan proses (retry tidak pernah jalan) dan Android 15+ menolak permintaan fokus audio berikutnya.
+        val holdForRecovery = p.playWhenReady &&
+            (isRecoveryPending() || p.playbackState == Player.STATE_BUFFERING)
         val keepForeground = when {
+            holdForRecovery -> true
             startInForegroundRequired && (isAllowedInBg || (p.playWhenReady && p.playbackState == Player.STATE_READY)) -> true
             !isAllowedInBg -> false
             else -> recoveryPolicy.isAwaitingNetworkRecovery || p.isPlaying || (p.playWhenReady && p.playbackState == Player.STATE_BUFFERING)

@@ -363,15 +363,15 @@ class MupaPlaybackRecoveryPolicyTest {
         // 1: HTTP 403
         assertTrue(policy.onPlayerError("cap1", FailureClass.HTTP_403, NetworkHealth.ONLINE, true) is RecoveryAction.RetryTrack)
         // 2: Stall watchdog rescue
-        assertNotNull(policy.onStallDetected("cap1", isBuffering = true, stalledMs = 12_000L, NetworkHealth.ONLINE, true, false))
+        assertNotNull(policy.onStallDetected("cap1", isBuffering = true, stalledMs = 25_000L, NetworkHealth.ONLINE, true, false))
         // 3: HTTP 5XX
         assertTrue(policy.onPlayerError("cap1", FailureClass.HTTP_5XX, NetworkHealth.ONLINE, true) is RecoveryAction.RetryTrack)
 
         assertEquals(3, policy.getTrackRetryCount("cap1"))
 
-        // 4th attempt of ANY kind must be blocked!
+        // 4th fast attempt of ANY kind must be blocked! (the watchdog falls back to the slow backoff)
         assertTrue(policy.onPlayerError("cap1", FailureClass.HTTP_410, NetworkHealth.ONLINE, true) is RecoveryAction.TerminalFailure)
-        assertNull(policy.onStallDetected("cap1", isBuffering = true, stalledMs = 20_000L, NetworkHealth.ONLINE, true, false))
+        assertTrue(policy.onStallDetected("cap1", isBuffering = true, stalledMs = 25_000L, NetworkHealth.ONLINE, true, false) is RecoveryAction.WaitForSignal)
 
         // Playing smoothly for < 5s does NOT reset budget
         policy.onTrackPlayingSmoothly("cap1", continuousReadyMs = 4_999L)
@@ -459,20 +459,20 @@ class MupaPlaybackRecoveryPolicyTest {
     // --- Stall Watchdog Thresholds & Guards ---
 
     @Test
-    fun `stall watchdog enforces 12s buffering 10s ready-freeze thresholds offline pause suppression and max 2 rescues`() {
+    fun `stall watchdog enforces 25s buffering 10s ready-freeze thresholds offline pause suppression and max 2 rescues`() {
         val policy = newPolicy()
 
         // Below threshold -> null
-        assertNull(policy.onStallDetected("s1", isBuffering = true, stalledMs = 11_999L, NetworkHealth.ONLINE, true, false))
+        assertNull(policy.onStallDetected("s1", isBuffering = true, stalledMs = 24_999L, NetworkHealth.ONLINE, true, false))
         assertNull(policy.onStallDetected("s1", isBuffering = false, stalledMs = 9_999L, NetworkHealth.ONLINE, true, false))
 
         // Offline / paused / suppressed -> null
-        assertNull(policy.onStallDetected("s1", isBuffering = true, stalledMs = 15_000L, NetworkHealth.OFFLINE, true, false))
-        assertNull(policy.onStallDetected("s1", isBuffering = true, stalledMs = 15_000L, NetworkHealth.ONLINE, false, false))
-        assertNull(policy.onStallDetected("s1", isBuffering = true, stalledMs = 15_000L, NetworkHealth.ONLINE, true, true))
+        assertNull(policy.onStallDetected("s1", isBuffering = true, stalledMs = 30_000L, NetworkHealth.OFFLINE, true, false))
+        assertNull(policy.onStallDetected("s1", isBuffering = true, stalledMs = 30_000L, NetworkHealth.ONLINE, false, false))
+        assertNull(policy.onStallDetected("s1", isBuffering = true, stalledMs = 30_000L, NetworkHealth.ONLINE, true, true))
 
-        // Valid buffering stall >= 12s -> rescue #1
-        val w1 = policy.onStallDetected("s1", isBuffering = true, stalledMs = 12_000L, NetworkHealth.ONLINE, true, false)
+        // Valid buffering stall >= 25s -> rescue #1
+        val w1 = policy.onStallDetected("s1", isBuffering = true, stalledMs = 25_000L, NetworkHealth.ONLINE, true, false)
             as RecoveryAction.RetryTrack
         assertTrue(w1.evictUrlCache)
         assertTrue(w1.rotateProfile)
@@ -485,8 +485,8 @@ class MupaPlaybackRecoveryPolicyTest {
         assertTrue(w2.evictHttpPool)
         assertFalse(w2.evictAudioDiskCache)
 
-        // 3rd watchdog rescue on same track -> blocked even though totalRetries is 2 < 3!
-        assertNull(policy.onStallDetected("s1", isBuffering = true, stalledMs = 20_000L, NetworkHealth.ONLINE, true, false))
+        // 3rd watchdog rescue on same track -> slow backoff even though totalRetries is 2 < 3!
+        assertTrue(policy.onStallDetected("s1", isBuffering = true, stalledMs = 25_000L, NetworkHealth.ONLINE, true, false) is RecoveryAction.WaitForSignal)
         assertEquals(2, policy.getWatchdogRescueCount("s1"))
         assertEquals(2, policy.getTrackRetryCount("s1"))
     }
