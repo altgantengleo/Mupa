@@ -191,18 +191,14 @@ internal fun HomeQuickAccessGrid(
 ) {
     val rows = remember(tracks) { tracks.chunked(2) }
     val tileShape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
-    val artShape = androidx.compose.foundation.shape.RoundedCornerShape(
-        topStart = 12.dp,
-        bottomStart = 12.dp,
-    )
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         rows.forEachIndexed { rowIdx, pair ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 pair.forEachIndexed { colIdx, track ->
                     val globalIdx = rowIdx * 2 + colIdx
@@ -210,22 +206,21 @@ internal fun HomeQuickAccessGrid(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .height(58.dp)
+                            .height(56.dp)
                             .clip(tileShape)
-                            .background(mupaAppleTonalFill())
                             .combinedClickable(
                                 onClick = { onPlay(globalIdx, track) },
                                 onLongClick = { onLongClick(track) },
                             )
-                            .padding(end = 12.dp),
+                            .padding(end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         MupaArtworkBox(
                             artworkUrl = track.artworkUrl,
                             contentDescription = disp.title,
-                            size = 58.dp,
-                            shape = artShape,
+                            size = 56.dp,
+                            shape = tileShape,
                             iconSize = 20.dp,
                         )
                         Column(

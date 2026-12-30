@@ -726,7 +726,7 @@ fun MupaAppleActionButton(
 /**
  * Bar chip horizontal dengan **Shared Sliding Liquid Pill** (iOS 26 / M3 Expressive):
  * Satu kapsul aksen cair meluncur & memanjang halus mengikuti arah perpindahan chip aktif
- * menggunakan Silky Spatial Spring di draw-phase (`drawBehind`, 0 rekomposisi per frame).
+ * lewat dua tepi berpegas berbeda ([MupaMotion.liquidEdgeSpring]) di draw-phase (`drawBehind`).
  */
 @Composable
 fun <T> MupaLiquidSlidingPillBar(
@@ -753,36 +753,30 @@ fun <T> MupaLiquidSlidingPillBar(
     val unselectedFg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
     val selectedFg = MupaPalette.LogoCharcoal
     val boundsMap = remember { mutableStateMapOf<T, Pair<Float, Float>>() }
-    val pillX = remember { Animatable(initialPillX) }
-    val pillWidth = remember { Animatable(initialPillWidth) }
+    val startEdge = remember { Animatable(initialPillX) }
+    val endEdge = remember { Animatable(initialPillX + initialPillWidth) }
     val targetBounds = boundsMap[selectedItem]
 
     LaunchedEffect(selectedItem, targetBounds, isActive) {
         if (!isActive) return@LaunchedEffect
         val (tx, tw) = targetBounds ?: return@LaunchedEffect
         if (tw <= 0f) return@LaunchedEffect
-        if (pillX.value < 0f || pillWidth.value <= 0f || !allowLiquidPhysics) {
-            pillX.snapTo(tx)
-            pillWidth.snapTo(tw)
-        } else if (kotlin.math.abs(pillX.value - tx) > 0.5f || kotlin.math.abs(pillWidth.value - tw) > 0.5f) {
+        if (startEdge.value < 0f || endEdge.value <= startEdge.value || !allowLiquidPhysics) {
+            startEdge.snapTo(tx)
+            endEdge.snapTo(tx + tw)
+        } else if (kotlin.math.abs(startEdge.value - tx) > 0.5f || kotlin.math.abs(endEdge.value - tx - tw) > 0.5f) {
+            val movingForward = tx > startEdge.value
             coroutineScope {
-                launch { pillX.animateTo(tx, animationSpec = MupaMotion.spatialFastSpring()) }
-                launch { pillWidth.animateTo(tw, animationSpec = MupaMotion.spatialFastSpring()) }
+                launch { startEdge.animateTo(tx, animationSpec = MupaMotion.liquidEdgeSpring(leading = !movingForward)) }
+                launch { endEdge.animateTo(tx + tw, animationSpec = MupaMotion.liquidEdgeSpring(leading = movingForward)) }
             }
         }
         onPillBoundsSettled?.invoke(tx, tw)
     }
 
-    val livePillX = if (pillX.value >= 0f && pillWidth.value > 1f) {
-        pillX.value
-    } else {
-        targetBounds?.first ?: -1f
-    }
-    val livePillW = if (pillX.value >= 0f && pillWidth.value > 1f) {
-        pillWidth.value
-    } else {
-        targetBounds?.second ?: 0f
-    }
+    val hasLivePill = startEdge.value >= 0f && endEdge.value - startEdge.value > 1f
+    val livePillX = if (hasLivePill) startEdge.value else targetBounds?.first ?: -1f
+    val livePillW = if (hasLivePill) endEdge.value - startEdge.value else targetBounds?.second ?: 0f
 
     Box(modifier = modifier) {
         Row(
@@ -806,14 +800,13 @@ fun <T> MupaLiquidSlidingPillBar(
                         }
                     }
                     // Layer 2: Gambar kapsul aksen cair di ATAS latar tonal chip & di BAWAH teks/ikon
-                    val x = if (pillX.value >= 0f && pillWidth.value > 1f) pillX.value else (targetBounds?.first ?: -1f)
-                    val w = if (pillX.value >= 0f && pillWidth.value > 1f) pillWidth.value else (targetBounds?.second ?: 0f)
-                    if (x >= 0f && w > 1f) {
-                        val velStretch = (kotlin.math.abs(pillX.velocity) / 4800f).coerceIn(0f, 0.08f)
-                        val stretchPx = w * velStretch
-                        val drawW = w + stretchPx
-                        val drawX = (x - stretchPx * 0.5f).coerceIn(0f, (size.width - drawW).coerceAtLeast(0f))
-                        val squashY = h * (velStretch * 0.30f)
+                    val isLive = startEdge.value >= 0f && endEdge.value - startEdge.value > 1f
+                    val drawX = if (isLive) startEdge.value else (targetBounds?.first ?: -1f)
+                    val drawW = if (isLive) endEdge.value - startEdge.value else (targetBounds?.second ?: 0f)
+                    if (drawX >= 0f && drawW > 1f) {
+                        // Volume cairan tetap: makin memanjang, makin tipis (maks 12%).
+                        val stretch = drawW / (targetBounds?.second ?: drawW).coerceAtLeast(1f) - 1f
+                        val squashY = h * 0.5f * (stretch * 0.16f).coerceIn(0f, 0.12f)
                         val drawH = (h - squashY * 2f).coerceAtLeast(2f)
                         val r = drawH / 2f
                         drawRoundRect(

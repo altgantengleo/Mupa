@@ -52,16 +52,17 @@ import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -111,7 +112,6 @@ import coil3.toBitmap
 import com.xeno.mupa.core.designsystem.component.MupaAppleCleanTokens
 import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
-import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
 import com.xeno.mupa.core.designsystem.component.MupaLiquidSlidingPillBar
 import com.xeno.mupa.core.designsystem.component.mupaHorizontalShelfItemMotion
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
@@ -609,7 +609,7 @@ fun HomeScreen(
     }
 
     val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
-    val heroHeight = (screenHeightDp * 0.54f).coerceIn(340.dp, 440.dp)
+    val heroHeight = (screenHeightDp * 0.47f).coerceIn(320.dp, 400.dp)
 
     val isCloudOffline = (uiState.isOffline || isDeviceOffline) && uiState.activeSource == AudioSourceType.STREAMING
     val hasContent = heroPages.isNotEmpty() || uiState.shelves.isNotEmpty()
@@ -661,7 +661,14 @@ fun HomeScreen(
         uiState.mixHero,
         uiState.shelves,
         uiState.allOfflinePlayableTracks,
+        heroPages,
     ) {
+        // Lagu di Hero (dan Mini Player) tidak diulang di grid.
+        val heroTrackKeys = heroPages.mapNotNullTo(HashSet()) { page ->
+            page.tracks.getOrNull(page.initialTrackIndex)?.let {
+                com.xeno.mupa.core.model.SmartQueueFilter.canonicalTrackKey(it, preserveOfficialVariants = true)
+            }
+        }
         buildList {
             addAll(uiState.recentlyPlayedTracks)
             addAll(uiState.onRepeatTracks)
@@ -674,6 +681,8 @@ fun HomeScreen(
             }
         }.distinctBy {
             com.xeno.mupa.core.model.SmartQueueFilter.canonicalTrackKey(it, preserveOfficialVariants = true)
+        }.filterNot {
+            com.xeno.mupa.core.model.SmartQueueFilter.canonicalTrackKey(it, preserveOfficialVariants = true) in heroTrackKeys
         }.take(6)
     }
     val visibleShelves = remember(uiState.shelves, uiState.onRepeatTracks) {
@@ -683,8 +692,16 @@ fun HomeScreen(
     }
 
     // v7.3.8 Overdraw Diet: warna dasar layar sudah digambar 1x oleh inner Box MupaApp (isOledMode ? Black : bgColor).
+    val pullState = rememberPullToRefreshState()
     Box(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .pullToRefresh(
+                isRefreshing = uiState.isRefreshing,
+                state = pullState,
+                enabled = uiState.activeSource == AudioSourceType.STREAMING && hasContent,
+                onRefresh = { if (!uiState.isRefreshing) onRefreshRecommendations() },
+            ),
     ) {
         LazyColumn(
             state = listState,
@@ -879,7 +896,7 @@ fun HomeScreen(
                         }
                     }
 
-                    // Bar Aksi Cepat / Mood atas (100% borderless MupaAppleTonalPill + MupaGlassIconButton)
+                    // Bar Aksi Cepat / Mood atas (100% borderless MupaAppleTonalPill)
                     if (uiState.activeSource == AudioSourceType.LOCAL) {
                         item(key = "home_offline_quick_bar", contentType = "chip_bar") {
                             LazyRow(
@@ -928,48 +945,16 @@ fun HomeScreen(
                         }
                     } else {
                         item(key = "home_mood_bar", contentType = "chip_bar") {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = MupaSpacing.ScreenHorizontal),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    MupaLiquidSlidingPillBar(
-                                        items = HomeMood.entries,
-                                        selectedItem = uiState.selectedMood,
-                                        labelOf = { it.localizedLabel() },
-                                        onSelect = onSelectMood,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    MupaGlassIconButton(
-                                        icon = Icons.Rounded.Refresh,
-                                        contentDescription = mupaTr(
-                                            id = "Segarkan rekomendasi",
-                                            en = "Refresh recommendations",
-                                            zh = "刷新推荐",
-                                        ),
-                                        onClick = {
-                                            if (!uiState.isRefreshing) onRefreshRecommendations()
-                                        },
-                                        size = 36.dp,
-                                        iconSize = 18.dp,
-                                        active = uiState.isRefreshing,
-                                    )
-                                }
-                                if (uiState.isRefreshing) {
-                                    LinearProgressIndicator(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = MupaSpacing.ScreenHorizontal)
-                                            .height(2.dp)
-                                            .clip(CircleShape),
-                                        color = MaterialTheme.colorScheme.primary,
-                                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    )
-                                }
-                            }
+                            // Segarkan rekomendasi: tarik Beranda ke bawah.
+                            MupaLiquidSlidingPillBar(
+                                items = HomeMood.entries,
+                                selectedItem = uiState.selectedMood,
+                                labelOf = { it.localizedLabel() },
+                                onSelect = onSelectMood,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = MupaSpacing.ScreenHorizontal),
+                            )
                         }
                     }
 
@@ -1532,6 +1517,16 @@ fun HomeScreen(
                 }
             }
         }
+
+        PullToRefreshDefaults.Indicator(
+            state = pullState,
+            isRefreshing = uiState.isRefreshing,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = topInset),
+        )
     }
 }
 
