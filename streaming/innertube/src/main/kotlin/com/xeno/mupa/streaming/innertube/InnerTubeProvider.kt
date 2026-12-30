@@ -31,6 +31,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -49,6 +50,7 @@ import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.math.abs
 
@@ -81,6 +83,10 @@ class InnerTubeProvider(
 
     // Profil yang sudah terverifikasi playable di networkEpoch saat ini (lewati probe 1 KB berulang)
     private val provenProfileEpochs = ConcurrentHashMap<String, Long>()
+
+    // Profil yang terbukti melayani byte SETELAH batas 2 MiB di epoch ini. URL tanpa PO token bisa lolos probe awal
+    // lalu ditolak HTTP 403 tepat setelah 2 MiB (~2:09 pada 128 kbps), jadi lagu panjang butuh bukti tersendiri.
+    private val uncappedProfileEpochs = ConcurrentHashMap<String, Long>()
 
     // Cooldown sementara untuk profil yang baru saja stall/403 agar retry langsung berpindah ke klien/edge CDN lain
     private val demotedProfilesUntilMs = ConcurrentHashMap<String, Long>()
@@ -565,9 +571,8 @@ class InnerTubeProvider(
         val prev = preferredStreamProfileId
         preferredStreamProfileId = null
         provenProfileEpochs.clear()
-        if (!prev.isNullOrBlank()) {
-            demotedProfilesUntilMs[prev] = System.currentTimeMillis() + PROFILE_DEMOTE_COOLDOWN_MS
-        }
+        uncappedProfileEpochs.clear()
+        if (!prev.isNullOrBlank()) demoteProfile(prev)
         visitorCache.clear()
     }
 
@@ -580,11 +585,17 @@ class InnerTubeProvider(
         val current = preferredStreamProfileId ?: InnerTubeProfiles.STREAM_WALK_ORDER.firstOrNull()?.id
         preferredStreamProfileId = null
         if (!current.isNullOrBlank()) {
-            provenProfileEpochs.remove(current)
-            demotedProfilesUntilMs[current] = System.currentTimeMillis() + PROFILE_DEMOTE_COOLDOWN_MS
+            demoteProfile(current)
             val prefix = "$current:"
             visitorCache.keys.filter { it == current || it.startsWith(prefix) }.forEach { visitorCache.remove(it) }
         }
+    }
+
+    /** Turunkan profil sementara; jeda yang lebih panjang (mis. dibatasi 2 MiB) tidak dipendekkan galat lain. */
+    private fun demoteProfile(profileId: String, cooldownMs: Long = PROFILE_DEMOTE_COOLDOWN_MS) {
+        provenProfileEpochs.remove(profileId)
+        uncappedProfileEpochs.remove(profileId)
+        demotedProfilesUntilMs.merge(profileId, System.currentTimeMillis() + cooldownMs) { a, b -> maxOf(a, b) }
     }
 
     internal fun buildProfileWalkOrder(nowMs: Long = System.currentTimeMillis()): List<InnerTubeClientProfile> {
@@ -912,6 +923,9 @@ class InnerTubeProvider(
         reqCount: AtomicInteger = AtomicInteger(0),
     ): Result<SingleVideoOutcome> {
         var lastError: Throwable = StreamingError.Unavailable("Video tidak tersedia")
+        // Stream yang hanya melayani ~2 MiB pertama: pilihan terakhir saat memulai lagu, tak berguna saat melanjutkan.
+        val cappedOutcome = AtomicReference<SingleVideoOutcome?>(null)
+        val isResuming = request.resumeByteOffset > 0L
         val nowWall = System.currentTimeMillis()
         val walkOrder = buildProfileWalkOrder(nowWall)
         val nonDemoted = walkOrder.filter { (demotedProfilesUntilMs[it.id] ?: 0L) <= nowWall }
@@ -951,6 +965,7 @@ class InnerTubeProvider(
                         effectiveQuality = effectiveQuality,
                         timeoutMs = prefBudget,
                         reqCount = reqCount,
+                        cappedOutcome = cappedOutcome,
                     )
                 ) {
                     is ProfileAttemptResult.Success -> {
@@ -989,6 +1004,7 @@ class InnerTubeProvider(
                         effectiveQuality = effectiveQuality,
                         timeoutMs = raceBudget,
                         reqCount = reqCount,
+                        cappedOutcome = cappedOutcome,
                     )
                 ) {
                     is ProfileAttemptResult.Success -> {
@@ -1020,6 +1036,7 @@ class InnerTubeProvider(
                             effectiveQuality = effectiveQuality,
                             timeoutMs = raceBudget,
                             reqCount = reqCount,
+                            cappedOutcome = cappedOutcome,
                         )
                         if (attempt is ProfileAttemptResult.Failed && attempt.isUnplayable) pairUnplayable[0] = true
                         profileResultToResult(attempt)
@@ -1033,6 +1050,7 @@ class InnerTubeProvider(
                             effectiveQuality = effectiveQuality,
                             timeoutMs = raceBudget,
                             reqCount = reqCount,
+                            cappedOutcome = cappedOutcome,
                         )
                         if (attempt is ProfileAttemptResult.Failed && attempt.isUnplayable) pairUnplayable[1] = true
                         profileResultToResult(attempt)
@@ -1059,7 +1077,9 @@ class InnerTubeProvider(
             }
         }
 
-        if (unplayableFamilies.size >= 2) {
+        // Lagu yang sudah sempat berbunyi, atau punya stream terbatas, jelas tersedia: tetap coba profil demoted.
+        fun isKnownPlayable() = isResuming || cappedOutcome.get() != null
+        if (unplayableFamilies.size >= 2 && !isKnownPlayable()) {
             return Result.failure(lastError)
         }
 
@@ -1068,7 +1088,7 @@ class InnerTubeProvider(
         // daripada langsung gagal dan jatuh ke JioSaavn!
         if (demotedFallback.isNotEmpty()) {
             for (fallbackProfile in demotedFallback) {
-                if (unplayableFamilies.size >= 2) break
+                if (unplayableFamilies.size >= 2 && !isKnownPlayable()) break
                 val fbBudget = minOf(PREFERRED_PROFILE_TIMEOUT_MS, remainingMs(deadlineMs))
                 if (fbBudget <= MIN_STEP_BUDGET_MS) break
                 if (fallbackProfile.ownVisitorId) visitorCache.remove(visitorCacheKey(fallbackProfile))
@@ -1081,6 +1101,7 @@ class InnerTubeProvider(
                         effectiveQuality = effectiveQuality,
                         timeoutMs = fbBudget,
                         reqCount = reqCount,
+                        cappedOutcome = cappedOutcome,
                     )
                 ) {
                     is ProfileAttemptResult.Success -> {
@@ -1094,7 +1115,17 @@ class InnerTubeProvider(
                         if (res.isUnplayable) unplayableFamilies.add(clientFamily(fallbackProfile))
                     }
                 }
+                // Saat memulai lagu cukup satu sesi segar; selebihnya jangan menunda bunyi pertama.
+                if (!isResuming && cappedOutcome.get() != null) break
             }
+        }
+
+        // B3. Semua klien dibatasi: mulai dengan stream terbatas daripada gagal. Saat menyentuh batas, pemulihan
+        // memanggil ulang dengan resumeByteOffset sehingga stream ini tidak dipakai lagi.
+        val capped = cappedOutcome.get()
+        if (!isResuming && capped != null && remainingMs(deadlineMs) > MIN_STEP_BUDGET_MS) {
+            val head = withTimeoutOrNull(minOf(2_500L, remainingMs(deadlineMs))) { verifyStreamPlayable(capped.stream, 0L, reqCount) }
+            if (head == StreamProbeResult.PLAYABLE) return Result.success(capped)
         }
 
         // C. Fallback NewPipe cancellable strictly dalam sisa budget (>= 2.000 ms)
@@ -1116,7 +1147,7 @@ class InnerTubeProvider(
                     Result.success(SingleVideoOutcome(npStream, 0L, "newpipe"))
                 } else {
                     val probeRes = withTimeoutOrNull(minOf(2_500L, remProbe)) {
-                        verifyStreamPlayable(npStream, reqCount)
+                        verifyStreamPlayable(npStream, streamProbeOffset(npStream.url, request.resumeByteOffset), reqCount)
                     } ?: StreamProbeResult.TRANSIENT_ERROR
                     when (probeRes) {
                         StreamProbeResult.PLAYABLE -> Result.success(SingleVideoOutcome(npStream, 0L, "newpipe"))
@@ -1150,6 +1181,7 @@ class InnerTubeProvider(
         effectiveQuality: AudioQualityPreference,
         timeoutMs: Long,
         reqCount: AtomicInteger,
+        cappedOutcome: AtomicReference<SingleVideoOutcome?>,
     ): ProfileAttemptResult {
         val result = withTimeoutOrNull(timeoutMs) {
             val visitorData = if (!profile.isNativeApp && !InnerTubeAuthConfig.visitorData.isNullOrBlank()) {
@@ -1201,16 +1233,20 @@ class InnerTubeProvider(
                     )
                 }
                 val currentEpoch = networkEpochProvider()
-                val isProvenInEpoch = provenProfileEpochs[profile.id] == currentEpoch
+                val probeOffset = streamProbeOffset(resolved.url, request.resumeByteOffset)
+                val proven = if (probeOffset > 0L) uncappedProfileEpochs else provenProfileEpochs
+                // Saat melanjutkan lagu yang ditolak, buktikan persis byte yang dibutuhkan.
+                val isProvenInEpoch = request.resumeByteOffset <= 0L && proven[profile.id] == currentEpoch
                 val probeResult = if (isProvenInEpoch) {
                     StreamProbeResult.PLAYABLE
                 } else {
-                    verifyStreamPlayable(resolved, reqCount)
+                    verifyStreamPlayable(resolved, probeOffset, reqCount)
                 }
                 when (probeResult) {
                     StreamProbeResult.PLAYABLE -> {
                         preferredStreamProfileId = profile.id
                         provenProfileEpochs[profile.id] = currentEpoch
+                        if (probeOffset > 0L) uncappedProfileEpochs[profile.id] = currentEpoch
                         return@withTimeoutOrNull ProfileAttemptResult.Success(
                             stream = resolved,
                             videoLengthSeconds = parsedOk.videoLengthSeconds,
@@ -1218,11 +1254,18 @@ class InnerTubeProvider(
                         )
                     }
                     StreamProbeResult.FORBIDDEN_OR_GONE -> {
-                        demotedProfilesUntilMs[profile.id] = System.currentTimeMillis() + PROFILE_DEMOTE_COOLDOWN_MS
-                        provenProfileEpochs.remove(profile.id)
+                        if (probeOffset > 0L) {
+                            demoteProfile(profile.id, CAPPED_PROFILE_COOLDOWN_MS)
+                            cappedOutcome.compareAndSet(
+                                null,
+                                SingleVideoOutcome(resolved, parsedOk.videoLengthSeconds, profile.id),
+                            )
+                        } else {
+                            demoteProfile(profile.id)
+                        }
                         if (profile.ownVisitorId) visitorCache.remove(visitorCacheKey(profile))
                         return@withTimeoutOrNull ProfileAttemptResult.Failed(
-                            error = StreamingError.BotCheck("Stream HTTP 403/410 dari ${profile.id}"),
+                            error = StreamingError.BotCheck("Stream HTTP 403/410 dari ${profile.id} di byte $probeOffset"),
                             isUnplayable = false,
                         )
                     }
@@ -1235,8 +1278,7 @@ class InnerTubeProvider(
                 }
             }
             if (parsedOk?.hasCipheredAudioOnly == true) {
-                demotedProfilesUntilMs[profile.id] = System.currentTimeMillis() + PROFILE_DEMOTE_COOLDOWN_MS
-                provenProfileEpochs.remove(profile.id)
+                demoteProfile(profile.id)
                 return@withTimeoutOrNull ProfileAttemptResult.Failed(
                     error = StreamingError.BotCheck("Stream ciphered-only dari ${profile.id}"),
                     isUnplayable = false,
@@ -1244,8 +1286,7 @@ class InnerTubeProvider(
             }
             val err = parsed.exceptionOrNull() ?: StreamingError.Unavailable("Video tidak tersedia")
             if (err is StreamingError.BotCheck) {
-                demotedProfilesUntilMs[profile.id] = System.currentTimeMillis() + PROFILE_DEMOTE_COOLDOWN_MS
-                provenProfileEpochs.remove(profile.id)
+                demoteProfile(profile.id)
                 if (profile.ownVisitorId) visitorCache.remove(visitorCacheKey(profile))
             }
             ProfileAttemptResult.Failed(
@@ -1278,21 +1319,23 @@ class InnerTubeProvider(
     fun onNetworkHandover() {
         demotedProfilesUntilMs.clear()
         provenProfileEpochs.clear()
+        uncappedProfileEpochs.clear()
     }
 
     /**
-     * Validasi cepat (Range: bytes=0-1023) sebelum menyerahkan URL audio ke ExoPlayer.
+     * Validasi cepat (1 KB mulai [offset]) sebelum menyerahkan URL audio ke ExoPlayer.
      * Hanya dijalankan bila profil belum terbukti playable pada `networkEpoch` saat ini.
      */
     private suspend fun verifyStreamPlayable(
         stream: ResolvedStream,
+        offset: Long,
         reqCount: AtomicInteger? = null,
     ): StreamProbeResult {
         return runSuspendCatching {
             reqCount?.incrementAndGet()
             val builder = Request.Builder()
                 .url(stream.url)
-                .header("Range", "bytes=0-1023")
+                .header("Range", "bytes=$offset-${offset + 1_023L}")
                 .get()
             stream.headers.forEach { (k, v) -> builder.header(k, v) }
             probeFastClient.newCall(builder.build()).awaitResponse().use { resp ->
@@ -1321,6 +1364,8 @@ class InnerTubeProvider(
         val raw = postInnerTube(profile, "visitor_id", body.toString(), reqCount = reqCount).getOrNull() ?: return null
         val vd = InnerTubeParser.extractVisitorData(raw)?.takeIf { it.isNotBlank() } ?: return null
         visitorCache[key] = CachedVisitor(vd, now + TimeUnit.MINUTES.toMillis(30))
+        // Batas 2 MiB bisa berbeda per sesi: visitor baru harus dibuktikan lagi.
+        uncappedProfileEpochs.remove(profile.id)
         return vd
     }
 
@@ -1475,6 +1520,23 @@ class InnerTubeProvider(
         private const val ALBUMS_FILTER_PARAMS = "EgWKAQIYAWoKEAkQBRAKEAMQBA=="
         private const val COMMUNITY_PLAYLISTS_FILTER_PARAMS = "EgeKAQQoAEABagoQAxAEEAkQBRAK"
         private const val PROFILE_DEMOTE_COOLDOWN_MS = 45_000L
+        private const val CAPPED_PROFILE_COOLDOWN_MS = 600_000L
+
+        /** Batas byte yang dilayani googlevideo untuk URL tanpa PO token sebelum menjawab HTTP 403. */
+        internal const val UNATTESTED_STREAM_CAP_BYTES = 2_097_152L
+        private const val CAP_PROBE_MARGIN_BYTES = 65_536L
+
+        /**
+         * Byte awal probe: 0 untuk stream yang muat di bawah batas (atau tanpa `clen`), sedikit di atas batas untuk
+         * stream lebih panjang, atau persis [resumeByteOffset] bila pemutaran ditolak lebih jauh dari itu.
+         */
+        internal fun streamProbeOffset(url: String, resumeByteOffset: Long = 0L): Long {
+            val resume = resumeByteOffset.coerceAtLeast(0L)
+            val total = url.toHttpUrlOrNull()?.queryParameter("clen")?.toLongOrNull() ?: return resume
+            if (total <= 0L) return resume
+            val pastCap = if (total > UNATTESTED_STREAM_CAP_BYTES) UNATTESTED_STREAM_CAP_BYTES + CAP_PROBE_MARGIN_BYTES else 0L
+            return maxOf(resume, pastCap).coerceAtMost(total - 1L)
+        }
         const val DEFAULT_RESOLVE_BUDGET_MS: Long = 12_000L
         const val PROFILE_RACE_GRACE_MS: Long = 550L
         private const val PREFERRED_PROFILE_TIMEOUT_MS: Long = 3_000L

@@ -317,7 +317,16 @@ class MupaPlaybackRecoveryPolicy(
 
         // Lagu yang sudah berbunyi sebelum jaringan putus terbukti tersedia. Tepat setelah pulih (mis. seluler lalu
         // pindah ke Wi-Fi) penyedia bisa menjawab "tidak tersedia" sesaat: tunggu, jangan langsung menyerah.
+        // Begitu juga lagu yang ditolak HTTP 403 di tengah jalan: beri beberapa percobaan lambat (sesi baru bisa lolos),
+        // dibatasi supaya tidak membanjiri YouTube yang sedang meminta verifikasi.
+        val isRefusedMidSong = bytesPlayed > 0L &&
+            state.signalRetries < MAX_REFUSED_MID_SONG_SLOW_RETRIES &&
+            (
+                failureClass == FailureClass.HTTP_403 ||
+                    (failureClass == FailureClass.OTHER && FailureClass.HTTP_403 in state.classRetries)
+                )
         val isSignalFailure = isSignalFailure(failureClass) ||
+            isRefusedMidSong ||
             (failureClass == FailureClass.OTHER && state.resumedAfterOutage && bytesPlayed > 0L)
         if (state.totalRetries >= MAX_RETRY_PER_SONG) {
             if (isSignalFailure) return waitForSignalLocked(trackId, state)
@@ -652,6 +661,8 @@ class MupaPlaybackRecoveryPolicy(
         /** Slow probes while the signal is dead: about 5 minutes in total, then playback gives up. */
         val SIGNAL_RETRY_DELAYS_MS: List<Long> =
             listOf(5_000L, 10_000L, 15_000L, 20_000L) + List(8) { 30_000L }
+        /** Slow retries (5s, 10s, 15s) for a song refused with HTTP 403 after it already played. */
+        const val MAX_REFUSED_MID_SONG_SLOW_RETRIES: Int = 3
         const val MAX_WATCHDOG_RESCUES_PER_SONG: Int = 2
         const val SMOOTH_PLAYBACK_RESET_MS: Long = 5_000L
         /** Must exceed one legitimate slow load: 12.5s resolve + 4s connect + 8s read. */

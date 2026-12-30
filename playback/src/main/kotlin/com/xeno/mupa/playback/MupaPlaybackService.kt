@@ -103,6 +103,17 @@ internal class MupaResilientLoadErrorPolicy(
  */
 internal const val MAX_ARTWORK_BITMAP_BYTES = 5 * 1024 * 1024
 
+/** Posisi byte penolakan HTTP 403 di tengah stream, atau null bila galat lain / ditolak sejak awal. */
+internal fun refusedByteOffset(error: Throwable): Long? =
+    generateSequence(error) { it.cause }
+        .take(8)
+        .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+        .firstOrNull()
+        ?.takeIf { it.responseCode == 403 }
+        ?.dataSpec
+        ?.position
+        ?.takeIf { it > 0L }
+
 internal fun readBytesCapped(input: java.io.InputStream, maxBytes: Int = MAX_ARTWORK_BITMAP_BYTES): ByteArray? {
     if (maxBytes <= 0) return null
     val out = java.io.ByteArrayOutputStream(minOf(maxBytes, 16_384))
@@ -381,6 +392,9 @@ class MupaPlaybackService : MediaLibraryService() {
 
     private val forceRefreshTrackIds = ConcurrentHashMap.newKeySet<String>()
     private val evictCacheBeforeResumeTrackIds = ConcurrentHashMap.newKeySet<String>()
+
+    /** Byte tempat HTTP 403 muncul di tengah lagu: URL pengganti harus terbukti melayani byte itu. */
+    private val refusedByteOffsets = ConcurrentHashMap<String, Long>()
     private val preloadResolvedHeadersByUrl = ConcurrentHashMap<String, Map<String, String>>()
     private var stallTrackId: String? = null
     private var stallLastBufferedMs: Long = -1L
@@ -743,6 +757,7 @@ class MupaPlaybackService : MediaLibraryService() {
             val recoveryPositionMs = resumePosition.onFailure(currentPos)
 
             val failureClass = recoveryPolicy.classify(error)
+            refusedByteOffset(error)?.let { refusedByteOffsets[trackId] = it }
             val isNetworkFailure = failureClass == FailureClass.DNS ||
                 failureClass == FailureClass.CONNECT ||
                 failureClass == FailureClass.READ_TIMEOUT ||
@@ -771,7 +786,10 @@ class MupaPlaybackService : MediaLibraryService() {
                     mainHandler.removeCallbacks(pendingRecoveryRunnable)
                 }
                 is RecoveryAction.WaitForSignal -> {
-                    MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.WAITING_FOR_NETWORK)
+                    val isRefused = refusedByteOffsets.containsKey(trackId) && !isNetworkFailure
+                    MupaMediaSessionBridge.publishStreamIssue(
+                        if (isRefused) MupaStreamIssue.RETRYING else MupaStreamIssue.WAITING_FOR_NETWORK,
+                    )
                     pendingRetryAction = action.retry
                     mainHandler.removeCallbacks(pendingRecoveryRunnable)
                     mainHandler.postDelayed(pendingRecoveryRunnable, action.retry.delayMs)
@@ -1793,8 +1811,15 @@ class MupaPlaybackService : MediaLibraryService() {
             }
         }
 
+        val resumeByteOffset = if (shouldForceRefresh) {
+            refusedByteOffsets[trackId] ?: 0L
+        } else {
+            refusedByteOffsets.remove(trackId)
+            0L
+        }
         val lookupRequest = StreamLookupRequest(
             trackId = trackId,
+            resumeByteOffset = resumeByteOffset,
             title = title,
             artistName = artist,
             durationMs = durationMs,

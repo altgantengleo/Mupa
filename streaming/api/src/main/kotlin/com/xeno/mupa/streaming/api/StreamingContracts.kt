@@ -55,6 +55,8 @@ data class StreamLookupRequest(
     val artistName: String,
     val durationMs: Long = 0L,
     val quality: AudioQualityPreference = AudioQualityPreference.HIGH,
+    /** Byte tempat server menolak (HTTP 403) di tengah lagu; > 0 berarti URL baru harus melayani byte ini. */
+    val resumeByteOffset: Long = 0L,
 )
 
 interface StreamingAudioProvider {
