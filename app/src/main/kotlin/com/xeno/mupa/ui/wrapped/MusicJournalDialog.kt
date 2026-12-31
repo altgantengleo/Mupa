@@ -130,11 +130,13 @@ private enum class JournalView(val scene: CoverScene, val seconds: Float) {
     SONGS(CoverScene.TUNNEL, 4.6f),
     MINUTES(CoverScene.WALL, 4.8f),
     TOP_SONG(CoverScene.ORBIT, 5.6f),
+    RHYTHM(CoverScene.BARS, 6.2f),
+    HOURS(CoverScene.CLOCK, 5f),
     CALENDAR(CoverScene.CALENDAR, 0f),
     DAY(CoverScene.DAY, 0f),
 }
 
-private val STORY = listOf(JournalView.SONGS, JournalView.MINUTES, JournalView.TOP_SONG)
+private val STORY = listOf(JournalView.SONGS, JournalView.MINUTES, JournalView.TOP_SONG, JournalView.RHYTHM, JournalView.HOURS)
 
 /** Jurnal Musik: sampul menyebar satu layar penuh, lalu mendarat menjadi kalender bulan ini. */
 @Composable
@@ -142,6 +144,8 @@ fun MusicJournalDialog(
     stats: ListeningStatsSnapshot,
     onPlay: (List<Track>) -> Unit,
     onDismiss: () -> Unit,
+    /** Langsung membuka tanggal ini, bukan cerita bulan berjalan. */
+    openAt: LocalDate? = null,
 ) {
     val context = LocalContext.current
     val haptics = LocalMupaHaptics.current
@@ -150,13 +154,21 @@ fun MusicJournalDialog(
     val shown = remember { stats }
     val thisMonth = remember { YearMonth.now() }
     val firstMonth = remember { firstJournalMonth(shown, thisMonth) }
-    val field = rememberMemoryCoverField()
+    val firstDay = remember { openAt?.takeIf { date -> shown.days.any { it.epochDay.toLong() == date.toEpochDay() } } }
+    val texts = remember { WrappedTexts(shown, "") }
+    val field = rememberMemoryCoverField().also {
+        remember(it) {
+            it.setBars(shown.weekdayMinutes)
+            it.setHours(shown.hourlyMinutes)
+            if (firstDay != null) it.selectedDay = firstDay.dayOfMonth - 1
+        }
+    }
     val cache = remember { HashMap<String, MemoryCover>() }
 
-    var month by remember { mutableStateOf(thisMonth) }
+    var month by remember { mutableStateOf(firstDay?.let(YearMonth::from) ?: thisMonth) }
     val data = remember(month) { journalMonth(shown, month) }
-    var view by remember { mutableStateOf(JournalView.OPENING) }
-    var selectedDay by remember { mutableIntStateOf(0) }
+    var view by remember { mutableStateOf(if (firstDay != null) JournalView.DAY else JournalView.OPENING) }
+    var selectedDay by remember { mutableIntStateOf((firstDay?.dayOfMonth ?: 1) - 1) }
     var isHeld by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     var isSharing by remember { mutableStateOf(false) }
@@ -184,6 +196,7 @@ fun MusicJournalDialog(
             }
             JournalView.CALENDAR -> field.go(CoverScene.CALENDAR, 0.55f, byIndex = true)
             JournalView.DAY -> field.go(CoverScene.DAY, 0.08f)
+            JournalView.RHYTHM, JournalView.HOURS -> field.go(next.scene, 0.6f, byIndex = true)
             else -> field.go(next.scene, 0.35f)
         }
     }
@@ -206,7 +219,10 @@ fun MusicJournalDialog(
             }
         },
         onFrame = { seconds ->
-            if (field.width > 0f && !field.isOpened) field.burstOpen()
+            if (field.width > 0f && !field.isOpened) {
+                field.burstOpen()
+                if (view == JournalView.DAY) field.go(CoverScene.DAY, 0.35f)
+            }
             if (!isHeld && view.seconds > 0f) {
                 progress += seconds / view.seconds
                 if (progress >= 1f) nextInStory()
@@ -250,6 +266,9 @@ fun MusicJournalDialog(
                             body = mupaTr("${top.track.artistName}. Diputar ${top.playCount} kali, paling sering bulan itu.", "${top.track.artistName}. Played ${top.playCount} times, the most that month.", "${top.track.artistName}。当月播放最多，共 ${top.playCount} 次。"),
                         )
                     }
+                    // Kebiasaan hari dan jam dihitung dari seluruh riwayat, bukan hanya bulan ini.
+                    JournalView.RHYTHM -> RhythmBeat(texts, field)
+                    JournalView.HOURS -> HoursBeat(texts, field)
                     JournalView.CALENDAR -> CalendarView(
                         layout = layout,
                         data = data,

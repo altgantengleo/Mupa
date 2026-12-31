@@ -10,7 +10,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.xeno.mupa.core.designsystem.theme.MupaTheme
+import com.xeno.mupa.core.model.MusicScene
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.data.stats.ArtistListeningStat
+import com.xeno.mupa.data.stats.GenreAffinity
+import com.xeno.mupa.data.stats.TasteProfileSnapshot
+import com.xeno.mupa.ui.wrapped.WrappedTexts
+import com.xeno.mupa.ui.wrapped.liveliestStart
 import com.xeno.mupa.data.stats.ListeningDay
 import com.xeno.mupa.data.stats.ListeningMonthTotal
 import com.xeno.mupa.data.stats.ListeningStatsSnapshot
@@ -244,7 +250,7 @@ class MusicJournalTest {
         repeat(25) { tapAt(0.05f) }
         composeRule.mainClock.advanceTimeBy(700L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Ini kilas balikmu.").assertExists()
+        composeRule.onNodeWithText("Ini kilas balikmu di Mupa.").assertExists()
         composeRule.onNodeWithText("Bagikan video").assertDoesNotExist()
     }
 
@@ -264,18 +270,69 @@ class MusicJournalTest {
         java.io.File("build/poster/kilas.png").outputStream().use { wrapped.compress(Bitmap.CompressFormat.PNG, 90, it) }
     }
 
-    /** Satu story paling lama 60 detik; tiap bagian harus tergambar tanpa galat dan semua gerakannya wajar. */
+    /** Permintaan pemilik: Wrapped harus menulis "Top Genre", di layar maupun di video. */
+    @Test
+    fun wrapped_writesTopGenre_onScreenAndInTheVideo() {
+        val taste = TasteProfileSnapshot(
+            topGenres = listOf(MusicScene.ROCK_METAL to 48, MusicScene.JAZZ_CLASSICAL to 27, MusicScene.LATIN to 25).map { (scene, share) -> GenreAffinity(scene, share, share / 10f) },
+            knownGenreShare = 0.9f,
+        )
+        val stats = stats().copy(tasteProfile = taste)
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            MupaTheme { MupaWrappedStoryDialog(stats = stats, displayName = "KOVA", avatarFile = null, initials = "KV", onPlayTrack = {}, onDismiss = {}) }
+        }
+        composeRule.mainClock.advanceTimeBy(22_500L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Top Genre").assertExists()
+        composeRule.onNodeWithText("Seleramu condong ke Rock & Metal").assertExists()
+        composeRule.onNodeWithText("48%").assertExists()
+
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val frames = WrappedVideoFrames(context, stats, wrappedCovers(stats), 2026, "KOVA", "KV", null, 540, 960)
+        val bitmap = Bitmap.createBitmap(540, 960, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        repeat(230) { frames.next(canvas, 0.1f) }
+        java.io.File("build/poster").mkdirs()
+        java.io.File("build/poster/top_genre.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 90, it) }
+    }
+
+    /** Wrapped dibuat singkat supaya enak direkam; tiap bagian harus tergambar tanpa galat dan semua gerakannya wajar. */
     @Test
     fun wrappedVideo_isOneStoryLong_andDrawsEveryPart() {
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
         val frames = WrappedVideoFrames(context, stats(), wrappedCovers(stats()), 2026, "KOVA", "KV", null, 270, 480)
-        assertTrue("${frames.totalSeconds}", frames.totalSeconds in 50f..59.5f)
+        assertEquals(28f, frames.totalSeconds, 0.2f)
         val bitmap = Bitmap.createBitmap(270, 480, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bitmap)
         val total = (frames.totalSeconds * 10).toInt()
         repeat(total) { frames.next(canvas, 0.1f) }
         val end = bitmap.getPixel(135, 160)
         assertTrue("penutup harus meredup", android.graphics.Color.luminance(end) < 0.15f)
+    }
+
+    /** Musik video mulai dari reff, bukan intro; bila dua reff hampir sama ramainya, yang pertama dipakai. */
+    @Test
+    fun videoMusic_startsAtTheFirstLoudSection() {
+        fun part(level: Float, steps: Int) = FloatArray(steps) { level }
+        val song = part(0.05f, 40) + part(0.5f, 56) + part(0.15f, 60) + part(0.505f, 56) + part(0.1f, 20)
+        assertTrue("${liveliestStart(song, 56)}", liveliestStart(song, 56) in 37..41)
+        assertEquals(0, liveliestStart(part(0.4f, 30), 56))
+        assertEquals(0, liveliestStart(part(0f, 200), 56))
+        assertEquals(0, liveliestStart(FloatArray(0), 56))
+    }
+
+    @Test
+    fun wrappedTaste_neverNamesAGenre_whenMostSongsAreUnknown() {
+        val genres = listOf(GenreAffinity(MusicScene.ROCK_METAL, 100, 5f))
+        val base = stats().copy(topArtists = listOf(ArtistListeningStat("NOAH", 9), ArtistListeningStat("Queen", 4)))
+        val unsure = WrappedTexts(base.copy(tasteProfile = TasteProfileSnapshot(topGenres = genres, knownGenreShare = 0.3f)), "KOVA")
+        assertTrue(!unsure.showsGenres && "Rock" !in unsure.tasteTitle)
+        assertEquals("Dipandu NOAH, Queen", unsure.tasteBody)
+        val sure = WrappedTexts(base.copy(tasteProfile = TasteProfileSnapshot(topGenres = genres, knownGenreShare = 0.8f)), "KOVA")
+        assertEquals("Seleramu condong ke Rock & Metal", sure.tasteTitle)
+        assertEquals("Top Genre", sure.genreHeading)
+        assertNull(unsure.genreHeading)
     }
 
     @Test

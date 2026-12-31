@@ -64,6 +64,7 @@ import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
 import com.xeno.mupa.core.designsystem.theme.mupaText
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.data.genre.localizedLabel
 import com.xeno.mupa.data.stats.ListeningStatsSnapshot
 import kotlinx.coroutines.launch
 import java.io.File
@@ -74,22 +75,15 @@ import kotlin.math.roundToInt
 
 internal val EditorialEase = CubicBezierEasing(0.18f, 0f, 0f, 1f)
 
-/** [seconds] 0 berarti berhenti di sini sampai disentuh. */
+/** [seconds] di layar dan di video. Bagian terakhir berhenti di layar sampai disentuh. */
 internal enum class WrappedBeat(val scene: CoverScene, val seconds: Float) {
-    OPENING(CoverScene.TUNNEL, 5f),
-    YEAR(CoverScene.YEAR, 4.8f),
-    MINUTES(CoverScene.WALL, 5.4f),
-    RHYTHM(CoverScene.BARS, 6.2f),
-    PERSONA(CoverScene.CLOCK, 6.6f),
-    ARTIST(CoverScene.HELIX, 6.6f),
-    SONG(CoverScene.ORBIT, 6f),
-    TOP_FIVE(CoverScene.FIVE, 7f),
-    TASTE(CoverScene.GLOBE, 6.6f),
-    FINALE(CoverScene.HEART, 0f),
-    ;
-
-    /** Videonya harus di bawah 60 detik, batas satu story di WhatsApp dan Instagram. */
-    val videoSeconds: Float get() = if (seconds > 0f) seconds else 4.6f
+    OPENING(CoverScene.TUNNEL, 3.5f),
+    MINUTES(CoverScene.WALL, 3.5f),
+    ARTIST(CoverScene.HELIX, 4f),
+    SONG(CoverScene.ORBIT, 4.5f),
+    TOP_FIVE(CoverScene.FIVE, 5f),
+    TASTE(CoverScene.GLOBE, 4f),
+    FINALE(CoverScene.HEART, 3.5f),
 }
 
 /** Perpindahan ke bagian [beat], sama untuk layar dan video. */
@@ -99,10 +93,17 @@ internal fun MemoryCoverField.enter(beat: WrappedBeat) {
             go(next, 0.25f)
             rush()
         }
-        CoverScene.YEAR, CoverScene.HELIX, CoverScene.GLOBE, CoverScene.BARS, CoverScene.CLOCK -> go(next, 0.6f, byIndex = true)
+        CoverScene.HELIX, CoverScene.GLOBE -> go(next, 0.45f, byIndex = true)
         else -> go(next, 0.35f)
     }
 }
+
+/** Di pembuka, sampul yang baru menyebar langsung berkumpul menjadi angka tahun. */
+internal fun MemoryCoverField.follow(beat: WrappedBeat, beatSeconds: Float) {
+    if (beat == WrappedBeat.OPENING && scene == CoverScene.TUNNEL && beatSeconds >= YEAR_AT) go(CoverScene.YEAR, 0.5f, byIndex = true)
+}
+
+private const val YEAR_AT = 0.9f
 
 /** Lagu teratas dan lagu harian yang mengisi layar; lima besar selalu ikut. */
 internal fun wrappedCovers(stats: ListeningStatsSnapshot): List<MemoryCover> {
@@ -169,14 +170,12 @@ fun MupaWrappedStoryDialog(
     // -1 = tidak sedang membuat video.
     var videoProgress by remember { mutableFloatStateOf(-1f) }
     var video by remember { mutableStateOf<File?>(null) }
-    val texts = remember { WrappedTexts(shown, displayName, year) }
+    val texts = remember { WrappedTexts(shown, displayName) }
 
     val soundtrack = remember { shown.topTracks.firstOrNull()?.track ?: shown.recentlyPlayed.firstOrNull() }
     LaunchedEffect(Unit) {
         soundtrack?.let(onPlayTrack)
         field.setYear(year)
-        field.setBars(shown.weekdayMinutes)
-        field.setHours(shown.hourlyMinutes)
         field.fillFrom(covers, shown)
         launch { covers.loadAll(context) }
         launch { field.covers[MemoryCoverField.HERO]?.loadHero(context) }
@@ -210,9 +209,10 @@ fun MupaWrappedStoryDialog(
             if (field.width > 0f && !field.isOpened) field.burstOpen()
             sinceAutoAdvance += seconds
             val length = beats[beatIndex].seconds
-            if (!isHeld && length > 0f) {
+            if (!isHeld) {
                 progress += seconds / length
-                if (progress >= 1f) {
+                field.follow(beats[beatIndex], progress * length)
+                if (progress >= 1f && beatIndex < beats.lastIndex) {
                     show(beatIndex + 1)
                     sinceAutoAdvance = 0f
                 }
@@ -230,9 +230,7 @@ fun MupaWrappedStoryDialog(
         ) { beat ->
             when (beat) {
                 WrappedBeat.OPENING -> OpeningBeat(texts, avatarFile, initials)
-                WrappedBeat.YEAR -> BottomText(texts.year)
                 WrappedBeat.MINUTES -> MinutesBeat(shown, texts)
-                WrappedBeat.RHYTHM -> RhythmBeat(texts, field)
                 WrappedBeat.ARTIST -> ArtistBeat(shown, texts)
                 WrappedBeat.SONG -> SongBeat(shown, texts) {
                     haptics.confirm()
@@ -243,7 +241,6 @@ fun MupaWrappedStoryDialog(
                     onPlayTrack(it)
                 }
                 WrappedBeat.TASTE -> TasteBeat(shown, texts)
-                WrappedBeat.PERSONA -> PersonaBeat(texts, field)
                 WrappedBeat.FINALE -> FinaleBeat(
                     texts = texts,
                     isSharing = isSharing,
@@ -358,16 +355,19 @@ internal fun CenterText(content: @Composable () -> Unit) {
 }
 
 @Composable
-internal fun BottomText(title: String, body: String? = null, extra: @Composable () -> Unit = {}) {
+internal fun BottomText(title: String, body: String? = null, extra: @Composable () -> Unit = {}) = BottomStack {
+    RisingTitle(title)
+    if (body != null) Text(body, style = MemoryBody, modifier = Modifier.widthIn(max = 340.dp))
+    extra()
+}
+
+@Composable
+private fun BottomStack(content: @Composable () -> Unit) {
     Column(
         modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 40.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom),
         horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        RisingTitle(title)
-        if (body != null) Text(body, style = MemoryBody, modifier = Modifier.widthIn(max = 340.dp))
-        extra()
-    }
+    ) { content() }
 }
 
 /** Angka besar yang menghitung naik. */
@@ -393,7 +393,7 @@ internal fun CountingNumber(value: Int) {
 @Composable
 private fun OpeningBeat(texts: WrappedTexts, avatarFile: File?, initials: String) {
     val context = LocalContext.current
-    CenterText {
+    BottomStack {
         Box(Modifier.size(72.dp).clip(CircleShape).background(MupaPalette.Surface2), contentAlignment = Alignment.Center) {
             if (avatarFile != null) {
                 AsyncImage(
@@ -407,8 +407,7 @@ private fun OpeningBeat(texts: WrappedTexts, avatarFile: File?, initials: String
             }
         }
         RisingTitle(texts.hello)
-        RisingTitle(texts.intro)
-        Text(texts.summary, style = MemoryBody)
+        Text(texts.openingBody, style = MemoryBody)
     }
 }
 
@@ -420,7 +419,7 @@ private fun MinutesBeat(stats: ListeningStatsSnapshot, texts: WrappedTexts) = Ce
 }
 
 @Composable
-private fun RhythmBeat(texts: WrappedTexts, field: MemoryCoverField) {
+internal fun RhythmBeat(texts: WrappedTexts, field: MemoryCoverField) {
     var selected by remember { mutableIntStateOf(texts.peakDay) }
     Box(Modifier.fillMaxSize()) {
         Column(
@@ -519,13 +518,13 @@ private fun TopFiveBeat(stats: ListeningStatsSnapshot, texts: WrappedTexts, onPl
 @Composable
 private fun TasteBeat(stats: ListeningStatsSnapshot, texts: WrappedTexts) {
     val taste = stats.tasteProfile
-    val top = taste.topGenres.firstOrNull()
-        ?: return BottomText(texts.tasteTitle)
-    BottomText(texts.tasteTitle) {
+    val top = taste.topGenres.firstOrNull()?.takeIf { texts.showsGenres }
+        ?: return BottomText(texts.tasteTitle, texts.tasteBody)
+    BottomText(texts.genreHeading ?: texts.tasteTitle, texts.tasteTitle.takeIf { texts.genreHeading != null }) {
         Column(Modifier.widthIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             taste.topGenres.take(4).forEach { genre ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(genre.scene.label, style = MemoryBody.copy(fontSize = 15.sp, lineHeight = 19.sp, textAlign = TextAlign.Start), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(genre.scene.localizedLabel, style = MemoryBody.copy(fontSize = 15.sp, lineHeight = 19.sp, textAlign = TextAlign.Start), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     Box(
                         Modifier.weight(1f).height(9.dp).clip(CircleShape).drawBehind {
                             drawRect(Color.White.copy(alpha = 0.16f))
@@ -546,7 +545,7 @@ private fun TasteBeat(stats: ListeningStatsSnapshot, texts: WrappedTexts) {
 }
 
 @Composable
-private fun PersonaBeat(texts: WrappedTexts, field: MemoryCoverField) {
+internal fun HoursBeat(texts: WrappedTexts, field: MemoryCoverField) {
     Box(Modifier.fillMaxSize()) {
         val center = with(LocalDensity.current) { field.clockCenter().toDp() }
         Column(
@@ -557,7 +556,7 @@ private fun PersonaBeat(texts: WrappedTexts, field: MemoryCoverField) {
             Text(texts.peakHour, style = MemoryTitle.copy(fontSize = 30.sp, lineHeight = 34.sp))
             Text(texts.peakHourLabel, style = MemoryBody.copy(fontSize = 13.sp, lineHeight = 17.sp), color = MemoryMuted)
         }
-        BottomText(texts.persona.first, texts.persona.second)
+        BottomText(texts.hoursTitle)
     }
 }
 
@@ -571,7 +570,7 @@ private fun FinaleBeat(
     onReplay: () -> Unit,
     onShare: () -> Unit,
 ) {
-    BottomText(texts.finaleTitle) {
+    BottomText(texts.persona) {
         Row(Modifier.widthIn(max = 420.dp).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             texts.figures.forEach { (value, label) -> FinaleFigure(value, label, Modifier.weight(1f)) }
         }

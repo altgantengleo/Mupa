@@ -39,7 +39,8 @@ internal suspend fun soundtrackFor(context: Context, track: Track, seconds: Floa
 }
 
 internal suspend fun soundtrackFrom(context: Context, uri: Uri, seconds: Float, fps: Int): StorySoundtrack = withContext(Dispatchers.Default) {
-    val song = decodeSong(context, uri, seconds).atEncoderRate().filling(seconds)
+    val start = liveliestStart(loudness(context, uri), (seconds / LOUDNESS_STEP).roundToInt()) * LOUDNESS_STEP
+    val song = decodeSong(context, uri, start, seconds).atEncoderRate().filling(seconds)
     val pulse = pulsePerFrame(song, (seconds * fps).roundToInt(), fps)
     song.fadeEnds()
     val (format, packets) = encodeAac(song)
@@ -113,8 +114,70 @@ internal fun pulsePerFrame(song: StereoPcm, count: Int, fps: Int): FloatArray {
 
 private const val PULSE_WINDOW = 4096
 
-/** Awal lagu tanpa hening pembuka, sepanjang [seconds] bila lagunya cukup panjang. */
-private suspend fun decodeSong(context: Context, uri: Uri, seconds: Float): StereoPcm {
+/**
+ * Langkah pertama dari rentang [window] langkah yang paling ramai, biasanya reff. Dari beberapa rentang yang
+ * hampir sama ramainya dipilih yang paling awal, supaya tidak selalu jatuh ke penghujung lagu.
+ */
+internal fun liveliestStart(levels: FloatArray, window: Int): Int {
+    if (window <= 0 || levels.size <= window) return 0
+    var sum = 0.0
+    val sums = DoubleArray(levels.size - window + 1)
+    for (i in levels.indices) {
+        sum += levels[i]
+        if (i >= window) sum -= levels[i - window]
+        if (i >= window - 1) sums[i - window + 1] = sum
+    }
+    val loudest = sums.max()
+    return sums.indexOfFirst { it >= loudest * 0.97 }
+}
+
+private const val LOUDNESS_STEP = 0.5f
+
+/** Keras rata-rata tiap [LOUDNESS_STEP] detik sepanjang lagu. */
+private suspend fun loudness(context: Context, uri: Uri): FloatArray {
+    val levels = ArrayList<Float>()
+    var sum = 0.0
+    var count = 0
+    decodeFrames(context, uri, startSeconds = 0f) { left, right, rate ->
+        val v = (left + right) / 65_536.0
+        sum += v * v
+        if (++count >= rate * LOUDNESS_STEP) {
+            levels += sqrt(sum / count).toFloat()
+            sum = 0.0
+            count = 0
+        }
+        levels.size < MAX_SCAN_SECONDS / LOUDNESS_STEP
+    }
+    return levels.toFloatArray()
+}
+
+/** Rekaman sangat panjang tidak dibaca seluruhnya. */
+private const val MAX_SCAN_SECONDS = 480
+
+/** Lagu mulai [start] tanpa hening pembuka, sepanjang [seconds] bila sisanya cukup panjang. */
+private suspend fun decodeSong(context: Context, uri: Uri, start: Float, seconds: Float): StereoPcm {
+    var out = ShortArray(0)
+    var outRate = 0
+    var used = 0
+    var skipped = 0L
+    var heard = false
+    decodeFrames(context, uri, start) { left, right, rate ->
+        if (out.isEmpty()) {
+            out = ShortArray((seconds * rate).roundToInt() * 2)
+            outRate = rate
+        }
+        if (heard || abs(left) >= SILENCE || abs(right) >= SILENCE || skipped++ >= rate * MAX_SKIP) {
+            heard = true
+            out[used++] = left.toShort()
+            out[used++] = right.toShort()
+        }
+        used < out.size
+    }
+    return StereoPcm(if (used == out.size) out else out.copyOf(used), outRate)
+}
+
+/** Memberikan tiap frame stereo ke [onFrame] sampai lagu habis atau [onFrame] mengembalikan false. */
+private suspend inline fun decodeFrames(context: Context, uri: Uri, startSeconds: Float, onFrame: (left: Int, right: Int, rate: Int) -> Boolean) {
     val extractor = MediaExtractor()
     var codec: MediaCodec? = null
     try {
@@ -123,6 +186,7 @@ private suspend fun decodeSong(context: Context, uri: Uri, seconds: Float): Ster
             extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/")
         } ?: error("Tidak ada audio di berkas")
         extractor.selectTrack(index)
+        if (startSeconds > 0f) extractor.seekTo((startSeconds * 1_000_000).toLong(), MediaExtractor.SEEK_TO_CLOSEST_SYNC)
         val input = extractor.getTrackFormat(index)
         val decoder = MediaCodec.createDecoderByType(input.getString(MediaFormat.KEY_MIME)!!)
         codec = decoder
@@ -132,14 +196,11 @@ private suspend fun decodeSong(context: Context, uri: Uri, seconds: Float): Ster
         var rate = input.getInteger(MediaFormat.KEY_SAMPLE_RATE)
         var channels = input.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
         var isFloat = false
-        var out = ShortArray(0)
-        var used = 0
-        var skipped = 0L
-        var heard = false
         var fed = false
         var idle = 0
+        var wantsMore = true
         val info = MediaCodec.BufferInfo()
-        while (used < out.size || out.isEmpty()) {
+        while (wantsMore) {
             currentCoroutineContext().ensureActive()
             if (!fed) {
                 val slot = decoder.dequeueInputBuffer(5_000)
@@ -167,33 +228,27 @@ private suspend fun decodeSong(context: Context, uri: Uri, seconds: Float): Ster
                 continue
             }
             idle = 0
-            if (out.isEmpty()) out = ShortArray((seconds * rate).roundToInt() * 2)
             val data = decoder.getOutputBuffer(slot)!!.order(ByteOrder.nativeOrder())
             val width = if (isFloat) 4 else 2
-            fun sample(at: Int): Short =
-                if (isFloat) (data.getFloat(at).coerceIn(-1f, 1f) * 32_767).toInt().toShort() else data.getShort(at)
             for (frame in 0 until info.size / (width * channels)) {
-                if (used >= out.size) break
+                if (!wantsMore) break
                 val at = info.offset + frame * width * channels
-                val left = sample(at)
-                val right = if (channels > 1) sample(at + width) else left
-                if (!heard) {
-                    if (abs(left.toInt()) < SILENCE && abs(right.toInt()) < SILENCE && skipped++ < rate * MAX_SKIP) continue
-                    heard = true
-                }
-                out[used++] = left
-                out[used++] = right
+                val left = data.sampleAt(at, isFloat)
+                val right = if (channels > 1) data.sampleAt(at + width, isFloat) else left
+                wantsMore = onFrame(left, right, rate)
             }
             decoder.releaseOutputBuffer(slot, false)
             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
         }
-        return StereoPcm(if (used == out.size) out else out.copyOf(used), rate)
     } finally {
         runCatching { codec?.stop() }
         codec?.release()
         extractor.release()
     }
 }
+
+private fun ByteBuffer.sampleAt(at: Int, isFloat: Boolean): Int =
+    if (isFloat) (getFloat(at).coerceIn(-1f, 1f) * 32_767).toInt() else getShort(at).toInt()
 
 private const val SILENCE = 330
 private const val MAX_SKIP = 20L

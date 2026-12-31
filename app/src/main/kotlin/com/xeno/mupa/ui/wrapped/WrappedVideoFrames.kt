@@ -14,8 +14,8 @@ import android.text.TextPaint
 import android.text.TextUtils
 import androidx.core.content.res.ResourcesCompat
 import com.xeno.mupa.core.designsystem.R
+import com.xeno.mupa.data.genre.localizedLabel
 import com.xeno.mupa.data.stats.ListeningStatsSnapshot
-import java.time.format.TextStyle
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -39,7 +39,7 @@ internal class WrappedVideoFrames(
 ) {
     /** Tata letak dalam dp, seolah layarnya selebar 393 dp. */
     private val dp = width / 393f
-    private val texts = WrappedTexts(stats, displayName, year)
+    private val texts = WrappedTexts(stats, displayName)
     private val field = MemoryCoverField(density = dp)
     private val beats = WrappedBeat.entries
     private val bold = font(context, R.font.plus_jakarta_sans_bold)
@@ -71,8 +71,6 @@ internal class WrappedVideoFrames(
 
     init {
         field.setYear(year)
-        field.setBars(stats.weekdayMinutes)
-        field.setHours(stats.hourlyMinutes)
         field.fillFrom(covers, stats)
         field.resize(width.toFloat(), height.toFloat())
         field.burstOpen()
@@ -81,11 +79,12 @@ internal class WrappedVideoFrames(
     /** Memajukan cerita [seconds] detik lalu menggambarnya. */
     fun next(canvas: Canvas, seconds: Float) {
         beatTime += seconds
-        if (beatIndex < beats.lastIndex && beatTime >= beats[beatIndex].videoSeconds) {
-            beatTime -= beats[beatIndex].videoSeconds
+        if (beatIndex < beats.lastIndex && beatTime >= beats[beatIndex].seconds) {
+            beatTime -= beats[beatIndex].seconds
             beatIndex++
             field.enter(beats[beatIndex])
         }
+        field.follow(beats[beatIndex], beatTime)
         field.setPulse(pulse.getOrElse(frame++) { 0f }, seconds)
         field.update(seconds)
         field.draw(canvas)
@@ -99,7 +98,7 @@ internal class WrappedVideoFrames(
 
     private fun elapsedBefore(index: Int): Float {
         var sum = 0f
-        for (i in 0 until index) sum += beats[i].videoSeconds
+        for (i in 0 until index) sum += beats[i].seconds
         return sum
     }
 
@@ -115,16 +114,13 @@ internal class WrappedVideoFrames(
     }
 
     private fun page(beat: WrappedBeat): Page = when (beat) {
-        WrappedBeat.OPENING -> centered(avatar(), rising(texts.hello), rising(texts.intro), body(texts.summary))
-        WrappedBeat.YEAR -> bottom(rising(texts.year))
+        WrappedBeat.OPENING -> bottom(avatar(), rising(texts.hello), body(texts.openingBody))
         WrappedBeat.MINUTES -> centered(body(texts.minutesIntro), counting(stats.totalMinutes), body(texts.minutesBody, limit = 320 * dp))
-        WrappedBeat.RHYTHM -> rhythm()
-        WrappedBeat.PERSONA -> persona()
         WrappedBeat.ARTIST -> bottom(rising(texts.artistTitle), body(texts.artistBody), artists())
         WrappedBeat.SONG -> bottom(rising(texts.songTitle), body(texts.songBody))
         WrappedBeat.TOP_FIVE -> topFive()
-        WrappedBeat.TASTE -> bottom(rising(texts.tasteTitle), genres(), body(texts.tasteMood, 14f, MUTED))
-        WrappedBeat.FINALE -> bottom(rising(texts.finaleTitle), figures(), body("Mupa", 15f, MUTED))
+        WrappedBeat.TASTE -> if (texts.showsGenres) bottom(rising(texts.genreHeading ?: texts.tasteTitle), body(texts.tasteTitle), genres(), body(texts.tasteMood, 14f, MUTED)) else bottom(rising(texts.tasteTitle), body(texts.tasteBody))
+        WrappedBeat.FINALE -> bottom(rising(texts.persona), figures(), body("Mupa", 15f, MUTED))
     }
 
     private fun stack(blocks: List<Block>, top: Float) = Page { canvas, time ->
@@ -243,30 +239,6 @@ internal class WrappedVideoFrames(
         }
     }
 
-    private fun rhythm(): Page {
-        val head = stack(listOfNotNull(rising(texts.rhythmTitle(texts.peakDay)), body(texts.rhythmBody(texts.peakDay))), TOP * dp)
-        val names = List(7) { texts.dayName(it, TextStyle.SHORT) }
-        val plain = paint(14f, medium, MUTED, Paint.Align.CENTER)
-        val strong = paint(14f, bold, INK, Paint.Align.CENTER)
-        return Page { canvas, time ->
-            head.draw(canvas, time, 1f)
-            names.forEachIndexed { i, name ->
-                canvas.drawText(name, width / 2f + (i - 3) * field.barStep(), field.barBase() + 28 * dp, if (i == texts.peakDay) strong else plain)
-            }
-        }
-    }
-
-    private fun persona(): Page {
-        val text = bottom(rising(texts.persona.first), body(texts.persona.second))
-        val hour = paint(30f, bold, align = Paint.Align.CENTER, spacing = -0.03f)
-        val label = paint(13f, semibold, MUTED, Paint.Align.CENTER)
-        return Page { canvas, time ->
-            canvas.drawText(texts.peakHour, width / 2f, field.clockCenter() + 4 * dp, hour)
-            canvas.drawText(texts.peakHourLabel, width / 2f, field.clockCenter() + 24 * dp, label)
-            text.draw(canvas, time, 1f)
-        }
-    }
-
     private fun artists(): Block? {
         val rest = stats.topArtists.drop(1).take(4).ifEmpty { return null }
         val left = paint(17f, semibold)
@@ -317,7 +289,7 @@ internal class WrappedVideoFrames(
         val row = 28 * dp
         val barLeft = width * 0.52f
         val barRight = width - margin - 48 * dp
-        val names = top.map { fit(it.scene.label, label, barLeft - margin - 10 * dp) }
+        val names = top.map { fit(it.scene.localizedLabel, label, barLeft - margin - 10 * dp) }
         return Block(row * top.size) { canvas, y0, time ->
             top.forEachIndexed { i, genre ->
                 val y = y0 + row * (i + 0.5f)
@@ -349,7 +321,7 @@ internal class WrappedVideoFrames(
     }
 
     companion object {
-        val SECONDS: Float = WrappedBeat.entries.sumOf { it.videoSeconds.toDouble() }.toFloat()
+        val SECONDS: Float = WrappedBeat.entries.sumOf { it.seconds.toDouble() }.toFloat()
 
         private const val GAP = 10
 
