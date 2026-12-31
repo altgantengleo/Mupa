@@ -111,6 +111,8 @@
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaLibraryService" />
                 <action android:name="androidx.media3.session.MediaSessionService" />
+                <!-- Android Auto masih mencari pustaka lewat nama lama ini. -->
+                <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
 
@@ -153,6 +155,16 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_info_4x2" />
         </receiver>
+
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
+        <!-- Terbuka karena dibaca Android Auto; hanya melayani sampul yang sudah dibagikan Mupa. -->
+        <provider
+            android:name=".data.car.MupaCarArtworkProvider"
+            android:authorities="${applicationId}.carartwork"
+            android:exported="true" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

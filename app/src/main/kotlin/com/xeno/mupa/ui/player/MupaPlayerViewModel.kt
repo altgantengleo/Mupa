@@ -221,11 +221,11 @@ class MupaPlayerViewModel @Inject constructor(
      * Menyalin susunan antrean dari pemutar. Layanan bisa memindahkan atau menyisipkan lagu saat internet hilang,
      * juga ketika layar aplikasi sudah ditutup.
      */
-    private fun adoptControllerQueue(ctrl: MediaController) {
+    private fun adoptControllerQueue(ctrl: MediaController, nothingToRestore: Boolean = false) {
         val count = ctrl.mediaItemCount
         val state = _uiState.value
         // Antrean kosong = belum dipulihkan; pemulihan membawa sumber dan urutan aslinya, lalu memanggil ini lagi.
-        if (count == 0 || state.queue.isEmpty()) return
+        if (count == 0 || (state.queue.isEmpty() && !nothingToRestore)) return
         MupaMediaSessionBridge.consumeQueueEditedByService()
         val items = List(count) { ctrl.getMediaItemAt(it) }
         val index = ctrl.currentMediaItemIndex.coerceIn(0, count - 1)
@@ -241,7 +241,24 @@ class MupaPlayerViewModel @Inject constructor(
                 sourceType = if (item.mediaId.startsWith("content://")) AudioSourceType.LOCAL else AudioSourceType.STREAMING,
             )
         }
-        _uiState.update { it.copy(queue = queue, currentIndex = index, currentTrack = queue[index].withFavoriteStatus()) }
+        // Tidak ada lagu yang sama: antrean diganti dari luar aplikasi (mobil), jadi radio dan urutan lamanya tidak berlaku lagi.
+        val previousIds = state.queue.mapTo(HashSet()) { it.id }
+        val isReplaced = queue.none { it.id in previousIds }
+        _uiState.update {
+            val adopted = it.copy(queue = queue, currentIndex = index, currentTrack = queue[index].withFavoriteStatus())
+            if (!isReplaced) {
+                adopted
+            } else {
+                adopted.copy(
+                    queueSource = QueueSource.Local(),
+                    continuationToken = null,
+                    radioPlaylistId = null,
+                    isShuffleEnabled = false,
+                    originalQueueOrder = queue,
+                    manualQueueCount = 0,
+                )
+            }
+        }
     }
 
     private val playerListener = object : Player.Listener {
@@ -746,7 +763,12 @@ class MupaPlayerViewModel @Inject constructor(
 
     private fun restorePersistedQueue() {
         viewModelScope.launch(Dispatchers.IO) {
-            val restored = queueStore.load() ?: return@launch
+            val restored = queueStore.load()
+            if (restored == null || restored.items.isEmpty()) {
+                // Belum pernah memutar dari aplikasi, tetapi mungkin sedang memutar dari mobil.
+                viewModelScope.launch { withController { ctrl -> adoptControllerQueue(ctrl, nothingToRestore = true) } }
+                return@launch
+            }
             if (restored.items.isNotEmpty()) {
                 val restoredTracks = restored.items.map { item ->
                     val base = Track(

@@ -93,6 +93,12 @@ class MupaPlaybackService : MediaLibraryService() {
     @Inject
     lateinit var networkCoordinator: MupaNetworkStateCoordinator
 
+    @Inject
+    lateinit var mediaCatalog: dagger.Lazy<MupaMediaCatalog>
+
+    @Inject
+    lateinit var queueStore: dagger.Lazy<QueuePersistenceStore>
+
     private var player: ExoPlayer? = null
     private var streamingHttpClient: OkHttpClient? = null
     private var sharedCacheDataSourceFactory: CacheDataSource.Factory? = null
@@ -510,6 +516,7 @@ class MupaPlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            refreshFavoriteWithoutScreen(mediaItem)
             val active = mediaLibrarySession?.player ?: player
             (active as? ExoPlayer)?.let { updateAdaptiveWakeMode(it) }
             updateGlobalPlaybackActive(active)
@@ -1031,7 +1038,11 @@ class MupaPlaybackService : MediaLibraryService() {
         nm.createNotificationChannel(channel)
     }
 
-    private val sessionCallback = object : MediaLibrarySession.Callback {
+    private val sessionCallback = object : MupaLibraryCallback(
+        catalog = { mediaCatalog.get() },
+        queueStore = { queueStore.get() },
+        scope = serviceScope,
+    ) {
         override fun onConnect(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
@@ -1055,22 +1066,60 @@ class MupaPlaybackService : MediaLibraryService() {
         ): ListenableFuture<SessionResult> {
             when (customCommand.customAction) {
                 ACTION_TOGGLE_FAVORITE -> {
-                    mainHandler.post {
-                        MupaMediaSessionBridge.dispatchToggleFavorite()
-                        refreshSessionCustomLayout()
-                    }
+                    mainHandler.post { toggleFavoriteFromSession() }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
                 ACTION_TOGGLE_SHUFFLE -> {
-                    mainHandler.post {
-                        MupaMediaSessionBridge.dispatchToggleShuffle()
-                        refreshSessionCustomLayout()
-                    }
+                    mainHandler.post { toggleShuffleFromSession() }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
             }
             return super.onCustomCommand(session, controller, customCommand, args)
         }
+    }
+
+    /** Tanpa layar aplikasi (misalnya di mobil), layanan sendiri yang menyimpan favorit. */
+    private fun toggleFavoriteFromSession() {
+        val item = (mediaLibrarySession?.player ?: player)?.currentMediaItem
+        if (MupaMediaSessionBridge.onToggleFavoriteCommand != null || item == null) {
+            MupaMediaSessionBridge.dispatchToggleFavorite()
+            refreshSessionCustomLayout()
+            return
+        }
+        serviceScope.launch {
+            val isFavorite = mediaCatalog.get().toggleFavorite(item.toTrack())
+            publishFavoriteIfCurrent(item.mediaId, isFavorite)
+        }
+    }
+
+    private fun refreshFavoriteWithoutScreen(item: MediaItem?) {
+        if (item == null || MupaMediaSessionBridge.onToggleFavoriteCommand != null) return
+        serviceScope.launch { publishFavoriteIfCurrent(item.mediaId, mediaCatalog.get().isFavorite(item.toTrack())) }
+    }
+
+    private fun publishFavoriteIfCurrent(mediaId: String, isFavorite: Boolean) {
+        mainHandler.post {
+            val current = (mediaLibrarySession?.player ?: player)?.currentMediaItem?.mediaId
+            if (current == mediaId && MupaMediaSessionBridge.onToggleFavoriteCommand == null) {
+                MupaMediaSessionBridge.updateState(isFavorite, MupaMediaSessionBridge.isShuffleEnabled)
+            }
+        }
+    }
+
+    /** Tanpa layar aplikasi, menyalakan acak mengocok lagu yang belum diputar. */
+    private fun toggleShuffleFromSession() {
+        val p = mediaLibrarySession?.player ?: player
+        val withoutScreen = MupaMediaSessionBridge.onToggleShuffleCommand == null
+        MupaMediaSessionBridge.dispatchToggleShuffle()
+        if (withoutScreen && MupaMediaSessionBridge.isShuffleEnabled && p != null) {
+            val from = p.currentMediaItemIndex + 1
+            if (from < p.mediaItemCount) {
+                val upcoming = (from until p.mediaItemCount).map(p::getMediaItemAt).shuffled()
+                MupaMediaSessionBridge.markQueueEditedByService()
+                p.replaceMediaItems(from, p.mediaItemCount, upcoming)
+            }
+        }
+        refreshSessionCustomLayout()
     }
 
     private fun buildSessionActivityPendingIntent(): PendingIntent? {
@@ -1514,10 +1563,7 @@ class MupaPlaybackService : MediaLibraryService() {
                     }
                 }
             }
-            ACTION_WIDGET_FAVORITE -> mainHandler.post {
-                MupaMediaSessionBridge.dispatchToggleFavorite()
-                refreshSessionCustomLayout()
-            }
+            ACTION_WIDGET_FAVORITE -> mainHandler.post { toggleFavoriteFromSession() }
             ACTION_WIDGET_REPEAT -> mainHandler.post {
                 MupaMediaSessionBridge.dispatchCycleRepeat()
             }
