@@ -383,6 +383,7 @@ class MainActivity : ComponentActivity() {
                     onOpenEditFavoriteArtists = appViewModel::openEditFavoriteArtists,
                     onCloseEditFavoriteArtists = appViewModel::closeEditFavoriteArtists,
                     onTogglePlayPause = playerViewModel::togglePlayPause,
+                    onResumePlayback = playerViewModel::resumePlayback,
                     onSeekTo = playerViewModel::seekTo,
                     onSkipNext = playerViewModel::skipNext,
                     onSkipPrevious = { playerViewModel.skipPrevious(allowRestart = true) },

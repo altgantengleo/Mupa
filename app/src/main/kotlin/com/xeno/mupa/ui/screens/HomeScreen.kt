@@ -224,7 +224,9 @@ fun HomeScreen(
     onMixClosed: () -> Unit = {},
     isPlayerOpen: () -> Boolean = { false },
     isPlayingNow: Boolean = false,
+    isLoadingNow: Boolean = false,
     onPause: () -> Unit = {},
+    onResume: () -> Unit = {},
     dayMemory: DayMemory? = null,
     onOpenDayMemory: (DayMemory) -> Unit = {},
     onHideDayMemory: () -> Unit = {},
@@ -763,9 +765,12 @@ fun HomeScreen(
                                 onSkipNext = onSkipNext,
                                 onSkipPrevious = onSkipPrevious,
                                 onSwitchSource = onToggleSource,
-                                onPlayPage = { page -> onPlayTrack(page.tracks, page.initialTrackIndex) },
+                                onPlayPage = { page ->
+                                    if (continueTrack != null) onResume() else onPlayTrack(page.tracks, page.initialTrackIndex)
+                                },
                                 onReshuffleMix = onReshuffleMix,
                                 isPlayingNow = isShowingNowPlaying,
+                                isLoadingNow = isLoadingNow,
                                 onPause = onPause,
                             )
                         }
@@ -913,9 +918,12 @@ fun HomeScreen(
                                 onSkipNext = onSkipNext,
                                 onSkipPrevious = onSkipPrevious,
                                 onSwitchSource = onToggleSource,
-                                onPlayPage = { page -> onPlayTrack(page.tracks, page.initialTrackIndex) },
+                                onPlayPage = { page ->
+                                    if (continueTrack != null) onResume() else onPlayTrack(page.tracks, page.initialTrackIndex)
+                                },
                                 onReshuffleMix = onReshuffleMix,
                                 isPlayingNow = isShowingNowPlaying,
+                                isLoadingNow = isLoadingNow,
                                 onPause = onPause,
                             )
                         }

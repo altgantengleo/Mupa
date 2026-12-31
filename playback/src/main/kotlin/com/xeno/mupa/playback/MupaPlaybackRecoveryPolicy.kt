@@ -128,6 +128,9 @@ class MupaPlaybackRecoveryPolicy(
         }
     }
 
+    /** Pencarian berhasil dijalankan, tetapi lagunya memang tidak ada di sumber. */
+    fun isSongNotFound(error: Throwable): Boolean = collectCauseChain(error).any { it is StreamingError.Unavailable }
+
     fun classify(error: Throwable): FailureClass {
         val playbackErrorCode = (error as? PlaybackException)?.errorCode
         return classifyPlaybackError(

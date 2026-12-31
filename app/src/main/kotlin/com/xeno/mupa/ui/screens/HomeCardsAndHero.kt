@@ -2,6 +2,7 @@ package com.xeno.mupa.ui.screens
 
 import android.graphics.Bitmap
 import android.os.Build
+import androidx.compose.animation.SizeTransform
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -18,6 +19,8 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import com.xeno.mupa.core.designsystem.component.MupaPlayPauseIcon
+import com.xeno.mupa.core.designsystem.component.rememberPlayPauseSwap
 import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.coroutineScope
@@ -53,7 +56,6 @@ import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.WifiOff
@@ -419,6 +421,7 @@ internal fun HomeEdgeToEdgeHeroCarousel(
     onPlayPage: (HomeHeroPage) -> Unit,
     onReshuffleMix: () -> Unit,
     isPlayingNow: Boolean = false,
+    isLoadingNow: Boolean = false,
     onPause: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -1041,25 +1044,37 @@ internal fun HomeEdgeToEdgeHeroCarousel(
                             accentGlowColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                             onClick = { if (isPlayingNow) onPause() else onPlayPage(activePage) },
                         ) {
-                            Icon(
-                                imageVector = if (isPlayingNow) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = null,
+                            MupaPlayPauseIcon(
+                                swap = rememberPlayPauseSwap(isPlayingNow),
                                 tint = Color.White,
+                                contentDescription = null,
                                 modifier = Modifier.size(21.dp),
+                                isWaiting = isLoadingNow,
                             )
-                            Text(
-                                text = if (isPlayingNow) {
-                                    mupaTr(id = "Jeda", en = "Pause", zh = "暂停")
-                                } else {
-                                    mupaTr(id = "Putar", en = "Play", zh = "播放")
+                            // "Putar" dan "Jeda" beda panjang: lebar tombol ikut bergerak, tidak melompat.
+                            AnimatedContent(
+                                targetState = isPlayingNow,
+                                transitionSpec = {
+                                    fadeIn(MupaMotion.effectsDefaultSpring()) togetherWith
+                                        fadeOut(MupaMotion.effectsFastSpring()) using
+                                        SizeTransform(clip = false) { _, _ -> MupaMotion.criticallyDampedSpring(520f) }
                                 },
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                ),
-                                color = Color.White,
-                                maxLines = 1,
-                            )
+                                label = "heroPlayPauseLabel",
+                            ) { showsPause ->
+                                Text(
+                                    text = if (showsPause) {
+                                        mupaTr(id = "Jeda", en = "Pause", zh = "暂停")
+                                    } else {
+                                        mupaTr(id = "Putar", en = "Play", zh = "播放")
+                                    },
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                    ),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                         if (activePage.canReshuffle) {
                             MupaRealGlassIconButton(

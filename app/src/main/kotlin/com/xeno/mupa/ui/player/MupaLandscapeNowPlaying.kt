@@ -34,6 +34,8 @@ import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.request.crossfade
 import coil3.toBitmap
+import com.xeno.mupa.core.designsystem.component.MupaPlayPauseIcon
+import com.xeno.mupa.core.designsystem.component.rememberPlayPauseSwap
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -91,7 +93,6 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -650,9 +651,10 @@ internal fun MupaLandscapeNowPlayingContent(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (playerState.isPlaying) {
+                    val playPauseSwap = rememberPlayPauseSwap(playerState.showsPause)
+                    MupaPlayPauseIcon(
+                        swap = playPauseSwap,
+                        contentDescription = if (playerState.showsPause) {
                             mupaTr(id = "Jeda", en = "Pause", zh = "暂停")
                         } else {
                             mupaTr(id = "Putar", en = "Play", zh = "播放")

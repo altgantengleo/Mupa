@@ -22,6 +22,9 @@ Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi ya
 - Kilas Balik dihitung per tahun. Selama Januari yang tampil tetap tahun lalu, dan tahun lama bisa dibuka lagi.
 - Media3 naik dari 1.5.1 ke 1.7.1. Sesudah pemutaran gagal, notifikasi tetap ada dan bisa digeser.
 - Ikon memuat hilang begitu lagu jalan lagi setelah internet pulih.
+- Tombol Putar di Beranda melanjutkan lagu dari posisi terakhir, tidak lagi mengulang dari awal.
+- Ikon putar dan jeda berganti halus dan langsung bereaksi saat ditekan.
+- Lagu yang tidak ditemukan sumbernya dilewati otomatis, paling banyak tiga kali berturut-turut.
 
 ## 8.5.0 (belum dirilis)
 - Kilas Balik dan Jurnal Musik baru, bisa dibagikan sebagai video.

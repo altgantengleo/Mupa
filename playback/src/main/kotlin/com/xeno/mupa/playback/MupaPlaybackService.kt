@@ -203,6 +203,34 @@ class MupaPlaybackService : MediaLibraryService() {
 
     private val hidePhoneNoticeRunnable = Runnable { hidePhoneNotice() }
 
+    private val missingSongs = MupaMissingSongSkipper()
+    private val hideSkipNoticeRunnable = Runnable {
+        if (MupaMediaSessionBridge.streamIssue.value == MupaStreamIssue.SKIPPED_MISSING) {
+            MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.NONE)
+        }
+    }
+
+    private fun skipMissingSong(trackId: String) {
+        android.util.Log.w("MupaNet", "play $trackId not found -> skip")
+        // Dihitung sebagai pemulihan supaya layanan tidak lepas dari foreground sebelum lagu berikutnya disiapkan.
+        recoveryExecutionsInFlight += 1
+        mainHandler.post {
+            try {
+                val p = mediaLibrarySession?.player ?: player
+                if (p != null && p.playWhenReady && p.currentMediaItem?.mediaId == trackId && p.hasNextMediaItem()) {
+                    p.seekToNextMediaItem()
+                    p.prepare()
+                    MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.SKIPPED_MISSING)
+                    mainHandler.removeCallbacks(hideSkipNoticeRunnable)
+                    mainHandler.postDelayed(hideSkipNoticeRunnable, SKIP_NOTICE_MS)
+                }
+            } finally {
+                recoveryExecutionsInFlight = (recoveryExecutionsInFlight - 1).coerceAtLeast(0)
+                releaseForegroundIfRecoveryEnded()
+            }
+        }
+    }
+
     private fun hidePhoneNotice() {
         if (MupaMediaSessionBridge.streamIssue.value == MupaStreamIssue.PLAYING_FROM_PHONE) {
             MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.NONE)
@@ -406,6 +434,7 @@ class MupaPlaybackService : MediaLibraryService() {
 
             if (playbackState == Player.STATE_READY) {
                 MupaMediaSessionBridge.clearStreamIssueOnceReady()
+                missingSongs.onSongPlaying()
                 resumeRecoveryAfterSuppression = false
                 // Lagu dari HP tidak membuktikan apa-apa soal jaringan.
                 if (currentMediaId != outageFallback.onDeviceId) networkCoordinator.reportTransportSuccess()
@@ -629,9 +658,17 @@ class MupaPlaybackService : MediaLibraryService() {
                     mainHandler.postDelayed(pendingRecoveryRunnable, failoverAction.delayMs)
                 }
                 is RecoveryAction.TerminalFailure -> {
+                    val skips = active.playWhenReady && !isSuppressed && missingSongs.shouldSkip(
+                        isNotFound = recoveryPolicy.isSongNotFound(error),
+                        isOnline = snap.health == NetworkHealth.ONLINE && snap.isValidated,
+                        hasBeenHeard = recoveryPositionMs > 0L,
+                        hasNext = active.hasNextMediaItem(),
+                    )
+                    if (skips) skipMissingSong(trackId)
                     MupaMediaSessionBridge.publishStreamIssue(
                         when {
                             !active.playWhenReady || isSuppressed -> MupaStreamIssue.NONE
+                            skips -> MupaStreamIssue.RETRYING
                             isNetworkFailure -> MupaStreamIssue.FAILED_NETWORK
                             else -> MupaStreamIssue.FAILED_SOURCE
                         },
@@ -1765,6 +1802,7 @@ class MupaPlaybackService : MediaLibraryService() {
         private const val SESSION_ACTIVITY_REQUEST_CODE = 1001
         private const val STALL_POLL_INTERVAL_MS = 1_500L
         private const val PHONE_NOTICE_MS = 12_000L
+        private const val SKIP_NOTICE_MS = 8_000L
 
         private val COMMAND_TOGGLE_FAVORITE = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
         private val COMMAND_TOGGLE_SHUFFLE = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
