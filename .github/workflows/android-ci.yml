@@ -63,6 +63,20 @@ jobs:
             :app:testDebugUnitTest \
             --max-workers=2 --console=plain --stacktrace
 
+      - name: Show test JVM crash report
+        if: failure()
+        run: find . -name 'hs_err_pid*.log' -exec head -n 140 {} \;
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports
+          path: |
+            **/build/reports/tests/
+            **/hs_err_pid*.log
+          retention-days: 7
+
       - name: Configure Private Release Keystore
         id: keystore
         env:

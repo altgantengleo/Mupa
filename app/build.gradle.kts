@@ -132,6 +132,13 @@ android {
                     "https://maven-central.storage-download.googleapis.com/maven2/",
                 )
                 it.systemProperty("robolectric.dependency.repo.id", "google-mirror")
+                // Di CI, nama tes yang sedang berjalan dicatat supaya penjalan tes yang mati mendadak bisa dilacak.
+                if (System.getenv("CI") != null) {
+                    it.testLogging {
+                        events("started", "failed")
+                        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+                    }
+                }
             }
         }
     }
