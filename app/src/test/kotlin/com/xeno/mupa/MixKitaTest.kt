@@ -123,6 +123,13 @@ class MixKitaTest {
     }
 
     @Test
+    fun remixes_withAlmostTheSameName_areNotMixedUp() {
+        val song = CardSong("MONTAGEM TENTA (Ultra Slowed)", "merunes")
+        val found = listOf("MONTAGEM TENTA (Hardstyle - Ultra Slowed)", "MONTAGEM TENTA", "Montagem Tenta - Ultra Slowed").map { Track(it, it, "merunes") }
+        assertEquals("Montagem Tenta - Ultra Slowed", MixKitaMaker.pick(song, found)?.title)
+    }
+
+    @Test
     fun percent_growsWithSimilarTaste() {
         fun card(genres: Map<MusicScene, Int>, artists: IntRange) = TasteCard("x", genres, artists.map { CardSong("Lagu $it", "Artis $it") })
         val rock = mapOf(MusicScene.ROCK_METAL to 80, MusicScene.GLOBAL_POP to 20)

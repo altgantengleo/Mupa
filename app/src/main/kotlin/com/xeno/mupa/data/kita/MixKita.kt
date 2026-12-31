@@ -127,7 +127,10 @@ object MixKitaMaker {
     fun pick(song: CardSong, found: List<Track>): Track? {
         val artist = song.artistKey
         val byArtist = found.filter { SmartQueueFilter.extractPrimaryArtist(it.artistName) == artist }
-        return byArtist.firstOrNull { SmartQueueFilter.canonicalTrackKey(it, true) == SmartQueueFilter.canonicalTrackKey(Track("", song.title, song.artist), true) }
+        // Judul yang persis sama dulu: "Ultra Slowed" dan "Hardstyle - Ultra Slowed" punya kunci yang sama.
+        fun plain(title: String) = title.lowercase().filter { it.isLetterOrDigit() }
+        return byArtist.firstOrNull { plain(it.title) == plain(song.title) }
+            ?: byArtist.firstOrNull { SmartQueueFilter.canonicalTrackKey(it, true) == SmartQueueFilter.canonicalTrackKey(Track("", song.title, song.artist), true) }
             ?: byArtist.firstOrNull { SmartQueueFilter.canonicalTrackKey(it) == song.key }
     }
 }
