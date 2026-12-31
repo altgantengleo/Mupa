@@ -167,6 +167,8 @@ data class ListeningStatsSnapshot(
     val days: List<ListeningDay> = emptyList(),
     /** Kunci `yyyy-MM`; mencakup pemutaran lama yang rincian hariannya sudah tidak ada. */
     val monthTotals: Map<String, ListeningMonthTotal> = emptyMap(),
+    /** Detik mendengarkan per jam (0..23) untuk tiap tahun. */
+    val hourSecondsByYear: Map<Int, List<Long>> = emptyMap(),
 )
 
 /**
@@ -561,6 +563,7 @@ class ListeningStatsRepository @Inject constructor(
         val secByHour = IntArray(24) // 0..23
         val dayTrackCounts = HashMap<Pair<Int, String>, MutableList<PlayEventRecord>>()
 
+        val hoursByYear = archive.hours.mapValuesTo(HashMap()) { it.value.toLongArray().copyOf(24) }
         var totalSec = archive.seconds
         var weeklyPlays = 0
         val weekKeys = dayKeys.mapTo(HashSet()) { it.first }
@@ -579,6 +582,7 @@ class ListeningStatsRepository @Inject constructor(
 
             val hour = cal.get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
             secByHour[hour] += weightSec
+            hoursByYear.getOrPut(cal.get(Calendar.YEAR)) { LongArray(24) }[hour] += weightSec.toLong()
             val bucket = when (hour) {
                 in 5..10 -> 0
                 in 11..14 -> 1
@@ -681,51 +685,10 @@ class ListeningStatsRepository @Inject constructor(
         val uniqueTracks = groupedTracks.size
         val uniqueArtists = groupedArtists.size
         val totalPlays = records.size
-        val explorationScore = if (totalPlays == 0) {
-            50
-        } else {
-            ((uniqueTracks.toFloat() / totalPlays.toFloat()) * 100f).toInt().coerceIn(12, 99)
-        }
-        val topArtistShare = if (totalPlays > 0 && topArtists.isNotEmpty()) {
-            (topArtists.first().playCount.toFloat() / totalPlays.toFloat())
-        } else {
-            0.35f
-        }
-        val loyaltyScore = ((topArtistShare * 140f) + (100 - explorationScore) * 0.45f).toInt().coerceIn(18, 99)
+        val explorationScore = explorationScoreOf(uniqueTracks, totalPlays)
+        val loyaltyScore = loyaltyScoreOf(topArtists.firstOrNull()?.playCount, totalPlays, explorationScore)
 
-        // Mesin Persona Musik Mupa Wrapped 3.3 berbasis kebiasaan nyata pengguna
-        val (personaTitle, personaTagline, personaAura) = when {
-            records.isEmpty() -> Triple(
-                "Penjelajah Baru",
-                "Putar beberapa lagu favoritmu untuk membangunkan aura Mupa Wrapped.",
-                listOf(0xFFFF5A3C, 0xFFFFB067, 0xFF7C3AED),
-            )
-            peakHour >= 22 || peakHour <= 4 -> Triple(
-                "Penjaga Tengah Malam",
-                "Saat dunia mulai sunyi, telingamu justru paling hidup bersama musik.",
-                listOf(0xFF7C3AED, 0xFF38BDF8, 0xFFF43F5E),
-            )
-            loyaltyScore >= 72 -> Triple(
-                "Loyalis Garis Keras",
-                "Sekali jatuh cinta pada satu artis atau lagu, kamu sanggup mengulangnya tanpa bosan.",
-                listOf(0xFFFF5A3C, 0xFFEC4899, 0xFFF59E0B),
-            )
-            explorationScore >= 72 -> Triple(
-                "Kolektor Eksploratif",
-                "Selalu haus warna baru—daftar putarmu penuh kejutan dari lintas artis.",
-                listOf(0xFF10B981, 0xFF06B6D4, 0xFF6366F1),
-            )
-            peakHour in 5..10 -> Triple(
-                "Penggerak Fajar",
-                "Ritme pagimu selalu dimulai dengan energi positif dan alunan jernih.",
-                listOf(0xFFF59E0B, 0xFFFF5A3C, 0xFF38BDF8),
-            )
-            else -> Triple(
-                "Kurator Senja",
-                "Penikmat suasana sore hingga malam dengan selera kurasi yang seimbang dan hangat.",
-                listOf(0xFFFF6B4A, 0xFFA855F7, 0xFF3B82F6),
-            )
-        }
+        val (personaTitle, personaTagline, personaAura) = personaOf(records.isEmpty(), peakHour, loyaltyScore, explorationScore)
 
         // Mupa v3.6.0: On-Device Taste Profile Engine (belajar genre, energi, suasana, & preferensi versi)
         val sceneScores = HashMap<MusicScene, Float>()
@@ -737,13 +700,7 @@ class ListeningStatsRepository @Inject constructor(
         var variantCount = 0
         for (rec in records) {
             val scene = MupaTasteClassifier.classifyScene(rec.title, rec.artistName, rec.albumTitle)
-            // Bobot: durasi dengar nyata + bonus tuntas (>= 90 dtk), penalti jika cepat di-skip (< 15 dtk)
-            val baseWeight = when {
-                rec.durationSec >= 90 -> 2.4f + (rec.durationSec / 90f).coerceAtMost(4.0f)
-                rec.durationSec >= 25 -> 1.2f
-                rec.durationSec in 1..14 -> 0.25f
-                else -> 0.8f
-            }
+            val baseWeight = genreWeight(rec.durationSec)
             if (scene == MusicScene.UNKNOWN) {
                 unknownScore += baseWeight
             } else {
@@ -772,30 +729,8 @@ class ListeningStatsRepository @Inject constructor(
         val totalSceneScore = sceneScores.values.sum().coerceAtLeast(0.01f)
         val knownGenreShare = if (sceneScores.isEmpty()) 0f else totalSceneScore / (totalSceneScore + unknownScore)
         val strongest = sceneWeights.values.maxOrNull()?.takeIf { it > 0.0 }
-        val topGenres = sceneScores.entries
-            .sortedByDescending { it.value }
-            .take(5)
-            .map { (scene, sc) ->
-                GenreAffinity(
-                    scene = scene,
-                    percentage = ((sc / totalSceneScore) * 100f).toInt().coerceIn(1, 100),
-                    score = sc,
-                )
-            }
-        val energyScore = if (topGenres.isEmpty()) {
-            62
-        } else {
-            val weighted = topGenres.sumOf { (it.scene.energyWeight * it.score).toDouble() } /
-                topGenres.sumOf { it.score.toDouble() }.coerceAtLeast(0.01)
-            weighted.toInt().coerceIn(10, 99)
-        }
-        val moodValence = if (topGenres.isEmpty()) {
-            54
-        } else {
-            val weighted = topGenres.sumOf { (it.scene.valenceWeight * it.score).toDouble() } /
-                topGenres.sumOf { it.score.toDouble() }.coerceAtLeast(0.01)
-            weighted.toInt().coerceIn(10, 99)
-        }
+        val genreMix = GenreMix.of(sceneScores)
+        val topGenres = genreMix.topGenres
         val prefersSlowed = records.isNotEmpty() && (variantCount.toFloat() / records.size.toFloat()) >= 0.16f
         val tasteSignature = when {
             topGenres.isEmpty() -> "Penjelajah Lintas Genre"
@@ -849,8 +784,8 @@ class ListeningStatsRepository @Inject constructor(
 
         val tasteProfile = TasteProfileSnapshot(
             topGenres = topGenres,
-            energyScore = energyScore,
-            moodValence = moodValence,
+            energyScore = genreMix.energy,
+            moodValence = genreMix.valence,
             prefersSlowedOrSpedUp = prefersSlowed,
             tasteSignature = tasteSignature,
             sceneTags = sceneTags,
@@ -904,6 +839,7 @@ class ListeningStatsRepository @Inject constructor(
             tasteProfile = tasteProfile,
             days = journalDays(records, archive),
             monthTotals = monthTotals(records, archive),
+            hourSecondsByYear = hoursByYear.mapValues { it.value.toList() },
         )
     }
 

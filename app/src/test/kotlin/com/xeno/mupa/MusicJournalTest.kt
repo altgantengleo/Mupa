@@ -171,7 +171,7 @@ class MusicJournalTest {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             MupaTheme {
-                MupaWrappedStoryDialog(stats = stats(), displayName = "KOVA", avatarFile = null, initials = "KV", onPlayTrack = {}, onDismiss = {})
+                MupaWrappedStoryDialog(stats = stats(), year = 2026, displayName = "KOVA", avatarFile = null, initials = "KV", onPlayTrack = {}, onDismiss = {})
             }
         }
         composeRule.mainClock.advanceTimeBy(62_000L)
@@ -232,7 +232,7 @@ class MusicJournalTest {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             MupaTheme {
-                MupaWrappedStoryDialog(stats = stats(), displayName = "KOVA", avatarFile = null, initials = "KV", onPlayTrack = {}, onDismiss = {})
+                MupaWrappedStoryDialog(stats = stats(), year = 2026, displayName = "KOVA", avatarFile = null, initials = "KV", onPlayTrack = {}, onDismiss = {})
             }
         }
         composeRule.mainClock.advanceTimeBy(500L)
@@ -280,7 +280,7 @@ class MusicJournalTest {
         val stats = stats().copy(tasteProfile = taste)
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            MupaTheme { MupaWrappedStoryDialog(stats = stats, displayName = "KOVA", avatarFile = null, initials = "KV", onPlayTrack = {}, onDismiss = {}) }
+            MupaTheme { MupaWrappedStoryDialog(stats = stats, year = 2026, displayName = "KOVA", avatarFile = null, initials = "KV", onPlayTrack = {}, onDismiss = {}) }
         }
         composeRule.mainClock.advanceTimeBy(22_500L)
         composeRule.waitForIdle()

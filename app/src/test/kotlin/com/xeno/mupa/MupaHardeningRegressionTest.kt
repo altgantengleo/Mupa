@@ -149,6 +149,7 @@ class MupaHardeningRegressionTest {
             MupaTheme(appearance = MupaAppearance()) {
                 MupaWrappedStoryDialog(
                     stats = ListeningStatsSnapshot(),
+                    year = 2026,
                     displayName = "KOVA",
                     avatarFile = null,
                     initials = "KV",

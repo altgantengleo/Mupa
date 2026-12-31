@@ -70,7 +70,6 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.text.NumberFormat
 import java.time.format.TextStyle as DateTextStyle
-import java.util.Calendar
 import kotlin.math.roundToInt
 
 internal val EditorialEase = CubicBezierEasing(0.18f, 0f, 0f, 1f)
@@ -146,6 +145,7 @@ private const val MAX_COVERS = 40
 @Composable
 fun MupaWrappedStoryDialog(
     stats: ListeningStatsSnapshot,
+    year: Int,
     displayName: String,
     avatarFile: File?,
     initials: String,
@@ -157,7 +157,6 @@ fun MupaWrappedStoryDialog(
     val scope = rememberCoroutineScope()
     // Dikunci saat dibuka: lagu pengiring ikut tercatat dan tidak boleh mengubah cerita di tengah jalan.
     val shown = remember { stats }
-    val year = remember { Calendar.getInstance().get(Calendar.YEAR) }
     val field = rememberMemoryCoverField()
     val covers = remember { wrappedCovers(shown) }
     val beats = WrappedBeat.entries

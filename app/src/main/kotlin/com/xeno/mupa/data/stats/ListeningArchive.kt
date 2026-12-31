@@ -39,6 +39,8 @@ data class ListeningArchive(
     val lastEventMs: Long = 0L,
     val lastArchivedKey: String? = null,
     val days: Map<Int, ArchivedDay> = emptyMap(),
+    /** Detik mendengarkan per jam (0..23) untuk tiap tahun. */
+    val hours: Map<Int, List<Long>> = emptyMap(),
 ) {
     val plays: Int get() = months.values.sumOf { it.plays }
     val seconds: Long get() = months.values.sumOf { it.seconds }
@@ -46,7 +48,9 @@ data class ListeningArchive(
     fun covers(epochMs: Long): Boolean = months.isNotEmpty() && epochMs in firstEventMs..lastEventMs
 
     fun plus(trackId: String, startedAtMs: Long, durationSec: Int, track: ArchivedDayTrack? = null): ListeningArchive {
-        val date = Instant.ofEpochMilli(startedAtMs).atZone(ZoneId.systemDefault()).toLocalDate()
+        val time = Instant.ofEpochMilli(startedAtMs).atZone(ZoneId.systemDefault())
+        val date = time.toLocalDate()
+        val yearHours = hours[date.year] ?: List(24) { 0L }
         val month = YearMonth.from(date).toString()
         val day = date.toEpochDay().toInt()
         val current = months[month] ?: ListeningMonthTotal()
@@ -57,6 +61,8 @@ data class ListeningArchive(
             lastEventMs = if (months.isEmpty()) startedAtMs else maxOf(lastEventMs, startedAtMs),
             lastArchivedKey = eventKey(trackId, startedAtMs),
             days = if (track == null) days else days.plusPlay(day, track, durationSec),
+            // Pemutaran tanpa durasi dihitung 30 dtk, sama seperti di riwayat rinci.
+            hours = hours + (date.year to yearHours.mapIndexed { hour, seconds -> if (hour == time.hour) seconds + (durationSec.takeIf { it > 0 } ?: 30) else seconds }),
         )
     }
 

@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -164,9 +166,13 @@ import com.xeno.mupa.core.model.SearchRegion
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.UserPreferences
 import com.xeno.mupa.data.stats.ListeningStatsSnapshot
+import com.xeno.mupa.data.stats.forYear
+import com.xeno.mupa.data.stats.headlineOf
+import com.xeno.mupa.data.stats.replayYears
 import com.xeno.mupa.performance.FlagshipHardwareProfile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -242,7 +248,9 @@ fun AccountScreen(
     }
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showConfirmRemoveAvatar by remember { mutableStateOf(false) }
-    var showMupaWrappedStory by remember { mutableStateOf(false) }
+    // Tahun yang diminta, lalu isinya setelah selesai dihitung.
+    var requestedReplayYear by remember { mutableStateOf<Int?>(null) }
+    var openReplay by remember { mutableStateOf<Pair<Int, ListeningStatsSnapshot>?>(null) }
     var showMusicJournal by remember { mutableStateOf(false) }
     var activeStatSheet by remember { mutableStateOf<AccountStatSheetType?>(null) }
     var draftName by remember(preferences.profileDisplayName) { mutableStateOf(preferences.profileDisplayName) }
@@ -306,18 +314,24 @@ fun AccountScreen(
         )
     }
 
-    if (showMupaWrappedStory) {
+    LaunchedEffect(requestedReplayYear) {
+        val year = requestedReplayYear ?: return@LaunchedEffect
+        openReplay = year to withContext(Dispatchers.Default) { listeningStats.forYear(year) }
+        requestedReplayYear = null
+    }
+    openReplay?.let { (year, replay) ->
         com.xeno.mupa.ui.wrapped.MupaWrappedStoryDialog(
-            stats = listeningStats,
+            stats = replay,
+            year = year,
             displayName = preferences.profileDisplayName,
             avatarFile = avatarFile,
             initials = initials,
             onPlayTrack = { track ->
-                val queue = listeningStats.topTracks.map { it.track }.ifEmpty { listOf(track) }
+                val queue = replay.topTracks.map { it.track }.ifEmpty { listOf(track) }
                 val idx = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                 onPlayTrack(queue, idx)
             },
-            onDismiss = { showMupaWrappedStory = false },
+            onDismiss = { openReplay = null },
         )
     }
 
@@ -760,7 +774,9 @@ fun AccountScreen(
 
         // 2.5. Kilas Balik (Mupa Wrapped) — Kartu Editorial Gradien/Kaca Halus Tanpa Border Kasar
         item(key = "acc_mupa_wrapped_banner") {
-            val year = remember { Calendar.getInstance().get(Calendar.YEAR) }
+            val replayYears = remember(listeningStats) { listeningStats.replayYears() }
+            val year = replayYears.first()
+            val headline = remember(listeningStats, year) { listeningStats.headlineOf(year) }
             val primary = MaterialTheme.colorScheme.primary
             val secondary = MaterialTheme.colorScheme.secondary
             val wrappedShape = RoundedCornerShape(22.dp)
@@ -791,7 +807,7 @@ fun AccountScreen(
                                 style = Stroke(width = 0.6.dp.toPx()),
                             )
                         }
-                        .clickable { showMupaWrappedStory = true }
+                        .clickable { requestedReplayYear = year }
                         .padding(horizontal = 18.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -826,19 +842,19 @@ fun AccountScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = if (listeningStats.totalPlays > 0) {
-                                val topName = listeningStats.topArtists.firstOrNull()?.artistName
+                            text = if (headline.plays > 0) {
+                                val topName = headline.topArtist
                                 if (topName != null) {
                                     mupaTr(
-                                        id = "${listeningStats.totalMinutes} menit · $topName",
-                                        en = "${listeningStats.totalMinutes} min · $topName",
-                                        zh = "${listeningStats.totalMinutes} 分钟 · $topName",
+                                        id = "${headline.minutes} menit · $topName",
+                                        en = "${headline.minutes} min · $topName",
+                                        zh = "${headline.minutes} 分钟 · $topName",
                                     )
                                 } else {
                                     mupaTr(
-                                        id = "${listeningStats.totalMinutes} menit · ${listeningStats.totalPlays} putar",
-                                        en = "${listeningStats.totalMinutes} min · ${listeningStats.totalPlays} plays",
-                                        zh = "${listeningStats.totalMinutes} 分钟 · ${listeningStats.totalPlays} 次播放",
+                                        id = "${headline.minutes} menit · ${headline.plays} putar",
+                                        en = "${headline.minutes} min · ${headline.plays} plays",
+                                        zh = "${headline.minutes} 分钟 · ${headline.plays} 次播放",
                                     )
                                 }
                             } else {
@@ -867,6 +883,20 @@ fun AccountScreen(
                             contentDescription = mupaTr(id = "Buka Kilas Balik", en = "Open Replay", zh = "打开年度回顾"),
                             tint = MupaPalette.LogoCharcoal,
                             modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+            }
+            if (replayYears.size > 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    replayYears.drop(1).forEach { old ->
+                        MupaAppleTonalPill(
+                            label = mupaTr(id = "Kilas Balik $old", en = "Replay $old", zh = "$old 年度回顾"),
+                            selected = false,
+                            onClick = { requestedReplayYear = old },
                         )
                     }
                 }
