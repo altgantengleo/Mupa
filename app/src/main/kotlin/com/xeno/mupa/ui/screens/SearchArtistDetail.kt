@@ -8,7 +8,6 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.launch
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -85,7 +84,6 @@ import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
 import com.xeno.mupa.core.designsystem.component.MupaRealGlassIconButton
 import com.xeno.mupa.core.designsystem.component.MupaRealGlassPill
-import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.component.mupaBackdropSource
 import com.xeno.mupa.core.designsystem.component.mupaInteractiveLiquidTouch
 import com.xeno.mupa.core.designsystem.component.mupaTactilePress
@@ -97,7 +95,6 @@ import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.LocalMupaBackdropState
 import com.xeno.mupa.core.designsystem.theme.LocalMupaLanguage
 import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
-import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaSpacing
 import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
 import com.xeno.mupa.core.designsystem.theme.mupaTr
@@ -106,7 +103,6 @@ import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
 import com.xeno.mupa.streaming.aggregator.CatalogRelease
-import kotlinx.coroutines.launch
 
 @Composable
 private fun ArtistStickySoftGlassIconButton(
@@ -209,7 +205,7 @@ internal fun SearchArtistDetailView(
 
     var showAllTracks by remember(artist.id) { mutableStateOf(false) }
     var releaseFilter by remember(artist.id) { mutableStateOf(0) } // 0=Semua, 1=Album, 2=Single/EP
-    var bioExpanded by remember(artist.id) { mutableStateOf(false) }
+    val aboutState = remember(artist.id) { ArtistAboutState() }
     val listState = rememberLazyListState()
     val artistScope = rememberCoroutineScope()
     val followBounceScale = remember { Animatable(1f) }
@@ -724,7 +720,7 @@ internal fun SearchArtistDetailView(
 
         // 4. Seksi "Tentang Artis" (Biografi Resmi & Statistik Spotlight)
         if (showAboutSection) {
-            item(key = "artist_about_section") {
+            item(key = ARTIST_ABOUT_KEY) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -735,128 +731,18 @@ internal fun SearchArtistDetailView(
                     MupaAppleSectionHeader(
                         title = mupaTr(id = "Tentang Artis", en = "About Artist", zh = "关于艺人"),
                     )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(22.dp))
-                            .mupaInteractiveLiquidTouch()
-                            .background(mupaAppleTonalFill())
-                            .animateContentSize(animationSpec = MupaMotion.emphasizedTween(240))
-                            .clickable(enabled = cleanBiography != null) { bioExpanded = !bioExpanded },
-                    ) {
-                        // Latar foto artis lembut di belakang kartu Tentang Artis
-                        if (!artist.artworkUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(artist.artworkUrl)
-                                    .size(512)
-                                    .crossfade(200)
-                                    .build(),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                alpha = 0.16f,
-                                modifier = Modifier.matchParentSize(),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .matchParentSize()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(
-                                                Color.Transparent,
-                                                bgColor.copy(alpha = 0.58f),
-                                                bgColor.copy(alpha = 0.84f),
-                                            ),
-                                        ),
-                                    ),
-                            )
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                MupaArtworkBox(
-                                    artworkUrl = artist.artworkUrl,
-                                    contentDescription = artist.name,
-                                    size = 52.dp,
-                                    shape = CircleShape,
-                                )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    val statMetrics = buildList {
-                                        if (localizedMonthly != null) add(localizedMonthly)
-                                        if (localizedSubscribers != null) add(localizedSubscribers)
-                                        if (size < 2 && localizedDeezerFans != null) add(localizedDeezerFans)
-                                    }
-                                    val primaryStat = statMetrics.getOrNull(0)
-                                    val secondaryStat = statMetrics.getOrNull(1)
-                                    if (primaryStat != null) {
-                                        Text(
-                                            text = primaryStat,
-                                            style = MaterialTheme.typography.titleLarge.copy(
-                                                fontSize = 20.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                fontFeatureSettings = TABULAR_NUMS_FEATURE,
-                                            ),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    } else {
-                                        Text(
-                                            text = artist.name,
-                                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    if (secondaryStat != null) {
-                                        Text(
-                                            text = secondaryStat,
-                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                fontWeight = FontWeight.Medium,
-                                                fontFeatureSettings = TABULAR_NUMS_FEATURE,
-                                            ),
-                                            color = MaterialTheme.colorScheme.primary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (cleanBiography != null) {
-                                Text(
-                                    text = cleanBiography,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        lineHeight = 21.sp,
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f),
-                                    maxLines = if (bioExpanded) Int.MAX_VALUE else 3,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = if (bioExpanded) {
-                                        mupaTr(id = "Lebih sedikit", en = "Less", zh = "收起")
-                                    } else {
-                                        mupaTr(id = "Selengkapnya", en = "More", zh = "展开")
-                                    },
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
+                    val statMetrics = listOfNotNull(localizedMonthly, localizedSubscribers).let {
+                        if (it.size < 2) it + listOfNotNull(localizedDeezerFans) else it
                     }
+                    ArtistAboutCard(
+                        artist = artist,
+                        primaryStat = statMetrics.getOrNull(0),
+                        secondaryStat = statMetrics.getOrNull(1),
+                        biography = cleanBiography,
+                        state = aboutState,
+                        listState = listState,
+                        topInset = topPadding + 112.dp,
+                    )
                 }
             }
         }

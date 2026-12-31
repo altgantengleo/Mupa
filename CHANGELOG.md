@@ -14,6 +14,7 @@ Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi ya
 
 ### Berubah
 - Genre diambil dari katalog dan bisa dikoreksi sendiri. Lagu yang belum dikenal tidak lagi dihitung sebagai Pop.
+- Tentang Artis terbuka lebih halus dan bisa digeser.
 - Kilas Balik dipersingkat menjadi 28 detik dan menampilkan Top Genre.
 
 ## 8.5.0 (belum dirilis)
