@@ -265,6 +265,26 @@ class OfflineDownloadRepository @Inject constructor(
 
     init {
         loadFromDisk()
+        MupaMediaSessionBridge.pickOfflineBackup = { current, queueIds ->
+            val seed = Track(
+                id = current.mediaId,
+                title = current.mediaMetadata.title?.toString().orEmpty(),
+                artistName = current.mediaMetadata.artist?.toString().orEmpty(),
+            )
+            val pool = _offlineTracks.value.filter { it.id !in queueIds }
+            com.xeno.mupa.ui.player.OfflineSmartQueueEngine.pickSmartOfflineTracks(seed, pool, existingQueue = emptyList(), limit = 1)
+                .firstOrNull()
+                ?.let { track ->
+                    com.xeno.mupa.playback.MupaPlaybackService.buildMediaItem(
+                        trackId = track.id,
+                        title = track.title,
+                        artist = track.artistName,
+                        albumTitle = track.albumTitle,
+                        artworkUrl = track.artworkUrl,
+                        durationMs = track.durationMs,
+                    )
+                }
+        }
         MupaMediaSessionBridge.resolveOfflineFilePath = { id, title, artist ->
             resolveOfflineMediaUri(id, title, artist)
         }

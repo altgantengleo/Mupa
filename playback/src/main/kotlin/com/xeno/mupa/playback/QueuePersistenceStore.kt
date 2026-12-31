@@ -36,6 +36,9 @@ enum class MupaStreamIssue {
     /** Jaringan mati atau sinyal tidak merespons; lagu lanjut sendiri saat pulih. */
     WAITING_FOR_NETWORK,
 
+    /** Internet putus dan lagu yang ada di HP sedang diputar sebagai gantinya. */
+    PLAYING_FROM_PHONE,
+
     /** Sudah menyerah karena jaringan. */
     FAILED_NETWORK,
 
@@ -131,6 +134,21 @@ object MupaMediaSessionBridge {
     internal fun publishStreamIssue(issue: MupaStreamIssue) {
         _streamIssue.value = issue
     }
+
+    /** Lagu cadangan dari unduhan saat tak ada lagu antrean yang tersedia tanpa internet. */
+    @Volatile
+    var pickOfflineBackup: ((current: androidx.media3.common.MediaItem, queueIds: Set<String>) -> androidx.media3.common.MediaItem?)? = null
+
+    /** Tombol "Batal" pada pesan musik dari HP: kembali menunggu lagu aslinya. */
+    @Volatile
+    var onDeclineOfflineBackup: (() -> Unit)? = null
+
+    private val queueEditedByService = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    internal fun markQueueEditedByService() = queueEditedByService.set(true)
+
+    /** True satu kali setelah layanan sendiri mengubah susunan antrean, supaya layar menyalinnya. */
+    fun consumeQueueEditedByService(): Boolean = queueEditedByService.getAndSet(false)
 
     /** Tombol "Coba lagi": layanan memuat ulang lagu aktif dari posisi terakhir (v8.4.0). */
     @Volatile

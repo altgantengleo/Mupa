@@ -77,6 +77,7 @@ object FlagshipHyperEngine {
     private const val KEY_UNLI_CACHE_GB = "mupa_engine_unli_cache_gb"
     private const val KEY_AUTO_DATA_SAVER_CELLULAR = "mupa_auto_data_saver_cellular"
     private const val KEY_PREFER_OFFLINE_WHEN_STREAMING = "mupa_prefer_offline_when_streaming"
+    private const val KEY_KEEPS_PLAYING_WITHOUT_INTERNET = "keeps_playing_without_internet"
 
     @Volatile
     private var initialized: Boolean = false
@@ -140,6 +141,7 @@ object FlagshipHyperEngine {
             MupaHyperEngineConfig.unliModeActive = sp.getBoolean(KEY_UNLI_ACTIVE, false)
             MupaHyperEngineConfig.unliAudioCacheGb = sp.getInt(KEY_UNLI_CACHE_GB, 5).coerceIn(1, 5)
             MupaHyperEngineConfig.autoDataSaverOnCellular = sp.getBoolean(KEY_AUTO_DATA_SAVER_CELLULAR, false)
+            MupaHyperEngineConfig.keepsPlayingWithoutInternet = sp.getBoolean(KEY_KEEPS_PLAYING_WITHOUT_INTERNET, true)
             MupaHyperEngineConfig.preferOfflineWhenStreaming = sp.getBoolean(KEY_PREFER_OFFLINE_WHEN_STREAMING, true)
         }
         initialized = true
@@ -250,6 +252,13 @@ object FlagshipHyperEngine {
         if (!initialized) initialize(appCtx)
         MupaHyperEngineConfig.preferOfflineWhenStreaming = enabled
         persist(appCtx) { putBoolean(KEY_PREFER_OFFLINE_WHEN_STREAMING, enabled) }
+    }
+
+    fun setKeepsPlayingWithoutInternet(context: Context, enabled: Boolean) {
+        val appCtx = context.applicationContext ?: context
+        if (!initialized) initialize(appCtx)
+        MupaHyperEngineConfig.keepsPlayingWithoutInternet = enabled
+        persist(appCtx) { putBoolean(KEY_KEEPS_PLAYING_WITHOUT_INTERNET, enabled) }
     }
 
     fun setOverdriveFlags(

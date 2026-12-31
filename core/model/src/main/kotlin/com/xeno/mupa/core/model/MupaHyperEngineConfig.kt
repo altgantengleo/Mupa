@@ -38,6 +38,10 @@ object MupaHyperEngineConfig {
     @Volatile
     var preferOfflineWhenStreaming: Boolean = true
 
+    /** Saat internet hilang, lanjutkan dengan lagu yang sudah ada di HP. */
+    @Volatile
+    var keepsPlayingWithoutInternet: Boolean = true
+
     // --- Audio Lossless / FLAC Opt-In (v4.7.0 — default OFF, 0ms overhead saat mati) ---
     @Volatile
     var losslessFlacEnabled: Boolean = false

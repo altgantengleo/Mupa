@@ -433,6 +433,79 @@ class MupaPlaybackService : MediaLibraryService() {
         }
     }
 
+    private val outageFallback = MupaOutageFallback(
+        player = { mediaLibrarySession?.player ?: player },
+        isEnabled = { MupaHyperEngineConfig.keepsPlayingWithoutInternet },
+        schedule = { delayMs, task ->
+            holdAwakeForOutage(delayMs)
+            mainHandler.postDelayed(task, delayMs)
+        },
+        unschedule = { task ->
+            mainHandler.removeCallbacks(task)
+            releaseOutageWakeLock()
+        },
+        nowMs = android.os.SystemClock::elapsedRealtime,
+        findOnDevice = ::findOnDevice,
+        stuckPositionMs = { resumePosition.recoveryMs },
+        onStarted = {
+            MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.PLAYING_FROM_PHONE)
+            mainHandler.removeCallbacks(hidePhoneNoticeRunnable)
+            mainHandler.postDelayed(hidePhoneNoticeRunnable, PHONE_NOTICE_MS)
+        },
+    )
+    private var outageWakeLock: android.os.PowerManager.WakeLock? = null
+
+    /** Sesudah galat ExoPlayer melepas WakeLock-nya; tanpa ini penghitung waktu ikut tidur saat layar mati. */
+    private fun holdAwakeForOutage(delayMs: Long) {
+        runCatching {
+            val lock = outageWakeLock
+                ?: (getSystemService(POWER_SERVICE) as android.os.PowerManager)
+                    .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "mupa:outage")
+                    .apply { setReferenceCounted(false) }
+                    .also { outageWakeLock = it }
+            // Lepas sendiri sesudah lagu cadangan sempat dicari dan disiapkan.
+            lock.acquire(delayMs + 10_000L)
+        }
+    }
+
+    private fun releaseOutageWakeLock() {
+        runCatching { outageWakeLock?.takeIf { it.isHeld }?.release() }
+    }
+
+    private val hidePhoneNoticeRunnable = Runnable { hidePhoneNotice() }
+
+    private fun hidePhoneNotice() {
+        if (MupaMediaSessionBridge.streamIssue.value == MupaStreamIssue.PLAYING_FROM_PHONE) {
+            MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.NONE)
+        }
+    }
+
+    private fun findOnDevice(
+        current: MediaItem,
+        upcoming: List<MediaItem>,
+        answer: (MupaOutageFallback.Pick?) -> Unit,
+    ) {
+        val qualityTag = currentStreamQualityTag()
+        serviceScope.launch {
+            val pick = runCatching {
+                upcoming.indexOfFirst { isOnDevice(it, qualityTag) }.takeIf { it >= 0 }?.let { MupaOutageFallback.Pick.Upcoming(it) }
+                    ?: MupaMediaSessionBridge.pickOfflineBackup
+                        ?.invoke(current, upcoming.mapTo(hashSetOf(current.mediaId)) { it.mediaId })
+                        ?.let { MupaOutageFallback.Pick.Extra(it) }
+            }.getOrNull()
+            mainHandler.post { answer(pick) }
+        }
+    }
+
+    private fun isOnDevice(item: MediaItem, qualityTag: String): Boolean {
+        val scheme = item.localConfiguration?.uri?.scheme?.lowercase()
+        if (scheme == "content" || scheme == "file") return true
+        val title = item.mediaMetadata.title?.toString().orEmpty()
+        val artist = item.mediaMetadata.artist?.toString().orEmpty()
+        return !MupaMediaSessionBridge.resolveOfflineFilePath?.invoke(item.mediaId, title, artist).isNullOrBlank() ||
+            audioCache.findWholeCachedKey(item.mediaId, preferredQualityTag = qualityTag) != null
+    }
+
     private val stallWatchdogRunnable = object : Runnable {
         override fun run() {
             val active = mediaLibrarySession?.player ?: player ?: return
@@ -478,6 +551,7 @@ class MupaPlaybackService : MediaLibraryService() {
                     }
                     if (mediaId.isNotBlank()) {
                         recoveryPolicy.onTrackPlayingSmoothly(mediaId, now - readyPlayingSinceElapsedMs)
+                        outageFallback.onPlaying(mediaId)
                     }
                     true
                 }
@@ -546,6 +620,7 @@ class MupaPlaybackService : MediaLibraryService() {
             pendingRetryAction = action.retry
             MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.WAITING_FOR_NETWORK)
             mainHandler.postDelayed(pendingRecoveryRunnable, action.retry.delayMs)
+            outageFallback.onWaiting(isOffline = networkCoordinator.snapshot.value.health == NetworkHealth.OFFLINE)
         } else {
             android.util.Log.w("MupaNet", "play $trackId STALL -> stop")
             pendingRetryAction = null
@@ -602,9 +677,11 @@ class MupaPlaybackService : MediaLibraryService() {
 
             if (playbackState == Player.STATE_READY) {
                 resumeRecoveryAfterSuppression = false
-                networkCoordinator.reportTransportSuccess()
+                // Lagu dari HP tidak membuktikan apa-apa soal jaringan.
+                if (currentMediaId != outageFallback.onDeviceId) networkCoordinator.reportTransportSuccess()
                 pendingRetryAction = null
                 mainHandler.removeCallbacks(pendingRecoveryRunnable)
+                outageFallback.stopTimer()
                 val pos = active.currentPosition
                 resumePosition.onProgress(pos)
                 val isSuppressed = active.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
@@ -636,6 +713,7 @@ class MupaPlaybackService : MediaLibraryService() {
             if (!playWhenReady) {
                 MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.NONE)
                 recoveryPolicy.onUserPause()
+                outageFallback.stopTimer()
                 pendingRetryAction = null
                 resumeRecoveryAfterSuppression = false
                 readyPlayingSinceElapsedMs = 0L
@@ -667,6 +745,7 @@ class MupaPlaybackService : MediaLibraryService() {
                 if (active?.playWhenReady == true && isRecoveryPending()) resumeRecoveryAfterSuppression = true
                 MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.NONE)
                 recoveryPolicy.onUserPause()
+                outageFallback.stopTimer()
                 pendingRetryAction = null
                 readyPlayingSinceElapsedMs = 0L
                 stopStallWatchdog()
@@ -712,6 +791,7 @@ class MupaPlaybackService : MediaLibraryService() {
             (active as? ExoPlayer)?.let { updateAdaptiveWakeMode(it) }
             updateGlobalPlaybackActive(active)
             resumePosition.onTrackChanged()
+            outageFallback.onTrackChanged(byItself = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
             stallTrackId = mediaItem?.mediaId
             stallLastBufferedMs = -1L
             stallLastPositionMs = -1L
@@ -729,7 +809,10 @@ class MupaPlaybackService : MediaLibraryService() {
             ) {
                 recoveryPolicy.onUserManualPlayOrSkip(newMediaId)
             }
-            MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.NONE)
+            // Perpindahan ke lagu cadangan baru sampai ke sini sesudah pesannya terbit.
+            if (newMediaId != outageFallback.onDeviceId || !outageFallback.isActive) {
+                MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.NONE)
+            }
             if (active != null && active.playWhenReady) {
                 // Setelah galat, player diam di IDLE: loncat lagu dari headset/notifikasi hanya memindah indeks,
                 // jadi lagu tujuan harus disiapkan di sini agar benar-benar dimuat.
@@ -784,8 +867,10 @@ class MupaPlaybackService : MediaLibraryService() {
                     MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.WAITING_FOR_NETWORK)
                     pendingRetryAction = null
                     mainHandler.removeCallbacks(pendingRecoveryRunnable)
+                    outageFallback.onWaiting(isOffline = true)
                 }
                 is RecoveryAction.WaitForSignal -> {
+                    if (isNetworkFailure) outageFallback.onWaiting(isOffline = snap.health == NetworkHealth.OFFLINE)
                     val isRefused = refusedByteOffsets.containsKey(trackId) && !isNetworkFailure
                     MupaMediaSessionBridge.publishStreamIssue(
                         if (isRefused) MupaStreamIssue.RETRYING else MupaStreamIssue.WAITING_FOR_NETWORK,
@@ -1018,6 +1103,8 @@ class MupaPlaybackService : MediaLibraryService() {
 
     private fun resumeAwaitingTrackOnNetworkOnline() {
         mainHandler.post {
+            outageFallback.onNetworkRestored()
+            hidePhoneNotice()
             val active = mediaLibrarySession?.player ?: player ?: return@post
             val isSuppressed =
                 active.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
@@ -1549,6 +1636,12 @@ class MupaPlaybackService : MediaLibraryService() {
         }
         mediaLibrarySession = sessionBuilder.build()
         MupaMediaSessionBridge.attachSessionRefresher { refreshSessionCustomLayout() }
+        MupaMediaSessionBridge.onDeclineOfflineBackup = {
+            mainHandler.post {
+                hidePhoneNotice()
+                outageFallback.decline()
+            }
+        }
         MupaMediaSessionBridge.onRetryPlayback = { retryPlaybackFromUser() }
         val primaryMixDsp = customAudioProcessors.filterIsInstance<MupaMixDspProcessor>().firstOrNull()
         crossfadeEngine = MupaCrossfadeEngine(
@@ -1724,6 +1817,7 @@ class MupaPlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         isPlaybackActive = false
         mainHandler.removeCallbacksAndMessages(null)
+        releaseOutageWakeLock()
         streamPreloader?.cancel()
         streamPreloader = null
         sharedCacheDataSourceFactory = null
@@ -1732,6 +1826,7 @@ class MupaPlaybackService : MediaLibraryService() {
         MupaMediaSessionBridge.onApplyPlaybackParameters = null
         MupaMediaSessionBridge.attachSessionRefresher(null)
         MupaMediaSessionBridge.onRetryPlayback = null
+        MupaMediaSessionBridge.onDeclineOfflineBackup = null
         MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.NONE)
         mediaLibrarySession?.release()
         mediaLibrarySession = null
@@ -1765,7 +1860,7 @@ class MupaPlaybackService : MediaLibraryService() {
         }
 
         // v5.8.0 Smart Offline-First: prioritaskan berkas unduhan offline atau folder lokal (0 kuota, 0ms, bebas buffering!)
-        if (MupaHyperEngineConfig.preferOfflineWhenStreaming) {
+        if (MupaHyperEngineConfig.preferOfflineWhenStreaming || trackId == outageFallback.onDeviceId) {
             val offlineTarget = MupaMediaSessionBridge.resolveOfflineFilePath?.invoke(trackId, title, artist)
             if (!offlineTarget.isNullOrBlank()) {
                 when {
@@ -1897,6 +1992,7 @@ class MupaPlaybackService : MediaLibraryService() {
         const val ACTION_WIDGET_REPEAT = "com.xeno.mupa.action.WIDGET_REPEAT"
         private const val SESSION_ACTIVITY_REQUEST_CODE = 1001
         private const val STALL_POLL_INTERVAL_MS = 1_500L
+        private const val PHONE_NOTICE_MS = 12_000L
 
         private val COMMAND_TOGGLE_FAVORITE = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
         private val COMMAND_TOGGLE_SHUFFLE = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)

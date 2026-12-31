@@ -216,7 +216,39 @@ class MupaPlayerViewModel @Inject constructor(
     @Volatile
     private var isCleared: Boolean = false
 
+    /**
+     * Menyalin susunan antrean dari pemutar. Layanan bisa memindahkan atau menyisipkan lagu saat internet hilang,
+     * juga ketika layar aplikasi sudah ditutup.
+     */
+    private fun adoptControllerQueue(ctrl: MediaController) {
+        val count = ctrl.mediaItemCount
+        val state = _uiState.value
+        // Antrean kosong = belum dipulihkan; pemulihan membawa sumber dan urutan aslinya, lalu memanggil ini lagi.
+        if (count == 0 || state.queue.isEmpty()) return
+        MupaMediaSessionBridge.consumeQueueEditedByService()
+        val items = List(count) { ctrl.getMediaItemAt(it) }
+        val index = ctrl.currentMediaItemIndex.coerceIn(0, count - 1)
+        if (state.currentIndex == index && items.size == state.queue.size && items.indices.all { items[it].mediaId == state.queue[it].id }) return
+        val known = (offlineDownloadRepository.offlineTracks.value + state.queue).associateBy { it.id }
+        val queue = items.map { item ->
+            known[item.mediaId] ?: Track(
+                id = item.mediaId,
+                title = item.mediaMetadata.title?.toString().orEmpty(),
+                artistName = item.mediaMetadata.artist?.toString().orEmpty(),
+                albumTitle = item.mediaMetadata.albumTitle?.toString(),
+                artworkUrl = item.mediaMetadata.artworkUri?.toString(),
+                sourceType = if (item.mediaId.startsWith("content://")) AudioSourceType.LOCAL else AudioSourceType.STREAMING,
+            )
+        }
+        _uiState.update { it.copy(queue = queue, currentIndex = index, currentTrack = queue[index].withFavoriteStatus()) }
+    }
+
     private val playerListener = object : Player.Listener {
+        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+            if (reason != Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) return
+            if (MupaMediaSessionBridge.consumeQueueEditedByService()) mediaController?.let(::adoptControllerQueue)
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
                 _uiState.update { it.copy(isPlaying = true) }
@@ -688,6 +720,7 @@ class MupaPlayerViewModel @Inject constructor(
             }
             return
         }
+        adoptControllerQueue(controller)
         val playing = controller.isPlaying
         val buffering = controller.playbackState == Player.STATE_BUFFERING
         val pos = controller.currentPosition.coerceAtLeast(0L)
@@ -778,6 +811,7 @@ class MupaPlayerViewModel @Inject constructor(
                         withController { ctrl ->
                             ctrl.repeatMode = _uiState.value.repeatMode.toPlayerRepeatMode()
                             ctrl.shuffleModeEnabled = false
+                            adoptControllerQueue(ctrl)
                         }
                     }
                     // Ekstrak & pra-panas Ultra Dynamic segera untuk lagu yang dipulihkan + antrean berikutnya

@@ -590,6 +590,23 @@ internal fun LazyListScope.settingsLibraryDataAboutItems(
                     },
                 )
 
+                var keepsPlaying by remember {
+                    mutableStateOf(com.xeno.mupa.core.model.MupaHyperEngineConfig.keepsPlayingWithoutInternet)
+                }
+                MupaSettingRow(
+                    title = mupaTr("Musik Tetap Jalan Tanpa Internet", "Keep Music Playing Offline", "断网时继续播放"),
+                    subtitle = mupaTr(
+                        "Saat internet hilang, lanjutkan dengan lagu yang sudah ada di HP. Antreanmu tidak berubah isinya",
+                        "When the internet drops, continue with songs already on this phone. Your queue keeps all its songs",
+                        "网络中断时，继续播放本机已有的歌曲，队列中的歌曲不会丢失",
+                    ),
+                    checked = keepsPlaying,
+                    onCheckedChange = { enabled ->
+                        com.xeno.mupa.performance.FlagshipHyperEngine.setKeepsPlayingWithoutInternet(dsCtx, enabled)
+                        keepsPlaying = enabled
+                    },
+                )
+
                 val mobileDownloadChoice by com.xeno.mupa.data.offline.MobileDownloadPolicy.choice.collectAsStateWithLifecycle()
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),

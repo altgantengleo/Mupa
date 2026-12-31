@@ -18,6 +18,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.mupaTr
+import com.xeno.mupa.playback.MupaMediaSessionBridge
 import com.xeno.mupa.playback.MupaStreamIssue
 
 /** Pesan singkat kondisi stream; `null` bila tidak ada yang perlu dijelaskan ke pengguna. */
@@ -28,6 +29,11 @@ internal fun streamIssueText(issue: MupaStreamIssue): String? = when (issue) {
         id = "Menunggu jaringan…",
         en = "Waiting for network…",
         zh = "等待网络…",
+    )
+    MupaStreamIssue.PLAYING_FROM_PHONE -> mupaTr(
+        id = "Internet putus. Memutar lagu dari HP",
+        en = "No internet. Playing from this phone",
+        zh = "网络已断开，正在播放本机歌曲",
     )
     MupaStreamIssue.FAILED_NETWORK -> mupaTr(
         id = "Jaringan bermasalah",
@@ -51,6 +57,7 @@ internal fun MupaStreamIssueRow(
     onRetry: () -> Unit,
     maxLines: Int,
     modifier: Modifier = Modifier,
+    onDeclineBackup: () -> Unit = { MupaMediaSessionBridge.onDeclineOfflineBackup?.invoke() },
 ) {
     val message = playerState.errorMessage ?: streamIssueText(playerState.streamIssue) ?: return
     Row(
@@ -76,6 +83,13 @@ internal fun MupaStreamIssueRow(
                 colors = ButtonDefaults.textButtonColors(contentColor = MupaPalette.LogoCream),
             ) {
                 Text(text = streamRetryLabel(), style = MaterialTheme.typography.labelLarge)
+            }
+        } else if (playerState.streamIssue == MupaStreamIssue.PLAYING_FROM_PHONE) {
+            TextButton(
+                onClick = onDeclineBackup,
+                colors = ButtonDefaults.textButtonColors(contentColor = MupaPalette.LogoCream),
+            ) {
+                Text(text = mupaTr(id = "Batal", en = "Cancel", zh = "取消"), style = MaterialTheme.typography.labelLarge)
             }
         }
     }
