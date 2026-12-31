@@ -1,6 +1,9 @@
 package com.xeno.mupa.ui.screens.settings
 
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,14 +28,20 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -86,7 +95,10 @@ internal fun LabHeading(text: String, modifier: Modifier = Modifier, action: Str
     }
 }
 
-/** Slider yang isinya tumbuh dari [neutral], jadi naik dan turun dari titik normal langsung terlihat. */
+/**
+ * Slider yang isinya tumbuh dari [neutral], jadi naik dan turun dari titik normal langsung terlihat. Ketukan, preset, dan
+ * reset membuatnya meluncur ke nilai baru; selama ditarik ia menempel di jari.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LabSlider(
@@ -103,19 +115,30 @@ internal fun LabSlider(
     val interaction = remember { MutableInteractionSource() }
     val dragged by interaction.collectIsDraggedAsState()
     val pressed by interaction.collectIsPressedAsState()
-    val thickness by animateDpAsState(if (dragged || pressed) 10.dp else 6.dp, label = "labTrack")
+    val grip = animateFloatAsState(if (dragged || pressed) 1f else 0f, spring(0.6f, Spring.StiffnessMedium), label = "labGrip")
     val accent = MaterialTheme.colorScheme.primary
     val rail = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.13f)
     val span = range.endInclusive - range.start
     val current = value.coerceIn(range.start, range.endInclusive)
     val origin = (neutral - range.start) / span
+    val shown = animateFloatAsState(
+        targetValue = current,
+        animationSpec = if (dragged) spring(stiffness = Spring.StiffnessHigh) else spring(0.8f, Spring.StiffnessMediumLow),
+        visibilityThreshold = span / 2_000f,
+        label = "labValue",
+    )
+    var trackWidth by remember { mutableFloatStateOf(0f) }
+    val valueColor by animateColorAsState(
+        if (current == neutral) MaterialTheme.colorScheme.onSurfaceVariant else accent,
+        label = "labValueColor",
+    )
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
             Text(
                 valueText,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
-                color = if (current == neutral) MaterialTheme.colorScheme.onSurfaceVariant else accent,
+                color = valueColor,
             )
         }
         Slider(
@@ -138,13 +161,30 @@ internal fun LabSlider(
                     contentDescription = label
                     stateDescription = valueText
                 },
-            thumb = { Box(Modifier.size(22.dp).background(accent, CircleShape)) },
+            thumb = {
+                Box(
+                    Modifier
+                        .size(22.dp)
+                        .graphicsLayer {
+                            // Slider menaruh gagang di nilai akhir; selisihnya digeser balik supaya gagang ikut meluncur.
+                            translationX = (shown.value.coerceIn(range) - current) / span * trackWidth
+                            scaleX = 1f + 0.14f * grip.value
+                            scaleY = scaleX
+                        }
+                        .testTag("lab_thumb")
+                        .drawBehind {
+                            val held = grip.value.coerceIn(0f, 1f)
+                            drawCircle(accent.copy(alpha = 0.18f * held), size.minDimension / 2 + 8.dp.toPx() * held)
+                        }
+                        .background(accent, CircleShape),
+                )
+            },
             track = {
-                Canvas(Modifier.fillMaxWidth().height(22.dp)) {
-                    val h = thickness.toPx()
+                Canvas(Modifier.fillMaxWidth().height(22.dp).onSizeChanged { trackWidth = it.width.toFloat() }) {
+                    val h = (6f + 4f * grip.value).dp.toPx()
                     val top = (size.height - h) / 2
                     val round = CornerRadius(h / 2, h / 2)
-                    val at = (current - range.start) / span * size.width
+                    val at = (shown.value.coerceIn(range) - range.start) / span * size.width
                     val zero = origin * size.width
                     drawRoundRect(rail, Offset(0f, top), Size(size.width, h), round)
                     drawRoundRect(accent, Offset(min(at, zero), top), Size(max(at, zero) - min(at, zero), h), round)
