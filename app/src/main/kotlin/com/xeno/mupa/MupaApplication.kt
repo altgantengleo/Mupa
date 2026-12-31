@@ -68,6 +68,9 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
     @Inject
     lateinit var audioCache: dagger.Lazy<MupaAudioCache>
 
+    @Inject
+    lateinit var genreUpdater: dagger.Lazy<com.xeno.mupa.data.genre.GenreUpdater>
+
     val isLowRamDevice: Boolean
         get() {
             val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
@@ -134,6 +137,7 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
             } else {
                 null
             }
+            if (::genreUpdater.isInitialized) launch { genreUpdater.get().run() }
             if (::okHttpClient.isInitialized) {
                 val client = okHttpClient.get()
                 sharedOkHttpClient = client

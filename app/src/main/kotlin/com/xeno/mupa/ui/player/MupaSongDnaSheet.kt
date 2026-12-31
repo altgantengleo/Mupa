@@ -1,5 +1,25 @@
 package com.xeno.mupa.ui.player
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import com.xeno.mupa.core.model.GenreIndex
+import com.xeno.mupa.core.model.MupaTasteClassifier
+import com.xeno.mupa.core.model.MusicScene
+import com.xeno.mupa.data.genre.GenreStore
+import com.xeno.mupa.data.genre.localizedLabel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -248,6 +268,8 @@ fun MupaSongDnaSheet(
                 }
             }
 
+            GenreRow(track, accent)
+
             // Studio & Network Telemetry strip
             Column(
                 modifier = Modifier
@@ -336,6 +358,85 @@ fun MupaSongDnaSheet(
                 )
             }
         }
+    }
+}
+
+/** Genre lagu ini; ketuk untuk membetulkannya bagi seluruh lagu artisnya. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GenreRow(track: Track, accent: Color) {
+    val revision by GenreStore.revision.collectAsState()
+    val scene = remember(track.id, revision) { MupaTasteClassifier.classifyScene(track.title, track.artistName, track.albumTitle) }
+    val isPinned = remember(track.id, revision) { GenreIndex.isPinned(track.artistName) }
+    val scope = rememberCoroutineScope()
+    var isChoosing by remember(track.id) { mutableStateOf(false) }
+    fun choose(next: MusicScene?) {
+        isChoosing = false
+        scope.launch(Dispatchers.IO) { GenreStore.pin(track.artistName, next) }
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.035f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button) { isChoosing = !isChoosing }
+                .padding(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Genre", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = scene.localizedLabel,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = if (isChoosing) mupaTr("Tutup", "Close", "关闭") else mupaTr("Ubah", "Change", "更改"),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = accent,
+            )
+        }
+        if (isChoosing) {
+            Text(
+                text = mupaTr("Berlaku untuk semua lagu ${track.artistName}.", "Applies to every song by ${track.artistName}.", "适用于 ${track.artistName} 的所有歌曲。"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 14.dp),
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MusicScene.entries.filter { it != MusicScene.UNKNOWN }.forEach { option ->
+                    GenreChip(option.localizedLabel, isSelected = option == scene, accent) { choose(option) }
+                }
+                if (isPinned) GenreChip(mupaTr("Otomatis", "Automatic", "自动"), isSelected = false, accent) { choose(null) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GenreChip(label: String, isSelected: Boolean, accent: Color, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .padding(vertical = 4.dp)
+            .heightIn(min = 40.dp)
+            .clip(MupaRadii.Pill)
+            .background(if (isSelected) accent.copy(alpha = 0.18f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
+            .selectable(selected = isSelected, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = if (isSelected) accent else MaterialTheme.colorScheme.onSurface)
     }
 }
 

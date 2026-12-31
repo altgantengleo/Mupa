@@ -2,9 +2,11 @@ package com.xeno.mupa.data.brain
 
 import android.content.Context
 import com.xeno.mupa.core.model.MupaTasteClassifier
+import com.xeno.mupa.core.model.MusicScene
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.data.favorites.FavoritesRepository
 import com.xeno.mupa.data.stats.ListeningStatsRepository
+import com.xeno.mupa.data.stats.TasteProfileSnapshot
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +56,7 @@ class MupaBrainEngine @Inject constructor(
 
     private var state = MupaBrainState()
     private var initialized = false
+    private var syncedTaste: TasteProfileSnapshot? = null
     private var pendingSaveJob: Job? = null
     private var lastCountedArtist: Pair<String, Long>? = null
 
@@ -80,6 +83,7 @@ class MupaBrainEngine @Inject constructor(
                     state.backfilled = true
                     saveToDiskSnapshot(json.encodeToString(state))
                 }
+                syncGenresLocked()
                 initialized = true
                 publishDerivedFlowsLocked(System.currentTimeMillis())
             }
@@ -96,7 +100,7 @@ class MupaBrainEngine @Inject constructor(
         if (track.id.isBlank() || track.artistName.isBlank()) return
         ensureInitialized()
         val now = System.currentTimeMillis()
-        val sceneTag = MupaTasteClassifier.classifyScene(track.title, track.artistName, track.albumTitle).name
+        val sceneTag = genreTagOf(track)
         val signal = MupaBrainSignal(
             trackId = track.id,
             title = track.title,
@@ -113,6 +117,7 @@ class MupaBrainEngine @Inject constructor(
             if (counted) {
                 lastCountedArtist = signal.artistKey to now
             }
+            syncGenresLocked()
             publishDerivedFlowsLocked(now)
         }
         scheduleDebouncedSave()
@@ -123,7 +128,7 @@ class MupaBrainEngine @Inject constructor(
             if (track.id.isBlank() || track.artistName.isBlank()) return@launch
             ensureInitialized()
             val now = System.currentTimeMillis()
-            val sceneTag = MupaTasteClassifier.classifyScene(track.title, track.artistName, track.albumTitle).name
+            val sceneTag = genreTagOf(track)
             val signal = MupaBrainSignal(
                 trackId = track.id,
                 title = track.title,
@@ -179,10 +184,11 @@ class MupaBrainEngine @Inject constructor(
             MupaRankCandidate(
                 trackId = t.id,
                 artistDisplay = t.artistName,
-                genreTag = MupaTasteClassifier.classifyScene(t.title, t.artistName, t.albumTitle).name,
+                genreTag = genreTagOf(t),
             )
         }
         val order = mutex.withLock {
+            syncGenresLocked()
             MupaBrainRanker.rankIndices(state, candidates, surface, nowMs)
         }
         return order.map { tracks[it] }
@@ -193,6 +199,30 @@ class MupaBrainEngine @Inject constructor(
         return key.isNotBlank() && key in _hiddenArtists.value
     }
 
+    private fun genreTagOf(track: Track): String? =
+        MupaTasteClassifier.classifyScene(track.title, track.artistName, track.albumTitle)
+            .takeIf { it != MusicScene.UNKNOWN }?.name
+
+    /**
+     * Skor genre selalu diambil dari riwayat asli, jadi bisa turun lagi dan ikut benar begitu genre artis diketahui.
+     * Skor lama yang tersimpan (tak dikenal = pop, hanya bisa naik) ikut tergantikan di sini.
+     */
+    private fun syncGenresLocked() {
+        val taste = listeningStatsRepository.stats.value.tasteProfile
+        if (taste === syncedTaste || taste.genreAffinity.isEmpty()) return
+        syncedTaste = taste
+        state.genreAffinity.clear()
+        state.genreAffinity.putAll(taste.genreAffinity)
+        state.timeBuckets.clear()
+        taste.genreTimeBuckets.forEach { (slot, genres) -> state.timeBuckets[slot] = LinkedHashMap(genres) }
+        state.trackMeta.entries.forEach { entry ->
+            val meta = entry.value
+            val tag = MupaTasteClassifier.classifyScene(meta.title, meta.artistDisplay)
+                .takeIf { it != MusicScene.UNKNOWN }?.name?.lowercase()
+            if (tag != meta.genreTag) entry.setValue(meta.copy(genreTag = tag))
+        }
+    }
+
     private fun runInitialBackfillLocked() {
         val now = System.currentTimeMillis()
         val stats = listeningStatsRepository.stats.value
@@ -200,7 +230,7 @@ class MupaBrainEngine @Inject constructor(
         // Backfill dari recentlyPlayed (urut lama -> baru agar graf co-listening terbentuk natural)
         stats.recentlyPlayed.asReversed().forEachIndexed { idx, track ->
             val ts = now - (stats.recentlyPlayed.size - idx).toLong() * 240_000L
-            val sceneTag = MupaTasteClassifier.classifyScene(track.title, track.artistName, track.albumTitle).name
+            val sceneTag = genreTagOf(track)
             val sig = MupaBrainSignal(
                 trackId = track.id,
                 title = track.title,
@@ -215,7 +245,7 @@ class MupaBrainEngine @Inject constructor(
         }
         // Backfill dari favorit user (memberi floor 0.80 tanpa memalsukan play count berlebihan)
         favoritesRepository.favorites.value.take(40).forEach { track ->
-            val sceneTag = MupaTasteClassifier.classifyScene(track.title, track.artistName, track.albumTitle).name
+            val sceneTag = genreTagOf(track)
             val sig = MupaBrainSignal(
                 trackId = track.id,
                 title = track.title,

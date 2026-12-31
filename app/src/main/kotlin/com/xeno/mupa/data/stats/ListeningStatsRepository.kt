@@ -6,6 +6,9 @@ import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.MupaTasteClassifier
 import com.xeno.mupa.core.model.MupaTasteSignalHolder
 import com.xeno.mupa.core.model.MusicScene
+import com.xeno.mupa.data.brain.MupaTimeSlot
+import com.xeno.mupa.data.genre.GenreStore
+import com.xeno.mupa.data.genre.localizedLabel
 import com.xeno.mupa.core.model.Track
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -16,6 +19,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -24,6 +28,7 @@ import java.io.File
 import java.util.Calendar
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.pow
 
 @Serializable
 data class BackupPlayEventRecord(
@@ -89,6 +94,14 @@ data class TasteProfileSnapshot(
     val recencySeedTracks: List<Track> = emptyList(),
     val recencyTopArtistNames: List<String> = emptyList(),
     val heardTrackKeys: Set<String> = emptySet(),
+    /** Artis yang paling sering didengar belakangan ini di genre teratas. */
+    val topGenreArtists: List<String> = emptyList(),
+    /** Porsi 0..1 pendengaran yang genrenya diketahui. */
+    val knownGenreShare: Float = 0f,
+    /** Kesukaan 0..1 per genre (nama scene huruf kecil), relatif terhadap genre terkuat; genre lama memudar. */
+    val genreAffinity: Map<String, Double> = emptyMap(),
+    /** Berapa sering tiap genre didengar di tiap bagian hari ([com.xeno.mupa.data.brain.MupaTimeSlot]). */
+    val genreTimeBuckets: Map<String, Map<String, Double>> = emptyMap(),
 )
 
 @Serializable
@@ -106,6 +119,7 @@ private data class TasteNegativeSignals(
     val skippedTrackIds: List<String> = emptyList(),
     val skippedSceneCounts: Map<String, Int> = emptyMap(),
     val skippedArtistCounts: Map<String, Int> = emptyMap(),
+    val genreVersion: Int = 1,
 )
 
 /** Satu hari di Jurnal Musik, lagu paling sering diputar di depan. */
@@ -198,7 +212,10 @@ class ListeningStatsRepository @Inject constructor(
 
     init {
         ioScope.launch {
+            GenreStore.load(appContext)
             loadFromDisk()
+            // Genre artis baru diketahui: hitung ulang selera tanpa menyentuh riwayat.
+            GenreStore.revision.drop(1).collect { scheduleSnapshotAndPersistOnIo() }
         }
     }
 
@@ -232,6 +249,7 @@ class ListeningStatsRepository @Inject constructor(
                         skippedTrackIds = skippedTrackIds.toList(),
                         skippedSceneCounts = skippedSceneCounts.toMap(),
                         skippedArtistCounts = skippedArtistCounts.toMap(),
+                        genreVersion = GENRE_VERSION,
                     )
                 } else {
                     null
@@ -344,7 +362,9 @@ class ListeningStatsRepository @Inject constructor(
                     val oldest = skippedTrackIds.firstOrNull() ?: break
                     skippedTrackIds.remove(oldest)
                 }
-                skippedSceneCounts[scene.name] = ((skippedSceneCounts[scene.name] ?: 0) + 1).coerceAtMost(50)
+                if (scene != MusicScene.UNKNOWN) {
+                    skippedSceneCounts[scene.name] = ((skippedSceneCounts[scene.name] ?: 0) + 1).coerceAtMost(50)
+                }
                 if (primaryArtist.isNotEmpty()) {
                     skippedArtistCounts[primaryArtist] = ((skippedArtistCounts[primaryArtist] ?: 0) + 1).coerceAtMost(30)
                 }
@@ -464,7 +484,8 @@ class ListeningStatsRepository @Inject constructor(
                     skippedTrackIds.clear()
                     skippedTrackIds.addAll(parsedSig.skippedTrackIds.takeLast(60))
                     skippedSceneCounts.clear()
-                    skippedSceneCounts.putAll(parsedSig.skippedSceneCounts)
+                    // Hitungan lama memakai genre tebakan ("semua yang tak dikenal = pop"), jadi mulai dari awal.
+                    if (parsedSig.genreVersion >= GENRE_VERSION) skippedSceneCounts.putAll(parsedSig.skippedSceneCounts)
                     skippedArtistCounts.clear()
                     skippedArtistCounts.putAll(parsedSig.skippedArtistCounts)
                 }
@@ -708,6 +729,11 @@ class ListeningStatsRepository @Inject constructor(
 
         // Mupa v3.6.0: On-Device Taste Profile Engine (belajar genre, energi, suasana, & preferensi versi)
         val sceneScores = HashMap<MusicScene, Float>()
+        val sceneWeights = HashMap<String, Double>()
+        val sceneSlots = HashMap<String, HashMap<String, Double>>()
+        val sceneArtists = HashMap<MusicScene, HashMap<String, Double>>()
+        val genreNow = System.currentTimeMillis()
+        var unknownScore = 0f
         var variantCount = 0
         for (rec in records) {
             val scene = MupaTasteClassifier.classifyScene(rec.title, rec.artistName, rec.albumTitle)
@@ -718,7 +744,20 @@ class ListeningStatsRepository @Inject constructor(
                 rec.durationSec in 1..14 -> 0.25f
                 else -> 0.8f
             }
-            sceneScores[scene] = (sceneScores[scene] ?: 0f) + baseWeight
+            if (scene == MusicScene.UNKNOWN) {
+                unknownScore += baseWeight
+            } else {
+                sceneScores[scene] = (sceneScores[scene] ?: 0f) + baseWeight
+                val name = scene.name.lowercase()
+                val ageDays = (genreNow - rec.startedAtMs).coerceAtLeast(0L) / 86_400_000.0
+                val signal = genreSignal(rec.durationSec) * 0.5.pow(ageDays / GENRE_HALF_LIFE_DAYS)
+                sceneWeights[name] = (sceneWeights[name] ?: 0.0) + signal
+                sceneArtists.getOrPut(scene) { HashMap() }.merge(rec.artistName.trim(), signal, Double::plus)
+                if (rec.durationSec >= 25) {
+                    val slot = sceneSlots.getOrPut(MupaTimeSlot.fromTimestamp(rec.startedAtMs).name) { HashMap() }
+                    slot[name] = (slot[name] ?: 0.0) + 1.0
+                }
+            }
             val lowerT = rec.title.lowercase()
             if (lowerT.contains("slowed") || lowerT.contains("sped up") || lowerT.contains("hardtekk")) {
                 variantCount++
@@ -731,6 +770,8 @@ class ListeningStatsRepository @Inject constructor(
             sceneScores[sc] = (cur - skipCnt * 0.65f).coerceAtLeast(0.1f)
         }
         val totalSceneScore = sceneScores.values.sum().coerceAtLeast(0.01f)
+        val knownGenreShare = if (sceneScores.isEmpty()) 0f else totalSceneScore / (totalSceneScore + unknownScore)
+        val strongest = sceneWeights.values.maxOrNull()?.takeIf { it > 0.0 }
         val topGenres = sceneScores.entries
             .sortedByDescending { it.value }
             .take(5)
@@ -758,8 +799,8 @@ class ListeningStatsRepository @Inject constructor(
         val prefersSlowed = records.isNotEmpty() && (variantCount.toFloat() / records.size.toFloat()) >= 0.16f
         val tasteSignature = when {
             topGenres.isEmpty() -> "Penjelajah Lintas Genre"
-            topGenres.size >= 2 -> "${topGenres[0].scene.label.substringBefore(" &")} × ${topGenres[1].scene.label.substringBefore(" &")}"
-            else -> "Pecinta ${topGenres[0].scene.label}"
+            topGenres.size >= 2 -> "${topGenres[0].scene.localizedLabel} × ${topGenres[1].scene.localizedLabel}"
+            else -> "Pecinta ${topGenres[0].scene.localizedLabel}"
         }
         val sceneTags = buildList {
             topGenres.take(4).forEach { add(it.scene.tag) }
@@ -818,6 +859,14 @@ class ListeningStatsRepository @Inject constructor(
             recencySeedTracks = recencySeeds,
             recencyTopArtistNames = recencyTopArtists,
             heardTrackKeys = heardKeys,
+            topGenreArtists = topGenres.firstOrNull()?.let { sceneArtists[it.scene] }.orEmpty().entries
+                .filter { it.value > 0.0 && com.xeno.mupa.core.model.SmartQueueFilter.extractPrimaryArtist(it.key) !in avoidArtists }
+                .sortedByDescending { it.value }
+                .take(6)
+                .map { it.key },
+            knownGenreShare = knownGenreShare,
+            genreAffinity = strongest?.let { top -> sceneWeights.mapValues { (it.value / top).coerceIn(0.0, 1.0) } }.orEmpty(),
+            genreTimeBuckets = sceneSlots,
         )
 
         // Sinkronkan sinyal ringan ke MupaTasteSignalHolder untuk Search Engine 2.0 tie-breaker
@@ -924,5 +973,15 @@ class ListeningStatsRepository @Inject constructor(
     private companion object {
         const val MAX_EVENTS = 2500
         const val SNAPSHOT_DEBOUNCE_MS = 450L
+        const val GENRE_VERSION = 2
+        const val GENRE_HALF_LIFE_DAYS = 21.0
     }
+}
+
+/** Lagu yang didengar sampai jauh menguatkan genrenya, lagu yang cepat dilewati melemahkannya. */
+internal fun genreSignal(listenedSeconds: Int): Double = when {
+    listenedSeconds >= 90 -> 3.0
+    listenedSeconds >= 25 -> 1.0
+    listenedSeconds in 1..14 -> -1.5
+    else -> 0.0
 }

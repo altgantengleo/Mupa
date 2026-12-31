@@ -9,6 +9,8 @@ import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Playlist
 import com.xeno.mupa.core.model.RecommendationQualityFilter
 import com.xeno.mupa.core.model.ShelfComposer
+import com.xeno.mupa.core.model.MupaTasteClassifier
+import com.xeno.mupa.core.model.MusicScene
 import com.xeno.mupa.core.model.SmartQueueFilter
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.data.fake.FakeArtistRepository
@@ -222,6 +224,58 @@ class StreamingMusicSource @Inject constructor(
     ): Result<DynamicHomeBundle> = when (source) {
         AudioSourceType.LOCAL -> buildLocalHomeShelves().map { DynamicHomeBundle(it) }
         AudioSourceType.STREAMING -> getStreamingHomeWithSwr(seedArtistIds, moodId, refreshNonce, forceRefresh)
+    }
+
+    /**
+     * Lagu untuk rak "Sesuai Seleramu": dari artis yang benar-benar didengar di genre itu dan artis terkaitnya,
+     * bukan dari pencarian kata genre yang mengembalikan lagu umum.
+     */
+    suspend fun getTracksForTaste(scene: MusicScene, artistNames: List<String>, limit: Int = 14): List<Track> {
+        val (own, related) = songsAround(artistNames, ownPerArtist = 8)
+        val candidates = (related + own).filter {
+            val found = MupaTasteClassifier.classifyScene(it.title, it.artistName, it.albumTitle)
+            found == scene || found == MusicScene.UNKNOWN
+        }
+        return curated(candidates, limit, freshRatio = 0.70f)
+    }
+
+    /** Lagu yang belum pernah didengar, dari artis yang mirip dengan [artistNames] dan sedikit dari mereka sendiri. */
+    suspend fun getFreshTracksAround(artistNames: List<String>): List<Track> {
+        val (own, related) = songsAround(artistNames, ownPerArtist = 6)
+        val heard = listeningStatsRepository.stats.value.tasteProfile.heardTrackKeys
+        val unheard = (related + own).filter { SmartQueueFilter.canonicalTrackKey(it) !in heard }
+        return curated(unheard, limit = 24, freshRatio = 1f)
+    }
+
+    /** Lagu teratas dari tiga artis pertama, dan dari artis yang mirip dengan mereka. */
+    private suspend fun songsAround(artistNames: List<String>, ownPerArtist: Int): Pair<List<Track>, List<Track>> = coroutineScope {
+        val seeds = artistNames.take(3).map { Artist(id = "rec_${it.lowercase().hashCode()}", name = it) }
+        if (seeds.isEmpty()) return@coroutineScope emptyList<Track>() to emptyList()
+        suspend fun songsOf(artist: Artist, count: Int) = withTimeoutOrNull(4_000L) {
+            catalogAggregator.getOfficialTopTracksForArtist(artist.id, artist.name, limit = count)
+        }.orEmpty()
+
+        val own = seeds.map { async(Dispatchers.IO) { songsOf(it, ownPerArtist) } }
+        val related = async(Dispatchers.IO) {
+            withTimeoutOrNull(4_000L) { catalogAggregator.getRelatedArtistsForSeeds(seeds, limit = 6) }.orEmpty()
+                .map { async(Dispatchers.IO) { songsOf(it, 4) } }
+                .awaitAll()
+                .flatten()
+        }
+        own.awaitAll().flatten() to related.await()
+    }
+
+    private fun curated(candidates: List<Track>, limit: Int, freshRatio: Float): List<Track> {
+        val taste = listeningStatsRepository.stats.value.tasteProfile
+        return MupaHomeTasteEngine.curateShelf(
+            candidates = RecommendationQualityFilter.filterTracks(candidates),
+            skippedTrackIds = taste.skippedTrackIds,
+            avoidArtistNamesLower = taste.avoidArtistNamesLower,
+            heardTrackKeys = taste.heardTrackKeys,
+            maxPerArtist = 2,
+            limit = limit,
+            freshRatio = freshRatio,
+        ).onEach { cachedStreamingCollection[it.id] = it }
     }
 
     private suspend fun getStreamingHomeWithSwr(
@@ -613,7 +667,9 @@ class StreamingMusicSource @Inject constructor(
 
         val becauseAllTracks = becauseShelvesData.flatMap { it.second }
         val combinedHeroCandidates = if (moodId == "for_you") {
-            becauseAllTracks.take(6) + seedPool.take(6) + relatedPool.take(6) + lbTracks.take(4) + chartPool
+            // Tangga lagu global hanya mengisi mix pendengar yang riwayatnya masih kosong.
+            becauseAllTracks.take(6) + seedPool.take(6) + relatedPool.take(6) + lbTracks.take(4) +
+                if (heardKeys.size < MIN_HEARD_FOR_PERSONAL_MIX) chartPool else emptyList()
         } else {
             moodPool + seedPool + chartPool + relatedPool
         }
@@ -753,5 +809,9 @@ class StreamingMusicSource @Inject constructor(
                 relatedArtists = relatedArtists,
             ),
         )
+    }
+
+    private companion object {
+        const val MIN_HEARD_FOR_PERSONAL_MIX = 10
     }
 }

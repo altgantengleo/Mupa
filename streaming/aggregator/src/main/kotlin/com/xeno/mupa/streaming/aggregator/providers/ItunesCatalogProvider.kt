@@ -2,6 +2,7 @@ package com.xeno.mupa.streaming.aggregator.providers
 
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.CatalogSongGenre
 import com.xeno.mupa.core.model.MupaSearchRegionConfig
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.api.CatalogProvider
@@ -208,6 +209,14 @@ class ItunesCatalogProvider(
             )
         }
 
+    /** Lagu dan genre satu artis. Satu permintaan per artis; hasilnya disimpan pemanggil. */
+    suspend fun fetchArtistSongGenres(artistName: String): Result<List<CatalogSongGenre>> =
+        withContext(Dispatchers.IO) {
+            val encoded = URLEncoder.encode(artistName.trim(), "UTF-8")
+            fetchJson("$baseUrl/search?term=$encoded&attribute=artistTerm&country=$countryCode&media=music&entity=song&limit=25")
+                .mapCatching(::parseSongGenres)
+        }
+
     private suspend fun fetchJson(url: String): Result<String> {
         val hl = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion.hl
         val req = Request.Builder()
@@ -273,6 +282,17 @@ class ItunesCatalogProvider(
             }.distinctBy { it.id }.take(limit)
             return Result.success(tracks)
         }
+
+        fun parseSongGenres(rawJson: String): List<CatalogSongGenre> =
+            json.parseToJsonElement(rawJson).jsonObject["results"]?.asArr().orEmpty().mapNotNull { item ->
+                val obj = item.asObj() ?: return@mapNotNull null
+                CatalogSongGenre(
+                    title = obj["trackName"]?.asStr() ?: return@mapNotNull null,
+                    artistId = obj["artistId"]?.asStr() ?: return@mapNotNull null,
+                    artistName = obj["artistName"]?.asStr() ?: return@mapNotNull null,
+                    genreName = obj["primaryGenreName"]?.asStr(),
+                )
+            }
 
         fun parseArtistsFromTracksResponse(rawJson: String, limit: Int = 20): Result<List<Artist>> {
             val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }
