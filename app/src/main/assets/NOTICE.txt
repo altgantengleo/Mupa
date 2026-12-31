@@ -46,12 +46,24 @@ the following open-source libraries, datasets, fonts, and references:
    Algorithmic reference for Overlap-Save FFT & FaceBsp lookup:
    mrdimas/hrtf (MIT License) — https://github.com/mrdimas/hrtf
 
-8. Open-Source UI/UX & Engineering Inspirations
-   Mupa's Android client design and several progressive blur, marquee, and
-   memory-lifecycle patterns draw inspiration from open-source community music
-   players including Mochy Music and YouLyPlus lyrics standards.
+8. Mochy Music (code ported or adapted from)
+   Copyright (C) realidkroo and Mochy Music contributors
+   License: GNU General Public License v3.0 (GPL-3.0)
+   https://github.com/realidkroo/mochy-music
+   Mochy Music is itself based on ViviMusic (https://github.com/vivizzz007/vivi-music)
+   and Metrolist (https://github.com/MetrolistGroup/Metrolist).
+   Modified for Mupa in 2026. Parts of these Mupa files derive from Mochy Music:
+   - core/designsystem/.../component/MupaLiquidGlassEngine.kt
+     (separable variable-radius progressive blur, MupaMochyProgressiveBlurApi33)
+   - playback/.../fx/MupaReverbStage.kt and MupaAudioFxModels.kt
+     (Freeverb-style reverb stage, its parameters and presets)
+   Several other UI and playback patterns (marquee, lyrics timing, refresh-rate voting,
+   landscape player, sleep timer) are inspired by Mochy Music, as noted in the source.
 
-9. JUnit 4 (test-only) & Robolectric (test-only)
+9. Open-Source UI/UX & Engineering Inspirations
+   YouLyPlus lyrics standards and other open-source community music players.
+
+10. JUnit 4 (test-only) & Robolectric (test-only)
    License: Eclipse Public License 1.0 (EPL-1.0) & MIT License
    https://junit.org/junit4/
    https://robolectric.org/

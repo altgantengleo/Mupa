@@ -13,6 +13,9 @@ import kotlin.math.roundToInt
  * - Pre-delay ring buffer (0..80 ms) & 1-pole bass low-cut (10..600 Hz) agar kick drum tetap bersih & kering.
  * - Anti-denormal (1e-18f) + per-sample smoothing bebas bunyi zipper saat slider digeser.
  * - Mendeteksi ekor hening secara presisi sehingga DSP bisa kembali ke 0% CPU zero-copy bypass.
+ *
+ * Sebagian diadaptasi dari Mochy Music (GPL-3.0), (C) realidkroo dan kontributor Mochy Music:
+ * https://github.com/realidkroo/mochy-music (lihat NOTICE).
  */
 internal class MupaReverbStage {
 
