@@ -133,6 +133,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaSpacing
 import com.xeno.mupa.core.designsystem.theme.UltraDynamicPalette
 import com.xeno.mupa.core.designsystem.theme.UltraDynamicPaletteCache
 import com.xeno.mupa.core.designsystem.theme.mupaText
+import com.xeno.mupa.data.genre.localizedLabel
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.domain.ArtistRepository
 import com.xeno.mupa.core.domain.MusicSource
@@ -155,6 +156,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -335,7 +337,11 @@ data class HomeUiState(
     val userPlaylists: List<com.xeno.mupa.data.playlists.MupaUserPlaylist> = emptyList(),
     val spotifyRecentlyPlayed: List<Track> = emptyList(),
     val spotifyTopTracks: List<Track> = emptyList(),
-    val dailyMixes: List<com.xeno.mupa.data.brain.MupaDailyMixCluster> = emptyList(),
+    val dailyMixes: List<com.xeno.mupa.data.mix.DailyMix> = emptyList(),
+    /** Id mix yang sedang disegarkan. */
+    val refreshingMixId: String? = null,
+    /** Lagu di antrean unduhan. */
+    val downloads: Map<String, com.xeno.mupa.data.offline.DownloadStatus> = emptyMap(),
 )
 
 /**
@@ -377,6 +383,7 @@ class HomeViewModel @Inject constructor(
     private val userPlaylistStore: com.xeno.mupa.data.playlists.UserPlaylistStore,
     private val spotifyPersonalRepository: com.xeno.mupa.data.spotify.MupaSpotifyPersonalRepository,
     private val brainEngine: com.xeno.mupa.data.brain.MupaBrainEngine,
+    private val dailyMixRepository: com.xeno.mupa.data.mix.DailyMixRepository,
 ) : ViewModel() {
 
     private val initialSlot = Calendar.getInstance().get(Calendar.HOUR_OF_DAY) / 3
@@ -391,6 +398,15 @@ class HomeViewModel @Inject constructor(
         ),
     )
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+
+    private val today = MutableStateFlow(java.time.LocalDate.now())
+
+    /** Kartu "Hari ini, dulu"; null bila tidak ada kenangan atau sudah ditutup hari ini. */
+    val dayMemory: StateFlow<com.xeno.mupa.data.stats.DayMemory?> =
+        combine(listeningStatsRepository.stats, today, com.xeno.mupa.data.stats.DayMemoryCardPrefs.hiddenDay) { stats, day, hidden ->
+            if (hidden == day.toEpochDay()) null else com.xeno.mupa.data.stats.findDayMemory(stats.days, day)
+        }.flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000L), null)
 
     private var latestSeeds: Set<String> = emptySet()
     private var latestSource: AudioSourceType = AudioSourceType.STREAMING
@@ -420,9 +436,15 @@ class HomeViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             brainEngine.ensureInitialized()
-            brainEngine.dailyMixes.collect { mixes ->
-                _uiState.update { it.copy(dailyMixes = mixes) }
-            }
+            combine(dailyMixRepository.mixes, dailyMixRepository.refreshing) { mixes, refreshing -> mixes to refreshing }
+                .collect { (mixes, refreshing) -> _uiState.update { it.copy(dailyMixes = mixes, refreshingMixId = refreshing) } }
+        }
+        viewModelScope.launch {
+            // Persentase tiap lagu berubah terus; Beranda hanya perlu tahu lagu mana dan statusnya.
+            offlineDownloadRepository.activeDownloads
+                .map { items -> items.associate { it.track.id to it.status } }
+                .distinctUntilChanged()
+                .collect { downloads -> _uiState.update { it.copy(downloads = downloads) } }
         }
         viewModelScope.launch {
             combine(
@@ -891,6 +913,27 @@ class HomeViewModel @Inject constructor(
         )
     }
 
+    fun onHomeShown() {
+        dailyMixRepository.onHomeShown()
+        today.value = java.time.LocalDate.now()
+    }
+
+    val listeningStats: StateFlow<ListeningStatsSnapshot> = listeningStatsRepository.stats
+
+    fun onMixOpened(id: String) = dailyMixRepository.onOpened(id)
+
+    fun onMixClosed() = dailyMixRepository.onClosed()
+
+    fun refreshMix(id: String) = dailyMixRepository.refresh(id)
+
+    fun saveMix(name: String, tracks: List<Track>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            userPlaylistStore.createPlaylistWithTracks(name, AudioSourceType.STREAMING, tracks)
+        }
+    }
+
+    fun downloadTracks(tracks: List<Track>) = offlineDownloadRepository.downloadTracks(tracks)
+
     fun toggleFavoriteTrack(track: Track) {
         favoritesRepository.toggleFavorite(track)
     }
@@ -985,12 +1028,16 @@ class HomeViewModel @Inject constructor(
                         hero.copy(tracks = rerankedHero.ifEmpty { hero.tracks })
                     }
                     // Mupa v3.6.0: Rak adaptif berbasis Taste Profile on-device ("Sesuai Seleramu · [Top Genre]")
-                    val topTaste = listeningStatsRepository.stats.value.tasteProfile.topGenres.firstOrNull()
+                    val taste = listeningStatsRepository.stats.value.tasteProfile
+                    val topTaste = taste.topGenres.firstOrNull()
                     val tasteShelf = if (source == AudioSourceType.STREAMING && topTaste != null && mood == HomeMood.FOR_YOU) {
                         val tasteTracks = runCatching {
-                            val rawTaste = musicSource.searchTracks(topTaste.scene.searchQuery, AudioSourceType.STREAMING)
-                                .getOrDefault(emptyList())
-                                .take(18)
+                            val shownElsewhere = raw.flatMapTo(HashSet()) { shelf -> shelf.tracks.map { it.id } }
+                            val rawTaste = if (musicSource is StreamingMusicSource) {
+                                musicSource.getTracksForTaste(topTaste.scene, taste.topGenreArtists).filterNot { it.id in shownElsewhere }
+                            } else {
+                                musicSource.searchTracks(topTaste.scene.searchQuery, AudioSourceType.STREAMING).getOrDefault(emptyList())
+                            }
                             brainEngine.rerankTracks(
                                 tracks = rawTaste,
                                 surface = com.xeno.mupa.data.brain.MupaBrainSurface.DISCOVER,
@@ -1000,9 +1047,9 @@ class HomeViewModel @Inject constructor(
                             Playlist(
                                 id = "shelf_taste_${topTaste.scene.name.lowercase()}",
                                 title = mupaText(
-                                    id = "Sesuai Seleramu · ${topTaste.scene.label}",
-                                    en = "Your Taste · ${topTaste.scene.label}",
-                                    zh = "符合口味 · ${topTaste.scene.label}",
+                                    id = "Sesuai Seleramu · ${topTaste.scene.localizedLabel}",
+                                    en = "Your Taste · ${topTaste.scene.localizedLabel}",
+                                    zh = "符合口味 · ${topTaste.scene.localizedLabel}",
                                 ),
                                 subtitle = mupaText(
                                     id = "${topTaste.scene.tag} (${topTaste.percentage}% di DNA seleramu)",

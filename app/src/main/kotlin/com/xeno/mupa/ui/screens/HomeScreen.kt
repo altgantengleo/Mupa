@@ -94,6 +94,7 @@ import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -147,6 +148,8 @@ import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Playlist
+import com.xeno.mupa.data.stats.DayMemory
+import androidx.compose.runtime.withFrameNanos
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
 import com.xeno.mupa.data.local.LocalLibraryRepository
@@ -154,6 +157,11 @@ import com.xeno.mupa.data.offline.OfflineDownloadRepository
 import com.xeno.mupa.data.stats.ListeningStatsRepository
 import com.xeno.mupa.data.streaming.StreamingMusicSource
 import com.xeno.mupa.performance.NetworkConnectivityMonitor
+import com.xeno.mupa.ui.mix.DailyMixActions
+import com.xeno.mupa.ui.mix.DailyMixCard
+import com.xeno.mupa.ui.mix.BehindDailyMix
+import com.xeno.mupa.ui.mix.DailyMixPage
+import com.xeno.mupa.ui.mix.rememberDailyMixPageState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -209,8 +217,33 @@ fun HomeScreen(
     isDeviceOffline: Boolean = false,
     pagePalettes: Map<String, UltraDynamicPalette> = emptyMap(),
     scrollToTopSignal: Int = 0,
+    onRefreshMix: (String) -> Unit = {},
+    onSaveMix: (String, List<Track>) -> Unit = { _, _ -> },
+    onDownloadTracks: (List<Track>) -> Unit = {},
+    onMixOpened: (String) -> Unit = {},
+    onMixClosed: () -> Unit = {},
+    isPlayerOpen: () -> Boolean = { false },
+    isPlayingNow: Boolean = false,
+    onPause: () -> Unit = {},
+    dayMemory: DayMemory? = null,
+    onOpenDayMemory: (DayMemory) -> Unit = {},
+    onHideDayMemory: () -> Unit = {},
+    opensFirstMix: Boolean = false,
+    onFirstMixOpened: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val mixPage = rememberDailyMixPageState()
+    val isShowingNowPlaying = isPlayingNow && continueTrack != null
+    val firstMix = uiState.dailyMixes.firstOrNull()
+    LaunchedEffect(opensFirstMix, firstMix != null) {
+        if (opensFirstMix && firstMix != null) {
+            // Ukuran layar baru diketahui setelah frame pertama.
+            withFrameNanos { }
+            withFrameNanos { }
+            mixPage.open(firstMix)
+            onFirstMixOpened()
+        }
+    }
     val topInset = contentPadding.calculateTopPadding()
     val bottomInset = contentPadding.calculateBottomPadding()
     val listState = rememberLazyListState()
@@ -530,7 +563,17 @@ fun HomeScreen(
             }
         }
     }
+    var handledTopSignal by remember { mutableIntStateOf(scrollToTopSignal) }
     LaunchedEffect(scrollToTopSignal) {
+        if (scrollToTopSignal != handledTopSignal) {
+            handledTopSignal = scrollToTopSignal
+            // Ketuk Beranda saat mix terbuka: tutup mix dulu, posisi Beranda dibiarkan.
+            if (mixPage.isOpen) {
+                val open = uiState.dailyMixes.firstOrNull { it.id == mixPage.shownId }
+                mixPage.close(open, open?.tracks.orEmpty())
+                return@LaunchedEffect
+            }
+        }
         if (scrollToTopSignal > 0 && (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)) {
             listState.mupaSmoothScrollToTop()
         }
@@ -552,7 +595,7 @@ fun HomeScreen(
 
     val appLanguage = LocalMupaLanguage.current
     val localizedGreeting = localizeHomeGreeting(uiState.greeting)
-    val heroPages = remember(uiState.mixHero, uiState.shelves, uiState.recentlyPlayedTracks, continueTrack, continueQueue, continueIndex, stripArtistName, appLanguage) {
+    val heroPages = remember(uiState.mixHero, uiState.shelves, uiState.recentlyPlayedTracks, continueTrack, continueQueue, continueIndex, stripArtistName, appLanguage, isShowingNowPlaying) {
         // Hero Beranda menampilkan HANYA lagu terakhir yang diputar (bukan Mix Mupa) sesuai arahan user.
         // Bila belum ada lagu yang diputar pada sesi ini, fallback ke lagu pertama yang tersedia agar Hero tetap rapi.
         val fallbackPool = uiState.mixHero?.tracks?.takeIf { it.isNotEmpty() }
@@ -580,13 +623,17 @@ fun HomeScreen(
                     id = "hero_last_played_${targetTrack.id}",
                     trackId = targetTrack.id,
                     kind = HomeHeroKind.CONTINUE_LISTENING,
-                    kicker = if (continueTrack != null) {
+                    kicker = if (isShowingNowPlaying) {
+                        mupaText(id = "SEDANG DIPUTAR", en = "NOW PLAYING", zh = "正在播放")
+                    } else if (continueTrack != null) {
                         mupaText(id = "TERAKHIR DIPUTAR", en = "LAST PLAYED", zh = "最近播放")
                     } else {
                         mupaText(id = "SIAP DIPUTAR", en = "READY TO PLAY", zh = "随时可播")
                     },
                     title = display.title,
-                    subtitle = if (continueTrack != null) {
+                    subtitle = if (isShowingNowPlaying) {
+                        display.subtitle
+                    } else if (continueTrack != null) {
                         mupaText(
                             id = "Lanjutkan mendengarkan · ${display.subtitle}",
                             en = "Continue listening · ${display.subtitle}",
@@ -684,6 +731,7 @@ fun HomeScreen(
                 onRefresh = { if (!uiState.isRefreshing) onRefreshRecommendations() },
             ),
     ) {
+        BehindDailyMix(mixPage) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -716,6 +764,8 @@ fun HomeScreen(
                                 onSwitchSource = onToggleSource,
                                 onPlayPage = { page -> onPlayTrack(page.tracks, page.initialTrackIndex) },
                                 onReshuffleMix = onReshuffleMix,
+                                isPlayingNow = isShowingNowPlaying,
+                                onPause = onPause,
                             )
                         }
                     } else {
@@ -864,6 +914,8 @@ fun HomeScreen(
                                 onSwitchSource = onToggleSource,
                                 onPlayPage = { page -> onPlayTrack(page.tracks, page.initialTrackIndex) },
                                 onReshuffleMix = onReshuffleMix,
+                                isPlayingNow = isShowingNowPlaying,
+                                onPause = onPause,
                             )
                         }
                     } else {
@@ -969,6 +1021,20 @@ fun HomeScreen(
                                 modifier = Modifier
                                     .padding(horizontal = MupaSpacing.ScreenHorizontal)
                                     .graphicsLayer { translationX = moodGlidePx.value },
+                            )
+                        }
+                    }
+
+                    if (dayMemory != null) {
+                        item(key = "home_day_memory", contentType = "day_memory") {
+                            HomeDayMemoryCard(
+                                memory = dayMemory,
+                                stripArtistName = stripArtistName,
+                                onOpen = { onOpenDayMemory(dayMemory) },
+                                onHide = onHideDayMemory,
+                                modifier = Modifier
+                                    .animateItem()
+                                    .padding(horizontal = MupaSpacing.ScreenHorizontal),
                             )
                         }
                     }
@@ -1116,19 +1182,6 @@ fun HomeScreen(
                     // Mupa v6.1.0: Daily Mix otomatis 100% on-device dengan kartu Kolase Mozaik 2×2 & aksen warna
                     if (uiState.activeSource == AudioSourceType.STREAMING && uiState.dailyMixes.isNotEmpty()) {
                         item(key = "home_mupa_daily_mixes", contentType = "daily_mix_row") {
-                            val allKnownTracks = remember(
-                                uiState.recentlyPlayedTracks,
-                                uiState.onRepeatTracks,
-                                uiState.shelves,
-                                uiState.mixHero,
-                            ) {
-                                buildList {
-                                    addAll(uiState.recentlyPlayedTracks)
-                                    addAll(uiState.onRepeatTracks)
-                                    uiState.mixHero?.tracks?.let { addAll(it) }
-                                    uiState.shelves.forEach { addAll(it.tracks) }
-                                }.associateBy { it.id }
-                            }
                             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 MupaSectionHeader(
                                     title = mupaTr(id = "Daily Mix Untukmu", en = "Daily Mix for You", zh = "每日推荐混音"),
@@ -1155,17 +1208,12 @@ fun HomeScreen(
                                                 .animateItem(placementSpec = MupaMotion.spatialDefaultSpring())
                                                 .mupaHorizontalShelfItemMotion(dailyMixRowState, mix.id),
                                         ) {
-                                            HomeDailyMixMosaicCard(
+                                            DailyMixCard(
                                                 index = mixIdx,
                                                 mix = mix,
-                                                onClick = {
-                                                    val seedTracks = mix.seedTrackIds.mapNotNull { allKnownTracks[it] }
-                                                    when {
-                                                        seedTracks.size >= 2 -> onPlayTrack(seedTracks, 0)
-                                                        seedTracks.size == 1 && onPlaySingleRadio != null -> onPlaySingleRadio(seedTracks.first())
-                                                        seedTracks.size == 1 -> onPlayTrack(seedTracks, 0)
-                                                    }
-                                                },
+                                                page = mixPage,
+                                                onOpen = { mixPage.open(mix) },
+                                                onPlay = { onPlayTrack(mix.tracks, 0) },
                                             )
                                         }
                                     }
@@ -1499,6 +1547,8 @@ fun HomeScreen(
             }
         }
 
+        }
+
         PullToRefreshDefaults.Indicator(
             state = pullState,
             isRefreshing = uiState.isRefreshing,
@@ -1507,6 +1557,30 @@ fun HomeScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = topInset),
+        )
+
+        DailyMixPage(
+            page = mixPage,
+            mixes = uiState.dailyMixes,
+            refreshingId = uiState.refreshingMixId,
+            offlineTrackIds = uiState.offlineTrackIds,
+            downloads = uiState.downloads,
+            isOffline = uiState.isOffline || isDeviceOffline,
+            playingTrackId = continueTrack?.id,
+            stripArtistName = stripArtistName,
+            contentPadding = contentPadding,
+            isPlayerOpen = isPlayerOpen,
+            actions = DailyMixActions(
+                onPlay = onPlayTrack,
+                onRefresh = onRefreshMix,
+                onSave = onSaveMix,
+                onDownload = onDownloadTracks,
+                onMore = { contextTrack = it },
+                onPlayNext = onPlayNext,
+                onAddToQueue = onAddToQueue,
+                onOpened = onMixOpened,
+                onClosed = onMixClosed,
+            ),
         )
     }
 }

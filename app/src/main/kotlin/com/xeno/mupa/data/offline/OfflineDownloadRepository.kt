@@ -252,6 +252,8 @@ class OfflineDownloadRepository @Inject constructor(
             }
         }
         MobileDownloadPolicy.load(appContext)
+        com.xeno.mupa.data.stats.DayMemoryCardPrefs.load(appContext)
+        com.xeno.mupa.ui.player.LyricsScreenAwake.load(appContext)
         ioScope.launch {
             MobileDownloadPolicy.choice.collect { choice ->
                 if (choice == MobileDownloadChoice.USE_MOBILE) {

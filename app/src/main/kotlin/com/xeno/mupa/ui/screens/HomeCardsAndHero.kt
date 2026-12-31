@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
@@ -255,170 +256,6 @@ internal fun HomeQuickAccessGrid(
 }
 
 @Composable
-internal fun HomeDailyMixMosaicCard(
-    index: Int,
-    mix: com.xeno.mupa.data.brain.MupaDailyMixCluster,
-    onClick: () -> Unit,
-) {
-    val accentPalette = remember(index) {
-        when (index % 4) {
-            0 -> Color(0xFF1DB954) to Color(0xFF0A2E1A) // Emerald
-            1 -> Color(0xFF3B82F6) to Color(0xFF0D2042) // Sapphire
-            2 -> Color(0xFFA855F7) to Color(0xFF281040) // Violet
-            else -> Color(0xFFF59E0B) to Color(0xFF3A2306) // Amber
-        }
-    }
-    val (accent, deepTint) = accentPalette
-    val arts = mix.coverArtworkUrls
-    val cardShape = MupaAppleCleanTokens.ShelfArtworkShape
-
-    Box(
-        modifier = Modifier
-            .width(168.dp)
-            .height(206.dp)
-            .clip(cardShape)
-            .background(deepTint)
-            .clickable(onClick = onClick),
-    ) {
-        // 2x2 Mosaic Cover Collage (atau 2-split / 1-cover fallback)
-        when {
-            arts.size >= 4 -> {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        HomeMosaicTile(arts[0], Modifier.weight(1f).fillMaxSize())
-                        HomeMosaicTile(arts[1], Modifier.weight(1f).fillMaxSize())
-                    }
-                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        HomeMosaicTile(arts[2], Modifier.weight(1f).fillMaxSize())
-                        HomeMosaicTile(arts[3], Modifier.weight(1f).fillMaxSize())
-                    }
-                }
-            }
-            arts.size >= 2 -> {
-                Row(modifier = Modifier.fillMaxSize()) {
-                    HomeMosaicTile(arts[0], Modifier.weight(1f).fillMaxSize())
-                    HomeMosaicTile(arts[1], Modifier.weight(1f).fillMaxSize())
-                }
-            }
-            else -> {
-                HomeMosaicTile(arts.firstOrNull(), Modifier.fillMaxSize())
-            }
-        }
-
-        // Gradient editorial scrim dengan sentuhan warna jewel-tone
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color.Black.copy(alpha = 0.28f),
-                            0.42f to deepTint.copy(alpha = 0.25f),
-                            0.74f to deepTint.copy(alpha = 0.84f),
-                            1.0f to Color(0xFF0A0C10).copy(alpha = 0.96f),
-                        ),
-                    ),
-                ),
-        )
-
-        // Badge nomor mix Soft Glass gelap borderless di kiri atas
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(10.dp)
-                .height(24.dp)
-                .clip(CircleShape)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color(0xFF0C1018).copy(alpha = 0.72f),
-                            Color(0xFF06080E).copy(alpha = 0.80f),
-                        ),
-                    ),
-                )
-                .padding(horizontal = 9.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "MIX 0${index + 1}",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = accent,
-            )
-        }
-
-        // Judul + jajaran artis + tombol Play smoked liquid glass di bawah
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = mix.title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = mix.subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.80f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            MupaGlassIconButton(
-                icon = Icons.Rounded.PlayArrow,
-                contentDescription = mupaTr(id = "Putar ${mix.title}", en = "Play ${mix.title}", zh = "播放 ${mix.title}"),
-                onClick = onClick,
-                size = 36.dp,
-                iconSize = 20.dp,
-                onDarkOverlay = true,
-                tint = Color.White,
-            )
-        }
-    }
-}
-
-@Composable
-internal fun HomeMosaicTile(
-    url: String?,
-    modifier: Modifier = Modifier,
-) {
-    val ctx = LocalContext.current
-    if (!url.isNullOrBlank()) {
-        AsyncImage(
-            model = ImageRequest.Builder(ctx)
-                .data(url)
-                .crossfade(true)
-                .build(),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = modifier,
-        )
-    } else {
-        Box(
-            modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.MusicNote,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                modifier = Modifier.size(24.dp),
-            )
-        }
-    }
-}
-
-@Composable
 internal fun HomeNoInternetNotice(
     onSwitchToLocal: () -> Unit,
     onRetry: () -> Unit,
@@ -580,6 +417,8 @@ internal fun HomeEdgeToEdgeHeroCarousel(
     onSwitchSource: ((AudioSourceType) -> Unit)?,
     onPlayPage: (HomeHeroPage) -> Unit,
     onReshuffleMix: () -> Unit,
+    isPlayingNow: Boolean = false,
+    onPause: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val appearance = LocalMupaAppearance.current
@@ -1199,16 +1038,20 @@ internal fun HomeEdgeToEdgeHeroCarousel(
                             horizontalPadding = 22.dp,
                             smokedTintAlpha = 0.54f,
                             accentGlowColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                            onClick = { onPlayPage(activePage) },
+                            onClick = { if (isPlayingNow) onPause() else onPlayPage(activePage) },
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
+                                imageVector = if (isPlayingNow) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier.size(21.dp),
                             )
                             Text(
-                                text = mupaTr(id = "Putar", en = "Play", zh = "播放"),
+                                text = if (isPlayingNow) {
+                                    mupaTr(id = "Jeda", en = "Pause", zh = "暂停")
+                                } else {
+                                    mupaTr(id = "Putar", en = "Play", zh = "播放")
+                                },
                                 style = MaterialTheme.typography.titleSmall.copy(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.sp,

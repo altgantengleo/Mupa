@@ -98,3 +98,4 @@ HSPLcom/xeno/mupa/ui/wrapped/MupaWrappedStoryDialogKt$**;->**(**)**
 HSPLcom/xeno/mupa/ui/wrapped/MusicJournalDialogKt;->**(**)**
 HSPLcom/xeno/mupa/ui/wrapped/MusicJournalDialogKt$**;->**(**)**
 HSPLcom/xeno/mupa/ui/wrapped/JournalLayout;->**(**)**
+HSPLcom/xeno/mupa/ui/mix/**;->**(**)**

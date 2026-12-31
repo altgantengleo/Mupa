@@ -68,6 +68,15 @@ import kotlinx.coroutines.delay
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val openNowPlayingSignal = mutableIntStateOf(0)
+    private val shortcut = mutableStateOf<MupaShortcut?>(null)
+
+    private fun readShortcut(intent: android.content.Intent?) {
+        when (val opened = MupaShortcuts.consume(intent)) {
+            null -> Unit
+            MupaShortcut.RESUME -> widgetAutoPlaySignal.intValue += 1
+            else -> shortcut.value = opened
+        }
+    }
     private val openUpdateSheetSignal = mutableIntStateOf(0)
     private val widgetAutoPlaySignal = mutableIntStateOf(0)
 
@@ -88,6 +97,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        readShortcut(intent)
         if (intent.getBooleanExtra(MupaPlaybackService.EXTRA_OPEN_NOW_PLAYING, false)) {
             openNowPlayingSignal.intValue += 1
         }
@@ -102,6 +112,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
+        readShortcut(intent)
         if (intent?.getBooleanExtra(MupaPlaybackService.EXTRA_OPEN_NOW_PLAYING, false) == true) {
             openNowPlayingSignal.intValue += 1
         }
@@ -144,6 +155,13 @@ class MainActivity : ComponentActivity() {
             val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
 
             keepSplash = !uiState.isReady
+
+            LaunchedEffect(uiState.isReady, uiState.preferences.appLanguage) {
+                if (!uiState.isReady) return@LaunchedEffect
+                // Bahasa aplikasi diterapkan saat layar utama disusun.
+                delay(1_000L)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MupaShortcuts.publish(applicationContext) }
+            }
 
             // v5.6.2: Cold-start auto-play saat tombol Play widget ditekan ketika proses aplikasi sudah mati
             LaunchedEffect(widgetAutoPlaySignal.intValue, uiState.isReady, playerState.currentTrack) {
@@ -305,6 +323,8 @@ class MainActivity : ComponentActivity() {
                     uiState = uiState,
                     playerState = playerState,
                     openNowPlayingSignal = openNowPlayingSignal.intValue,
+                    shortcut = shortcut.value,
+                    onShortcutOpened = { shortcut.value = null },
                     onExitApp = { finish() },
                     onPlayTracks = playerViewModel::playQueue,
                     onPlayFromSearch = playerViewModel::playFromSearch,

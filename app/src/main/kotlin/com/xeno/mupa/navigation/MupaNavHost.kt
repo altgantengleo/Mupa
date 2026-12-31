@@ -12,9 +12,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -156,8 +159,15 @@ fun MupaNavHost(
     onRepairMissingArtworks: () -> Unit = {},
     externalArtistToOpen: Artist? = null,
     onExternalArtistConsumed: () -> Unit = {},
+    isPlayerOpen: () -> Boolean = { false },
+    isPlaying: Boolean = false,
+    onTogglePlayPause: () -> Unit = {},
+    shortcut: com.xeno.mupa.MupaShortcut? = null,
+    onShortcutOpened: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    var opensFirstMix by remember { mutableStateOf(false) }
+    var opensDownloads by remember { mutableStateOf(false) }
     val tabOrder = MupaTopLevelDestination.entries.associate { it.route to it.ordinal }
     val stripArtist = uiState.preferences.stripArtistName
     val pendingArtistToOpen = remember { MutableStateFlow<Artist?>(null) }
@@ -252,6 +262,13 @@ fun MupaNavHost(
         composable(MupaTopLevelDestination.HOME.route) {
             val vm: HomeViewModel = hiltViewModel()
             val homeState by vm.uiState.collectAsStateWithLifecycle()
+            val dayMemory by vm.dayMemory.collectAsStateWithLifecycle()
+            var openedMemory by remember { mutableStateOf<java.time.LocalDate?>(null) }
+            val context = androidx.compose.ui.platform.LocalContext.current
+            LifecycleResumeEffect(vm) {
+                vm.onHomeShown()
+                onPauseOrDispose {}
+            }
             HomeScreen(
                 uiState = homeState,
                 stripArtistName = stripArtist,
@@ -283,7 +300,32 @@ fun MupaNavHost(
                 onSkipPrevious = onSkipPrevious,
                 isDeviceOffline = uiState.isDeviceOffline,
                 scrollToTopSignal = homeScrollToTopSignal,
+                onRefreshMix = vm::refreshMix,
+                onSaveMix = vm::saveMix,
+                onDownloadTracks = vm::downloadTracks,
+                onMixOpened = vm::onMixOpened,
+                onMixClosed = vm::onMixClosed,
+                isPlayerOpen = isPlayerOpen,
+                isPlayingNow = isPlaying,
+                onPause = onTogglePlayPause,
+                dayMemory = dayMemory,
+                onOpenDayMemory = { openedMemory = it.date },
+                onHideDayMemory = { com.xeno.mupa.data.stats.DayMemoryCardPrefs.hideToday(context) },
+                opensFirstMix = opensFirstMix,
+                onFirstMixOpened = { opensFirstMix = false },
             )
+            openedMemory?.let { date ->
+                val stats by vm.listeningStats.collectAsStateWithLifecycle()
+                com.xeno.mupa.ui.wrapped.MusicJournalDialog(
+                    stats = stats,
+                    onPlay = { queue -> onPlayTracks(queue, 0) },
+                    onDismiss = {
+                        openedMemory = null
+                        com.xeno.mupa.data.stats.DayMemoryCardPrefs.hideToday(context)
+                    },
+                    openAt = date,
+                )
+            }
         }
         composable(MupaTopLevelDestination.SEARCH.route) {
             val vm: SearchViewModel = hiltViewModel()
@@ -342,6 +384,13 @@ fun MupaNavHost(
         composable(MupaTopLevelDestination.LIBRARY.route) {
             val vm: LibraryViewModel = hiltViewModel()
             val libraryState by vm.uiState.collectAsStateWithLifecycle()
+            LaunchedEffect(opensDownloads) {
+                if (opensDownloads) {
+                    vm.closeCategory()
+                    vm.selectFilterChip(com.xeno.mupa.ui.screens.LibraryFilterChip.DOWNLOADS)
+                    opensDownloads = false
+                }
+            }
             LibraryScreen(
                 uiState = libraryState,
                 stripArtistName = stripArtist,
@@ -530,5 +579,22 @@ fun MupaNavHost(
                 activeOutputCodecLabel = activeOutputCodecLabel,
             )
         }
+    }
+
+    // Sesudah NavHost, karena tujuan navigasi baru ada setelah grafiknya dipasang.
+    LaunchedEffect(shortcut) {
+        when (shortcut ?: return@LaunchedEffect) {
+            com.xeno.mupa.MupaShortcut.RESUME -> Unit
+            com.xeno.mupa.MupaShortcut.SEARCH -> navController.navigateToTopLevel(MupaTopLevelDestination.SEARCH)
+            com.xeno.mupa.MupaShortcut.MIX -> {
+                opensFirstMix = true
+                navController.navigateToTopLevel(MupaTopLevelDestination.HOME)
+            }
+            com.xeno.mupa.MupaShortcut.DOWNLOADS -> {
+                opensDownloads = true
+                navController.navigateToTopLevel(MupaTopLevelDestination.LIBRARY)
+            }
+        }
+        onShortcutOpened()
     }
 }

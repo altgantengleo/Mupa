@@ -92,6 +92,8 @@ fun MupaApp(
     uiState: MupaAppUiState,
     playerState: MupaPlayerUiState,
     openNowPlayingSignal: Int = 0,
+    shortcut: com.xeno.mupa.MupaShortcut? = null,
+    onShortcutOpened: () -> Unit = {},
     onExitApp: () -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
     onPlayFromSearch: (Track) -> Unit = { onPlayTracks(listOf(it), 0) },
@@ -253,6 +255,9 @@ fun MupaApp(
     var pendingPlayerArtistToOpen by remember { mutableStateOf<com.xeno.mupa.core.model.Artist?>(null) }
 
     val playerSheetState = rememberMupaPlayerSheetState()
+    LaunchedEffect(shortcut) {
+        if (shortcut != null) playerSheetState.collapse()
+    }
     LaunchedEffect(openNowPlayingSignal) {
         if (openNowPlayingSignal > 0 && playerState.currentTrack != null) {
             playerSheetState.expand()
@@ -375,6 +380,7 @@ fun MupaApp(
                 MupaNavHost(
                     navController = navController,
                     uiState = uiState,
+                    isPlayerOpen = { playerState.isCinemaMode || playerSheetState.isExpanded },
                     currentPlayingTrackId = playerState.currentTrack?.id,
                     contentPadding = screenContentPadding,
                     onPlayTracks = onPlayTracks,
@@ -424,6 +430,10 @@ fun MupaApp(
                     onPlayNext = onPlayNext,
                     onAddToQueue = onAddToQueue,
                     onEditFavoriteArtists = onOpenEditFavoriteArtists,
+                    isPlaying = playerState.isPlaying,
+                    onTogglePlayPause = onTogglePlayPause,
+                    shortcut = shortcut,
+                    onShortcutOpened = onShortcutOpened,
                     continueTrack = playerState.currentTrack,
                     continueQueue = playerState.queue,
                     continueIndex = playerState.currentIndex,

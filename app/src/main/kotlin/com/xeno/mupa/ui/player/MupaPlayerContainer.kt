@@ -223,6 +223,7 @@ fun MupaPlayerOverlayHost(
             fullContentReady = showFullLayer
         }
         val showInlineLyrics = playerState.activeOverlay == PlayerOverlayPane.LYRICS
+        KeepScreenOnForLyrics(isReading = showInlineLyrics && showFullLayer && playerState.isPlaying)
 
         val miniCoverSizeDp = 44.dp
         val fullCoverSizeDp = if (isLandscapeLayout) {

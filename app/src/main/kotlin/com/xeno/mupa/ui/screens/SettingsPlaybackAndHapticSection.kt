@@ -310,6 +310,22 @@ internal fun LazyListScope.settingsPlaybackAndHapticItems(
                 }
                 MupaHairlineDivider(startIndent = 16.dp)
 
+                run {
+                    val awakeCtx = LocalContext.current
+                    val isAwake by com.xeno.mupa.ui.player.LyricsScreenAwake.enabled.collectAsStateWithLifecycle()
+                    MupaSettingRow(
+                        title = mupaTr("Layar Menyala saat Lirik Terbuka", "Keep Screen On for Lyrics", "显示歌词时保持屏幕常亮"),
+                        subtitle = mupaTr(
+                            "Hanya selama lagunya berjalan",
+                            "Only while the song is playing",
+                            "仅在歌曲播放时",
+                        ),
+                        checked = isAwake,
+                        onCheckedChange = { com.xeno.mupa.ui.player.LyricsScreenAwake.set(awakeCtx, it) },
+                    )
+                }
+                MupaHairlineDivider(startIndent = 16.dp)
+
                 // Android 16 Live Update / HyperOS 3.0 Super Island Lyrics (v4.7.1)
                 run {
                     val islandCtx = LocalContext.current
