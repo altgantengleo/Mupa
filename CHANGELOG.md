@@ -3,6 +3,14 @@
 Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi yang belum ada di
 [GitHub Releases](https://github.com/altgantengleo/Mupa/releases) ditandai "belum dirilis".
 
+## 8.7.0 (belum dirilis)
+
+### Berubah
+- Geser sampul di Beranda mengikuti jari sampai selesai, tanpa loncatan. Judul, warna, dan batas kedua sampul ikut bergerak.
+- Sentakan pendek yang cepat juga mengganti lagu, dan geseran bisa disela kapan saja.
+- Geser ke kanan di Beranda selalu ke lagu sebelumnya, tidak lagi mengulang lagu yang sedang diputar.
+- Slider di Equalizer, Audio Lab, dan Efek meluncur ke nilai baru saat diketuk, ganti preset, atau reset.
+
 ## 8.6.0 (belum dirilis)
 
 ### Baru

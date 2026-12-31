@@ -10,24 +10,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import com.xeno.mupa.core.designsystem.component.MupaPlayPauseIcon
 import com.xeno.mupa.core.designsystem.component.rememberPlayPauseSwap
 import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.coroutineScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,14 +30,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -54,7 +42,6 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
@@ -73,10 +60,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -87,17 +71,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -109,11 +88,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.SingletonImageLoader
-import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
-import coil3.request.crossfade
 import coil3.toBitmap
 import com.xeno.mupa.core.designsystem.component.MupaAppleCleanTokens
 import com.xeno.mupa.core.designsystem.component.MupaAppleGlassPill
@@ -170,6 +147,7 @@ import com.xeno.mupa.performance.NetworkConnectivityMonitor
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -177,7 +155,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Calendar
@@ -405,15 +382,15 @@ internal fun HomeFallbackTopBar(
 
 @Composable
 internal fun HomeEdgeToEdgeHeroCarousel(
-    pages: List<HomeHeroPage>,
+    page: HomeHeroPage,
     greeting: String,
     activeSource: AudioSourceType,
     heroHeight: Dp,
     topInset: Dp,
     scrollOffsetProvider: () -> Float,
     pagePalettes: Map<String, UltraDynamicPalette>,
-    continueQueue: List<Track> = emptyList(),
-    continueIndex: Int = 0,
+    queueIndex: Int = 0,
+    pageAtQueueIndex: (Int) -> HomeHeroPage? = { null },
     canSwipeTracks: Boolean = false,
     onSkipNext: () -> Unit = {},
     onSkipPrevious: () -> Unit = {},
@@ -437,57 +414,33 @@ internal fun HomeEdgeToEdgeHeroCarousel(
         appearance.shouldUseBlurEffect &&
         appearance.glassStyle != GlassStyle.SOLID &&
         !isThermalSaver
-    val pagerState = rememberPagerState(pageCount = { pages.size })
     val extractedPalettes = remember { mutableStateMapOf<String, UltraDynamicPalette>() }
     val heroScope = rememberCoroutineScope()
-    val heroWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }.coerceAtLeast(1f)
     val heroHeightPx = with(density) { heroHeight.toPx() }.coerceAtLeast(1f)
     val heroControlsCollapseStartPx = (heroHeightPx * 0.22f).coerceAtLeast(1f)
     val heroControlsCollapseSpanPx = (heroHeightPx * 0.38f).coerceAtLeast(1f)
     val heroTopBarCollapseSpanPx = (heroHeightPx * 0.24f).coerceAtLeast(1f)
 
-    // Tetangga antrean untuk live preview sampul saat Hero digeser kiri (Next) / kanan (Prev)
-    val nextHeroTrack = remember(continueQueue, continueIndex) {
-        continueQueue.getOrNull(continueIndex + 1)
-    }
-    val prevHeroTrack = remember(continueQueue, continueIndex) {
-        continueQueue.getOrNull(continueIndex - 1)
-    }
-
-    // Lacak arah perpindahan lagu Hero (+1 = berikutnya, -1 = sebelumnya) untuk animasi geser editorial
-    val firstPageId = pages.firstOrNull()?.id.orEmpty()
-    var heroTransitionDir by remember { mutableIntStateOf(1) }
-    var lastHeroPageId by remember { mutableStateOf(firstPageId) }
-    var lastHeroIndex by remember { mutableIntStateOf(continueIndex) }
-    if (firstPageId != lastHeroPageId) {
-        if (continueIndex != lastHeroIndex) {
-            heroTransitionDir = if (continueIndex > lastHeroIndex) 1 else -1
-        }
-        lastHeroPageId = firstPageId
-        lastHeroIndex = continueIndex
-    }
-
-    // State drag & handoff 0ms sinkron (dibaca HANYA di fase graphicsLayer -> 0ms lag & 0 recomposition!)
-    val heroDragAnim = remember { Animatable(0f) }
-    val heroDragLivePx = remember { mutableFloatStateOf(0f) }
-    val isHeroPointerActive = remember { mutableStateOf(false) }
-    var heroSwipeStartProgress by remember { mutableFloatStateOf(0f) }
-    val heroDeadZonePx = with(density) { 8.dp.toPx() }
-    val heroSkipThresholdPx = with(density) { 56.dp.toPx() }
-    val heroMaxDragPx = (heroWidthPx * 0.92f).coerceAtLeast(with(density) { 260.dp.toPx() })
     val latestSkipNext by rememberUpdatedState(onSkipNext)
     val latestSkipPrev by rememberUpdatedState(onSkipPrevious)
-    val latestNextHeroTrack by rememberUpdatedState(nextHeroTrack)
-    val latestPrevHeroTrack by rememberUpdatedState(prevHeroTrack)
-    var settledHeroPageState by remember { mutableStateOf(pages.first()) }
-    var incomingHeroPageState by remember { mutableStateOf<HomeHeroPage?>(null) }
-    var incomingHeroReadyState by remember { mutableStateOf(false) }
-    val heroCoverAnim = remember { Animatable(1f) }
+    val latestPage by rememberUpdatedState(page)
+    val latestQueueIndex by rememberUpdatedState(queueIndex)
+    val latestPageAt by rememberUpdatedState(pageAtQueueIndex)
+    val swipe = remember { HeroSwipeState(page, queueIndex) }
+    LaunchedEffect(page, queueIndex, pageAtQueueIndex) {
+        if (swipe.show(page, queueIndex, pageAtQueueIndex) && !swipe.isDragging) swipe.settle(heroScope, waitForArt = true)
+    }
+    // Bila pemutar ternyata tidak jadi berpindah, hero kembali ke lagu yang benar-benar diputar.
+    LaunchedEffect(swipe.current) {
+        delay(1_200)
+        if (swipe.show(latestPage, latestQueueIndex, latestPageAt) && !swipe.isDragging) swipe.settle(heroScope)
+    }
 
     // Ekstraksi palet Ultra Dynamic asinkron per halaman Hero di background thread (memakai SingletonImageLoader!)
-    LaunchedEffect(pages) {
+    val shownPages = swipe.slots.mapNotNull(swipe::page)
+    LaunchedEffect(shownPages) {
         val loader = SingletonImageLoader.get(context)
-        pages.forEach { page ->
+        shownPages.forEach { page ->
             if (page.palette != null || pagePalettes.containsKey(page.id) || extractedPalettes.containsKey(page.id)) {
                 return@forEach
             }
@@ -514,11 +467,9 @@ internal fun HomeEdgeToEdgeHeroCarousel(
         }
     }
 
-    val currentPageIndex = pagerState.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
-    val activePage = pages[currentPageIndex]
-    val activeHeroPalette = activePage.palette
-        ?: pagePalettes[activePage.id]
-        ?: extractedPalettes[activePage.id]
+    fun paletteOf(page: HomeHeroPage): UltraDynamicPalette = page.palette
+        ?: pagePalettes[page.id]
+        ?: extractedPalettes[page.id]
         ?: appearance.effectiveUltraDynamicPalette
 
     Box(
@@ -528,119 +479,6 @@ internal fun HomeEdgeToEdgeHeroCarousel(
             .clipToBounds()
             .testTag("mupa_home_hero"),
     ) {
-        // HorizontalPager manual (bila 1 halaman & antrean > 1 lagu, geser kiri/kanan 1:1 sinkron + handoff 0ms!)
-        val heroSwipeModifier = if (pages.size == 1 && canSwipeTracks) {
-            Modifier.pointerInput(canSwipeTracks, heroWidthPx) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val startX = down.position.x
-                    val startY = down.position.y
-                    var lockedHorizontal = false
-                    var lockedVertical = false
-                    var currentDragDx = 0f
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) {
-                                if (lockedHorizontal) {
-                                    val finalDx = currentDragDx
-                                    val releaseP = (abs(finalDx) / heroWidthPx).coerceIn(0.05f, 0.92f)
-                                    isHeroPointerActive.value = false
-                                    if (finalDx <= -heroSkipThresholdPx) {
-                                        heroTransitionDir = 1
-                                        heroSwipeStartProgress = releaseP
-                                        val nextT = latestNextHeroTrack
-                                        if (nextT != null) {
-                                            incomingHeroPageState = settledHeroPageState.copy(
-                                                id = "hero_last_played_${nextT.id}",
-                                                trackId = nextT.id,
-                                                artworkUrl = nextT.artworkUrl,
-                                                title = nextT.title,
-                                            )
-                                            incomingHeroReadyState = true
-                                        }
-                                        heroDragLivePx.floatValue = 0f
-                                        heroScope.launch { heroDragAnim.snapTo(0f) }
-                                        haptics.tick()
-                                        latestSkipNext()
-                                    } else if (finalDx >= heroSkipThresholdPx) {
-                                        heroTransitionDir = -1
-                                        heroSwipeStartProgress = releaseP
-                                        val prevT = latestPrevHeroTrack
-                                        if (prevT != null) {
-                                            incomingHeroPageState = settledHeroPageState.copy(
-                                                id = "hero_last_played_${prevT.id}",
-                                                trackId = prevT.id,
-                                                artworkUrl = prevT.artworkUrl,
-                                                title = prevT.title,
-                                            )
-                                            incomingHeroReadyState = true
-                                        }
-                                        heroDragLivePx.floatValue = 0f
-                                        heroScope.launch { heroDragAnim.snapTo(0f) }
-                                        haptics.tick()
-                                        latestSkipPrev()
-                                    } else {
-                                        heroDragLivePx.floatValue = 0f
-                                        heroScope.launch {
-                                            heroDragAnim.snapTo(finalDx)
-                                            heroDragAnim.animateTo(
-                                                targetValue = 0f,
-                                                animationSpec = spring(
-                                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                                    stiffness = Spring.StiffnessMediumLow,
-                                                ),
-                                            )
-                                        }
-                                    }
-                                }
-                                break
-                            }
-                            val dx = change.position.x - startX
-                            val dy = change.position.y - startY
-                            if (!lockedHorizontal && !lockedVertical) {
-                                if (abs(dx) >= heroDeadZonePx && abs(dx) > abs(dy) * 1.35f) {
-                                    lockedHorizontal = true
-                                    isHeroPointerActive.value = true
-                                } else if (abs(dy) >= heroDeadZonePx && abs(dy) > abs(dx) * 1.25f) {
-                                    lockedVertical = true
-                                }
-                            }
-                            if (lockedHorizontal) {
-                                change.consume()
-                                currentDragDx = dx.coerceIn(-heroMaxDragPx, heroMaxDragPx)
-                                // Tulis langsung sinkron tanpa coroutine dispatch agar 0ms tertinggal dari jari!
-                                heroDragLivePx.floatValue = currentDragDx
-                            } else if (lockedVertical) {
-                                break
-                            }
-                        }
-                    } finally {
-                        if (isHeroPointerActive.value) {
-                            isHeroPointerActive.value = false
-                            val leftDx = currentDragDx
-                            heroDragLivePx.floatValue = 0f
-                            if (leftDx != 0f && incomingHeroPageState == null) {
-                                heroScope.launch {
-                                    heroDragAnim.snapTo(leftDx)
-                                    heroDragAnim.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                            stiffness = Spring.StiffnessMediumLow,
-                                        ),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            Modifier
-        }
-
         // Lapisan latar belakang Hero (foto sampul + glow + scrim) yang direkam oleh heroBackdrop lokal.
         // Tombol overlay kaca diletakkan sebagai SIBLING di luar Box ini agar 0 siklus self-capture.
         Box(
@@ -648,305 +486,53 @@ internal fun HomeEdgeToEdgeHeroCarousel(
                 .fillMaxSize()
                 .mupaBackdropSource(state = heroBackdrop, active = heroBackdropActive),
         ) {
-            HorizontalPager(
-                state = pagerState,
-                userScrollEnabled = pages.size > 1,
+            val heroBottomBg = if (appearance.isOledMode) Color.Black else bgColor
+            HeroCovers(
+                state = swipe,
+                background = heroBottomBg,
+                scrollOffset = scrollOffsetProvider,
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(heroSwipeModifier)
-                    .testTag("mupa_home_hero_pager"),
-            ) { pageIdx ->
-                val page = pages[pageIdx]
-                val heroBottomBg = if (appearance.isOledMode) Color.Black else bgColor
-                val pagerParallaxPx = with(density) { 38.dp.toPx() }
-                val morphCornerMaxPx = with(density) { 26.dp.toPx() }
-
-                // Deck 2-lapis Wait-for-Ready + Handoff 0ms dari geseran jari:
-                LaunchedEffect(page.id, page.artworkUrl) {
-                    val activeIncoming = incomingHeroPageState
-                    if (activeIncoming != null && activeIncoming.id == page.id) {
-                        // Handoff dari jari sedang berjalan menuju halaman ini — jangan reset animasi!
-                        incomingHeroPageState = page
-                    } else if (page.id == settledHeroPageState.id && page.artworkUrl == settledHeroPageState.artworkUrl) {
-                        settledHeroPageState = page
-                        incomingHeroPageState = null
-                    } else {
-                        val startP = heroSwipeStartProgress
-                        heroSwipeStartProgress = 0f
-                        incomingHeroPageState = page
-                        incomingHeroReadyState = page.artworkUrl.isNullOrBlank() || page.artworkUrl == settledHeroPageState.artworkUrl
-                        heroCoverAnim.snapTo(startP)
-                    }
-                }
-
-                LaunchedEffect(incomingHeroPageState?.id, incomingHeroReadyState) {
-                    val target = incomingHeroPageState
-                    if (target != null && incomingHeroReadyState) {
-                        val startP = heroSwipeStartProgress.coerceIn(0f, 0.92f)
-                        heroSwipeStartProgress = 0f
-                        if (startP > 0f) heroCoverAnim.snapTo(startP)
-                        heroCoverAnim.animateTo(
-                            targetValue = 1f,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMediumLow,
-                            ),
-                        )
-                        settledHeroPageState = target
-                        incomingHeroPageState = null
-                        heroCoverAnim.snapTo(1f)
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val pageOffset = ((pagerState.currentPage - pageIdx) + pagerState.currentPageOffsetFraction)
-                                .coerceIn(-1.5f, 1.5f)
-                            val liquidDragFrac = if (pages.size == 1 && canSwipeTracks) {
-                                val d = if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value
-                                (abs(d) / heroWidthPx).coerceIn(0f, 1f)
-                            } else {
-                                abs(pageOffset).coerceIn(0f, 1f)
+                    .then(
+                        if (canSwipeTracks) {
+                            Modifier.heroSwipe(swipe, heroScope) { direction ->
+                                haptics.tick()
+                                if (direction > 0) latestSkipNext() else latestSkipPrev()
                             }
-                            val depthScale = 1f - liquidDragFrac * 0.055f
-                            scaleX = depthScale
-                            scaleY = depthScale
-                            val morphRadiusPx = morphCornerMaxPx * liquidDragFrac
-                            if (morphRadiusPx > 0.5f) {
-                                shape = RoundedCornerShape(morphRadiusPx)
-                                clip = true
-                            } else {
-                                shape = RectangleShape
-                                clip = false
-                            }
-                        }
-                        .background(heroBottomBg),
-                ) {
-                    val incoming = incomingHeroPageState
-                    val rightHeroArtUrl = if (incoming != null && heroTransitionDir > 0) incoming.artworkUrl else nextHeroTrack?.artworkUrl
-                    val rightHeroTrackId = if (incoming != null && heroTransitionDir > 0) incoming.trackId else nextHeroTrack?.id
-                    val leftHeroArtUrl = if (incoming != null && heroTransitionDir < 0) incoming.artworkUrl else prevHeroTrack?.artworkUrl
-                    val leftHeroTrackId = if (incoming != null && heroTransitionDir < 0) incoming.trackId else prevHeroTrack?.id
-
-                    // Lapis 1 (Dasar): Sampul aktif — membaca drag sinkron, pager parallax & spring HANYA di graphicsLayer (0ms lag, 120fps)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                translationY = scrollOffsetProvider() * 0.5f
-                                val pageOffset = ((pagerState.currentPage - pageIdx) + pagerState.currentPageOffsetFraction)
-                                    .coerceIn(-1.5f, 1.5f)
-                                val slideActive = incomingHeroPageState != null && incomingHeroReadyState
-                                val baseOffset = if (pages.size > 1) {
-                                    pageOffset * pagerParallaxPx
-                                } else if (slideActive) {
-                                    -heroCoverAnim.value * heroWidthPx * heroTransitionDir.toFloat()
-                                } else {
-                                    val d = if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value
-                                    val hasNeighbor = (d < 0f && !rightHeroArtUrl.isNullOrBlank()) || (d > 0f && !leftHeroArtUrl.isNullOrBlank())
-                                    if (hasNeighbor) d else d * 0.25f
-                                }
-                                translationX = baseOffset
-                            },
-                    ) {
-                        val displayPage = if (pages.size == 1) settledHeroPageState else page
-                        val baseArt = displayPage.artworkUrl
-                        if (!baseArt.isNullOrBlank()) {
-                            val dataModel: Any = if (baseArt.startsWith("/")) File(baseArt) else baseArt
-                            val cacheKey = displayPage.trackId?.let { "mupa_cover_$it" }
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(dataModel)
-                                    .size(768)
-                                    .apply {
-                                        if (cacheKey != null) {
-                                            memoryCacheKey(cacheKey)
-                                            placeholderMemoryCacheKey(cacheKey)
-                                        }
-                                    }
-                                    .crossfade(false)
-                                    .build(),
-                                contentDescription = displayPage.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
                         } else {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MusicNote,
-                                    contentDescription = null,
-                                    tint = MupaPalette.TextPrimary.copy(alpha = 0.14f),
-                                    modifier = Modifier.size(96.dp),
-                                )
-                            }
-                        }
-                    }
+                            Modifier
+                        },
+                    ),
+            )
 
-                    // Lapis 2 (Preview Kanan / Next): langsung muncul mengikuti jari 1:1 tanpa jeda saat Hero digeser ke kiri!
-                    if (!rightHeroArtUrl.isNullOrBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    translationY = scrollOffsetProvider() * 0.5f
-                                    val slideActive = incomingHeroPageState != null && incomingHeroReadyState && heroTransitionDir > 0
-                                    val baseOffset = if (slideActive) {
-                                        -heroCoverAnim.value * heroWidthPx
-                                    } else {
-                                        (if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value).coerceAtMost(0f)
-                                    }
-                                    alpha = if (baseOffset < -0.5f || slideActive) 1f else 0f
-                                    translationX = baseOffset + heroWidthPx
-                                },
-                        ) {
-                            val dataModel: Any = if (rightHeroArtUrl.startsWith("/")) File(rightHeroArtUrl) else rightHeroArtUrl
-                            val cacheKey = rightHeroTrackId?.let { "mupa_cover_$it" }
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(dataModel)
-                                    .size(768)
-                                    .apply {
-                                        if (cacheKey != null) {
-                                            memoryCacheKey(cacheKey)
-                                            placeholderMemoryCacheKey(cacheKey)
-                                        }
-                                    }
-                                    .crossfade(false)
-                                    .build(),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                onSuccess = {
-                                    if (incoming != null && incoming.trackId == rightHeroTrackId) {
-                                        incomingHeroReadyState = true
-                                    }
-                                },
-                                onError = {
-                                    if (incoming != null && incoming.trackId == rightHeroTrackId) {
-                                        incomingHeroReadyState = true
-                                    }
-                                },
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                    }
-
-                    // Lapis 3 (Preview Kiri / Prev): langsung muncul mengikuti jari 1:1 tanpa jeda saat Hero digeser ke kanan!
-                    if (!leftHeroArtUrl.isNullOrBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    translationY = scrollOffsetProvider() * 0.5f
-                                    val slideActive = incomingHeroPageState != null && incomingHeroReadyState && heroTransitionDir < 0
-                                    val baseOffset = if (slideActive) {
-                                        heroCoverAnim.value * heroWidthPx
-                                    } else {
-                                        (if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value).coerceAtLeast(0f)
-                                    }
-                                    alpha = if (baseOffset > 0.5f || slideActive) 1f else 0f
-                                    translationX = baseOffset - heroWidthPx
-                                },
-                        ) {
-                            val dataModel: Any = if (leftHeroArtUrl.startsWith("/")) File(leftHeroArtUrl) else leftHeroArtUrl
-                            val cacheKey = leftHeroTrackId?.let { "mupa_cover_$it" }
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(dataModel)
-                                    .size(768)
-                                    .apply {
-                                        if (cacheKey != null) {
-                                            memoryCacheKey(cacheKey)
-                                            placeholderMemoryCacheKey(cacheKey)
-                                        }
-                                    }
-                                    .crossfade(false)
-                                    .build(),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                onSuccess = {
-                                    if (incoming != null && incoming.trackId == leftHeroTrackId) {
-                                        incomingHeroReadyState = true
-                                    }
-                                },
-                                onError = {
-                                    if (incoming != null && incoming.trackId == leftHeroTrackId) {
-                                        incomingHeroReadyState = true
-                                    }
-                                },
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                    }
-
-                    // Glow Ultra Dynamic halus (statis di luar layer cover)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = if (appearance.isOledMode) 0.22f else 0.28f },
-                    ) {
-                        UltraDynamicBackground(
-                            palette = activeHeroPalette,
-                            headerOnly = true,
-                        )
-                    }
-
-                    // Scrim status bar di atas + gradasi berlapis mulus diperkuat ke heroBottomBg di bawah
-                    // agar teks & tombol smoked glass selalu berwibawa dan terbaca jernih di atas sampul cerah sekalipun
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0.0f to Color.Black.copy(alpha = 0.64f),
-                                    0.18f to Color.Black.copy(alpha = 0.14f),
-                                    0.44f to heroBottomBg.copy(alpha = 0.58f),
-                                    0.68f to heroBottomBg.copy(alpha = 0.90f),
-                                    0.86f to heroBottomBg.copy(alpha = 0.98f),
-                                    1.0f to heroBottomBg,
-                                ),
-                            ),
-                    )
-                }
+            // Glow Ultra Dynamic halus (statis di luar layer cover)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = if (appearance.isOledMode) 0.22f else 0.28f },
+            ) {
+                UltraDynamicBackground(
+                    palette = paletteOf(swipe.nearest),
+                    headerOnly = true,
+                )
             }
-        }
 
-        // Transisi teks 1-lapis sekuensial di luar backdrop capture agar tombol kaca membiaskan foto Hero secara NYATA
-        val silkyEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
-        var displayedTextPage by remember { mutableStateOf(activePage) }
-        val heroTextAlpha = remember { Animatable(1f) }
-        val heroTextSlidePx = remember { Animatable(0f) }
-        val textOutPx = with(density) { 14.dp.toPx() }
-        val textInPx = with(density) { 20.dp.toPx() }
-
-        LaunchedEffect(activePage.id, activePage.title, activePage.subtitle) {
-            if (activePage.id == displayedTextPage.id) {
-                displayedTextPage = activePage
-            } else {
-                val dir = heroTransitionDir.toFloat()
-                coroutineScope {
-                    launch {
-                        heroTextAlpha.animateTo(0f, tween(durationMillis = 85))
-                    }
-                    launch {
-                        heroTextSlidePx.animateTo(-textOutPx * dir, tween(durationMillis = 85))
-                    }
-                }
-                displayedTextPage = activePage
-                heroTextSlidePx.snapTo(textInPx * dir)
-                coroutineScope {
-                    launch {
-                        heroTextAlpha.animateTo(1f, tween(durationMillis = 220, easing = silkyEase))
-                    }
-                    launch {
-                        heroTextSlidePx.animateTo(0f, tween(durationMillis = 240, easing = silkyEase))
-                    }
-                }
-            }
+            // Scrim status bar di atas + gradasi berlapis mulus diperkuat ke heroBottomBg di bawah
+            // agar teks & tombol smoked glass selalu berwibawa dan terbaca jernih di atas sampul cerah sekalipun
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.64f),
+                            0.18f to Color.Black.copy(alpha = 0.14f),
+                            0.44f to heroBottomBg.copy(alpha = 0.58f),
+                            0.68f to heroBottomBg.copy(alpha = 0.90f),
+                            0.86f to heroBottomBg.copy(alpha = 0.98f),
+                            1.0f to heroBottomBg,
+                        ),
+                    ),
+            )
         }
 
         // Lapisan kontrol overlay Hero dengan LocalMupaBackdropState -> heroBackdrop (AGSL Liquid / Crystal / Solid nyata!)
@@ -979,52 +565,8 @@ internal fun HomeEdgeToEdgeHeroCarousel(
                     style = MaterialTheme.typography.labelLarge,
                     color = MupaPalette.TextPrimary.copy(alpha = 0.78f),
                     maxLines = 1,
-                    modifier = Modifier.graphicsLayer {
-                        val d = if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value
-                        val dragFrac = (abs(d) / heroWidthPx).coerceIn(0f, 1f)
-                        alpha = (1f - 0.55f * dragFrac).coerceIn(0.25f, 1f)
-                        translationX = d * 0.65f + heroTextSlidePx.value * 0.65f
-                    },
                 )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer {
-                            val d = if (isHeroPointerActive.value) heroDragLivePx.floatValue else heroDragAnim.value
-                            val dragFrac = (abs(d) / heroWidthPx).coerceIn(0f, 1f)
-                            alpha = heroTextAlpha.value * (1f - 0.55f * dragFrac).coerceIn(0.25f, 1f)
-                            translationX = heroTextSlidePx.value + d * 0.65f
-                        },
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = displayedTextPage.kicker,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            letterSpacing = 1.6.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        color = activeHeroPalette.onAccent,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = displayedTextPage.title,
-                        style = MaterialTheme.typography.displaySmall.copy(
-                            fontSize = 32.sp,
-                            lineHeight = 36.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        color = MupaPalette.TextPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = displayedTextPage.subtitle,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                        color = MupaPalette.TextSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                HeroTitles(swipe, kickerColor = { paletteOf(it).onAccent })
 
                 Spacer(modifier = Modifier.height(6.dp))
 
@@ -1042,7 +584,7 @@ internal fun HomeEdgeToEdgeHeroCarousel(
                             horizontalPadding = 22.dp,
                             smokedTintAlpha = 0.54f,
                             accentGlowColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                            onClick = { if (isPlayingNow) onPause() else onPlayPage(activePage) },
+                            onClick = { if (isPlayingNow) onPause() else onPlayPage(page) },
                         ) {
                             MupaPlayPauseIcon(
                                 swap = rememberPlayPauseSwap(isPlayingNow),
@@ -1076,7 +618,7 @@ internal fun HomeEdgeToEdgeHeroCarousel(
                                 )
                             }
                         }
-                        if (activePage.canReshuffle) {
+                        if (page.canReshuffle) {
                             MupaRealGlassIconButton(
                                 icon = Icons.Rounded.Refresh,
                                 contentDescription = mupaTr(
@@ -1093,8 +635,6 @@ internal fun HomeEdgeToEdgeHeroCarousel(
                         }
                     }
 
-                    // Spacer kanan untuk titik paginasi yang melayang di sudut kanan-bawah
-                    Spacer(modifier = Modifier.width(56.dp))
                 }
             }
 
@@ -1125,44 +665,6 @@ internal fun HomeEdgeToEdgeHeroCarousel(
                     onDarkOverlay = true,
                     useBackdropGlass = true,
                 )
-            }
-        }
-
-        // Titik paginasi kanan-bawah (hanya saat > 1 halaman)
-        if (pages.size > 1) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .graphicsLayer {
-                        val scrollPx = scrollOffsetProvider().coerceAtLeast(0f)
-                        val p = ((scrollPx - heroControlsCollapseStartPx) / heroControlsCollapseSpanPx).coerceIn(0f, 1f)
-                        alpha = 1f - p * p * (3f - 2f * p)
-                    }
-                    .padding(end = MupaSpacing.ScreenHorizontal, bottom = 32.dp)
-                    .testTag("mupa_hero_dots"),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                pages.forEachIndexed { idx, _ ->
-                    val active = idx == currentPageIndex
-                    val dotWidth by animateDpAsState(
-                        targetValue = if (active) 20.dp else 6.dp,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
-                        label = "heroDotWidth",
-                    )
-                    Box(
-                        modifier = Modifier
-                            .height(6.dp)
-                            .width(dotWidth)
-                            .clip(CircleShape)
-                            .background(
-                                if (active) MaterialTheme.colorScheme.primary else MupaPalette.TextPrimary.copy(alpha = 0.35f),
-                            ),
-                    )
-                }
             }
         }
     }

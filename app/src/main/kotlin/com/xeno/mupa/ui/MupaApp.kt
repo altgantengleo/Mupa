@@ -441,7 +441,8 @@ fun MupaApp(
                     continueQueue = playerState.queue,
                     continueIndex = playerState.currentIndex,
                     onSkipNext = onSkipNext,
-                    onSkipPrevious = onSkipPrevious,
+                    // Geser hero ke kanan berarti lagu sebelumnya, bukan mengulang lagu ini seperti tombolnya.
+                    onSkipPrevious = onSwipeSkipPrevious,
                     eqPreset = playerState.eqPreset,
                     eqGainsDb = playerState.eqGainsDb,
                     eqSubBassDb = playerState.eqSubBassDb,
