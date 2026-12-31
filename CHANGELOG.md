@@ -1,0 +1,35 @@
+# Catatan Perubahan
+
+Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi yang belum ada di
+[GitHub Releases](https://github.com/altgantengleo/Mupa/releases) ditandai "belum dirilis".
+
+## 8.6.0 (belum dirilis)
+
+### Baru
+- Daily Mix berisi 28 lagu yang tetap sama sepanjang hari, dengan halaman isi sendiri.
+- Siap Jalan: unduh satu mix sekaligus, lengkap dengan perkiraan ukurannya.
+- Musik tetap jalan saat internet hilang, memakai lagu yang sudah ada di HP.
+- Hari Ini, Dulu: kartu kenangan di Beranda yang membuka Jurnal Musik.
+- Pintasan di ikon aplikasi, dan layar tetap menyala saat lirik terbuka.
+
+### Berubah
+- Genre diambil dari katalog dan bisa dikoreksi sendiri. Lagu yang belum dikenal tidak lagi dihitung sebagai Pop.
+- Kilas Balik dipersingkat menjadi 28 detik dan menampilkan Top Genre.
+
+## 8.5.0 (belum dirilis)
+- Kilas Balik dan Jurnal Musik baru, bisa dibagikan sebagai video.
+- Antrean unduhan bertahan saat aplikasi ditutup, dengan aturan untuk data seluler.
+- Audio Lab mendapat grafik EQ dan spektrum baru.
+- Statistik di atas 2.500 pemutaran tetap dihitung.
+
+## 8.4.1 (2026-12-30)
+- Lagu yang ditolak sumbernya di tengah jalan dilanjutkan dari sumber lain.
+- Pemutaran bertahan sampai 10 menit di latar belakang selama menunggu jaringan.
+- Beranda lebih lega, dan bisa ditarik untuk menyegarkan.
+
+## 8.4.0 (2026-12-29)
+- Pemulihan saat sinyal ada tetapi tidak menjawab, dengan pesan dan tombol Coba lagi.
+- Tombol berikutnya di headset tetap bekerja setelah pemutaran gagal.
+
+## Lebih lama
+Lihat [GitHub Releases](https://github.com/altgantengleo/Mupa/releases).

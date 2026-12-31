@@ -46,3 +46,10 @@ iosApp/build-device/
 iosApp/build-sim/
 iosApp/dist-ios/
 iosApp/ios-screenshots/
+
+# Local tools & private notes
+.kotlin/
+.antigravity/
+.obsidian/
+Refrensi/
+TEST_REPORT.md
