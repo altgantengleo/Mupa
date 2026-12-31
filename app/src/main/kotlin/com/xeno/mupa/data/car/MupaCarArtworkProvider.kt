@@ -39,12 +39,13 @@ class MupaCarArtworkProvider : ContentProvider() {
         val context = context ?: throw FileNotFoundException()
         val source = sourceOf(uri)
         if (mode != "r" || source == null) throw FileNotFoundException()
+        // Alamat berkas biasa, sebelum dibaca sebagai alamat web.
+        if (File(source).isAbsolute) return readOnly(File(source))
         val parsed = Uri.parse(source)
         return when (parsed.scheme?.lowercase()) {
             "http", "https" -> readOnly(downloaded(context, source))
             "content" -> context.contentResolver.openFileDescriptor(parsed, "r")
             "file" -> readOnly(File(parsed.path ?: throw FileNotFoundException()))
-            null -> readOnly(File(source))
             else -> throw FileNotFoundException()
         }
     }
