@@ -1,5 +1,7 @@
 # Mupa by KOVA — Handoff Dokumentasi (v4.0.0)
 
+> **Usang:** dokumen ini ditulis untuk v4.0.0. Untuk keadaan sekarang lihat [CHANGELOG.md](../CHANGELOG.md) dan [CONTRIBUTING.md](../CONTRIBUTING.md).
+
 Dokumen serah terima lengkap untuk melanjutkan pengembangan **Mupa by KOVA** di sesi baru tanpa kehilangan konteks, arsitektur, aturan kerja, pola arsip APK di HP, maupun gaya komunikasi dengan pemilik proyek.
 
 ---
@@ -16,7 +18,7 @@ Dokumen serah terima lengkap untuk melanjutkan pengembangan **Mupa by KOVA** di 
   - `6fc4179` — `v3.9.0`: fitur terpisah Haptic Engine (Low/Mid/High), sinkronisasi Crossfade vs Super Crossfade, haptik menyeluruh
   - `4b69d46` — `v3.9.0`: Real-Time 1:1 Zero-Jitter White Portal di Liquid Glass Lens nav bawah
 - **Working Tree:** Bersih (0 uncommitted changes)
-- **Perangkat Uji Utama:** **Xiaomi 15T** (`B6YP7XLZR44HAIV8`) terhubung via USB ADB
+- **Perangkat Uji Utama:** **Xiaomi 15T** terhubung via USB ADB
 - **Folder Referensi di Disk (di-ignore Git):** `D:\MUPA\Mochy-Music-main (1)\Mochy-Music-main` (Mochy Music `v10.0.0 build#1316`) — bahan riset Pure Kotlin saja, **JANGAN pernah di-commit**.
 
 ---
