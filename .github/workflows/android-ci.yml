@@ -101,6 +101,8 @@ jobs:
           MUPA_KEYSTORE_PASSWORD: ${{ secrets.MUPA_KEYSTORE_PASSWORD }}
           MUPA_KEY_ALIAS: ${{ secrets.MUPA_KEY_ALIAS }}
           MUPA_KEY_PASSWORD: ${{ secrets.MUPA_KEY_PASSWORD }}
+          MUPA_LASTFM_API_KEY: ${{ secrets.MUPA_LASTFM_API_KEY }}
+          MUPA_LASTFM_API_SECRET: ${{ secrets.MUPA_LASTFM_API_SECRET }}
         run: ./gradlew :app:assembleRelease --max-workers=2 --console=plain --stacktrace
 
       - name: Assemble Debug APK (PR fallback without release secrets)

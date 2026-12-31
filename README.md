@@ -71,6 +71,8 @@ Cukup **JDK 21** dan **Android SDK** (tanpa Rust / NDK / KMP):
 
 Untuk build Release (`./gradlew :app:assembleRelease`), sediakan keystore privat melalui file lokal `keystore.properties` (diabaikan `.gitignore`) atau environment variables `MUPA_KEYSTORE_PATH`, `MUPA_KEYSTORE_PASSWORD`, `MUPA_KEY_ALIAS`, dan `MUPA_KEY_PASSWORD`.
 
+Menu Last.fm hanya tampil bila aplikasi dibangun dengan kunci dari [last.fm/api/account/create](https://www.last.fm/api/account/create): isi `mupa.lastfm.key` dan `mupa.lastfm.secret` di `local.properties`, atau environment variables `MUPA_LASTFM_API_KEY` dan `MUPA_LASTFM_API_SECRET`.
+
 ---
 
 ## Struktur Modul

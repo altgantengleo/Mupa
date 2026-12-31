@@ -28,6 +28,13 @@ val mupaPulseBaseUrl: String = (
         ?: ""
 ).trim().trimEnd('/')
 
+/** Kunci aplikasi Last.fm (last.fm/api/account/create). Tanpa kunci ini, menu Last.fm tidak ditampilkan. */
+fun lastFmValue(env: String, property: String): String {
+    val value = (System.getenv(env) ?: localProps.getProperty(property) ?: "").trim()
+    if (value.isNotEmpty() && !value.matches(Regex("[0-9a-fA-F]{32}"))) throw GradleException("$env must be 32 hex characters")
+    return value
+}
+
 android {
     namespace = "com.xeno.mupa"
     compileSdk = 36
@@ -39,6 +46,8 @@ android {
         versionCode = 141
         versionName = "8.6.0"
         buildConfigField("String", "MUPA_PULSE_BASE_URL", "\"$mupaPulseBaseUrl\"")
+        buildConfigField("String", "LASTFM_API_KEY", "\"${lastFmValue("MUPA_LASTFM_API_KEY", "mupa.lastfm.key")}\"")
+        buildConfigField("String", "LASTFM_API_SECRET", "\"${lastFmValue("MUPA_LASTFM_API_SECRET", "mupa.lastfm.secret")}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -97,6 +97,7 @@ class MupaPlayerViewModel @Inject constructor(
     internal val autoEqRepository: com.xeno.mupa.data.audio.AutoEqRepository,
     internal val songTuningStore: com.xeno.mupa.data.audio.MupaSongTuningStore,
     private val listenBrainzClient: com.xeno.mupa.data.streaming.ListenBrainzClient,
+    private val lastFmScrobbler: com.xeno.mupa.data.lastfm.LastFmScrobbler,
     private val sponsorBlockRepository: com.xeno.mupa.data.playback.MupaSponsorBlockRepository,
     private val animatedArtworkRepository: com.xeno.mupa.data.artwork.AppleMusicAnimatedArtworkRepository,
     private val brainEngine: com.xeno.mupa.data.brain.MupaBrainEngine,
@@ -175,6 +176,7 @@ class MupaPlayerViewModel @Inject constructor(
         activeListenScrobbled = false
         activeListenBrainReported = false
         activeListenStartedEpochSec = System.currentTimeMillis() / 1000L
+        lastFmScrobbler.nowPlaying(track)
         viewModelScope.launch(Dispatchers.IO) {
             val prefs = runSuspendCatching { preferencesRepository.userPreferences.firstOrNull() }.getOrNull() ?: return@launch
             if (prefs.listenBrainzScrobbleEnabled && prefs.listenBrainzToken.isNotBlank()) {
@@ -202,6 +204,7 @@ class MupaPlayerViewModel @Inject constructor(
                             brainEngine.onListenSessionAsync(target, frac)
                         }
                         val startedSec = activeListenStartedEpochSec.takeIf { it > 0L } ?: (System.currentTimeMillis() / 1000L)
+                        lastFmScrobbler.scrobble(target, startedSec, durSec)
                         viewModelScope.launch(Dispatchers.IO) {
                             val prefs = runSuspendCatching { preferencesRepository.userPreferences.firstOrNull() }.getOrNull() ?: return@launch
                             if (prefs.listenBrainzScrobbleEnabled && prefs.listenBrainzToken.isNotBlank()) {
