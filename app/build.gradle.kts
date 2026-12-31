@@ -36,7 +36,7 @@ android {
         applicationId = "com.xeno.mupa"
         minSdk = 26
         targetSdk = 35
-        versionCode = 142
+        versionCode = 143
         versionName = "8.6.0"
         buildConfigField("String", "MUPA_PULSE_BASE_URL", "\"$mupaPulseBaseUrl\"")
 
