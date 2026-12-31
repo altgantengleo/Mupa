@@ -164,7 +164,7 @@ class LyricsRepository internal constructor(
         val key = buildCacheKey(request)
 
         if (isNoLyricsTrack(request.title, request.artistName)) {
-            val manualCached = runCatching { cacheDao.getByKey(key) }.getOrNull()
+            val manualCached = runSuspendCatching { cacheDao.getByKey(key) }.getOrNull()
             if (manualCached != null && !manualCached.isNegative && manualCached.providerId == MANUAL_IMPORT_ID && !manualCached.rawLrc.isNullOrBlank()) {
                 val parsed = LrcParser.parseDetailed(manualCached.rawLrc)
                 if (parsed.lines.isNotEmpty()) {
@@ -188,7 +188,7 @@ class LyricsRepository internal constructor(
             if (offlineDoc != null && offlineDoc.lines.isNotEmpty()) {
                 return@withContext Result.success(offlineDoc)
             }
-            val cached = runCatching { cacheDao.getByKey(key) }.getOrNull()
+            val cached = runSuspendCatching { cacheDao.getByKey(key) }.getOrNull()
             if (cached != null) {
                 val ageMs = now - cached.cachedAtEpochMs
                 if (cached.isNegative) {
@@ -284,7 +284,7 @@ class LyricsRepository internal constructor(
         val now = clockMs()
         val key = buildCacheKey(request)
         if (isNoLyricsTrack(request.title, request.artistName)) {
-            val manualCached = runCatching { cacheDao.getByKey(key) }.getOrNull()
+            val manualCached = runSuspendCatching { cacheDao.getByKey(key) }.getOrNull()
             if (manualCached != null && !manualCached.isNegative && manualCached.providerId == MANUAL_IMPORT_ID && !manualCached.rawLrc.isNullOrBlank()) {
                 val parsed = LrcParser.parseDetailed(manualCached.rawLrc)
                 if (parsed.lines.isNotEmpty()) {
@@ -342,7 +342,7 @@ class LyricsRepository internal constructor(
             }
         }
 
-        val cached = if (!forceRefresh) runCatching { cacheDao.getByKey(key) }.getOrNull() else null
+        val cached = if (!forceRefresh) runSuspendCatching { cacheDao.getByKey(key) }.getOrNull() else null
         val cachedDoc: LyricsDocument? = if (
             cached != null &&
             !cached.isNegative &&
@@ -566,7 +566,7 @@ class LyricsRepository internal constructor(
         }
 
         // 2. Cek apakah sudah ada Word-Sync di Room cache
-        val cached = runCatching { cacheDao.getByKey(key) }.getOrNull()
+        val cached = runSuspendCatching { cacheDao.getByKey(key) }.getOrNull()
         if (cached != null && !cached.isNegative && !cached.rawLrc.isNullOrBlank()) {
             val parsed = LrcParser.parseDetailed(cached.rawLrc)
             if (parsed.lines.isNotEmpty()) {
@@ -593,7 +593,7 @@ class LyricsRepository internal constructor(
             coroutineScope {
                 activeProviders.map { provider ->
                     async(Dispatchers.IO) {
-                        val doc = runCatching { provider.fetch(req).getOrNull() }.getOrNull() ?: return@async
+                        val doc = runSuspendCatching { provider.fetch(req).getOrNull() }.getOrNull() ?: return@async
                         if (doc.lines.isEmpty()) return@async
                         mutex.withLock {
                             val cur = bestPair
@@ -645,8 +645,8 @@ class LyricsRepository internal constructor(
                     }
                 }
             }
-            runCatching { translationJob.await() }
-            runCatching { romajiJob.await() }
+            runSuspendCatching { translationJob.await() }
+            runSuspendCatching { romajiJob.await() }
         }
     }
 
@@ -719,7 +719,7 @@ class LyricsRepository internal constructor(
     }
 
     private suspend fun persistCacheAndPrune(entry: LyricsCacheEntity, now: Long) {
-        runCatching {
+        runSuspendCatching {
             cacheDao.upsert(entry)
             cacheDao.deleteOlderThan(now - POSITIVE_CACHE_TTL_MS)
             val total = cacheDao.count()

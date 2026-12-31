@@ -8,6 +8,7 @@ import com.xeno.mupa.core.domain.ArtistRepository
 import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.data.streaming.StreamingArtistRepository
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -115,7 +116,7 @@ class ArtistOnboardingViewModel @Inject constructor(
             _uiState.update { it.copy(isLoading = it.artists.isEmpty(), errorMessage = null) }
             if (artistRepository is StreamingArtistRepository) {
                 var received = false
-                runCatching {
+                runSuspendCatching {
                     artistRepository.observeSuggestedArtists(query).collect { progressiveList ->
                         received = true
                         _uiState.update {

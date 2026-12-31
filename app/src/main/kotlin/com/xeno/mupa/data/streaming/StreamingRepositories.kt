@@ -20,6 +20,7 @@ import com.xeno.mupa.engine.local.LocalTrackItem
 import com.xeno.mupa.engine.local.MixMupaLocalRecommender
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
 import com.xeno.mupa.streaming.aggregator.SwrCache
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import com.xeno.mupa.streaming.innertube.InnerTubeProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -433,7 +434,7 @@ class StreamingMusicSource @Inject constructor(
         val rng = kotlin.random.Random(rotationSeed.toLong())
         val statsSnapshot = listeningStatsRepository.stats.value
         val taste = statsSnapshot.tasteProfile
-        val prefs = runCatching { preferencesRepository.userPreferences.firstOrNull() }.getOrNull()
+        val prefs = runSuspendCatching { preferencesRepository.userPreferences.firstOrNull() }.getOrNull()
         val skippedIds = taste.skippedTrackIds
         val avoidArtists = taste.avoidArtistNamesLower
         val heardKeys = taste.heardTrackKeys

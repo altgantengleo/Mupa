@@ -25,6 +25,7 @@ import com.xeno.mupa.core.model.QueueSource
 import com.xeno.mupa.core.model.SmartQueueFilter
 import com.xeno.mupa.core.model.SmartShuffleEngine
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import java.io.File
 import com.xeno.mupa.data.favorites.FavoritesRepository
 import com.xeno.mupa.data.local.LocalLibraryRepository
@@ -91,7 +92,7 @@ internal fun MupaPlayerViewModel.analyzeQueueBpmImpl(autoReorder: Boolean) {
         delay(1_200L)
         if (_uiState.value.currentTrack?.id != activeTrackId || _uiState.value.isBuffering) return@launch
         _uiState.update { it.copy(isOptimizingQueueBpm = autoReorder) }
-        runCatching {
+        runSuspendCatching {
             trackBpmResolver.resolveFeaturesBatch(
                 tracks = slice,
                 maxTracks = 4,

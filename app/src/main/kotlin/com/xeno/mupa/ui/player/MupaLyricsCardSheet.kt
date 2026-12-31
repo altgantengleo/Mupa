@@ -80,6 +80,7 @@ import com.xeno.mupa.core.designsystem.theme.mupaText
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.LyricsLine
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -523,7 +524,7 @@ private suspend fun renderLyricsCardBitmap(
 
     // Cover Album (Coil offline-safe)
     val coverBmp = track.artworkUrl?.takeIf { it.isNotBlank() }?.let { url ->
-        runCatching {
+        runSuspendCatching {
             val loader = SingletonImageLoader.get(context)
             val req = ImageRequest.Builder(context).data(url).allowHardware(false).size(240).build()
             (loader.execute(req) as? SuccessResult)?.image?.toBitmap()
@@ -658,7 +659,7 @@ private suspend fun saveLyricsCardToGallery(
     snippet: List<Pair<String, String?>>,
     theme: LyricsCardTheme,
 ): Boolean = withContext(Dispatchers.IO) {
-    runCatching {
+    runSuspendCatching {
         val bmp = renderLyricsCardBitmap(context, track, snippet, theme)
         val fileName = "Mupa_Lyrics_${System.currentTimeMillis()}.png"
         val values = ContentValues().apply {

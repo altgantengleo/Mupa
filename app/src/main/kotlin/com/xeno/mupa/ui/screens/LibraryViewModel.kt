@@ -147,6 +147,7 @@ import com.xeno.mupa.data.playlists.MupaUserPlaylist
 import com.xeno.mupa.data.playlists.UserPlaylistStore
 import com.xeno.mupa.data.stats.ListeningStatsRepository
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import com.xeno.mupa.ui.components.MupaAddToPlaylistSheet
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -654,7 +655,7 @@ class LibraryViewModel @Inject constructor(
         batchArtistSearchJob = viewModelScope.launch {
             _uiState.update { it.copy(isBatchLoading = true) }
             kotlinx.coroutines.delay(260L)
-            val found = runCatching { catalogAggregator.getArtistsMerged(trimmed, limit = 16) }
+            val found = runSuspendCatching { catalogAggregator.getArtistsMerged(trimmed, limit = 16) }
                 .getOrDefault(emptyList())
             _uiState.update { it.copy(batchArtists = found, isBatchLoading = false) }
         }
@@ -664,7 +665,7 @@ class LibraryViewModel @Inject constructor(
         _uiState.update { it.copy(batchSelectedArtist = artist, batchArtistTracks = emptyList(), isBatchLoading = true) }
         batchTracksLoadJob?.cancel()
         batchTracksLoadJob = viewModelScope.launch {
-            val top = runCatching {
+            val top = runSuspendCatching {
                 catalogAggregator.getOfficialTopTracksForArtist(artist.id, artist.name, limit = 25)
             }.getOrDefault(emptyList())
             val finalTracks = top.ifEmpty {

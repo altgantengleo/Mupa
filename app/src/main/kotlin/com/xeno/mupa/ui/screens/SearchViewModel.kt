@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.core.content.ContextCompat
 import com.xeno.mupa.data.recognition.MupaSongRecognizer
 import com.xeno.mupa.data.recognition.SongRecognitionPhase
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.encodeToString
@@ -374,14 +375,14 @@ class SearchViewModel @Inject constructor(
                     initializedRegion = true
                     _uiState.update { it.copy(searchRegion = region) }
                     launch {
-                        val refreshedCharts = runCatching { catalogAggregator.getLiveChartTracks(limit = 10) }
+                        val refreshedCharts = runSuspendCatching { catalogAggregator.getLiveChartTracks(limit = 10) }
                             .getOrDefault(emptyList())
                         if (refreshedCharts.isNotEmpty()) {
                             _uiState.update { it.copy(trendingTracks = refreshedCharts) }
                         }
                     }
                     launch {
-                        val refreshedArtists = runCatching { catalogAggregator.getLiveChartArtists(limit = 10) }
+                        val refreshedArtists = runSuspendCatching { catalogAggregator.getLiveChartArtists(limit = 10) }
                             .getOrDefault(emptyList())
                         if (refreshedArtists.isNotEmpty()) {
                             _uiState.update { it.copy(trendingArtists = refreshedArtists) }
@@ -407,7 +408,7 @@ class SearchViewModel @Inject constructor(
                 if (online) {
                     if (_uiState.value.trendingTracks.isEmpty()) {
                         launch {
-                            val refreshedCharts = runCatching { catalogAggregator.getLiveChartTracks(limit = 10) }
+                            val refreshedCharts = runSuspendCatching { catalogAggregator.getLiveChartTracks(limit = 10) }
                                 .getOrDefault(emptyList())
                             if (refreshedCharts.isNotEmpty()) {
                                 _uiState.update { it.copy(trendingTracks = refreshedCharts) }
@@ -416,7 +417,7 @@ class SearchViewModel @Inject constructor(
                     }
                     if (_uiState.value.trendingArtists.isEmpty()) {
                         launch {
-                            val refreshedArtists = runCatching { catalogAggregator.getLiveChartArtists(limit = 10) }
+                            val refreshedArtists = runSuspendCatching { catalogAggregator.getLiveChartArtists(limit = 10) }
                                 .getOrDefault(emptyList())
                             if (refreshedArtists.isNotEmpty()) {
                                 _uiState.update { it.copy(trendingArtists = refreshedArtists) }
@@ -521,7 +522,7 @@ class SearchViewModel @Inject constructor(
         suggestJob?.cancel()
         suggestJob = viewModelScope.launch {
             delay(180L)
-            val remote = runCatching {
+            val remote = runSuspendCatching {
                 withTimeoutOrNull(1_500L) {
                     catalogAggregator.fetchLiveAutocomplete(trimmedQuery, limit = 6)
                 }.orEmpty()

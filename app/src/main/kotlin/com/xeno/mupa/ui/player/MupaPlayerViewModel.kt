@@ -25,6 +25,7 @@ import com.xeno.mupa.core.model.QueueSource
 import com.xeno.mupa.core.model.SmartQueueFilter
 import com.xeno.mupa.core.model.SmartShuffleEngine
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import java.io.File
 import com.xeno.mupa.data.favorites.FavoritesRepository
 import com.xeno.mupa.data.local.LocalLibraryRepository
@@ -175,7 +176,7 @@ class MupaPlayerViewModel @Inject constructor(
         activeListenBrainReported = false
         activeListenStartedEpochSec = System.currentTimeMillis() / 1000L
         viewModelScope.launch(Dispatchers.IO) {
-            val prefs = runCatching { preferencesRepository.userPreferences.firstOrNull() }.getOrNull() ?: return@launch
+            val prefs = runSuspendCatching { preferencesRepository.userPreferences.firstOrNull() }.getOrNull() ?: return@launch
             if (prefs.listenBrainzScrobbleEnabled && prefs.listenBrainzToken.isNotBlank()) {
                 listenBrainzClient.submitPlayingNow(prefs.listenBrainzToken, track)
             }
@@ -202,7 +203,7 @@ class MupaPlayerViewModel @Inject constructor(
                         }
                         val startedSec = activeListenStartedEpochSec.takeIf { it > 0L } ?: (System.currentTimeMillis() / 1000L)
                         viewModelScope.launch(Dispatchers.IO) {
-                            val prefs = runCatching { preferencesRepository.userPreferences.firstOrNull() }.getOrNull() ?: return@launch
+                            val prefs = runSuspendCatching { preferencesRepository.userPreferences.firstOrNull() }.getOrNull() ?: return@launch
                             if (prefs.listenBrainzScrobbleEnabled && prefs.listenBrainzToken.isNotBlank()) {
                                 listenBrainzClient.submitSingleListen(prefs.listenBrainzToken, target, startedSec)
                             }
@@ -1235,7 +1236,7 @@ class MupaPlayerViewModel @Inject constructor(
                     if (_uiState.value.currentTrack?.id != activeTrackId) return@launch
                     if (!com.xeno.mupa.performance.MupaAppLifecycle.isForeground.value) return@launch
                     if (_uiState.value.isBuffering) return@launch
-                    runCatching {
+                    runSuspendCatching {
                         lyricsRepository.getLyrics(
                             LyricsRequest(
                                 trackId = nextTrack.id,
@@ -1255,7 +1256,7 @@ class MupaPlayerViewModel @Inject constructor(
     }
 
     private suspend fun buildOfflinePlayablePool(): List<Track> {
-        val local = runCatching { localLibraryRepository.localTracksFlow.firstOrNull().orEmpty() }.getOrDefault(emptyList())
+        val local = runSuspendCatching { localLibraryRepository.localTracksFlow.firstOrNull().orEmpty() }.getOrDefault(emptyList())
         val downloaded = offlineDownloadRepository.offlineTracks.value
         if (local.isEmpty()) return downloaded
         if (downloaded.isEmpty()) return local
@@ -1298,10 +1299,10 @@ class MupaPlayerViewModel @Inject constructor(
                     limit = 12,
                 )
             } else {
-                val relatedFromCatalog = runCatching {
+                val relatedFromCatalog = runSuspendCatching {
                     catalogAggregator.getSeedRelatedRadioTracks(curTrack, limit = 16)
                 }.getOrDefault(emptyList())
-                val ytNext = runCatching {
+                val ytNext = runSuspendCatching {
                     radioProvider.getRadioNext(seedTrack = curTrack, continuationToken = null, playlistId = null).getOrNull()?.tracks.orEmpty()
                 }.getOrDefault(emptyList())
                 val filtered = SmartQueueFilter.filterAndOrderRadioCandidates(
@@ -1448,7 +1449,7 @@ class MupaPlayerViewModel @Inject constructor(
             // Untuk halaman pertama Radio (mis. putar "Super Shy" dari Pencarian):
             // utamakan lagu artis terkait resmi Deezer (K-Pop tetap K-Pop!) sebelum fallback ke YT Radio agar tidak melenceng ke pop lokal/artis onboarding.
             val seedRelated = if (continuation == null && expectedSource is QueueSource.Radio) {
-                runCatching { catalogAggregator.getSeedRelatedRadioTracks(seedTrack, limit = 16) }
+                runSuspendCatching { catalogAggregator.getSeedRelatedRadioTracks(seedTrack, limit = 16) }
                     .getOrDefault(emptyList())
             } else {
                 emptyList()
@@ -1742,10 +1743,10 @@ class MupaPlayerViewModel @Inject constructor(
                     limit = 5,
                 )
             } else {
-                val relatedFromCatalog = runCatching {
+                val relatedFromCatalog = runSuspendCatching {
                     catalogAggregator.getSeedRelatedRadioTracks(seed, limit = 12)
                 }.getOrDefault(emptyList())
-                val ytNext = runCatching {
+                val ytNext = runSuspendCatching {
                     radioProvider.getRadioNext(seedTrack = seed, continuationToken = null, playlistId = null).getOrNull()?.tracks.orEmpty()
                 }.getOrDefault(emptyList())
 

@@ -112,7 +112,7 @@ class MupaArtworkSelfHealer @Inject constructor(
             val collections = userPlaylistStore.savedCollections.value
             val favorites = favoritesRepository.favorites.value
             val playEvents = listeningStatsRepository.exportPlayEventsForBackup()
-            val localTracks = runCatching { localLibraryRepository.localTracksFlow.firstOrNull() }.getOrNull().orEmpty()
+            val localTracks = runSuspendCatching { localLibraryRepository.localTracksFlow.firstOrNull() }.getOrNull().orEmpty()
             val offlineTracks = offlineDownloadRepository.offlineTracks.value
 
             // 1. Kumpulkan seluruh lagu dengan sampul kosong/mati (dedup by trackId)
@@ -366,7 +366,7 @@ class MupaArtworkSelfHealer @Inject constructor(
                 async(Dispatchers.IO) {
                     networkSemaphore.withPermit {
                         withTimeoutOrNull(4_500L) {
-                            runCatching {
+                            runSuspendCatching {
                                 val req = ImageRequest.Builder(appContext)
                                     .data(url)
                                     .memoryCachePolicy(CachePolicy.DISABLED)

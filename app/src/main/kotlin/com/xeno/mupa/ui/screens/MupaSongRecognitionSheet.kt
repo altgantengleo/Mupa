@@ -30,6 +30,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import com.xeno.mupa.data.recognition.MupaSongRecognizer
 import com.xeno.mupa.data.recognition.RecognizedSongMatch
 import com.xeno.mupa.data.recognition.SongRecognitionPhase
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.encodeToString
@@ -378,7 +379,7 @@ internal fun MupaSongRecognitionSheet(
                             )
                         }
                         scope.launch {
-                            val resolved = runCatching {
+                            val resolved = runSuspendCatching {
                                 MupaSongRecognizer.resolveSpokenLyricsToSong(best)
                             }.getOrNull()
                             voiceResolvingLyrics = false

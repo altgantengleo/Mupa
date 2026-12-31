@@ -16,6 +16,7 @@ import com.xeno.mupa.data.spotify.SpotifyImportSummary
 import com.xeno.mupa.data.spotify.SpotifyLikedImportTarget
 import com.xeno.mupa.data.spotify.SpotifyRemotePlaylist
 import com.xeno.mupa.streaming.aggregator.providers.SpotifyCatalogProvider
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.firstOrNull
@@ -116,13 +117,13 @@ class MupaSpotifyConnectViewModel @Inject constructor(
         connectPollerJob = viewModelScope.launch {
             while (activeLibrary == null) {
                 delay(500L)
-                val connected = runCatching { importer.tryConnectAccount(session) }.getOrNull()
+                val connected = runSuspendCatching { importer.tryConnectAccount(session) }.getOrNull()
                 if (connected != null) {
                     activeLibrary = connected
                     // v7.3.5: Simpan sesi + sp_dc terenkripsi AES-256-GCM agar token ~1 jam otomatis diperbarui!
                     MupaSpotifyAuthStore.saveFromCapturedSession(appContext, session, connected.accountName)
                     personalRepository.resetBlockCooldown()
-                    viewModelScope.launch { runCatching { personalRepository.refreshIfStale(force = true) } }
+                    viewModelScope.launch { runSuspendCatching { personalRepository.refreshIfStale(force = true) } }
                     loadAccountPlaylists(connected)
                     break
                 }
@@ -143,7 +144,7 @@ class MupaSpotifyConnectViewModel @Inject constructor(
         }
         _state.value = SpotifyConnectUiState.Loading("Menyambungkan sesi Spotify tersimpan…")
         connectPollerJob = viewModelScope.launch {
-            var connected = runCatching {
+            var connected = runSuspendCatching {
                 importer.tryConnectAccount(session, allowImmediateWebApi = true)
             }.getOrNull()
             // v7.3.5: Jika token ~1 jam kadaluwarsa, perbarui diam-diam lewat cookie sp_dc tanpa login ulang!
@@ -158,7 +159,7 @@ class MupaSpotifyConnectViewModel @Inject constructor(
                     personalRepository.resetBlockCooldown()
                     session.clear()
                     MupaSpotifyAuthStore.populateCapturedSession(session)
-                    connected = runCatching {
+                    connected = runSuspendCatching {
                         importer.tryConnectAccount(session, allowImmediateWebApi = true)
                     }.getOrNull()
                 }
@@ -258,7 +259,7 @@ class MupaSpotifyConnectViewModel @Inject constructor(
 
     private suspend fun loadAccountPlaylists(library: SpotifyAccountLibrary) {
         _state.value = SpotifyConnectUiState.Loading("Membaca daftar playlist & lagu disukai Spotify…")
-        runCatching { library.fetchPlaylists() }
+        runSuspendCatching { library.fetchPlaylists() }
             .onSuccess { list ->
                 if (list.isEmpty()) {
                     _state.value = SpotifyConnectUiState.Error("Tidak ada playlist yang ditemukan di akun Spotify ini.")
@@ -308,7 +309,7 @@ class MupaSpotifyConnectViewModel @Inject constructor(
 
         importJob?.cancel()
         importJob = viewModelScope.launch {
-            runCatching {
+            runSuspendCatching {
                 val bundles = mutableListOf<Pair<SpotifyRemotePlaylist, List<com.xeno.mupa.data.spotify.SpotifyRemoteTrack>>>()
                 picked.forEachIndexed { idx, pl ->
                     _state.value = SpotifyConnectUiState.Importing(
@@ -350,7 +351,7 @@ class MupaSpotifyConnectViewModel @Inject constructor(
         importJob?.cancel()
         importJob = viewModelScope.launch {
             _state.value = SpotifyConnectUiState.Loading("Membaca tautan playlist/album Spotify…")
-            runCatching {
+            runSuspendCatching {
                 val pair = importer.parsePublicSpotifyLink(trimmed)
                 val summary = importer.matchAndSavePlaylists(listOf(pair)) { done, total, label ->
                     _state.value = SpotifyConnectUiState.Importing(

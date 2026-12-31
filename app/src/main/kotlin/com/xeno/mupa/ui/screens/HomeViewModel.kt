@@ -16,6 +16,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.coroutineScope
 import androidx.compose.foundation.background
@@ -1031,7 +1032,7 @@ class HomeViewModel @Inject constructor(
                     val taste = listeningStatsRepository.stats.value.tasteProfile
                     val topTaste = taste.topGenres.firstOrNull()
                     val tasteShelf = if (source == AudioSourceType.STREAMING && topTaste != null && mood == HomeMood.FOR_YOU) {
-                        val tasteTracks = runCatching {
+                        val tasteTracks = runSuspendCatching {
                             val shownElsewhere = raw.flatMapTo(HashSet()) { shelf -> shelf.tracks.map { it.id } }
                             val rawTaste = if (musicSource is StreamingMusicSource) {
                                 musicSource.getTracksForTaste(topTaste.scene, taste.topGenreArtists).filterNot { it.id in shownElsewhere }

@@ -39,6 +39,7 @@ import com.xeno.mupa.playback.MupaCrossfadeConfig
 import com.xeno.mupa.playback.eq.EqPreset
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
 import com.xeno.mupa.streaming.aggregator.ProviderPrewarmer
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -947,7 +948,7 @@ class MupaAppViewModel @Inject constructor(
                     loader.diskCache?.clear()
                 }
                 UltraDynamicPaletteCache.clear()
-                runCatching { lyricsCacheDao.deleteAll() }
+                runSuspendCatching { lyricsCacheDao.deleteAll() }
             }
             _uiState.update {
                 it.copy(settingsStatusMessage = "Cache gambar, palet UD, dan lirik dibersihkan.")

@@ -13,6 +13,7 @@ import com.xeno.mupa.data.local.db.LocalTrackEntity
 import com.xeno.mupa.data.local.db.PlaylistTrackCrossRef
 import com.xeno.mupa.data.local.db.UserPlaylistDao
 import com.xeno.mupa.data.local.db.UserPlaylistEntity
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -466,7 +467,7 @@ class LocalLibraryRepository @Inject constructor(
     }
 
     private suspend fun upgradeLegacyLowResArtworkAsync() {
-        runCatching {
+        runSuspendCatching {
             val all = trackDao.getAllAvailableTracks()
             val folderCoverCache = HashMap<String, ByteArray?>()
             for (entity in all) {

@@ -73,6 +73,7 @@ import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -107,7 +108,7 @@ fun FullBleedBlurredCoverBackdrop(
             return@LaunchedEffect
         }
         blurredBitmap = withContext(Dispatchers.IO) {
-            runCatching {
+            runSuspendCatching {
                 val model: Any = if (artworkUrl.startsWith("/")) File(artworkUrl) else artworkUrl
                 val loader = SingletonImageLoader.get(context)
                 val req = ImageRequest.Builder(context)
@@ -115,7 +116,7 @@ fun FullBleedBlurredCoverBackdrop(
                     .size(128)
                     .allowHardware(false)
                     .build()
-                val raw = loader.execute(req).image?.toBitmap() ?: return@runCatching null
+                val raw = loader.execute(req).image?.toBitmap() ?: return@runSuspendCatching null
                 fastBoxBlurOnce(raw, radius = 10)
             }.getOrNull()
         }

@@ -59,6 +59,7 @@ import com.xeno.mupa.data.stats.ListeningStatsSnapshot
 import com.xeno.mupa.performance.MupaAppLifecycle
 import com.xeno.mupa.performance.MupaThermalGovernor
 import com.xeno.mupa.playback.eq.EqPreset
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -496,7 +497,7 @@ fun MupaPlayerOverlayHost(
                 return@LaunchedEffect
             }
             val computed = withContext(Dispatchers.IO) {
-                runCatching {
+                runSuspendCatching {
                     val model: Any = if (bleedArtUrl.startsWith("/")) File(bleedArtUrl) else bleedArtUrl
                     val loader = SingletonImageLoader.get(bleedContext)
                     val req = ImageRequest.Builder(bleedContext)
@@ -504,7 +505,7 @@ fun MupaPlayerOverlayHost(
                         .size(96)
                         .allowHardware(false)
                         .build()
-                    val raw = loader.execute(req).image?.toBitmap() ?: return@runCatching null
+                    val raw = loader.execute(req).image?.toBitmap() ?: return@runSuspendCatching null
                     fastBoxBlurOnce(raw, radius = 9)
                 }.getOrNull()
             }

@@ -18,6 +18,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.coroutineScope
 import androidx.compose.foundation.background
@@ -498,7 +499,7 @@ internal fun HomeEdgeToEdgeHeroCarousel(
                         .size(128)
                         .allowHardware(false)
                         .build()
-                    val result = runCatching { loader.execute(req) }.getOrNull()
+                    val result = runSuspendCatching { loader.execute(req) }.getOrNull()
                     val bmp: Bitmap? = (result as? SuccessResult)?.image?.toBitmap()
                     UltraDynamicPaletteCache.extractOrGet(
                         key = "hero_${page.id}_$art",
