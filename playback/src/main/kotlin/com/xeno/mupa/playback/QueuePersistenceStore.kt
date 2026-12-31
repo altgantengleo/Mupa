@@ -40,6 +40,9 @@ enum class MupaStreamIssue {
     /** Internet putus dan lagu yang ada di HP sedang diputar sebagai gantinya. */
     PLAYING_FROM_PHONE,
 
+    /** Lagu sebelumnya tidak ditemukan dan baru saja dilewati. */
+    SKIPPED_MISSING,
+
     /** Sudah menyerah karena jaringan. */
     FAILED_NETWORK,
 

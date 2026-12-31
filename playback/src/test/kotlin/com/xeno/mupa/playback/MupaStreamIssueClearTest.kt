@@ -25,7 +25,8 @@ class MupaStreamIssueClearTest {
     }
 
     @Test
-    fun `phone fallback notice stays while its song starts`() {
+    fun `notices stay while the next song starts`() {
         assertEquals(MupaStreamIssue.PLAYING_FROM_PHONE, afterReady(MupaStreamIssue.PLAYING_FROM_PHONE))
+        assertEquals(MupaStreamIssue.SKIPPED_MISSING, afterReady(MupaStreamIssue.SKIPPED_MISSING))
     }
 }

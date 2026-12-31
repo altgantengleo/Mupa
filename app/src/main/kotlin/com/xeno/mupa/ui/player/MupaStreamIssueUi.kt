@@ -35,6 +35,11 @@ internal fun streamIssueText(issue: MupaStreamIssue): String? = when (issue) {
         en = "No internet. Playing from this phone",
         zh = "网络已断开，正在播放本机歌曲",
     )
+    MupaStreamIssue.SKIPPED_MISSING -> mupaTr(
+        id = "Lagu tidak ditemukan, dilewati",
+        en = "Song not found, skipped",
+        zh = "未找到歌曲，已跳过",
+    )
     MupaStreamIssue.FAILED_NETWORK -> mupaTr(
         id = "Jaringan bermasalah",
         en = "Network problem",
