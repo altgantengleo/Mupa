@@ -405,6 +405,7 @@ class MupaPlaybackService : MediaLibraryService() {
             lastPlaybackStateTrackId = currentMediaId
 
             if (playbackState == Player.STATE_READY) {
+                MupaMediaSessionBridge.clearStreamIssueOnceReady()
                 resumeRecoveryAfterSuppression = false
                 // Lagu dari HP tidak membuktikan apa-apa soal jaringan.
                 if (currentMediaId != outageFallback.onDeviceId) networkCoordinator.reportTransportSuccess()

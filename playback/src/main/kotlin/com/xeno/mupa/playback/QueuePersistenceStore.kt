@@ -7,6 +7,7 @@ import com.xeno.mupa.core.model.Track
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -130,6 +131,11 @@ object MupaMediaSessionBridge {
 
     private val _streamIssue = MutableStateFlow(MupaStreamIssue.NONE)
     val streamIssue: StateFlow<MupaStreamIssue> = _streamIssue.asStateFlow()
+
+    /** Lagu sudah berbunyi lagi: status mencoba ulang atau gagal tidak berlaku, pesan lagu cadangan tetap tampil. */
+    internal fun clearStreamIssueOnceReady() {
+        _streamIssue.update { if (it.isPending || it.isFailed) MupaStreamIssue.NONE else it }
+    }
 
     internal fun publishStreamIssue(issue: MupaStreamIssue) {
         _streamIssue.value = issue
