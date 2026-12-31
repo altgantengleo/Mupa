@@ -99,3 +99,13 @@ HSPLcom/xeno/mupa/ui/wrapped/MusicJournalDialogKt;->**(**)**
 HSPLcom/xeno/mupa/ui/wrapped/MusicJournalDialogKt$**;->**(**)**
 HSPLcom/xeno/mupa/ui/wrapped/JournalLayout;->**(**)**
 HSPLcom/xeno/mupa/ui/mix/**;->**(**)**
+HSPLcom/xeno/mupa/ui/player/MupaSyncedLyricsListKt;->**(**)**
+HSPLcom/xeno/mupa/ui/player/MupaSyncedLyricsListKt$**;->**(**)**
+HSPLcom/xeno/mupa/ui/player/MupaKaraokeTextKt;->**(**)**
+HSPLcom/xeno/mupa/ui/player/MupaKaraokeTextKt$**;->**(**)**
+HSPLcom/xeno/mupa/core/designsystem/component/MupaTrackRowKt;->**(**)**
+HSPLcom/xeno/mupa/core/designsystem/component/MupaTrackRowKt$**;->**(**)**
+HSPLcom/xeno/mupa/core/designsystem/component/MupaTabsAndChipsKt;->**(**)**
+HSPLcom/xeno/mupa/core/designsystem/component/MupaTabsAndChipsKt$**;->**(**)**
+HSPLcom/xeno/mupa/core/designsystem/component/MupaButtonsAndStatesKt;->**(**)**
+HSPLcom/xeno/mupa/core/designsystem/component/MupaButtonsAndStatesKt$**;->**(**)**
