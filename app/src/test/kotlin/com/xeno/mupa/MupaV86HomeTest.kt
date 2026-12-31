@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
 import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.media3.common.Player
 import androidx.test.core.app.ApplicationProvider
 import com.xeno.mupa.core.designsystem.theme.MupaTheme
 import com.xeno.mupa.core.model.AudioSourceType
@@ -33,9 +34,11 @@ import com.xeno.mupa.ui.mix.travelState
 import com.xeno.mupa.ui.player.KeepScreenOnForLyrics
 import com.xeno.mupa.ui.player.MupaPlayerUiState
 import com.xeno.mupa.ui.player.MupaStreamIssueRow
+import com.xeno.mupa.ui.player.continueWantedPlayback
 import com.xeno.mupa.ui.screens.HomeScreen
 import com.xeno.mupa.ui.screens.HomeUiState
 import com.xeno.mupa.ui.wrapped.MusicJournalDialog
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -45,7 +48,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.time.LocalDate
 
 /** v8.6: Siap Jalan, Hari Ini Dulu, teks hero, pesan musik dari HP, dan menu ikon aplikasi. */
 @RunWith(RobolectricTestRunner::class)
@@ -125,6 +127,67 @@ class MupaV86HomeTest {
         assertEquals(memory, opened)
         composeRule.onNodeWithContentDescription("Tutup kenangan").performClick()
         assertEquals(1, hides)
+    }
+
+    @Test
+    fun heroPlay_continuesTheSong_insteadOfReloadingTheQueue() {
+        val track = song("a")
+        var current by mutableStateOf<Track?>(track)
+        var resumes = 0
+        var reloads = 0
+        composeRule.setContent {
+            MupaTheme {
+                HomeScreen(
+                    uiState = HomeUiState(
+                        activeSource = AudioSourceType.STREAMING,
+                        isLoading = false,
+                        mixHero = Playlist("hero", "Mix Mupa", tracks = listOf(track)),
+                    ),
+                    stripArtistName = false,
+                    contentPadding = PaddingValues(),
+                    onPlayTrack = { _, _ -> reloads++ },
+                    onReshuffleMix = {},
+                    onRetry = {},
+                    continueTrack = current,
+                    continueQueue = listOfNotNull(current),
+                    onResume = { resumes++ },
+                )
+            }
+        }
+        composeRule.onNodeWithText("Putar").performClick()
+        assertEquals(1 to 0, resumes to reloads)
+
+        current = null
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Putar").performClick()
+        assertEquals(1 to 1, resumes to reloads)
+    }
+
+    @Test
+    fun resume_neverPausesOrRestartsASongThatIsStillLoading() {
+        val calls = mutableListOf<String>()
+        fun player(wanted: Boolean, state: Int) = java.lang.reflect.Proxy.newProxyInstance(
+            Player::class.java.classLoader,
+            arrayOf(Player::class.java),
+        ) { _, method, _ ->
+            when (method.name) {
+                "getPlayWhenReady" -> wanted
+                "getPlaybackState" -> state
+                "getMediaItemCount" -> 3
+                "getCurrentMediaItemIndex" -> 1
+                else -> null.also { calls += method.name }
+            }
+        } as Player
+
+        fun resume(wanted: Boolean, state: Int, isRetryPending: Boolean = false): Pair<Boolean, List<String>> {
+            calls.clear()
+            return player(wanted, state).continueWantedPlayback(isRetryPending) to calls.toList()
+        }
+        assertEquals(false to emptyList<String>(), resume(wanted = false, state = Player.STATE_READY))
+        assertEquals(true to listOf("play"), resume(wanted = true, state = Player.STATE_BUFFERING))
+        assertEquals(true to listOf("prepare", "play"), resume(wanted = true, state = Player.STATE_IDLE))
+        assertEquals(true to listOf("play"), resume(wanted = true, state = Player.STATE_IDLE, isRetryPending = true))
+        assertEquals(true to listOf("seekToDefaultPosition", "play"), resume(wanted = true, state = Player.STATE_ENDED))
     }
 
     @Test

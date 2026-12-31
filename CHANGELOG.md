@@ -19,6 +19,7 @@ Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi ya
 - Kilas Balik dipersingkat menjadi 28 detik dan menampilkan Top Genre.
 - Kilas Balik dihitung per tahun. Selama Januari yang tampil tetap tahun lalu, dan tahun lama bisa dibuka lagi.
 - Ikon memuat hilang begitu lagu jalan lagi setelah internet pulih.
+- Tombol Putar di Beranda melanjutkan lagu dari posisi terakhir, tidak lagi mengulang dari awal.
 
 ## 8.5.0 (belum dirilis)
 - Kilas Balik dan Jurnal Musik baru, bisa dibagikan sebagai video.

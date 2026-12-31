@@ -1524,6 +1524,13 @@ class MupaPlayerViewModel @Inject constructor(
         }
     }
 
+    /** Tombol Putar di Beranda: lanjut dari posisi terakhir, antrean dan liriknya tidak dimuat ulang. */
+    fun resumePlayback() {
+        val issue = _uiState.value.streamIssue
+        val alreadyWanted = !issue.isFailed && mediaController?.continueWantedPlayback(issue.isPending) == true
+        if (!alreadyWanted) togglePlayPause()
+    }
+
     fun togglePlayPause() {
         val state = _uiState.value
         val current = state.currentTrack ?: return

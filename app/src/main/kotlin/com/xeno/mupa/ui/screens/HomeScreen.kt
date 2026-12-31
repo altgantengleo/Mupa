@@ -225,6 +225,7 @@ fun HomeScreen(
     isPlayerOpen: () -> Boolean = { false },
     isPlayingNow: Boolean = false,
     onPause: () -> Unit = {},
+    onResume: () -> Unit = {},
     dayMemory: DayMemory? = null,
     onOpenDayMemory: (DayMemory) -> Unit = {},
     onHideDayMemory: () -> Unit = {},
@@ -763,7 +764,9 @@ fun HomeScreen(
                                 onSkipNext = onSkipNext,
                                 onSkipPrevious = onSkipPrevious,
                                 onSwitchSource = onToggleSource,
-                                onPlayPage = { page -> onPlayTrack(page.tracks, page.initialTrackIndex) },
+                                onPlayPage = { page ->
+                                    if (continueTrack != null) onResume() else onPlayTrack(page.tracks, page.initialTrackIndex)
+                                },
                                 onReshuffleMix = onReshuffleMix,
                                 isPlayingNow = isShowingNowPlaying,
                                 onPause = onPause,
@@ -913,7 +916,9 @@ fun HomeScreen(
                                 onSkipNext = onSkipNext,
                                 onSkipPrevious = onSkipPrevious,
                                 onSwitchSource = onToggleSource,
-                                onPlayPage = { page -> onPlayTrack(page.tracks, page.initialTrackIndex) },
+                                onPlayPage = { page ->
+                                    if (continueTrack != null) onResume() else onPlayTrack(page.tracks, page.initialTrackIndex)
+                                },
                                 onReshuffleMix = onReshuffleMix,
                                 isPlayingNow = isShowingNowPlaying,
                                 onPause = onPause,
