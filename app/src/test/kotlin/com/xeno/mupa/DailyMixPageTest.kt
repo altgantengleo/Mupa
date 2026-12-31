@@ -44,6 +44,13 @@ class DailyMixPageTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
+    init {
+        // Robolectric mematikan JVM bila beberapa gambar pertama didekode bersamaan (robolectric#12044).
+        // Satu salinan piksel dari satu thread menyiapkan pustakanya lebih dulu.
+        val pixel = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        pixel.copyPixelsToBuffer(java.nio.ByteBuffer.allocateDirect(pixel.byteCount))
+    }
+
     private fun art(n: Int): String {
         val file = File(System.getProperty("java.io.tmpdir"), "mupa_mix_art_$n.png")
         val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
