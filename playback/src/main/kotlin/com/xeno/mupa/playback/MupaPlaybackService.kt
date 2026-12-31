@@ -1116,6 +1116,8 @@ class MupaPlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
+        // Media3 1.6+ menahan foreground 10 menit sesudah jeda; Mupa mengatur sendiri kapan foreground ditahan.
+        setForegroundServiceTimeoutMs(0L)
         ensureMediaNotificationChannel()
         observeNetworkCoordinatorTransitions()
         // Android 12-16 (HyperOS OS3): tangkap penolakan startForegroundService() dari latar belakang agar tidak pernah crash!

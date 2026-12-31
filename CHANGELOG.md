@@ -15,6 +15,7 @@ Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi ya
 ### Berubah
 - Genre diambil dari katalog dan bisa dikoreksi sendiri. Lagu yang belum dikenal tidak lagi dihitung sebagai Pop.
 - Kilas Balik dipersingkat menjadi 28 detik dan menampilkan Top Genre.
+- Media3 naik dari 1.5.1 ke 1.7.1. Sesudah pemutaran gagal, notifikasi tetap ada dan bisa digeser.
 
 ## 8.5.0 (belum dirilis)
 - Kilas Balik dan Jurnal Musik baru, bisa dibagikan sebagai video.
