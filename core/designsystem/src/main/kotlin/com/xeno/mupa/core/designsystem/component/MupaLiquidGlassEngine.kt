@@ -939,6 +939,9 @@ fun Modifier.mupaCrystalFrostedGlass(
  *   di 33% paling bawah agar menyatu 100% mulus tanpa garis potong, tanpa bintik, dan tanpa geser posisi.
  * - Dirender pada 1 `GraphicsLayer` resolusi 1/2 (`layer.pivotOffset = Offset.Zero`, `scaleX/Y = k`)
  *   dengan cache `RenderEffect` (0 alokasi saat scroll, < 0.25 ms/frame).
+ *
+ * Diadaptasi dari Mochy Music (GPL-3.0), (C) realidkroo dan kontributor Mochy Music:
+ * https://github.com/realidkroo/mochy-music (lihat NOTICE).
  */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal object MupaMochyProgressiveBlurApi33 {

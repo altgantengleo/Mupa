@@ -40,7 +40,9 @@ internal class MupaIslandMediaNotificationProvider(
         val p = mediaSession.player
         val keepAlive = shouldKeepIslandAlive() ||
             p.isPlaying ||
-            p.playWhenReady ||
+            isForegroundHeld() ||
+            // Media3 1.6+ tetap menampilkan notifikasi saat IDLE: sesudah gagal, pengguna harus bisa menggesernya.
+            (p.playWhenReady && p.playbackState != Player.STATE_IDLE) ||
             p.playbackState == Player.STATE_BUFFERING
         base.notification.apply {
             visibility = Notification.VISIBILITY_PUBLIC

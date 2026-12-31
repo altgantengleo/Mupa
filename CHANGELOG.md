@@ -12,12 +12,15 @@ Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi ya
 - Musik tetap jalan saat internet hilang, memakai lagu yang sudah ada di HP.
 - Hari Ini, Dulu: kartu kenangan di Beranda yang membuka Jurnal Musik.
 - Pintasan di ikon aplikasi, dan layar tetap menyala saat lirik terbuka.
+- Android Auto: buka mix, favorit, playlist, dan unduhan dari layar mobil, atau minta lagu lewat suara.
+- Scrobble ke Last.fm, termasuk lagu yang didengar tanpa internet.
 
 ### Berubah
 - Genre diambil dari katalog dan bisa dikoreksi sendiri. Lagu yang belum dikenal tidak lagi dihitung sebagai Pop.
 - Tentang Artis terbuka lebih halus dan bisa digeser.
 - Kilas Balik dipersingkat menjadi 28 detik dan menampilkan Top Genre.
 - Kilas Balik dihitung per tahun. Selama Januari yang tampil tetap tahun lalu, dan tahun lama bisa dibuka lagi.
+- Media3 naik dari 1.5.1 ke 1.7.1. Sesudah pemutaran gagal, notifikasi tetap ada dan bisa digeser.
 
 ## 8.5.0 (belum dirilis)
 - Kilas Balik dan Jurnal Musik baru, bisa dibagikan sebagai video.

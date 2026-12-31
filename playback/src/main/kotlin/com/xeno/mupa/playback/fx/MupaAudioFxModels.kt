@@ -9,6 +9,9 @@ import kotlin.math.max
 /**
  * Model konfigurasi & preset Pure Kotlin untuk Mupa Audio FX Chain (v7.3.0).
  * Seluruh pemrosesan berjalan dalam 32-bit Float internal dan otomatis zero-copy bypass saat nonaktif.
+ *
+ * Sebagian diadaptasi dari Mochy Music (GPL-3.0), (C) realidkroo dan kontributor Mochy Music:
+ * https://github.com/realidkroo/mochy-music (lihat NOTICE).
  */
 enum class MupaReverbPreset(
     val id: String,

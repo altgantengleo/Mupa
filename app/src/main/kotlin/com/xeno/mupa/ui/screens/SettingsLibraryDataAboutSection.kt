@@ -370,6 +370,7 @@ internal fun LazyListScope.settingsLibraryDataAboutItems(
                         onCheckedChange = onListenBrainzScrobbleChange,
                     )
                 }
+                com.xeno.mupa.ui.lastfm.LastFmSettingsRows(themePrimary = themePrimary, themePrimaryTint = themePrimaryTint)
                 MupaHairlineDivider(startIndent = 16.dp)
 
                 val spCtx = LocalContext.current

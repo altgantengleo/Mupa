@@ -297,4 +297,10 @@ abstract class RepositoryBindingsModule {
     abstract fun bindMusicSource(
         impl: StreamingMusicSource,
     ): MusicSource
+
+    @Binds
+    @Singleton
+    abstract fun bindMediaCatalog(
+        impl: com.xeno.mupa.data.car.MupaCarCatalog,
+    ): com.xeno.mupa.playback.MupaMediaCatalog
 }

@@ -16,6 +16,7 @@
 - **Konsekuensi untuk Mupa (Aturan Kerja #4):**
   - **DILARANG menyalin kode Mochy mentah-mentah** (baik UI, animasi, playback, maupun provider).
   - Seluruh implementasi Mupa harus ditulis ulang secara **clean-room** (dari nol) berdasarkan pemahaman pola arsitektur dan mekanisme yang didokumentasikan pada audit ini.
+  - **Koreksi (31 Des 2026):** aturan ini tidak sepenuhnya diikuti. Blur progresif dan reverb Mupa diadaptasi dari kode Mochy. Itu sah karena keduanya GPL-3.0, dan atribusinya ada di `NOTICE`.
   - Nol aset brand, logo, nama, ikon, string, atau package Mochy dibawa ke Mupa.
 
 ### 1.2 Klasifikasi Lisensi Dependensi Mochy (`gradle/libs.versions.toml`, `app/build.gradle.kts`, `app/src/main/cpp/third_party/NOTICE.md`)
