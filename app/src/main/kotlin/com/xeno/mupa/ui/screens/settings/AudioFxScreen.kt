@@ -7,18 +7,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -45,7 +41,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
+import com.xeno.mupa.core.designsystem.component.MupaLiquidSlidingPillBar
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.playback.fx.MupaAudioFxConfig
@@ -86,25 +82,16 @@ internal fun AudioFxContent(
         )
 
         // Scene Preset 1-Tap (1 baris scroll horizontal rapi)
-        val activeScene = if (config.hasAnyEffectEnabled) MupaFxScenePreset.entries.indexOfFirst { it.id == config.activeSceneId } else 0
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            state = rememberLazyListState((activeScene - 1).coerceAtLeast(0)),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(MupaFxScenePreset.entries) { scene ->
-                val selected = if (scene == MupaFxScenePreset.OFF) {
-                    !config.hasAnyEffectEnabled
-                } else {
-                    config.hasAnyEffectEnabled && config.activeSceneId == scene.id
-                }
-                FxChip(
-                    label = localizedFxSceneLabel(scene),
-                    selected = selected,
-                    onClick = { onApplyScene(scene) },
-                )
-            }
-        }
+        FxChipBar(
+            items = MupaFxScenePreset.entries,
+            selected = if (config.hasAnyEffectEnabled) {
+                MupaFxScenePreset.entries.firstOrNull { it != MupaFxScenePreset.OFF && it.id == config.activeSceneId }
+            } else {
+                MupaFxScenePreset.OFF
+            },
+            labelOf = { localizedFxSceneLabel(it) },
+            onSelect = onApplyScene,
+        )
 
         // 1. Reverb (Freeverb+) — drag dinding kanan untuk ubah roomSize langsung
         val rev = config.reverb
@@ -149,25 +136,14 @@ internal fun AudioFxContent(
             expanded = rev.enabled,
         ) {
             // Dibuka langsung pada pilihan yang aktif, supaya tidak tersembunyi di luar layar.
-            val chosen = MupaReverbPreset.entries.indexOfFirst { it.id == rev.presetId }
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                state = rememberLazyListState((chosen - 1).coerceAtLeast(0)),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(MupaReverbPreset.entries) { preset ->
-                    FxChip(
-                        label = localizedReverbPresetLabel(preset),
-                        selected = rev.presetId == preset.id,
-                        onClick = {
-                            onUpdateConfig(config.copy(reverb = rev.withPreset(preset), activeSceneId = "custom"))
-                        },
-                    )
-                }
-                if (chosen < 0) {
-                    item { FxChip(label = mupaTr(id = "Kustom", en = "Custom", zh = "自定义"), selected = true, onClick = {}) }
-                }
-            }
+            FxChipBar(
+                items = if (revPreset == null) MupaReverbPreset.entries + null else MupaReverbPreset.entries,
+                selected = revPreset,
+                labelOf = { if (it == null) mupaTr(id = "Kustom", en = "Custom", zh = "自定义") else localizedReverbPresetLabel(it) },
+                onSelect = { preset ->
+                    if (preset != null) onUpdateConfig(config.copy(reverb = rev.withPreset(preset), activeSceneId = "custom"))
+                },
+            )
             FxInsetPanel {
                 FxSliderRow(mupaTr(id = "Mix", en = "Mix", zh = "混合度"), "${(rev.mix * 100f).roundToInt()}%", rev.mix, 0f..1f) { v ->
                     onUpdateConfig(config.copy(reverb = rev.copy(mix = v, presetId = "custom"), activeSceneId = "custom"))
@@ -243,23 +219,21 @@ internal fun AudioFxContent(
                 },
             )
             if (sp.mode == MupaSpatialMode.CROSSFEED) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CrossfeedQuickPresets.forEach { (label, cutoff, feed) ->
-                        val selected = abs(sp.cutoffHz - cutoff) < 5f && abs(sp.feedDb - feed) < 0.2f
-                        val displayLabel = when (label) {
+                FxChipBar(
+                    items = CrossfeedQuickPresets,
+                    selected = CrossfeedQuickPresets.firstOrNull { (_, cutoff, feed) -> abs(sp.cutoffHz - cutoff) < 5f && abs(sp.feedDb - feed) < 0.2f },
+                    labelOf = { (label) ->
+                        when (label) {
                             "Ringan" -> mupaTr(id = "Ringan", en = "Light", zh = "轻度")
                             "Natural" -> mupaTr(id = "Natural", en = "Natural", zh = "自然")
                             "Kuat" -> mupaTr(id = "Kuat", en = "Strong", zh = "强效")
                             else -> label
                         }
-                        FxChip(label = displayLabel, selected = selected) {
-                            onUpdateConfig(config.copy(spatial = sp.copy(cutoffHz = cutoff, feedDb = feed), activeSceneId = "custom"))
-                        }
-                    }
-                }
+                    },
+                    onSelect = { (_, cutoff, feed) ->
+                        onUpdateConfig(config.copy(spatial = sp.copy(cutoffHz = cutoff, feedDb = feed), activeSceneId = "custom"))
+                    },
+                )
             }
             if (sp.mode != MupaSpatialMode.MONO) {
                 FxInsetPanel {
@@ -325,23 +299,21 @@ internal fun AudioFxContent(
             } else null,
             expanded = d8.enabled,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                EightDQuickPresets.forEach { (label, preset) ->
-                    val selected = abs(d8.rotationSpeedHz - preset.rotationSpeedHz) < 0.01f && abs(d8.depth - preset.depth) < 0.02f
-                    val displayLabel = when (label) {
+            FxChipBar(
+                items = EightDQuickPresets,
+                selected = EightDQuickPresets.firstOrNull { (_, preset) ->
+                    abs(d8.rotationSpeedHz - preset.rotationSpeedHz) < 0.01f && abs(d8.depth - preset.depth) < 0.02f
+                },
+                labelOf = { (label) ->
+                    when (label) {
                         "Santai" -> mupaTr(id = "Santai", en = "Relaxed", zh = "舒缓")
                         "Seimbang" -> mupaTr(id = "Seimbang", en = "Balanced", zh = "均衡")
                         "Ekstrem" -> mupaTr(id = "Ekstrem", en = "Extreme", zh = "极致")
                         else -> label
                     }
-                    FxChip(label = displayLabel, selected = selected) {
-                        onUpdateConfig(config.copy(eightD = preset, activeSceneId = "custom"))
-                    }
-                }
-            }
+                },
+                onSelect = { (_, preset) -> onUpdateConfig(config.copy(eightD = preset, activeSceneId = "custom")) },
+            )
             FxInsetPanel {
                 FxSliderRow(
                     label = mupaTr(id = "Kecepatan Putar", en = "Rotation Speed", zh = "旋转速度"),
@@ -410,24 +382,22 @@ internal fun AudioFxContent(
                 }
             },
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                LoudnessQuickPresets.forEach { (label, boost, comp) ->
-                    val selected = abs(ld.boostDb - boost) < 0.1f && abs(ld.compression - comp) < 0.02f
-                    val displayLabel = when (label) {
+            FxChipBar(
+                items = LoudnessQuickPresets,
+                selected = LoudnessQuickPresets.firstOrNull { (_, boost, comp) -> abs(ld.boostDb - boost) < 0.1f && abs(ld.compression - comp) < 0.02f },
+                labelOf = { (label) ->
+                    when (label) {
                         "Halus" -> mupaTr(id = "Halus", en = "Subtle", zh = "柔和")
                         "Punchy" -> mupaTr(id = "Punchy", en = "Punchy", zh = "强劲")
                         "Malam" -> mupaTr(id = "Malam", en = "Night", zh = "夜间")
                         "Max" -> mupaTr(id = "Max", en = "Max", zh = "最大")
                         else -> label
                     }
-                    FxChip(label = displayLabel, selected = selected) {
-                        onUpdateConfig(config.copy(loudness = ld.copy(boostDb = boost, compression = comp), activeSceneId = "custom"))
-                    }
-                }
-            }
+                },
+                onSelect = { (_, boost, comp) ->
+                    onUpdateConfig(config.copy(loudness = ld.copy(boostDb = boost, compression = comp), activeSceneId = "custom"))
+                },
+            )
             FxInsetPanel {
                 FxSliderRow(mupaTr(id = "Boost Gain", en = "Boost Gain", zh = "增益提升"), String.format(Locale.US, "+%.1f dB", ld.boostDb), ld.boostDb, 0f..12f) { v ->
                     onUpdateConfig(config.copy(loudness = ld.copy(boostDb = (v * 2f).roundToInt() / 2f), activeSceneId = "custom"))
@@ -661,16 +631,16 @@ private fun FxCollapsibleLink(
     }
 }
 
+/** Satu baris pilihan dengan kapsul cair; [selected] null berarti nilainya sudah diatur sendiri. */
 @Composable
-private fun FxChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    MupaAppleTonalPill(
-        label = label,
-        selected = selected,
-        onClick = onClick,
+private fun <T> FxChipBar(items: List<T>, selected: T?, labelOf: @Composable (T) -> String, onSelect: (T) -> Unit) {
+    MupaLiquidSlidingPillBar<T?>(
+        items = items,
+        selectedItem = selected,
+        labelOf = { @Suppress("UNCHECKED_CAST") labelOf(it as T) },
+        onSelect = { @Suppress("UNCHECKED_CAST") onSelect(it as T) },
+        revealSelection = true,
+        modifier = Modifier.fillMaxWidth(),
     )
 }
 

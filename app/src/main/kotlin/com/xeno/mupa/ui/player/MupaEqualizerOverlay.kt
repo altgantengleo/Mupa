@@ -5,10 +5,9 @@ import com.xeno.mupa.ui.screens.settings.LabSlider
 import com.xeno.mupa.ui.screens.settings.LabSegments
 import com.xeno.mupa.ui.screens.settings.LabPanel
 import com.xeno.mupa.ui.screens.settings.EqGraph
-import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
+import com.xeno.mupa.core.designsystem.component.MupaLiquidSlidingPillBar
 import androidx.compose.ui.layout.layout
 import androidx.compose.material3.Switch
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -201,28 +200,24 @@ fun MupaEqualizerOverlay(
         EqGraph(gainsDb = bandGainsDb, subBassDb = subBassPunchDb, height = 264.dp, onGainChange = onBandGainChange)
 
         // Digulir sampai tepi layar; padding halaman dikembalikan di dalam baris.
-        Row(
-            modifier = Modifier
-                .layout { measurable, constraints ->
-                    val bleed = 20.dp.roundToPx()
-                    val placeable = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + bleed * 2))
-                    layout(constraints.maxWidth, placeable.height) { placeable.place(-bleed, 0) }
-                }
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            EqPreset.entries.filter { it != EqPreset.CUSTOM }.forEach { preset ->
-                MupaAppleTonalPill(
-                    label = preset.label,
-                    selected = activePreset == preset,
-                    onClick = {
-                        haptics.click()
-                        onSelectPreset(preset)
-                    },
-                )
-            }
-        }
+        MupaLiquidSlidingPillBar(
+            items = EqPreset.entries.filter { it != EqPreset.CUSTOM },
+            selectedItem = activePreset,
+            labelOf = { it.label },
+            onSelect = {
+                haptics.click()
+                onSelectPreset(it)
+            },
+            // Jarak antar-chip ikut dihitung, jadi tepi kiri tetap sejajar dengan isi halaman.
+            revealSelection = true,
+            startSpacerDp = 12.dp,
+            endSpacerDp = 12.dp,
+            modifier = Modifier.layout { measurable, constraints ->
+                val bleed = 20.dp.roundToPx()
+                val placeable = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + bleed * 2))
+                layout(constraints.maxWidth, placeable.height) { placeable.place(-bleed, 0) }
+            },
+        )
 
         LabPanel {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

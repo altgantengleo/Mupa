@@ -304,10 +304,11 @@ fun MupaApp(
         intensity = uiState.preferences.hapticIntensity,
     )
 
-    val mupaStrings = remember(uiState.preferences.appLanguage) {
-        com.xeno.mupa.core.designsystem.theme.MupaStrings.forLanguage(uiState.preferences.appLanguage)
+    val languageFade = rememberLanguageFade(uiState.preferences.appLanguage, uiState.isReady)
+    val mupaStrings = remember(languageFade.shown) {
+        com.xeno.mupa.core.designsystem.theme.MupaStrings.forLanguage(languageFade.shown)
     }
-    com.xeno.mupa.core.designsystem.theme.MupaAppLanguageState.current = uiState.preferences.appLanguage
+    com.xeno.mupa.core.designsystem.theme.MupaAppLanguageState.current = languageFade.shown
 
     CompositionLocalProvider(
         LocalPlayerChromeInsets provides chromeInsets,
@@ -316,12 +317,12 @@ fun MupaApp(
         LocalMupaHomeTopBlurAlpha provides homeTopBlurAlpha,
         LocalMupaHaptics provides mupaHaptics,
         com.xeno.mupa.core.designsystem.theme.LocalMupaStrings provides mupaStrings,
-        com.xeno.mupa.core.designsystem.theme.LocalMupaLanguage provides uiState.preferences.appLanguage,
+        com.xeno.mupa.core.designsystem.theme.LocalMupaLanguage provides languageFade.shown,
     ) {
         // v7.3.8 Overdraw Diet: jangan cat background ganda di outer Box karena inner Box (backing Haze/Backdrop)
         // sudah menutup 100% viewport dengan warna solid bgColor.
         Box(
-            modifier = modifier.fillMaxSize(),
+            modifier = modifier.fillMaxSize().then(languageFade.modifier),
         ) {
             val appearance = LocalMupaAppearance.current
             val useHazeSource = appearance.shouldUseBlurEffect

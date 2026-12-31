@@ -4,7 +4,11 @@ import android.content.res.Configuration
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,6 +50,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,21 +58,33 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xeno.mupa.core.designsystem.component.MupaEmptyState
 import com.xeno.mupa.core.designsystem.component.MupaErrorState
+import com.xeno.mupa.core.designsystem.component.MupaLiquidSpan
 import com.xeno.mupa.core.designsystem.component.MupaSkeletonBox
+import com.xeno.mupa.core.designsystem.component.mupaAllowsLiquidMotion
+import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
+import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.mupaTr
+import com.xeno.mupa.core.model.LyricsLine
 import com.xeno.mupa.data.lyrics.LyricsProviderAttempt
 import com.xeno.mupa.data.lyrics.LyricsSyncQuality
 import com.xeno.mupa.data.lyrics.MupaLyricsRomanizer
 import com.xeno.mupa.data.lyrics.MupaLyricsTranslator
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -151,6 +168,17 @@ fun MupaInlineLyricsPanel(
                 runCatching { sheetState.hide() }
                 onDismissSourcesSheet()
             }
+        }
+        val haptics = LocalMupaHaptics.current
+        val liquid = mupaAllowsLiquidMotion()
+        // Urutannya dikunci selama lembar terbuka; sumber yang diketuk tidak meloncat ke atas.
+        val leadProviderId = remember(playerState.currentTrack?.id, playerState.lyricsProviderId == null) { playerState.lyricsProviderId }
+        val rowBounds = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
+        val activeGlow = remember { MupaLiquidSpan(0f, 0f) }
+        val activeBounds = playerState.lyricsProviderId?.let { rowBounds[it] }
+        LaunchedEffect(activeBounds) {
+            val (top, bottom) = activeBounds ?: return@LaunchedEffect
+            activeGlow.moveTo(top, bottom, animate = liquid && activeGlow.length > 0f)
         }
         ModalBottomSheet(
             onDismissRequest = onDismissSourcesSheet,
@@ -307,7 +335,7 @@ fun MupaInlineLyricsPanel(
                             playerState.lyricsProviderId == it.providerId || it.isFound || it.isSearching
                         }.sortedBy {
                             when {
-                                playerState.lyricsProviderId == it.providerId -> 0
+                                leadProviderId == it.providerId -> 0
                                 it.isFound -> 1
                                 else -> 2
                             }
@@ -343,14 +371,20 @@ fun MupaInlineLyricsPanel(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .onGloballyPositioned {
+                                        val top = it.positionInParent().y
+                                        rowBounds[attempt.providerId] = top to top + it.size.height
+                                    }
                                     .clip(MupaRadii.ArtworkSmall)
-                                    .background(
-                                        if (isActive) Color.White.copy(alpha = 0.11f)
-                                        else Color.White.copy(alpha = 0.045f),
-                                    )
+                                    .background(Color.White.copy(alpha = 0.045f))
                                     .clickable(enabled = attempt.isFound) {
+                                        haptics.tick()
                                         onSelectProvider(attempt.providerId)
-                                        dismissSmoothly()
+                                        sheetScope.launch {
+                                            // Sorotan sempat sampai ke sumber baru sebelum lembar turun.
+                                            if (!isActive && liquid) delay(300)
+                                            dismissSmoothly()
+                                        }
                                     }
                                     .padding(horizontal = 12.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -403,7 +437,18 @@ fun MupaInlineLyricsPanel(
                             }
                         }
 
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Column(
+                            modifier = Modifier.drawBehind {
+                                if (activeBounds == null || activeGlow.length <= 0f) return@drawBehind
+                                drawRoundRect(
+                                    Color.White.copy(alpha = 0.10f),
+                                    Offset(0f, activeGlow.start),
+                                    Size(size.width, activeGlow.length),
+                                    CornerRadius(12.dp.toPx()),
+                                )
+                            },
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
                             prioritized.forEach { renderAttemptRow(it) }
                             if (unavailable.isNotEmpty()) {
                                 if (collapseUnavailable) {
@@ -646,82 +691,114 @@ fun MupaInlineLyricsPanel(
                 .fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
-            when {
-                playerState.lyricsLoading -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(18.dp),
-                    ) {
-                        repeat(5) { idx ->
-                            val frac = listOf(0.85f, 0.65f, 0.92f, 0.58f, 0.78f)[idx]
-                            MupaSkeletonBox(
+            // Ganti sumber, ganti lagu, dan lirik yang baru datang sama-sama melebur; isi lama tetap utuh sampai hilang.
+            AnimatedContent(
+                targetState = playerState.toLyricsStage(),
+                contentKey = { it.key },
+                transitionSpec = {
+                    fadeIn(MupaMotion.standardTween(300, delayMillis = 60)) togetherWith fadeOut(MupaMotion.standardTween(180)) using null
+                },
+                contentAlignment = Alignment.Center,
+                label = "lyricsStage",
+                modifier = Modifier.fillMaxSize(),
+            ) { stage ->
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    when {
+                        stage.isLoading -> {
+                            Column(
                                 modifier = Modifier
-                                    .fillMaxWidth(frac)
-                                    .height(22.dp),
-                                shape = CircleShape,
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(18.dp),
+                            ) {
+                                repeat(5) { idx ->
+                                    val frac = listOf(0.85f, 0.65f, 0.92f, 0.58f, 0.78f)[idx]
+                                    MupaSkeletonBox(
+                                        modifier = Modifier
+                                            .fillMaxWidth(frac)
+                                            .height(22.dp),
+                                        shape = CircleShape,
+                                    )
+                                }
+                            }
+                        }
+
+                        stage.error != null -> {
+                            MupaErrorState(
+                                message = stage.error,
+                                onRetry = onRetry,
+                            )
+                        }
+
+                        stage.lines.isEmpty() -> {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                com.xeno.mupa.ui.components.MupaPoppingMascot(
+                                    pose = com.xeno.mupa.ui.components.MiyuPose.HERO_VINYL,
+                                    size = 104.dp,
+                                    quips = listOf(
+                                        mupaTr(id = "Nikmati musiknya aja~", en = "Just enjoy the music~", zh = "先享受音乐吧~"),
+                                        mupaTr(id = "Lirik lagi dicari :3", en = "Still hunting lyrics :3", zh = "正在找歌词 :3"),
+                                        mupaTr(id = "Instrumental vibes!", en = "Instrumental vibes!", zh = "纯音乐氛围！"),
+                                    ),
+                                )
+                                MupaEmptyState(
+                                    icon = Icons.Rounded.Lyrics,
+                                    title = mupaTr(id = "Lirik tidak tersedia", en = "Lyrics unavailable", zh = "暂无歌词"),
+                                    subtitle = mupaTr(
+                                        id = "Belum ada lirik yang cocok untuk lagu ini.",
+                                        en = "No matching lyrics found for this track.",
+                                        zh = "暂未找到适合此曲的歌词。",
+                                    ),
+                                    actionLabel = mupaTr(id = "Cari ulang", en = "Search again", zh = "重试搜索"),
+                                    onAction = onRetry,
+                                    secondaryActionLabel = mupaTr(id = "Impor File", en = "Import File", zh = "导入文件"),
+                                    onSecondaryAction = onOpenSourcesSheet,
+                                )
+                            }
+                        }
+
+                        else -> {
+                            MupaSyncedLyricsList(
+                                lines = stage.lines,
+                                isPlain = stage.isPlain,
+                                positionProvider = positionProvider,
+                                offsetMs = playerState.lyricsOffsetMs,
+                                playbackSpeed = playerState.playbackSpeed,
+                                isCinemaScale = false,
+                                onSeekTo = onSeekTo,
+                                isPlaying = playerState.isPlaying,
+                                showTranslation = showTranslation,
+                                showRomaji = showRomaji,
+                                isLandscapeMode = isLandscapeMode,
+                                onLongPressLine = { lineIdx -> shareCardLineIndex = lineIdx },
+                                modifier = Modifier.fillMaxSize(),
                             )
                         }
                     }
                 }
-
-                playerState.lyricsError != null -> {
-                    MupaErrorState(
-                        message = playerState.lyricsError,
-                        onRetry = onRetry,
-                    )
-                }
-
-                playerState.lyrics.isEmpty() -> {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        com.xeno.mupa.ui.components.MupaPoppingMascot(
-                            pose = com.xeno.mupa.ui.components.MiyuPose.HERO_VINYL,
-                            size = 104.dp,
-                            quips = listOf(
-                                mupaTr(id = "Nikmati musiknya aja~", en = "Just enjoy the music~", zh = "先享受音乐吧~"),
-                                mupaTr(id = "Lirik lagi dicari :3", en = "Still hunting lyrics :3", zh = "正在找歌词 :3"),
-                                mupaTr(id = "Instrumental vibes!", en = "Instrumental vibes!", zh = "纯音乐氛围！"),
-                            ),
-                        )
-                        MupaEmptyState(
-                            icon = Icons.Rounded.Lyrics,
-                            title = mupaTr(id = "Lirik tidak tersedia", en = "Lyrics unavailable", zh = "暂无歌词"),
-                            subtitle = mupaTr(
-                                id = "Belum ada lirik yang cocok untuk lagu ini.",
-                                en = "No matching lyrics found for this track.",
-                                zh = "暂未找到适合此曲的歌词。",
-                            ),
-                            actionLabel = mupaTr(id = "Cari ulang", en = "Search again", zh = "重试搜索"),
-                            onAction = onRetry,
-                            secondaryActionLabel = mupaTr(id = "Impor File", en = "Import File", zh = "导入文件"),
-                            onSecondaryAction = onOpenSourcesSheet,
-                        )
-                    }
-                }
-
-                else -> {
-                    MupaSyncedLyricsList(
-                        lines = playerState.lyrics,
-                        isPlain = playerState.lyricsIsPlain,
-                        positionProvider = positionProvider,
-                        offsetMs = playerState.lyricsOffsetMs,
-                        playbackSpeed = playerState.playbackSpeed,
-                        isCinemaScale = false,
-                        onSeekTo = onSeekTo,
-                        isPlaying = playerState.isPlaying,
-                        showTranslation = showTranslation,
-                        showRomaji = showRomaji,
-                        isLandscapeMode = isLandscapeMode,
-                        onLongPressLine = { lineIdx -> shareCardLineIndex = lineIdx },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
             }
         }
     }
+}
+
+private data class LyricsStage(
+    val key: String,
+    val isLoading: Boolean,
+    val error: String?,
+    val lines: List<LyricsLine>,
+    val isPlain: Boolean,
+)
+
+private fun MupaPlayerUiState.toLyricsStage(): LyricsStage {
+    val kind = when {
+        lyricsLoading -> "loading"
+        lyricsError != null -> "error"
+        lyrics.isEmpty() -> "empty"
+        else -> "lines:$lyricsProviderId"
+    }
+    return LyricsStage("${currentTrack?.id}:$kind", lyricsLoading, lyricsError, lyrics, lyricsIsPlain)
 }

@@ -34,7 +34,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -738,11 +740,13 @@ fun <T> MupaLiquidSlidingPillBar(
     leadingIconOf: ((T) -> ImageVector?)? = null,
     scrollState: ScrollState = rememberScrollState(),
     trailingFadeDp: Dp = 0.dp,
+    startSpacerDp: Dp = 0.dp,
     endSpacerDp: Dp = 0.dp,
     horizontalSpacing: Dp = 8.dp,
     initialPillX: Float = -1f,
     initialPillWidth: Float = 0f,
     isActive: Boolean = true,
+    revealSelection: Boolean = false,
     onPillBoundsSettled: ((Float, Float) -> Unit)? = null,
 ) {
     val appearance = LocalMupaAppearance.current
@@ -756,6 +760,8 @@ fun <T> MupaLiquidSlidingPillBar(
     val startEdge = remember { Animatable(initialPillX) }
     val endEdge = remember { Animatable(initialPillX + initialPillWidth) }
     val targetBounds = boundsMap[selectedItem]
+    // Pilihan di luar daftar, misalnya EQ yang diatur sendiri: tidak ada kapsul yang tertinggal.
+    val hasSelection = selectedItem in items
 
     LaunchedEffect(selectedItem, targetBounds, isActive) {
         if (!isActive) return@LaunchedEffect
@@ -774,7 +780,24 @@ fun <T> MupaLiquidSlidingPillBar(
         onPillBoundsSettled?.invoke(tx, tw)
     }
 
-    val hasLivePill = startEdge.value >= 0f && endEdge.value - startEdge.value > 1f
+    // Pilihan di luar layar digulir masuk: langsung saat dibuka, meluncur saat pilihannya berganti.
+    var revealed by remember { mutableStateOf(false) }
+    val revealMargin = with(LocalDensity.current) { 40.dp.toPx() }
+    LaunchedEffect(revealSelection, selectedItem, targetBounds, scrollState.maxValue, scrollState.viewportSize) {
+        val (x, w) = targetBounds ?: return@LaunchedEffect
+        val view = scrollState.viewportSize
+        if (!revealSelection || !hasSelection || view <= 0 || scrollState.maxValue == Int.MAX_VALUE) return@LaunchedEffect
+        val glide = revealed && allowLiquidPhysics
+        revealed = true
+        val goal = when {
+            x - revealMargin < scrollState.value -> x - revealMargin
+            x + w + revealMargin > scrollState.value + view -> x + w + revealMargin - view
+            else -> return@LaunchedEffect
+        }.toInt().coerceIn(0, scrollState.maxValue)
+        if (glide) scrollState.animateScrollTo(goal) else scrollState.scrollTo(goal)
+    }
+
+    val hasLivePill = hasSelection && startEdge.value >= 0f && endEdge.value - startEdge.value > 1f
     val livePillX = if (hasLivePill) startEdge.value else targetBounds?.first ?: -1f
     val livePillW = if (hasLivePill) endEdge.value - startEdge.value else targetBounds?.second ?: 0f
 
@@ -788,9 +811,9 @@ fun <T> MupaLiquidSlidingPillBar(
                     val baseR = h / 2f
                     // Layer 1: Gambar seluruh latar chip tonal (unselectedBg) di bawah kapsul aksen
                     // agar tidak pernah menutupi kapsul yang sedang meluncur dan tidak pernah blink saat diketuk!
-                    for ((_, b) in boundsMap) {
+                    for ((key, b) in boundsMap) {
                         val (cx, cw) = b
-                        if (cw > 1f) {
+                        if (cw > 1f && key in items) {
                             drawRoundRect(
                                 color = unselectedBg,
                                 topLeft = Offset(cx, 0f),
@@ -800,7 +823,7 @@ fun <T> MupaLiquidSlidingPillBar(
                         }
                     }
                     // Layer 2: Gambar kapsul aksen cair di ATAS latar tonal chip & di BAWAH teks/ikon
-                    val isLive = startEdge.value >= 0f && endEdge.value - startEdge.value > 1f
+                    val isLive = hasSelection && startEdge.value >= 0f && endEdge.value - startEdge.value > 1f
                     val drawX = if (isLive) startEdge.value else (targetBounds?.first ?: -1f)
                     val drawW = if (isLive) endEdge.value - startEdge.value else (targetBounds?.second ?: 0f)
                     if (drawX >= 0f && drawW > 1f) {
@@ -820,6 +843,7 @@ fun <T> MupaLiquidSlidingPillBar(
             horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (startSpacerDp > 0.dp) Spacer(modifier = Modifier.width(startSpacerDp))
             items.forEach { item ->
                 val isSelected = item == selectedItem
                 val label = labelOf(item)
