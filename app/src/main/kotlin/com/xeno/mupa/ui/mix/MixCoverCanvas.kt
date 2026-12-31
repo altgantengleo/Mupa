@@ -40,7 +40,7 @@ internal class MixCoverCanvas(private val tracks: List<Track>, private val densi
             val image = SIZES.firstNotNullOfOrNull { memory?.get(MemoryCache.Key(mixArtKey(url, it)))?.image }
                 ?: memory?.get(MemoryCache.Key(mixArtKey(url, rowArtPx)))?.image
             if (image != null) {
-                paints[i] = paintOf(image.toBitmap())
+                paints[i] = coverPaint(image.toBitmap(), side)
                 shown[i] = 1f
             }
         }
@@ -51,7 +51,7 @@ internal class MixCoverCanvas(private val tracks: List<Track>, private val densi
         tracks.forEachIndexed { i, track ->
             val url = track.artworkUrl?.takeIf { it.isNotBlank() }
             if (paints[i] == null && url != null) {
-                launch { loader.execute(mixArtRequest(context, url, isExtra = true)).image?.let { paints[i] = paintOf(it.toBitmap()) } }
+                launch { loader.execute(mixArtRequest(context, url, isExtra = true)).image?.let { paints[i] = coverPaint(it.toBitmap(), side) } }
             }
         }
     }
@@ -118,18 +118,6 @@ internal class MixCoverCanvas(private val tracks: List<Track>, private val densi
         canvas.drawPath(path, paint)
     }
 
-    private fun paintOf(bitmap: Bitmap): Paint {
-        val scale = side / min(bitmap.width, bitmap.height)
-        val shader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-        shader.setLocalMatrix(
-            Matrix().apply {
-                setScale(scale, scale)
-                postTranslate((side - bitmap.width * scale) / 2f, (side - bitmap.height * scale) / 2f)
-            },
-        )
-        return Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { this.shader = shader }
-    }
-
     private companion object {
         const val CORNER = 17f
         const val DEGREES = (180.0 / PI).toFloat()
@@ -138,4 +126,17 @@ internal class MixCoverCanvas(private val tracks: List<Track>, private val densi
         /** Posisi sudut luar tiap petak di [Path.addRoundRect]: kiri atas, kanan atas, kiri bawah, kanan bawah. */
         val OUTER_CORNER = intArrayOf(0, 2, 6, 4, -1)
     }
+}
+
+/** Kuas berisi gambar yang mengisi persegi bersisi [side]. */
+internal fun coverPaint(bitmap: Bitmap, side: Float): Paint {
+    val scale = side / min(bitmap.width, bitmap.height)
+    val shader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+    shader.setLocalMatrix(
+        Matrix().apply {
+            setScale(scale, scale)
+            postTranslate((side - bitmap.width * scale) / 2f, (side - bitmap.height * scale) / 2f)
+        },
+    )
+    return Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { this.shader = shader }
 }

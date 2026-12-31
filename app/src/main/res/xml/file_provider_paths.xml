@@ -9,4 +9,7 @@
     <cache-path
         name="mupa_lyric_cards"
         path="lyric_cards/" />
+    <cache-path
+        name="mupa_mix_kita"
+        path="mix_kita/" />
 </paths>

@@ -22,6 +22,7 @@ coil = "3.1.0"
 newpipeextractor = "v0.25.2"
 profileinstaller = "1.4.1"
 robolectric = "4.14.1"
+zxing = "3.5.3"
 junit = "4.13.2"
 
 [libraries]
@@ -73,6 +74,7 @@ coil-network-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp"
 newpipeextractor = { group = "com.github.TeamNewPipe", name = "NewPipeExtractor", version.ref = "newpipeextractor" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
 
 [plugins]

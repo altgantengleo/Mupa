@@ -269,7 +269,9 @@ fun MupaNavHost(
                 vm.onHomeShown()
                 onPauseOrDispose {}
             }
-            HomeScreen(
+            val kita: com.xeno.mupa.ui.kita.MixKitaViewModel = hiltViewModel()
+            val kitaState by kita.state.collectAsStateWithLifecycle()
+            com.xeno.mupa.ui.kita.BehindMixKita(kitaState.isOpen) { HomeScreen(
                 uiState = homeState,
                 stripArtistName = stripArtist,
                 contentPadding = contentPadding,
@@ -313,6 +315,19 @@ fun MupaNavHost(
                 onHideDayMemory = { com.xeno.mupa.data.stats.DayMemoryCardPrefs.hideToday(context) },
                 opensFirstMix = opensFirstMix,
                 onFirstMixOpened = { opensFirstMix = false },
+                onOpenMixKita = kita::open,
+            ) }
+            com.xeno.mupa.ui.kita.MixKitaHost(
+                viewModel = kita,
+                state = kitaState,
+                playingTrackId = continueTrack?.id,
+                contentPadding = contentPadding,
+                scrollToTopSignal = homeScrollToTopSignal,
+                isPlayerOpen = isPlayerOpen,
+                onPlay = onPlayTracks,
+                onSave = vm::saveMix,
+                onPlayNext = onPlayNext,
+                onAddToQueue = onAddToQueue,
             )
             openedMemory?.let { date ->
                 val stats by vm.listeningStats.collectAsStateWithLifecycle()

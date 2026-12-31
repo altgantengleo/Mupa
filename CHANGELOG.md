@@ -6,6 +6,7 @@ Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi ya
 ## 8.6.0 (belum dirilis)
 
 ### Baru
+- Mix Kita: dua orang saling memindai kode QR dan mendapat satu mix yang sama, dengan angka kecocokan. Tanpa akun dan tanpa server.
 - Daily Mix berisi 28 lagu yang tetap sama sepanjang hari, dengan halaman isi sendiri.
 - Siap Jalan: unduh satu mix sekaligus, lengkap dengan perkiraan ukurannya.
 - Musik tetap jalan saat internet hilang, memakai lagu yang sudah ada di HP.

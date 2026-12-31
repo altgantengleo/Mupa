@@ -230,6 +230,7 @@ fun HomeScreen(
     onHideDayMemory: () -> Unit = {},
     opensFirstMix: Boolean = false,
     onFirstMixOpened: () -> Unit = {},
+    onOpenMixKita: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val mixPage = rememberDailyMixPageState()
@@ -1216,6 +1217,9 @@ fun HomeScreen(
                                                 onPlay = { onPlayTrack(mix.tracks, 0) },
                                             )
                                         }
+                                    }
+                                    if (onOpenMixKita != null) {
+                                        item(key = "mix_kita") { com.xeno.mupa.ui.kita.MixKitaCard(onOpenMixKita) }
                                     }
                                 }
                             }
