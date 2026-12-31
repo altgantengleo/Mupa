@@ -83,6 +83,9 @@ internal fun EqGraph(
             label = "eqGain$i",
         )
     }
+    val held = List(FiveBandEqualizerProcessor.BAND_COUNT) { i ->
+        animateFloatAsState(if (activeBand == i) 1f else 0f, spring(0.6f, Spring.StiffnessMedium), label = "eqHeld$i")
+    }
     val sub = animateFloatAsState(subBassDb, spring(0.9f, Spring.StiffnessLow), label = "eqSub")
     val frequencies = remember { FloatArray(POINTS) { MupaLiveSpectrum.frequencyAt(it / (POINTS - 1f)) } }
     val response = remember { FloatArray(POINTS) }
@@ -196,9 +199,10 @@ internal fun EqGraph(
                 for (i in gains.indices) {
                     val at = Offset(w * (0.1f + i * 0.2f), y(gains[i]))
                     drawLine(accent.copy(alpha = 0.35f), Offset(at.x, y(0f)), at, 1.5.dp.toPx())
-                    if (activeBand == i) drawCircle(accent.copy(alpha = 0.22f), 24.dp.toPx(), at)
-                    drawCircle(StageInk, 11.dp.toPx(), at)
-                    drawCircle(accent, 8.dp.toPx(), at)
+                    val grown = held[i].value
+                    if (grown > 0.01f) drawCircle(accent.copy(alpha = 0.22f * grown.coerceAtMost(1f)), (8f + 16f * grown).dp.toPx(), at)
+                    drawCircle(StageInk, (11f + 2f * grown).dp.toPx(), at)
+                    drawCircle(accent, (8f + 2f * grown).dp.toPx(), at)
                 }
             }
         }

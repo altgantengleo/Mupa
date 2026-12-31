@@ -658,6 +658,26 @@ fun HomeScreen(
         }
     }
 
+    // Lagu tetangga di antrean, sudah ditulis seperti saat nanti diputar.
+    val heroPageAt = remember(continueQueue, stripArtistName, appLanguage) {
+        { index: Int ->
+            continueQueue.getOrNull(index)?.let { track ->
+                val display = TrackDisplayRules.formatTrack(track, stripArtistName)
+                HomeHeroPage(
+                    id = "hero_last_played_${track.id}",
+                    trackId = track.id,
+                    kind = HomeHeroKind.CONTINUE_LISTENING,
+                    kicker = mupaText(id = "SEDANG DIPUTAR", en = "NOW PLAYING", zh = "正在播放"),
+                    title = display.title,
+                    subtitle = display.subtitle,
+                    artworkUrl = track.artworkUrl,
+                    tracks = continueQueue,
+                    initialTrackIndex = index,
+                )
+            }
+        }
+    }
+
     val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
     val heroHeight = (screenHeightDp * 0.47f).coerceIn(320.dp, 400.dp)
 
@@ -746,7 +766,7 @@ fun HomeScreen(
                     if (heroPages.isNotEmpty()) {
                         item(key = "home_hero_carousel", contentType = "home_hero") {
                             HomeEdgeToEdgeHeroCarousel(
-                                pages = heroPages,
+                                page = heroPages.first(),
                                 greeting = localizedGreeting,
                                 activeSource = uiState.activeSource,
                                 heroHeight = heroHeight,
@@ -759,8 +779,8 @@ fun HomeScreen(
                                     }
                                 },
                                 pagePalettes = pagePalettes,
-                                continueQueue = continueQueue,
-                                continueIndex = continueIndex,
+                                queueIndex = continueIndex,
+                                pageAtQueueIndex = heroPageAt,
                                 canSwipeTracks = continueTrack != null && continueQueue.size > 1,
                                 onSkipNext = onSkipNext,
                                 onSkipPrevious = onSkipPrevious,
@@ -899,7 +919,7 @@ fun HomeScreen(
                     if (heroPages.isNotEmpty()) {
                         item(key = "home_hero_carousel", contentType = "home_hero") {
                             HomeEdgeToEdgeHeroCarousel(
-                                pages = heroPages,
+                                page = heroPages.first(),
                                 greeting = localizedGreeting,
                                 activeSource = uiState.activeSource,
                                 heroHeight = heroHeight,
@@ -912,8 +932,8 @@ fun HomeScreen(
                                     }
                                 },
                                 pagePalettes = pagePalettes,
-                                continueQueue = continueQueue,
-                                continueIndex = continueIndex,
+                                queueIndex = continueIndex,
+                                pageAtQueueIndex = heroPageAt,
                                 canSwipeTracks = continueTrack != null && continueQueue.size > 1,
                                 onSkipNext = onSkipNext,
                                 onSkipPrevious = onSkipPrevious,
