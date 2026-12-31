@@ -9,7 +9,10 @@ Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi ya
 - Geser sampul di Beranda mengikuti jari sampai selesai, tanpa loncatan. Judul, warna, dan batas kedua sampul ikut bergerak.
 - Sentakan pendek yang cepat juga mengganti lagu, dan geseran bisa disela kapan saja.
 - Geser ke kanan di Beranda selalu ke lagu sebelumnya, tidak lagi mengulang lagu yang sedang diputar.
-- Slider di Equalizer, Audio Lab, dan Efek meluncur ke nilai baru saat diketuk, ganti preset, atau reset.
+- Pilihan dan slider di Equalizer, Audio Lab, dan Efek bergerak cair: memanjang ke arah tujuan, lalu merapat. Tab pilihan di seluruh aplikasi ikut.
+- Ganti bahasa melebur dari tampilan lama ke yang baru, tanpa tulisan yang melompat.
+- Ganti sumber lirik lebih halus, dan lirik langsung terbuka di baris yang sedang dinyanyikan.
+- Kartu Lirik: tema, baris yang dipilih, dan pratinjaunya berganti halus.
 
 ## 8.6.0 (belum dirilis)
 

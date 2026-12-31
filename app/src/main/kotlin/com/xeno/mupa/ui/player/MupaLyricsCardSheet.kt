@@ -16,6 +16,16 @@ import android.provider.MediaStore
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,10 +41,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
@@ -44,8 +52,6 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,9 +68,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,7 +86,11 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
+import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
+import com.xeno.mupa.core.designsystem.component.MupaLiquidSlidingPillBar
+import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
+import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.mupaText
 import com.xeno.mupa.core.designsystem.theme.mupaTr
@@ -180,6 +196,7 @@ fun MupaLyricsCardSheet(
     var selectedIndices by remember(safeInitial) {
         mutableStateOf(setOf(safeInitial))
     }
+    val haptics = LocalMupaHaptics.current
     var activeTheme by remember { mutableStateOf(LyricsCardTheme.AURA_VINYL) }
     var includeTranslation by remember { mutableStateOf(translatedLines.any { it.isNotBlank() }) }
     var includeRomaji by remember { mutableStateOf(romanizedLines.any { !it.isNullOrBlank() } && !includeTranslation) }
@@ -196,6 +213,13 @@ fun MupaLyricsCardSheet(
     val previewSnippet = remember(lines, selectedIndices, extras) {
         MupaLyricsCardHelper.buildSelectedSnippet(lines, selectedIndices, extras)
     }
+
+    // Warna kartu berganti tema sambil melebur, bukan melompat.
+    val cardTop by animateColorAsState(Color(activeTheme.bgTopArgb), MupaMotion.standardTween(320), label = "cardTop")
+    val cardBottom by animateColorAsState(Color(activeTheme.bgBottomArgb), MupaMotion.standardTween(320), label = "cardBottom")
+    val cardText by animateColorAsState(Color(activeTheme.textArgb), MupaMotion.standardTween(320), label = "cardText")
+    val cardSubText by animateColorAsState(Color(activeTheme.subTextArgb), MupaMotion.standardTween(320), label = "cardSubText")
+    val cardAccent by animateColorAsState(Color(activeTheme.accentArgb), MupaMotion.standardTween(320), label = "cardAccent")
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -248,7 +272,7 @@ fun MupaLyricsCardSheet(
                     .clip(MupaRadii.ArtworkLarge)
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color(activeTheme.bgTopArgb), Color(activeTheme.bgBottomArgb)),
+                            listOf(cardTop, cardBottom),
                         ),
                     )
                     .border(1.dp, Color.White.copy(alpha = 0.14f), MupaRadii.ArtworkLarge)
@@ -269,33 +293,42 @@ fun MupaLyricsCardSheet(
                             Text(
                                 text = track.title,
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color(activeTheme.textArgb),
+                                color = cardText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = track.artistName,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(activeTheme.subTextArgb),
+                                color = cardSubText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        previewSnippet.forEach { (main, sub) ->
-                            Text(
-                                text = main,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = Color(activeTheme.textArgb),
-                            )
-                            if (!sub.isNullOrBlank()) {
+                    AnimatedContent(
+                        targetState = previewSnippet,
+                        transitionSpec = {
+                            fadeIn(MupaMotion.standardTween(260, delayMillis = 60)) togetherWith fadeOut(MupaMotion.standardTween(140)) using
+                                SizeTransform(clip = false) { _, _ -> MupaMotion.emphasizedTween(300) }
+                        },
+                        label = "cardSnippet",
+                    ) { snippet ->
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            snippet.forEach { (main, sub) ->
                                 Text(
-                                    text = sub,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(activeTheme.subTextArgb),
+                                    text = main,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = cardText,
                                 )
+                                if (!sub.isNullOrBlank()) {
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cardSubText,
+                                    )
+                                }
                             }
                         }
                     }
@@ -308,13 +341,13 @@ fun MupaLyricsCardSheet(
                         Text(
                             text = "Mupa · KOVA",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color(activeTheme.accentArgb),
+                            color = cardAccent,
                         )
                         track.albumTitle?.takeIf { it.isNotBlank() }?.let { alb ->
                             Text(
                                 text = alb,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(activeTheme.subTextArgb),
+                                color = cardSubText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -323,42 +356,45 @@ fun MupaLyricsCardSheet(
                 }
             }
 
-            // Pemilih Tema & Opsi Terjemahan/Romaji
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(LyricsCardTheme.entries) { theme ->
-                    FilterChip(
-                        selected = activeTheme == theme,
-                        onClick = { activeTheme = theme },
-                        label = { Text(theme.label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = Color(theme.accentArgb),
-                            selectedLabelColor = Color.Black,
-                            labelColor = Color.White,
-                        ),
-                    )
-                }
-                if (translatedLines.any { it.isNotBlank() }) {
-                    item(key = "opt_tr") {
-                        FilterChip(
-                            selected = includeTranslation,
-                            onClick = {
-                                includeTranslation = !includeTranslation
-                                if (includeTranslation) includeRomaji = false
-                            },
-                            label = { Text(mupaTr(id = "Terjemahan ID", en = "ID Translation", zh = "印尼语翻译")) },
-                        )
-                    }
-                }
-                if (romanizedLines.any { !it.isNullOrBlank() }) {
-                    item(key = "opt_rm") {
-                        FilterChip(
-                            selected = includeRomaji,
-                            onClick = {
-                                includeRomaji = !includeRomaji
-                                if (includeRomaji) includeTranslation = false
-                            },
-                            label = { Text(mupaTr(id = "Romaji", en = "Romaji", zh = "罗马音")) },
-                        )
+            // Pemilih Tema & Opsi Terjemahan/Romaji. Lembar ini selalu gelap, jadi warna chip mengikuti kartunya.
+            MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(primary = cardAccent, onSurface = Color.White)) {
+                MupaLiquidSlidingPillBar(
+                    items = LyricsCardTheme.entries,
+                    selectedItem = activeTheme,
+                    labelOf = { it.label },
+                    onSelect = {
+                        haptics.tick()
+                        activeTheme = it
+                    },
+                    revealSelection = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                val hasTranslation = translatedLines.any { it.isNotBlank() }
+                val hasRomaji = romanizedLines.any { !it.isNullOrBlank() }
+                AnimatedVisibility(visible = hasTranslation || hasRomaji) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (hasTranslation) {
+                            MupaAppleTonalPill(
+                                label = mupaTr(id = "Terjemahan ID", en = "ID Translation", zh = "印尼语翻译"),
+                                selected = includeTranslation,
+                                onClick = {
+                                    haptics.tick()
+                                    includeTranslation = !includeTranslation
+                                    if (includeTranslation) includeRomaji = false
+                                },
+                            )
+                        }
+                        if (hasRomaji) {
+                            MupaAppleTonalPill(
+                                label = mupaTr(id = "Romaji", en = "Romaji", zh = "罗马音"),
+                                selected = includeRomaji,
+                                onClick = {
+                                    haptics.tick()
+                                    includeRomaji = !includeRomaji
+                                    if (includeRomaji) includeTranslation = false
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -373,15 +409,21 @@ fun MupaLyricsCardSheet(
                 itemsIndexed(lines, key = { idx, _ -> "card_ln_$idx" }) { idx, line ->
                     if (line.text.isNotBlank()) {
                         val isSelected = idx in selectedIndices
+                        val picked by animateFloatAsState(
+                            if (isSelected) 1f else 0f,
+                            spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
+                            label = "linePicked",
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(MupaRadii.ArtworkSmall)
-                                .background(
-                                    if (isSelected) Color(activeTheme.accentArgb).copy(alpha = 0.22f)
-                                    else Color.White.copy(alpha = 0.05f),
-                                )
-                                .clickable {
+                                .drawBehind {
+                                    drawRect(lerp(Color.White.copy(alpha = 0.05f), cardAccent.copy(alpha = 0.22f), picked.coerceIn(0f, 1f)))
+                                }
+                                .semantics { selected = isSelected }
+                                .clickable(role = Role.Checkbox) {
+                                    haptics.tick()
                                     selectedIndices = MupaLyricsCardHelper.toggleLineSelection(selectedIndices, idx)
                                 }
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -391,13 +433,22 @@ fun MupaLyricsCardSheet(
                             Box(
                                 modifier = Modifier
                                     .size(20.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isSelected) Color(activeTheme.accentArgb) else Color.White.copy(alpha = 0.14f)),
+                                    .drawBehind {
+                                        drawCircle(Color.White.copy(alpha = 0.14f))
+                                        drawCircle(cardAccent, radius = size.minDimension / 2 * picked.coerceAtLeast(0f))
+                                    },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                if (isSelected) {
-                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(14.dp))
-                                }
+                                Icon(
+                                    Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(14.dp).graphicsLayer {
+                                        alpha = picked.coerceIn(0f, 1f)
+                                        scaleX = picked.coerceAtLeast(0f)
+                                        scaleY = scaleX
+                                    },
+                                )
                             }
                             Text(
                                 text = line.text,

@@ -80,6 +80,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import com.xeno.mupa.ui.screens.settings.LabSegments
 import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -194,35 +195,12 @@ internal fun LazyListScope.settingsAppearanceItems(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        com.xeno.mupa.core.model.MupaAppLanguage.entries.forEach { lang ->
-                            val selected = preferences.appLanguage == lang
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(MupaRadii.Pill)
-                                    .background(
-                                        if (selected) themePrimary
-                                        else mupaAppleTonalFill(),
-                                    )
-                                    .clickable { onAppLanguageChange(lang) }
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = lang.nativeLabel,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    ),
-                                    color = if (selected) MupaPalette.LogoCharcoal else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
+                    val languages = com.xeno.mupa.core.model.MupaAppLanguage.entries
+                    LabSegments(
+                        options = languages.map { it.nativeLabel },
+                        selectedIndex = languages.indexOf(preferences.appLanguage),
+                        onSelect = { onAppLanguageChange(languages[it]) },
+                    )
                 }
             }
         }

@@ -6,8 +6,10 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -248,6 +250,7 @@ fun MupaSyncedLyricsList(
     val isIntroInstrumental = !isPlain && activeIndex < 0 && firstLineTs >= 6_000L && liveEffectivePosMs < (firstLineTs - 500L)
 
     val lyricsLiftEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    val openedAt = remember { android.os.SystemClock.uptimeMillis() }
     LaunchedEffect(activeIndex, viewportHeightPx, userScrolledAway, isLandscapeMode, isIntroInstrumental, isTerminalLyrics) {
         if (isPlain || activeIndex < 0 || viewportHeightPx <= 0 || userScrolledAway) return@LaunchedEffect
         val targetOffset = if (isLandscapeMode && !isCinemaScale) {
@@ -257,6 +260,11 @@ fun MupaSyncedLyricsList(
         }
         val extraHeaderItems = (if (isIntroInstrumental) 1 else 0) + (if (isTerminalLyrics) 1 else 0)
         val lazyItemIndex = activeIndex + extraHeaderItems
+        // Lirik yang baru dibuka atau baru berganti sumber langsung berada di baris yang dinyanyikan.
+        if (android.os.SystemClock.uptimeMillis() - openedAt < 400L) {
+            listState.scrollToItem(index = lazyItemIndex, scrollOffset = -targetOffset)
+            return@LaunchedEffect
+        }
         val visibleItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == lazyItemIndex }
         if (visibleItem != null) {
             val deltaPx = (visibleItem.offset - targetOffset).toFloat()
@@ -614,9 +622,9 @@ fun MupaSyncedLyricsList(
                             )
                         }
                         val romajiText = romanizedLines.getOrNull(index)
-                        if (!romajiText.isNullOrBlank()) {
+                        LyricSubLine(romajiText) { shownText ->
                             Text(
-                                text = romajiText,
+                                text = shownText,
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontSize = if (isCinemaScale) 15.sp else 13.sp,
                                     lineHeight = if (isCinemaScale) 20.sp else 18.sp,
@@ -632,9 +640,9 @@ fun MupaSyncedLyricsList(
                             )
                         }
                         val idTransText = if (showTranslation) translatedLines.getOrNull(index) else null
-                        if (!idTransText.isNullOrBlank()) {
+                        LyricSubLine(idTransText) { shownText ->
                             Text(
-                                text = idTransText,
+                                text = shownText,
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontSize = if (isCinemaScale) 14.5.sp else 13.sp,
                                     lineHeight = if (isCinemaScale) 20.sp else 18.sp,
@@ -711,4 +719,16 @@ fun MupaSyncedLyricsList(
             }
         }
     }
+}
+
+/** Romaji dan terjemahan membuka dan menutup halus saat tombolnya diketuk. */
+@Composable
+private fun LyricSubLine(text: String?, content: @Composable (String) -> Unit) {
+    var last by remember { mutableStateOf(text.orEmpty()) }
+    if (!text.isNullOrBlank()) last = text
+    AnimatedVisibility(
+        visible = !text.isNullOrBlank(),
+        enter = expandVertically(MupaMotion.emphasizedTween(260)) + fadeIn(MupaMotion.standardTween(260)),
+        exit = shrinkVertically(MupaMotion.emphasizedTween(220)) + fadeOut(MupaMotion.standardTween(140)),
+    ) { content(last) }
 }

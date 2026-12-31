@@ -1,7 +1,6 @@
 package com.xeno.mupa.core.designsystem.component
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,8 +35,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.unit.IntOffset
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
@@ -87,33 +84,16 @@ fun MupaSegmentedTabs(
     val haptics = LocalMupaHaptics.current
     val safeSelected = selectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
     val tabBounds = remember(items.size) { mutableStateMapOf<Int, Pair<Float, Float>>() }
-    val indicatorLeftPx = remember { Animatable(0f) }
-    val indicatorWidthPx = remember { Animatable(0f) }
+    val indicator = remember { MupaLiquidSpan(0f, 0f) }
+    val liquid = mupaAllowsLiquidMotion()
     var hasInitializedIndicator by remember(items.size) { mutableStateOf(false) }
 
     val targetBounds = tabBounds[safeSelected]
     LaunchedEffect(safeSelected, targetBounds) {
         val bounds = targetBounds ?: return@LaunchedEffect
-        if (!hasInitializedIndicator) {
-            indicatorLeftPx.snapTo(bounds.first)
-            indicatorWidthPx.snapTo(bounds.second)
-            hasInitializedIndicator = true
-        } else {
-            coroutineScope {
-                launch {
-                    indicatorLeftPx.animateTo(
-                        targetValue = bounds.first,
-                        animationSpec = MupaMotion.emphasizedTween(280),
-                    )
-                }
-                launch {
-                    indicatorWidthPx.animateTo(
-                        targetValue = bounds.second,
-                        animationSpec = MupaMotion.emphasizedTween(280),
-                    )
-                }
-            }
-        }
+        val first = !hasInitializedIndicator
+        hasInitializedIndicator = true
+        indicator.moveTo(bounds.first, bounds.first + bounds.second, animate = liquid && !first)
     }
 
     val primaryColor = MaterialTheme.colorScheme.primary
@@ -133,12 +113,12 @@ fun MupaSegmentedTabs(
 
     Box(modifier = containerModifier) {
         // Kapsul indikator geser fluid (mengukur posisi & lebar tiap tab, meluncur halus tanpa overshoot)
-        if (hasInitializedIndicator && indicatorWidthPx.value > 0f) {
-            val pillWidthDp = with(density) { indicatorWidthPx.value.toDp() }
+        if (hasInitializedIndicator && indicator.length > 0f) {
+            val pillWidthDp = with(density) { indicator.length.toDp() }
             val pillHeight = if (minimal) 36.dp else 38.dp
             Box(
                 modifier = Modifier
-                    .offset { IntOffset(x = indicatorLeftPx.value.roundToInt(), y = 0) }
+                    .offset { IntOffset(x = indicator.start.roundToInt(), y = 0) }
                     .width(pillWidthDp)
                     .height(pillHeight)
                     .clip(MupaRadii.Pill)

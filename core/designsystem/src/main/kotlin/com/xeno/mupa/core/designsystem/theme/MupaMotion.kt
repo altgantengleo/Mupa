@@ -56,8 +56,8 @@ object MupaMotion {
      * Kapsul cair (redaman kritis seperti KovaGlass, tanpa pantulan): tepi depan melaju, tepi belakang menyusul,
      * sehingga kapsul memanjang searah gerak lalu merapat.
      */
-    fun liquidEdgeSpring(leading: Boolean): FiniteAnimationSpec<Float> =
-        spring(dampingRatio = NoBounceDampingRatio, stiffness = if (leading) 900f else 300f, visibilityThreshold = 0.5f)
+    fun liquidEdgeSpring(leading: Boolean, visibilityThreshold: Float = 0.5f): FiniteAnimationSpec<Float> =
+        spring(dampingRatio = NoBounceDampingRatio, stiffness = if (leading) 900f else 300f, visibilityThreshold = visibilityThreshold)
 
     /** Effects cepat (tanpa overshoot) untuk warna & alpha elemen kecil. */
     fun <T> effectsFastSpring(): FiniteAnimationSpec<T> =
@@ -70,8 +70,8 @@ object MupaMotion {
     fun <T> emphasizedTween(durationMillis: Int = DurationSheetMs): FiniteAnimationSpec<T> =
         tween(durationMillis = durationMillis, easing = EmphasizedDecelerate)
 
-    fun <T> standardTween(durationMillis: Int = DurationShortMs): FiniteAnimationSpec<T> =
-        tween(durationMillis = durationMillis, easing = StandardDecelerate)
+    fun <T> standardTween(durationMillis: Int = DurationShortMs, delayMillis: Int = 0): FiniteAnimationSpec<T> =
+        tween(durationMillis = durationMillis, delayMillis = delayMillis, easing = StandardDecelerate)
 
     fun <T> criticallyDampedSpring(stiffness: Float = 380f): FiniteAnimationSpec<T> =
         spring(dampingRatio = NoBounceDampingRatio, stiffness = stiffness)
