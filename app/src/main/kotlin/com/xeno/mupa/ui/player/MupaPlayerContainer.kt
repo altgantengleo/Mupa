@@ -751,8 +751,8 @@ fun MupaPlayerOverlayHost(
                     MiniPlayerBar(
                         track = track,
                         stripArtistName = stripArtistName,
-                        isPlaying = playerState.isPlaying,
-                        isBuffering = playerState.showsBuffering,
+                        isPlaying = playerState.showsPause,
+                        isBuffering = playerState.showsBuffering && playerState.showsPause,
                         streamIssue = playerState.streamIssue,
                         progressFraction = playerState.progressFraction,
                         showArtwork = false,

@@ -250,9 +250,13 @@ class MupaPlayerViewModel @Inject constructor(
             if (MupaMediaSessionBridge.consumeQueueEditedByService()) mediaController?.let(::adoptControllerQueue)
         }
 
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            _uiState.update { it.copy(transportIntent = if (playWhenReady) null else false) }
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
-                _uiState.update { it.copy(isPlaying = true) }
+                _uiState.update { it.copy(isPlaying = true, transportIntent = null) }
             } else {
                 val ctrl = mediaController
                 val currentTrackId = _uiState.value.currentTrack?.id
@@ -1527,7 +1531,9 @@ class MupaPlayerViewModel @Inject constructor(
     /** Tombol Putar di Beranda: lanjut dari posisi terakhir, antrean dan liriknya tidak dimuat ulang. */
     fun resumePlayback() {
         val issue = _uiState.value.streamIssue
-        val alreadyWanted = !issue.isFailed && mediaController?.continueWantedPlayback(issue.isPending) == true
+        val isFadingOut = _uiState.value.transportIntent == false
+        val alreadyWanted = !issue.isFailed && !isFadingOut &&
+            mediaController?.continueWantedPlayback(issue.isPending) == true
         if (!alreadyWanted) togglePlayPause()
     }
 
@@ -1545,7 +1551,8 @@ class MupaPlayerViewModel @Inject constructor(
                 ctrl.setMediaItems(toMediaItems(state.queue), state.currentIndex, maxOf(state.positionMs, _playbackProgress.value.positionMs).coerceAtLeast(0L))
                 ctrl.prepare()
                 ctrl.play()
-            } else if (ctrl.isPlaying || ctrl.playWhenReady) {
+            } else if (ctrl.playWhenReady && state.transportIntent != false) {
+                _uiState.update { it.copy(transportIntent = false) }
                 transportFadeJob?.cancel()
                 if (!ctrl.isPlaying) {
                     // Sedang buffering (playWhenReady=true, isPlaying=false) -> langsung jeda seketika!
@@ -1568,6 +1575,8 @@ class MupaPlayerViewModel @Inject constructor(
                     }
                 }
             } else {
+                // playWhenReady masih true berarti jeda baru memudar: batalkan, lagunya tidak sempat berhenti.
+                _uiState.update { it.copy(transportIntent = if (ctrl.playWhenReady) null else true) }
                 if (ctrl.playbackState == Player.STATE_IDLE || ctrl.playbackState == Player.STATE_ENDED) {
                     _uiState.update { it.copy(isBuffering = current.sourceType == AudioSourceType.STREAMING, errorMessage = null) }
                     ctrl.prepare()

@@ -34,6 +34,8 @@ import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.request.crossfade
 import coil3.toBitmap
+import com.xeno.mupa.core.designsystem.component.MupaPlayPauseIcon
+import com.xeno.mupa.core.designsystem.component.rememberPlayPauseSwap
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -91,7 +93,6 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -343,6 +344,7 @@ fun MiniPlayerBar(
                 }
 
                 val playInteraction = remember { MutableInteractionSource() }
+                val playPauseSwap = rememberPlayPauseSwap(isPlaying)
                 Box(
                     modifier = Modifier
                         .size(40.dp)
@@ -371,31 +373,16 @@ fun MiniPlayerBar(
                             modifier = Modifier.size(20.dp),
                         )
                     } else {
-                        AnimatedContent(
-                            targetState = isPlaying,
-                            transitionSpec = {
-                                (scaleIn(
-                                    initialScale = 0.72f,
-                                    animationSpec = MupaMotion.spatialFastSpring(),
-                                ) + fadeIn(MupaMotion.effectsFastSpring())) togetherWith
-                                    (scaleOut(
-                                        targetScale = 0.72f,
-                                        animationSpec = MupaMotion.effectsFastSpring(),
-                                    ) + fadeOut(MupaMotion.effectsFastSpring()))
+                        MupaPlayPauseIcon(
+                            swap = playPauseSwap,
+                            tint = MupaPalette.LogoCharcoal,
+                            contentDescription = if (isPlaying) {
+                                mupaTr(id = "Jeda", en = "Pause", zh = "暂停")
+                            } else {
+                                mupaTr(id = "Putar", en = "Play", zh = "播放")
                             },
-                            label = "miniPlayPauseMorph",
-                        ) { playingNow ->
-                            Icon(
-                                imageVector = if (playingNow) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (playingNow) {
-                                    mupaTr(id = "Jeda", en = "Pause", zh = "暂停")
-                                } else {
-                                    mupaTr(id = "Putar", en = "Play", zh = "播放")
-                                },
-                                tint = MupaPalette.LogoCharcoal,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
 

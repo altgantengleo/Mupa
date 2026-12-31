@@ -20,6 +20,8 @@ Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi ya
 - Kilas Balik dihitung per tahun. Selama Januari yang tampil tetap tahun lalu, dan tahun lama bisa dibuka lagi.
 - Ikon memuat hilang begitu lagu jalan lagi setelah internet pulih.
 - Tombol Putar di Beranda melanjutkan lagu dari posisi terakhir, tidak lagi mengulang dari awal.
+- Ikon putar dan jeda berganti halus dan langsung bereaksi saat ditekan.
+- Lagu yang tidak ditemukan sumbernya dilewati otomatis, paling banyak tiga kali berturut-turut.
 
 ## 8.5.0 (belum dirilis)
 - Kilas Balik dan Jurnal Musik baru, bisa dibagikan sebagai video.

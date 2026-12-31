@@ -224,6 +224,7 @@ fun HomeScreen(
     onMixClosed: () -> Unit = {},
     isPlayerOpen: () -> Boolean = { false },
     isPlayingNow: Boolean = false,
+    isLoadingNow: Boolean = false,
     onPause: () -> Unit = {},
     onResume: () -> Unit = {},
     dayMemory: DayMemory? = null,
@@ -769,6 +770,7 @@ fun HomeScreen(
                                 },
                                 onReshuffleMix = onReshuffleMix,
                                 isPlayingNow = isShowingNowPlaying,
+                                isLoadingNow = isLoadingNow,
                                 onPause = onPause,
                             )
                         }
@@ -921,6 +923,7 @@ fun HomeScreen(
                                 },
                                 onReshuffleMix = onReshuffleMix,
                                 isPlayingNow = isShowingNowPlaying,
+                                isLoadingNow = isLoadingNow,
                                 onPause = onPause,
                             )
                         }

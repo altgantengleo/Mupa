@@ -126,6 +126,8 @@ data class MupaPlayerUiState(
     val isOptimizingQueueBpm: Boolean = false,
     val errorMessage: String? = null,
     val streamIssue: MupaStreamIssue = MupaStreamIssue.NONE,
+    /** Permintaan terakhir pengguna yang belum terlihat di pemutar: true = putar, false = jeda. */
+    val transportIntent: Boolean? = null,
     val ultraDynamicPalette: UltraDynamicPalette = UltraDynamicPalette.BrandNoCover,
     val animatedArtworkSquareUrl: String? = null,
     val animatedArtworkTallUrl: String? = null,
@@ -134,6 +136,10 @@ data class MupaPlayerUiState(
     /** Spinner tetap tampil selama pemulihan stream masih berjalan, bukan hanya saat player buffering. */
     val showsBuffering: Boolean
         get() = isBuffering || streamIssue.isPending
+
+    /** Ikon mengikuti niat pengguna, jadi berubah saat ditekan dan tidak menunggu lagunya terdengar. */
+    val showsPause: Boolean
+        get() = !streamIssue.isFailed && (transportIntent ?: (isPlaying || showsBuffering))
 
     val progressFraction: Float
         get() = if (durationMs > 0L) {
