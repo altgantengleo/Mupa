@@ -13,7 +13,13 @@
 
 ---
 
-## Fitur Utama (v8.4.1)
+## Fitur Utama (v8.7.0)
+
+### Mix, Kenangan & Offline (V8.5 → V8.7)
+- **Mix Kita:** dua HP saling memindai kode QR dan mendapat mix yang sama, tanpa akun dan tanpa server.
+- **Daily Mix & Siap Jalan:** 28 lagu yang tetap sepanjang hari dan bisa diunduh sekaligus; saat internet hilang, musik lanjut memakai lagu di HP.
+- **Kilas Balik & Jurnal Musik:** cerita per tahun yang bisa dibagikan sebagai video.
+- **Android Auto:** mix, favorit, playlist, dan unduhan dari layar mobil.
 
 ### Visual 3-Tier Glass, Tema Default Liquid & Silky 120 Hz (V8.3)
 - **KovaGlass (Signature) + Soft Glass (Dominan) + Frosted/Tonal:** Kaca AGSL optik real-time pada Bottom Nav loupe, Mini-Player, Switch Awan/Lokal, & kontrol Full Player; kaca satin *borderless* pada header Pustaka/Cari/Akun, Hero Beranda & Artis, Pengaturan, Menu `⋮`, & Wrapped; tema default **Liquid (`Default · Glass`)**.
@@ -52,7 +58,7 @@
 
 ### Android (Android 8.0+ / API 26+)
 1. Buka halaman [**GitHub Releases**](https://github.com/altgantengleo/Mupa/releases).
-2. Unduh **`Mupa-arm64-v8.4.1.apk`** (disarankan untuk hampir semua HP Android modern 64-bit) atau **`Mupa-universal-v8.4.1.apk`**.
+2. Unduh **`Mupa-arm64-v8.7.0.apk`** (disarankan untuk hampir semua HP Android modern 64-bit) atau **`Mupa-universal-v8.7.0.apk`**.
 3. Pasang APK. Selanjutnya, Mupa dapat memperbarui dirinya langsung dari **Pengaturan → Tentang → Pembaruan GitHub**.
 
 ---

@@ -1,22 +1,25 @@
 {
   "enabled": true,
   "forceUpdate": false,
-  "latestVersion": "8.4.1",
-  "versionCode": 132,
-  "tag": "v8.4.1",
-  "title": "Mupa v8.4.1 — Lagu Lebih Jarang Terhenti & Beranda Baru",
-  "publishedAt": "2026-12-30T06:16:23Z",
+  "latestVersion": "8.7.0",
+  "versionCode": 148,
+  "tag": "v8.7.0",
+  "title": "Mupa v8.7.0 — Mix Kita & Gerak Lebih Halus",
+  "publishedAt": "2027-01-01T01:44:36Z",
   "changelog": [
-    "Lagu Lebih Jarang Terhenti: Mupa mengecek dulu apakah sumber lagu melayani seluruh lagu. Kalau ditolak di tengah jalan, Mupa mencari sumber lain dan melanjutkan dari posisi yang sama",
-    "Pulih di Latar Belakang: saat internet putus dengan layar mati, Mupa tetap aktif sampai 10 menit untuk melanjutkan lagu begitu jaringan kembali",
-    "Beranda Lebih Lega: gambar utama lebih pendek, 6 lagu cepat tanpa kotak, dan lagu di gambar utama tidak muncul dua kali",
-    "Lebih Mengalir: kapsul kategori memanjang halus saat berpindah, dan rekomendasi disegarkan dengan menarik Beranda ke bawah"
+    "Mix Kita: dua orang saling memindai kode QR dan mendapat satu mix yang sama, tanpa akun dan tanpa server",
+    "Tetap Jalan Tanpa Internet: musik lanjut memakai lagu di HP saat koneksi hilang, dan Daily Mix bisa diunduh sekaligus",
+    "Kilas Balik & Jurnal Musik: cerita musikmu per tahun, bisa dibagikan sebagai video",
+    "Lebih Halus: geser sampul di Beranda, Equalizer yang bergerak cair, ganti bahasa, dan pemilihan lirik",
+    "Android Auto: buka mix, favorit, playlist, dan unduhan dari layar mobil"
   ],
   "android": {
-    "arm64Url": "https://github.com/altgantengleo/Mupa/releases/download/v8.4.1/Mupa-arm64-v8.4.1.apk",
-    "universalUrl": "https://github.com/altgantengleo/Mupa/releases/download/v8.4.1/Mupa-universal-v8.4.1.apk",
-    "arm64FileName": "Mupa-arm64-v8.4.1.apk",
-    "universalFileName": "Mupa-universal-v8.4.1.apk"
+    "arm64Url": "https://github.com/altgantengleo/Mupa/releases/download/v8.7.0/Mupa-arm64-v8.7.0.apk",
+    "universalUrl": "https://github.com/altgantengleo/Mupa/releases/download/v8.7.0/Mupa-universal-v8.7.0.apk",
+    "arm64FileName": "Mupa-arm64-v8.7.0.apk",
+    "universalFileName": "Mupa-universal-v8.7.0.apk",
+    "arm64Sha256": "c3d7fa00312175334baa5f4a078ee1c755a0b0fc5ca76997fabbde6dffb4e7ee",
+    "universalSha256": "5d4f1a5f51f54546527d5ef6ed336bd4f00a71f360b1c6ba1f2f71d935f2b56b"
   },
-  "releasePageUrl": "https://github.com/altgantengleo/Mupa/releases/tag/v8.4.1"
+  "releasePageUrl": "https://github.com/altgantengleo/Mupa/releases/tag/v8.7.0"
 }
