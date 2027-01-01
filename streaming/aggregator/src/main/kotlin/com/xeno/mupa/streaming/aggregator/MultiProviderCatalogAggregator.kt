@@ -635,12 +635,7 @@ class MultiProviderCatalogAggregator(
                 SmartQueueFilter.normalizeTitle(baseBest.title) == SmartQueueFilter.normalizeTitle(trimmed)
             val preferLyricPinned = lyricMatchedTracks.isNotEmpty() && !baseBestExact && baseBestTextScore < 185
             val filteredTracks = if (lyricMatchedTracks.isNotEmpty()) {
-                val orderedSource = if (preferLyricPinned) {
-                    lyricMatchedTracks + baseFiltered
-                } else {
-                    // Judul persis tetap di #1, tetapi hasil cocok lirik tetap dipertahankan tepat di bawahnya (tidak pernah dibuang!)
-                    baseFiltered.take(1) + lyricMatchedTracks + baseFiltered.drop(1)
-                }
+                val orderedSource = orderWithLyricMatches(trimmed, baseFiltered, lyricMatchedTracks, preferLyricPinned)
                 val seen = HashSet<String>()
                 val merged = ArrayList<Track>(trackLimit)
                 for (t in orderedSource) {
@@ -954,19 +949,20 @@ class MultiProviderCatalogAggregator(
                     val resolvedList = ArrayList<Track>()
                     if (lyricSeeds.isNotEmpty()) {
                         coroutineScope {
-                            lyricSeeds.take(3).mapIndexed { idx, seedQuery ->
+                            lyricSeeds.take(3).mapIndexed { idx, seed ->
                                 async {
                                     val found = withTimeoutOrNull(3_200L) {
-                                        searchTracksMerged(seedQuery, limit = 6).getOrDefault(emptyList())
-                                    }.orEmpty()
-                                    val clean = applySmartFilter(found, seedQuery, SearchSmartFilter.OFFICIAL_CLEAN, limit = 3)
+                                        searchTracksMerged(seed.searchQuery, limit = 6).getOrDefault(emptyList())
+                                    }.orEmpty().filter { matchesLyricSeed(it, seed) }
+                                    val clean = applySmartFilter(found, seed.searchQuery, SearchSmartFilter.OFFICIAL_CLEAN, limit = 3)
                                     idx to (clean.ifEmpty { found.take(2) })
                                 }
                             }.awaitAll().sortedBy { it.first }.forEach { (_, list) ->
                                 resolvedList.addAll(list)
                             }
                         }
-                    } else if (wordCount >= 4 && !trimmed.contains("lyrics", ignoreCase = true) && !trimmed.contains("lirik", ignoreCase = true)) {
+                    }
+                    if (resolvedList.isEmpty() && wordCount >= 4 && !trimmed.contains("lyrics", ignoreCase = true) && !trimmed.contains("lirik", ignoreCase = true)) {
                         // Fallback YouTube Music lyric index jika Genius & LRCLIB belum punya lagu lokal/baru
                         val ytmProvider = orderedProviders.firstOrNull { it.providerId == "ytm" }
                         val ytmLyricHits = withTimeoutOrNull(3_000L) {
@@ -1382,7 +1378,7 @@ class MultiProviderCatalogAggregator(
      * 1. Genius Multi-Search (`/api/search/multi`, seksi `lyric` & `song` — indeks lirik terbesar di dunia)
      * 2. LRCLIB Public Search (`/api/search`, diverifikasi kecocokan teks terhadap `plainLyrics`/`syncedLyrics`)
      */
-    private suspend fun resolveTracksFromLyricsSnippet(snippet: String): List<String> = withContext(Dispatchers.IO) {
+    private suspend fun resolveTracksFromLyricsSnippet(snippet: String): List<LyricSeed> = withContext(Dispatchers.IO) {
         val client = suggestHttpClient ?: return@withContext emptyList()
         val cleanSnippet = snippet
             .replace(Regex("""[^\p{L}\p{N}\s']"""), " ")
@@ -1406,8 +1402,8 @@ class MultiProviderCatalogAggregator(
                         val root = lyricJson.parseToJsonElement(body).jsonObject
                         val sections = root["response"]?.jsonObject?.get("sections")?.jsonArray
                             ?: return@runSuspendCatching emptyList()
-                        val lyricHits = ArrayList<String>()
-                        val songHits = ArrayList<String>()
+                        val lyricHits = ArrayList<LyricSeed>()
+                        val songHits = ArrayList<LyricSeed>()
                         for (secEl in sections) {
                             val sec = secEl.jsonObject
                             val type = sec["type"]?.jsonPrimitive?.content.orEmpty()
@@ -1419,7 +1415,7 @@ class MultiProviderCatalogAggregator(
                                 val artist = res["artist_names"]?.jsonPrimitive?.content?.trim()
                                     ?: res["primary_artist"]?.jsonObject?.get("name")?.jsonPrimitive?.content?.trim().orEmpty()
                                 if (title.isNotBlank() && artist.isNotBlank()) {
-                                    val pair = "$title $artist"
+                                    val pair = LyricSeed(title, artist)
                                     if (type == "lyric") lyricHits += pair else songHits += pair
                                 }
                             }
@@ -1443,7 +1439,7 @@ class MultiProviderCatalogAggregator(
                         val body = resp.body?.string().orEmpty()
                         val arr = lyricJson.parseToJsonElement(body).jsonArray
                         val snippetWords = cleanSnippet.lowercase().split(' ').filter { it.length >= 3 }.toSet()
-                        val scored = ArrayList<Pair<Int, String>>()
+                        val scored = ArrayList<Pair<Int, LyricSeed>>()
                         for (i in 0 until minOf(arr.size, 8)) {
                             val item = arr[i].jsonObject
                             val title = item["trackName"]?.jsonPrimitive?.content?.trim().orEmpty()
@@ -1457,7 +1453,7 @@ class MultiProviderCatalogAggregator(
                             val wordHits = if (snippetWords.isEmpty()) 0 else snippetWords.count { it in lyricsBody }
                             val score = (if (exactPhrase) 100 else 0) + wordHits * 15
                             if (score >= 30 || i == 0) {
-                                scored += score to "$title $artist"
+                                scored += score to LyricSeed(title, artist)
                             }
                         }
                         scored.sortedByDescending { it.first }.map { it.second }.distinct().take(3)
@@ -1467,7 +1463,7 @@ class MultiProviderCatalogAggregator(
 
             val genius = geniusDeferred.await()
             val lrclib = lrclibDeferred.await()
-            (genius + lrclib).distinctBy { it.lowercase() }.take(4)
+            (genius + lrclib).distinctBy { it.searchQuery.lowercase() }.take(4)
         }
     }
 

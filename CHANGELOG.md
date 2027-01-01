@@ -8,6 +8,7 @@ Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi ya
 ### Diperbaiki
 - Lagu tetap ketemu di sinyal lambat. Sebelumnya pencarian dibatalkan sesaat sebelum selesai lalu diulang dari nol, sehingga lagu terus memuat.
 - Favorit, playlist, koleksi, riwayat putar, dan daftar unduhan lebih aman saat HP mati mendadak. Berkas yang tidak terbaca kini disalin dulu, tidak langsung tertimpa.
+- Lagu Teratas di Cari tidak lagi berisi lagu yang tidak nyambung saat mengetik judul dan artis. Cari lewat potongan lirik tetap jalan.
 
 ### Pengembang
 - Tes sinyal jelek: pencarian, pemutaran, dan unduhan diuji lewat server lokal yang bisa lambat, putus, diam, atau berpindah jaringan (`BadSignalServer`).
