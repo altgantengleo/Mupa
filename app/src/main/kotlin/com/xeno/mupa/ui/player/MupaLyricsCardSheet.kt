@@ -375,7 +375,7 @@ fun MupaLyricsCardSheet(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (hasTranslation) {
                             MupaAppleTonalPill(
-                                label = mupaTr(id = "Terjemahan ID", en = "ID Translation", zh = "印尼语翻译"),
+                                label = mupaTr(id = "Terjemahan", en = "Translation", zh = "翻译"),
                                 selected = includeTranslation,
                                 onClick = {
                                     haptics.tick()

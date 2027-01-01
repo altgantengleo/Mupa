@@ -1,5 +1,6 @@
 package com.xeno.mupa.data.offline
 
+import com.xeno.mupa.core.designsystem.theme.MupaAppLanguageState
 import android.content.Context
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
@@ -48,7 +49,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import java.io.File
-import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -133,10 +133,13 @@ class OfflineDownloadRepository @Inject constructor(
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
-            .callTimeout(35, TimeUnit.SECONDS)
+            // Tanpa batas total: di sinyal lemah satu potongan wajar butuh > 35 detik. Yang macet dihentikan readTimeout.
+            .callTimeout(0, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
     }
+
+    private val fileDownloader = AudioFileDownloader { downloadHttpClient }
 
     val offlineLyricsTrackIds: StateFlow<Set<String>> = offlineLyricsStore.offlineLyricsTrackIds
 
@@ -246,6 +249,7 @@ class OfflineDownloadRepository @Inject constructor(
         _activeProgress.value = queue.tracks().associate { it.id to QUEUED_PROGRESS }
         ioScope.launch {
             networkMonitor.snapshot.map { downloadNetwork(it) }.distinctUntilChanged().collect {
+                downloadHttpClient.connectionPool.evictAll()
                 if (queue.currentMustWait(it)) currentActiveTrackJob?.cancel()
                 publishActiveDownloads()
                 startQueueIfPossible()
@@ -515,6 +519,7 @@ class OfflineDownloadRepository @Inject constructor(
                     try {
                         var success = false
                         var attempt = 0
+                        var refusedAt = ANY_BYTE
                         val maxAttempts = if (nextItem.deferCount > 0) 2 else 3
                         while (attempt < maxAttempts && !success) {
                             lastReportedFrac.set(0f)
@@ -535,7 +540,13 @@ class OfflineDownloadRepository @Inject constructor(
                                     withTimeoutOrNull(8_000L) { preDeferredForCurrent.await() }
                                         ?: resolveTrackStreamPaced(track, forceRefresh = false)
                                 } else {
-                                    resolveTrackStreamPaced(track, forceRefresh = forceRefresh)
+                                    resolveTrackStreamPaced(
+                                        track,
+                                        forceRefresh = forceRefresh,
+                                        mustServeByte = refusedAt,
+                                        // Antrean & riwayat lama bisa menyimpan lama didengar sebagai panjang lagu.
+                                        trustDuration = attempt < maxAttempts - 1,
+                                    )
                                 }
                                 resolveMs = System.currentTimeMillis() - resStart
                                 streamResolved.set(true)
@@ -553,14 +564,7 @@ class OfflineDownloadRepository @Inject constructor(
                                 }
 
                                 val dlStart = System.currentTimeMillis()
-                                downloadFastWithChunking(
-                                    trackId = track.id,
-                                    url = outcome.stream.url,
-                                    headers = outcome.stream.headers,
-                                    tmpFile = tmpFile,
-                                    maxWorkers = 6,
-                                    onProgressAdvance = { frac -> markProgress(frac) },
-                                )
+                                fileDownloader.download(outcome.stream.url, outcome.stream.headers, tmpFile) { markProgress(it) }
                                 downloadMs = System.currentTimeMillis() - dlStart
                             }
 
@@ -573,6 +577,7 @@ class OfflineDownloadRepository @Inject constructor(
                                     throw err
                                 }
                                 runCatching { tmpFile.delete() }
+                                if (err is StreamRefusedException) refusedAt = maxOf(err.offset, ANY_BYTE)
                                 val errMsg = err?.message.orEmpty()
                                 val isCircuitOrLimit = errMsg.contains("Circuit", ignoreCase = true) ||
                                     errMsg.contains("429") ||
@@ -581,6 +586,9 @@ class OfflineDownloadRepository @Inject constructor(
                                     delay(3_200L)
                                     providerRegistry.resetCircuitBreakers()
                                 }
+                                // Percobaan berikutnya mulai dengan jatah waktu penuh.
+                                streamResolved.set(false)
+                                lastProgressAdvanceMs.set(System.currentTimeMillis())
                                 attempt++
                             }
                         }
@@ -649,7 +657,8 @@ class OfflineDownloadRepository @Inject constructor(
                             singleJob.cancel()
                             break
                         }
-                        if (stalledMs >= 16_000L) {
+                        // Mencari alamat boleh lebih lama: jatahnya sendiri sudah 12 dtk, ditambah jeda antar percobaan.
+                        if (stalledMs >= if (streamResolved.get()) 16_000L else 30_000L) {
                             android.util.Log.w("MupaDownloadBench", "TRACK_HARD_STALL \"${track.title}\" (${stalledMs}ms)")
                             hardStalled.set(true)
                             singleJob.cancel()
@@ -726,6 +735,8 @@ class OfflineDownloadRepository @Inject constructor(
     private suspend fun resolveTrackStreamPaced(
         track: Track,
         forceRefresh: Boolean,
+        mustServeByte: Long = ANY_BYTE,
+        trustDuration: Boolean = true,
     ): ProviderRegistry.ResolutionOutcome {
         val elapsed = System.currentTimeMillis() - lastResolveEpochMs.get()
         if (elapsed in 0L..249L) delay(250L - elapsed)
@@ -735,7 +746,9 @@ class OfflineDownloadRepository @Inject constructor(
                 trackId = track.id,
                 title = track.title,
                 artistName = track.artistName,
-                durationMs = track.durationMs,
+                durationMs = if (trustDuration) track.durationMs else 0L,
+                // Menolak alamat yang hanya melayani ~2 MB pertama: pemutar bisa meminta lagi di tengah jalan, unduhan tidak.
+                resumeByteOffset = mustServeByte,
             ),
             forceRefresh = forceRefresh,
         ).getOrThrow()
@@ -743,14 +756,14 @@ class OfflineDownloadRepository @Inject constructor(
 
     /** Mengambil audio [track] ke [target] tanpa mencatatnya sebagai unduhan; melempar galat bila gagal. */
     internal suspend fun fetchAudioTo(track: Track, target: File) {
-        suspend fun attempt(forceRefresh: Boolean) {
-            val stream = resolveTrackStreamPaced(track, forceRefresh).stream
-            downloadFastWithChunking(track.id, stream.url, stream.headers, target, onProgressAdvance = {})
+        suspend fun attempt(forceRefresh: Boolean, mustServeByte: Long = ANY_BYTE) {
+            val stream = resolveTrackStreamPaced(track, forceRefresh, mustServeByte).stream
+            fileDownloader.download(stream.url, stream.headers, target) {}
         }
-        runSuspendCatching { attempt(forceRefresh = false) }.onFailure {
+        runSuspendCatching { attempt(forceRefresh = false) }.onFailure { err ->
             providerRegistry.invalidateCachedStream(track.id)
             delay(600L)
-            attempt(forceRefresh = true)
+            attempt(forceRefresh = true, mustServeByte = maxOf((err as? StreamRefusedException)?.offset ?: ANY_BYTE, ANY_BYTE))
         }
     }
 
@@ -775,172 +788,15 @@ class OfflineDownloadRepository @Inject constructor(
     fun retryFailedDownloads() {
         // Tetap di daftar gagal sampai benar-benar masuk antrean, jadi tidak hilang bila pertanyaan kuota dibatalkan.
         queue.dropFailed { isAlreadyOnDevice(it) }
+        // Sisa sesi yang gagal: soket ke jaringan lama dan jeda penyedia.
+        downloadHttpClient.connectionPool.evictAll()
+        providerRegistry.resetCircuitBreakers()
+        innerTubeProvider.onNetworkHandover()
         downloadTracks(queue.failed.value)
     }
 
     fun dismissFailedDownloads() {
         queue.takeFailed()
-    }
-
-    /**
-     * Unduh Turbo Anti-Throttle (Mupa v5.0.0):
-     * 1) Baca ukuran berkas langsung dari parameter `clen=` di URL (0 ms RTT!), fallback ke Range 0-0 bila tak ada.
-     * 2) Pecah menjadi potongan <= 1 MB (bebas throttle YouTube CDN 34 KB/s!) yang ditarik oleh 4 worker paralel
-     *    lewat pool HTTP/1.1 terisolasi dengan 1x auto-retry per potongan.
-     * 3) Fallback streaming 64 KB buffer bila server tidak mendukung Range.
-     */
-    private suspend fun downloadFastWithChunking(
-        trackId: String,
-        url: String,
-        headers: Map<String, String>,
-        tmpFile: File,
-        maxWorkers: Int = 6,
-        onProgressAdvance: (Float) -> Unit = { updateProgress(trackId, it) },
-    ) {
-        var totalBytes = extractContentLengthFromUrl(url) ?: -1L
-        var supportsRange = totalBytes > 0L
-
-        if (!supportsRange) {
-            val probeReq = Request.Builder()
-                .url(url)
-                .header("Range", "bytes=0-0")
-                .get()
-                .apply { headers.forEach { (k, v) -> header(k, v) } }
-                .build()
-
-            downloadHttpClient.newCall(probeReq).awaitResponse().use { resp ->
-                if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                if (resp.code == 206) {
-                    supportsRange = true
-                    val cr = resp.header("Content-Range") // format: bytes 0-0/4123456
-                    totalBytes = cr?.substringAfterLast('/')?.toLongOrNull() ?: -1L
-                } else {
-                    totalBytes = resp.body?.contentLength() ?: -1L
-                }
-            }
-        }
-
-        if (supportsRange && totalBytes > 256 * 1024L) {
-            // Worker pool 4-thread dengan potongan Range <= 1 MB anti-throttle YouTube CDN!
-            if (tmpFile.exists()) tmpFile.delete()
-            RandomAccessFile(tmpFile, "rw").use { it.setLength(totalBytes) }
-
-            val chunkSize = if (totalBytes <= 6L * ONE_MB) {
-                ((totalBytes + 5L) / 6L).coerceAtLeast(128 * 1024L)
-            } else {
-                ONE_MB
-            }
-            val totalChunks = ((totalBytes + chunkSize - 1L) / chunkSize).toInt().coerceAtLeast(1)
-            val workerCount = minOf(maxWorkers.coerceIn(1, 6), totalChunks)
-            val nextChunkIdx = AtomicInteger(0)
-            val writtenTotal = AtomicLong(0L)
-            val lastReportMs = AtomicLong(0L)
-
-            coroutineScope {
-                (0 until workerCount).map {
-                    async(Dispatchers.IO) {
-                        val buf = ByteArray(64 * 1024)
-                        while (true) {
-                            val idx = nextChunkIdx.getAndIncrement()
-                            if (idx >= totalChunks) break
-                            val start = idx.toLong() * chunkSize
-                            val end = minOf(totalBytes - 1L, start + chunkSize - 1L)
-                            if (start > end) break
-                            val expectedLen = end - start + 1L
-
-                            var chunkOk = false
-                            var chunkAttempt = 0
-                            var lastErr: Throwable? = null
-                            while (chunkAttempt < 2 && !chunkOk) {
-                                var chunkWrittenThisAttempt = 0L
-                                val res = runSuspendCatching {
-                                    val segReq = Request.Builder()
-                                        .url(url)
-                                        .header("Range", "bytes=$start-$end")
-                                        .get()
-                                        .apply { headers.forEach { (k, v) -> header(k, v) } }
-                                        .build()
-                                    downloadHttpClient.newCall(segReq).awaitResponse().use { resp ->
-                                        if (resp.code != 206) error("Chunk $idx expected HTTP 206, got ${resp.code}")
-                                        val cr = resp.header("Content-Range")
-                                        if (cr != null && !cr.startsWith("bytes $start-", ignoreCase = true)) {
-                                            error("Chunk $idx invalid Content-Range: $cr")
-                                        }
-                                        val body = resp.body ?: error("Body chunk kosong")
-                                        RandomAccessFile(tmpFile, "rw").use { raf ->
-                                            raf.seek(start)
-                                            body.byteStream().use { input ->
-                                                while (chunkWrittenThisAttempt < expectedLen) {
-                                                    val maxRead = minOf(buf.size.toLong(), expectedLen - chunkWrittenThisAttempt).toInt()
-                                                    val n = input.read(buf, 0, maxRead)
-                                                    if (n < 0) break
-                                                    raf.write(buf, 0, n)
-                                                    chunkWrittenThisAttempt += n
-                                                    val done = writtenTotal.addAndGet(n.toLong())
-                                                    val now = System.currentTimeMillis()
-                                                    val prev = lastReportMs.get()
-                                                    if (now - prev >= 100L && lastReportMs.compareAndSet(prev, now)) {
-                                                        val frac = (done.toFloat() / totalBytes.toFloat()).coerceIn(0.10f, 0.98f)
-                                                        onProgressAdvance(frac)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if (chunkWrittenThisAttempt < expectedLen) {
-                                        error("Chunk $idx terpotong ($chunkWrittenThisAttempt/$expectedLen)")
-                                    }
-                                }
-                                if (res.isSuccess) {
-                                    chunkOk = true
-                                } else {
-                                    writtenTotal.addAndGet(-chunkWrittenThisAttempt)
-                                    lastErr = res.exceptionOrNull()
-                                    chunkAttempt++
-                                    if (chunkAttempt < 2) delay(150L)
-                                }
-                            }
-                            if (!chunkOk) throw (lastErr ?: IllegalStateException("Chunk $idx gagal"))
-                        }
-                    }
-                }.awaitAll()
-            }
-            if (tmpFile.length() < 2048L) error("Berkas audio terlalu kecil")
-            return
-        }
-
-        // Fallback streaming 1-koneksi dengan buffer 64 KB
-        val reqBuilder = Request.Builder().url(url).get()
-        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
-        downloadHttpClient.newCall(reqBuilder.build()).awaitResponse().use { resp ->
-            if (!resp.isSuccessful) error("HTTP ${resp.code}")
-            val body = resp.body ?: error("Body kosong")
-            val total = body.contentLength()
-            var written = 0L
-            var lastReport = 0L
-            body.byteStream().use { input ->
-                tmpFile.outputStream().use { output ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        output.write(buf, 0, n)
-                        written += n
-                        val now = System.currentTimeMillis()
-                        if (now - lastReport >= 120L) {
-                            lastReport = now
-                            val frac = if (total > 0L) {
-                                (written.toFloat() / total.toFloat()).coerceIn(0.10f, 0.98f)
-                            } else {
-                                0.55f
-                            }
-                            onProgressAdvance(frac)
-                        }
-                    }
-                }
-            }
-            if (written < 2048L) error("Berkas audio terlalu kecil")
-        }
     }
 
     fun downloadTracks(tracks: List<Track>) {
@@ -995,10 +851,11 @@ class OfflineDownloadRepository @Inject constructor(
 
     fun downloadMissingOfflineLyrics(tracks: List<Track>) {
         if (lyricsBackfillJob?.isActive == true) return
+        val lang = MupaAppLanguageState.current.bcp47Tag
         val missing = tracks
             .distinctBy { it.id }
             .filter {
-                (!offlineLyricsStore.hasLyrics(it.id) || !offlineLyricsStore.hasTranslation(it.id, "id")) &&
+                (!offlineLyricsStore.hasLyrics(it.id) || !offlineLyricsStore.hasTranslation(it.id, lang)) &&
                     !LyricsRepository.isInstrumentalTrack(it.title)
             }
         if (missing.isEmpty()) return
@@ -1185,7 +1042,7 @@ class OfflineDownloadRepository @Inject constructor(
 
     companion object {
         private const val QUEUED_PROGRESS = 0.02f
-        private const val ONE_MB: Long = 1_048_576L
+        private const val ANY_BYTE: Long = 1L
         private val clenParamRegex = Regex("""[?&]clen=(\d+)""")
 
         internal fun extractContentLengthFromUrl(url: String): Long? =

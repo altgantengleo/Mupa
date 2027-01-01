@@ -1,5 +1,6 @@
 package com.xeno.mupa.data.lyrics
 
+import com.xeno.mupa.core.designsystem.theme.MupaAppLanguageState
 import android.content.Context
 import android.net.Uri
 import com.xeno.mupa.core.model.AudioSourceType
@@ -616,19 +617,20 @@ class LyricsRepository internal constructor(
     }
 
     /**
-     * v5.8.0: Otomatis unduh & simpan permanen Terjemahan Indonesia (`id`) + Romaji akurat (Jepang/Korea/Mandarin)
+     * v5.8.0: Otomatis unduh & simpan permanen terjemahan ke bahasa aplikasi + Romaji akurat (Jepang/Korea/Mandarin)
      * ke [OfflineLyricsStore] agar terjemahan & romaji langsung tampil 0ms di Mode Pesawat!
      */
     private suspend fun cacheOfflineLyricsExtras(trackId: String, doc: LyricsDocument) {
         val store = offlineLyricsStore ?: return
         if (doc.lines.isEmpty()) return
+        val lang = MupaAppLanguageState.current.bcp47Tag
         coroutineScope {
             val translationJob = async(Dispatchers.IO) {
-                if (!store.hasTranslation(trackId, "id")) {
+                if (!store.hasTranslation(trackId, lang)) {
                     withTimeoutOrNull(8_000L) {
-                        MupaLyricsTranslator.translateLines(doc.lines, targetLang = "id").getOrNull()?.let { tr ->
+                        MupaLyricsTranslator.translateLines(doc.lines, targetLang = lang).getOrNull()?.let { tr ->
                             if (tr.size == doc.lines.size && tr.any { it.isNotBlank() }) {
-                                store.saveTranslation(trackId, doc.lines, "id", tr)
+                                store.saveTranslation(trackId, doc.lines, lang, tr)
                             }
                         }
                     }

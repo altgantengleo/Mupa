@@ -106,7 +106,6 @@ internal fun LabHeading(text: String, modifier: Modifier = Modifier, action: Str
  * Slider yang isinya tumbuh dari [neutral], jadi naik dan turun dari titik normal langsung terlihat. Ketukan, preset, dan
  * reset membuatnya meluncur ke nilai baru; selama ditarik ia menempel di jari.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LabSlider(
     label: String,
@@ -118,13 +117,47 @@ internal fun LabSlider(
     neutral: Float = range.start,
     onFinished: (() -> Unit)? = null,
 ) {
+    val current = value.coerceIn(range.start, range.endInclusive)
+    val valueColor by animateColorAsState(
+        if (current == neutral) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+        label = "labValueColor",
+    )
+    Column(modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                valueText,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                color = valueColor,
+            )
+        }
+        LabSliderTrack(label, valueText, value, range, onChange, neutral = neutral, onFinished = onFinished)
+    }
+}
+
+/** Rel dan gagang cair [LabSlider] tanpa judul, untuk tempat yang sudah punya judulnya sendiri. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LabSliderTrack(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    neutral: Float = range.start,
+    steps: Int = 0,
+    enabled: Boolean = true,
+    color: Color = MaterialTheme.colorScheme.primary,
+    onFinished: (() -> Unit)? = null,
+) {
     val haptics = LocalMupaHaptics.current
     val liquid = mupaAllowsLiquidMotion()
     val interaction = remember { MutableInteractionSource() }
     val dragged by interaction.collectIsDraggedAsState()
     val pressed by interaction.collectIsPressedAsState()
     val grip = animateFloatAsState(if (dragged || pressed) 1f else 0f, spring(0.6f, Spring.StiffnessMedium), label = "labGrip")
-    val accent = MaterialTheme.colorScheme.primary
+    val accent = if (enabled) color else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
     val rail = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.13f)
     val span = range.endInclusive - range.start
     val current = value.coerceIn(range.start, range.endInclusive)
@@ -143,84 +176,72 @@ internal fun LabSlider(
         label = "labBack",
     )
     var trackWidth by remember { mutableFloatStateOf(0f) }
-    val valueColor by animateColorAsState(
-        if (current == neutral) MaterialTheme.colorScheme.onSurfaceVariant else accent,
-        label = "labValueColor",
-    )
-    Column(modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-            Text(
-                valueText,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
-                color = valueColor,
-            )
-        }
-        Slider(
-            value = current,
-            onValueChange = { next ->
-                // Titik normal sedikit "lengket" supaya mudah kembali ke sana.
-                val snapped = if (origin > 0f && abs(next - neutral) < span * 0.015f) neutral else next
-                if (snapped != current) {
-                    if (snapped == neutral) haptics.confirm()
-                    onChange(snapped)
-                }
+    Slider(
+        value = current,
+        onValueChange = { next ->
+            // Titik normal sedikit "lengket" supaya mudah kembali ke sana.
+            val snapped = if (origin > 0f && abs(next - neutral) < span * 0.015f) neutral else next
+            if (snapped != current) {
+                if (snapped == neutral) haptics.confirm()
+                onChange(snapped)
+            }
+        },
+        enabled = enabled,
+        steps = steps,
+        onValueChangeFinished = onFinished,
+        valueRange = range,
+        interactionSource = interaction,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .semantics {
+                contentDescription = label
+                stateDescription = valueText
             },
-            onValueChangeFinished = onFinished,
-            valueRange = range,
-            interactionSource = interaction,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(44.dp)
-                .semantics {
-                    contentDescription = label
-                    stateDescription = valueText
-                },
-            thumb = {
-                Box(
-                    Modifier
-                        .size(22.dp)
-                        .graphicsLayer {
-                            // Slider menaruh gagang di nilai akhir; selisihnya digeser balik supaya gagang ikut meluncur.
-                            translationX = (front.value - current) / span * trackWidth
+        thumb = {
+            Box(
+                Modifier
+                    .size(22.dp)
+                    .graphicsLayer {
+                        // Slider menaruh gagang di nilai akhir; selisihnya digeser balik supaya gagang ikut meluncur.
+                        translationX = (front.value - current) / span * trackWidth
+                    }
+                    .testTag("lab_thumb")
+                    .drawBehind {
+                        val held = grip.value.coerceAtLeast(0f)
+                        val limit = 56.dp.toPx()
+                        val tail = ((back.value - front.value) / span * trackWidth).coerceIn(-limit, limit)
+                        // Volume tetap: makin panjang makin tipis. Saat dipegang, tetesnya melebar.
+                        val halfHeight = (11f + 1.5f * held).dp.toPx() * (1f - 0.30f * abs(tail) / limit)
+                        val halfWidth = (11f + 5f * held).dp.toPx()
+                        val left = center.x - halfWidth + min(tail, 0f)
+                        val width = halfWidth * 2 + abs(tail)
+                        val halo = 7.dp.toPx() * held
+                        if (halo > 0.5f) {
+                            drawRoundRect(
+                                accent.copy(alpha = 0.18f),
+                                Offset(left - halo, center.y - halfHeight - halo),
+                                Size(width + halo * 2, (halfHeight + halo) * 2),
+                                CornerRadius(halfHeight + halo),
+                            )
                         }
-                        .testTag("lab_thumb")
-                        .drawBehind {
-                            val held = grip.value.coerceAtLeast(0f)
-                            val limit = 56.dp.toPx()
-                            val tail = ((back.value - front.value) / span * trackWidth).coerceIn(-limit, limit)
-                            // Volume tetap: makin panjang makin tipis. Saat dipegang, tetesnya melebar.
-                            val halfHeight = (11f + 1.5f * held).dp.toPx() * (1f - 0.30f * abs(tail) / limit)
-                            val halfWidth = (11f + 5f * held).dp.toPx()
-                            val left = center.x - halfWidth + min(tail, 0f)
-                            val width = halfWidth * 2 + abs(tail)
-                            val halo = 7.dp.toPx() * held
-                            if (halo > 0.5f) {
-                                drawRoundRect(
-                                    accent.copy(alpha = 0.18f),
-                                    Offset(left - halo, center.y - halfHeight - halo),
-                                    Size(width + halo * 2, (halfHeight + halo) * 2),
-                                    CornerRadius(halfHeight + halo),
-                                )
-                            }
-                            drawRoundRect(accent, Offset(left, center.y - halfHeight), Size(width, halfHeight * 2), CornerRadius(halfHeight))
-                        },
-                )
-            },
-            track = {
-                Canvas(Modifier.fillMaxWidth().height(22.dp).onSizeChanged { trackWidth = it.width.toFloat() }) {
-                    val h = (6f + 4f * grip.value).dp.toPx()
-                    val top = (size.height - h) / 2
-                    val round = CornerRadius(h / 2, h / 2)
-                    val at = (front.value - range.start) / span * size.width
-                    val zero = origin * size.width
-                    drawRoundRect(rail, Offset(0f, top), Size(size.width, h), round)
-                    drawRoundRect(accent, Offset(min(at, zero), top), Size(max(at, zero) - min(at, zero), h), round)
-                    if (origin > 0f) drawCircle(accent, 2.dp.toPx(), Offset(zero, top - 5.dp.toPx()))
-                }
-            },
-        )
-    }
+                        drawRoundRect(accent, Offset(left, center.y - halfHeight), Size(width, halfHeight * 2), CornerRadius(halfHeight))
+                    },
+            )
+        },
+        track = {
+            Canvas(Modifier.fillMaxWidth().height(22.dp).onSizeChanged { trackWidth = it.width.toFloat() }) {
+                val h = (6f + 4f * grip.value).dp.toPx()
+                val top = (size.height - h) / 2
+                val round = CornerRadius(h / 2, h / 2)
+                val at = (front.value - range.start) / span * size.width
+                val zero = origin * size.width
+                drawRoundRect(rail, Offset(0f, top), Size(size.width, h), round)
+                drawRoundRect(accent, Offset(min(at, zero), top), Size(max(at, zero) - min(at, zero), h), round)
+                if (origin > 0f) drawCircle(accent, 2.dp.toPx(), Offset(zero, top - 5.dp.toPx()))
+            }
+        },
+    )
 }
 
 /** Pilihan dengan kapsul cair, sama geraknya dengan chip di Beranda dan Pustaka. Indeks -1 berarti tidak ada yang terpilih. */

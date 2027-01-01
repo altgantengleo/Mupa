@@ -100,6 +100,24 @@ class InnerTubeCappedStreamTest {
         assertFalse(provider.resolveAudio(request().copy(resumeByteOffset = 2_097_289L)).isSuccess)
     }
 
+    /** Unduhan butuh seluruh berkas: alamat terbatas yang masih cukup untuk mulai memutar harus ditolak. */
+    @Test
+    fun `download never accepts a capped stream and recovers once a client serves everything`() = runTest {
+        for (c in listOf("visionos", "ipados", "ios")) capAt[c] = CAP
+        val provider = newProvider()
+        assertTrue(provider.resolveAudio(request()).isSuccess)
+        assertFalse(provider.resolveAudio(request().copy(resumeByteOffset = 1L)).isSuccess)
+
+        capAt.remove("ios")
+        assertEquals("ios", clientOf(provider.resolveAudio(request().copy(resumeByteOffset = 1L)).getOrThrow().url))
+    }
+
+    @Test
+    fun `download of a short song is not held back`() = runTest {
+        capAt["visionos"] = CAP
+        assertTrue(newProvider().resolveAudio(request("shortsong01").copy(resumeByteOffset = 1L)).isSuccess)
+    }
+
     @Test
     fun `resume verifies the exact refused byte even when the client was proven`() = runTest {
         val provider = newProvider()

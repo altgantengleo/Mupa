@@ -1,5 +1,6 @@
 package com.xeno.mupa.ui.player
 
+import com.xeno.mupa.core.designsystem.theme.LocalMupaLanguage
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
@@ -296,11 +297,12 @@ fun MupaSyncedLyricsList(
         }
     }
 
-    var translatedLines by remember(lines) { mutableStateOf<List<String>>(emptyList()) }
-    LaunchedEffect(lines, showTranslation) {
+    val translationLang = LocalMupaLanguage.current.bcp47Tag
+    var translatedLines by remember(lines, translationLang) { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(lines, showTranslation, translationLang) {
         if (!showTranslation || lines.isEmpty()) return@LaunchedEffect
         if (translatedLines.size == lines.size) return@LaunchedEffect
-        val res = MupaLyricsTranslator.translateLines(lines, targetLang = "id")
+        val res = MupaLyricsTranslator.translateLines(lines, targetLang = translationLang)
         res.onSuccess { translatedLines = it }
     }
 
@@ -639,8 +641,8 @@ fun MupaSyncedLyricsList(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
-                        val idTransText = if (showTranslation) translatedLines.getOrNull(index) else null
-                        LyricSubLine(idTransText) { shownText ->
+                        val translatedText = if (showTranslation) translatedLines.getOrNull(index) else null
+                        LyricSubLine(translatedText) { shownText ->
                             Text(
                                 text = shownText,
                                 style = MaterialTheme.typography.bodyMedium.copy(

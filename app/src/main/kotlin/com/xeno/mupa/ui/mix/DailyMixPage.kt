@@ -395,7 +395,7 @@ internal fun travelState(missing: List<Track>, downloads: Map<String, DownloadSt
 }
 
 @Composable
-private fun travelLabel(state: TravelState, ready: Int, total: Int): String = when (state) {
+internal fun travelLabel(state: TravelState, ready: Int, total: Int): String = when (state) {
     TravelState.Ready -> mupaTr("Siap jalan", "Ready to go", "可离线出行")
     TravelState.WaitingForWifi -> mupaTr("Menunggu Wi-Fi", "Waiting for Wi-Fi", "等待 Wi-Fi")
     TravelState.Downloading -> mupaTr("Menyiapkan $ready/$total", "Preparing $ready/$total", "准备中 $ready/$total")

@@ -1,5 +1,6 @@
 package com.xeno.mupa.ui
 
+import com.xeno.mupa.data.favorites.favoritesInLibrary
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -101,10 +102,12 @@ class MupaAppViewModel @Inject constructor(
     private val localLibraryRepository: LocalLibraryRepository,
     private val favoritesRepository: FavoritesRepository,
     private val userPlaylistStore: UserPlaylistStore,
+    private val smartPlaylistRepository: com.xeno.mupa.data.playlists.SmartPlaylistRepository,
     private val listeningStatsRepository: ListeningStatsRepository,
     private val lyricsCacheDao: LyricsCacheDao,
     private val okHttpClient: OkHttpClient,
     private val catalogAggregator: MultiProviderCatalogAggregator,
+    private val providerRegistry: com.xeno.mupa.streaming.aggregator.ProviderRegistry,
     private val networkMonitor: NetworkConnectivityMonitor,
     private val listenBrainzClient: com.xeno.mupa.data.streaming.ListenBrainzClient,
     private val audioCache: com.xeno.mupa.playback.MupaAudioCache,
@@ -308,7 +311,7 @@ class MupaAppViewModel @Inject constructor(
                         }
                         merged.values.toList()
                     }
-                    val favTracks = activeTracks.filter { t -> t.isFavorite }
+                    val favTracks = favoritesInLibrary(activeTracks, sourceFavs)
                     Triple(artists to followed, activeTracks, favTracks)
                 }
                 val nowMs = System.currentTimeMillis()
@@ -575,16 +578,8 @@ class MupaAppViewModel @Inject constructor(
         }
     }
 
-    private fun syncOkHttpDispatcherLimits() {
-        runCatching {
-            okHttpClient.dispatcher.maxRequests = com.xeno.mupa.core.model.MupaHyperEngineConfig.okHttpMaxRequests
-            okHttpClient.dispatcher.maxRequestsPerHost = com.xeno.mupa.core.model.MupaHyperEngineConfig.okHttpMaxPerHost
-        }
-    }
-
     fun setFlagshipHyperEngineEnabled(enabled: Boolean) {
         FlagshipHyperEngine.setEnabled(appContext, enabled)
-        syncOkHttpDispatcherLimits()
         if (!enabled) {
             // Segera pangkas cache UI & SQLite agar mematikan MupaEngine langsung menurunkan pemakaian RAM
             com.xeno.mupa.MupaApplication.trimHiddenUiMemory(appContext, aggressive = true)
@@ -598,7 +593,7 @@ class MupaAppViewModel @Inject constructor(
         }
         postTransientSettingsStatus(
             if (enabled) {
-                "MupaEngine AKTIF (${profile.peakRefreshRateHz} Hz · DNS 0ms · 5× Prefetch · Cache 1.5 GB)."
+                "MupaEngine aktif. Ukuran cache ikut penuh setelah app dibuka ulang."
             } else {
                 "MupaEngine dimatikan — kembali ke profil standar."
             },
@@ -611,7 +606,6 @@ class MupaAppViewModel @Inject constructor(
     fun setDataSaverEnabled(enabled: Boolean) {
         val previousSaverState = _uiState.value.preferences.dataSaverEnabled
         FlagshipHyperEngine.setDataSaverEnabled(appContext, enabled)
-        syncOkHttpDispatcherLimits()
         _uiState.update {
             it.copy(
                 preferences = it.preferences.copy(dataSaverEnabled = enabled),
@@ -640,7 +634,6 @@ class MupaAppViewModel @Inject constructor(
         val code = rawCode.trim()
         if (code.equals(com.xeno.mupa.core.model.MupaHyperEngineConfig.UNLI_UNLOCK_CODE, ignoreCase = true)) {
             FlagshipHyperEngine.unlockUnliMode(appContext)
-            syncOkHttpDispatcherLimits()
             val profile = FlagshipHyperEngine.currentProfile()
             _uiState.update {
                 it.copy(
@@ -661,7 +654,6 @@ class MupaAppViewModel @Inject constructor(
         val valid = code.equals(com.xeno.mupa.core.model.MupaHyperEngineConfig.SECRET_UNLOCK_CODE, ignoreCase = true)
         if (!valid) return false
         FlagshipHyperEngine.unlockSecretFlagship(appContext)
-        syncOkHttpDispatcherLimits()
         val profile = FlagshipHyperEngine.currentProfile()
         _uiState.update {
             it.copy(
@@ -684,7 +676,6 @@ class MupaAppViewModel @Inject constructor(
 
     fun setUnliModeActive(active: Boolean) {
         FlagshipHyperEngine.setUnliModeActive(appContext, active)
-        syncOkHttpDispatcherLimits()
         val profile = FlagshipHyperEngine.currentProfile()
         _uiState.update { it.copy(hardwareProfile = profile) }
         postTransientSettingsStatus(
@@ -702,14 +693,12 @@ class MupaAppViewModel @Inject constructor(
 
     fun removeUnliMode() {
         FlagshipHyperEngine.removeUnliMode(appContext)
-        syncOkHttpDispatcherLimits()
         _uiState.update { it.copy(hardwareProfile = FlagshipHyperEngine.currentProfile()) }
         postTransientSettingsStatus("Mode UNLI dihapus.")
     }
 
     fun setAutoDataSaverOnCellular(enabled: Boolean) {
         FlagshipHyperEngine.setAutoDataSaverOnCellular(appContext, enabled)
-        syncOkHttpDispatcherLimits()
         _uiState.update { it.copy(hardwareProfile = FlagshipHyperEngine.currentProfile()) }
         postTransientSettingsStatus(
             if (enabled) "Hemat Kuota otomatis aktif saat memakai data seluler 4G/5G."
@@ -719,7 +708,6 @@ class MupaAppViewModel @Inject constructor(
 
     fun setSecretFlagshipActive(active: Boolean) {
         FlagshipHyperEngine.setSecretFlagshipActive(appContext, active)
-        syncOkHttpDispatcherLimits()
         _uiState.update {
             it.copy(
                 preferences = it.preferences.copy(secretFlagshipActive = active),
@@ -728,7 +716,7 @@ class MupaAppViewModel @Inject constructor(
         }
         postTransientSettingsStatus(
             if (active) {
-                "Flagship Overdrive AKTIF (6× Prefetch · 0ms Snap · Cache 2 GB · Network WakeLock)."
+                "Flagship Overdrive aktif (3× prefetch di Wi-Fi). Cache 2 GB berlaku setelah app dibuka ulang."
             } else {
                 "Flagship Overdrive dijeda (MupaEngine standar tetap berjalan)."
             },
@@ -740,7 +728,6 @@ class MupaAppViewModel @Inject constructor(
 
     fun removeSecretFlagship() {
         FlagshipHyperEngine.removeSecretFlagship(appContext)
-        syncOkHttpDispatcherLimits()
         _uiState.update {
             it.copy(
                 preferences = it.preferences.copy(
@@ -768,7 +755,6 @@ class MupaAppViewModel @Inject constructor(
             zeroCrossfade = zeroCrossfade,
             searchBoost = searchBoost,
         )
-        syncOkHttpDispatcherLimits()
         _uiState.update {
             it.copy(
                 preferences = it.preferences.copy(
@@ -798,6 +784,8 @@ class MupaAppViewModel @Inject constructor(
             val elapsedMs = withContext(Dispatchers.IO) {
                 val t0 = android.os.SystemClock.elapsedRealtime()
                 catalogAggregator.resetCircuitBreakers()
+                providerRegistry.resetCircuitBreakers()
+                providerRegistry.clearRateLimits()
                 ProviderPrewarmer.prewarm(okHttpClient)
                 (android.os.SystemClock.elapsedRealtime() - t0).coerceAtLeast(1L)
             }
@@ -1039,6 +1027,7 @@ class MupaAppViewModel @Inject constructor(
                 savedCollections = savedCollections,
                 listeningEvents = listeningEvents,
                 listeningArchive = listeningArchive,
+                smartPlaylists = smartPlaylistRepository.custom.value,
             )
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -1166,6 +1155,7 @@ class MupaAppViewModel @Inject constructor(
             if (restored.favoriteTracks.isNotEmpty()) {
                 favoritesRepository.addFavoritesBatch(restored.favoriteTracks)
             }
+            smartPlaylistRepository.restore(restored.smartPlaylists)
             restored.playlists.forEach { pl ->
                 userPlaylistStore.upsertImportedPlaylist(
                     name = pl.name,

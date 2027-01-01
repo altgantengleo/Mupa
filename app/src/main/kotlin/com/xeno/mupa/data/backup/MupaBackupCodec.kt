@@ -1,5 +1,6 @@
 package com.xeno.mupa.data.backup
 
+import com.xeno.mupa.data.playlists.SmartPlaylist
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.GlassStyle
@@ -83,6 +84,7 @@ data class MupaBackupPayload(
     val savedCollections: List<BackupSavedCollectionItem> = emptyList(),
     val listeningEvents: List<BackupPlayEventRecord> = emptyList(),
     val listeningArchive: ListeningArchive? = null,
+    val smartPlaylists: List<SmartPlaylist> = emptyList(),
     val statsOnlyImport: Boolean = false,
     val replaceExistingStats: Boolean = false,
     val mascotEnabled: Boolean = true,
@@ -112,6 +114,7 @@ object MupaBackupCodec {
         savedCollections: List<MupaSavedCollection> = emptyList(),
         listeningEvents: List<BackupPlayEventRecord> = emptyList(),
         listeningArchive: ListeningArchive? = null,
+        smartPlaylists: List<SmartPlaylist> = emptyList(),
         nowEpochMs: Long = System.currentTimeMillis(),
     ): String {
         val payload = MupaBackupPayload(
@@ -167,6 +170,7 @@ object MupaBackupCodec {
             },
             listeningEvents = listeningEvents,
             listeningArchive = listeningArchive,
+            smartPlaylists = smartPlaylists,
             mascotEnabled = preferences.mascotEnabled,
             appIconStyle = preferences.appIconStyle.name,
         )
@@ -188,6 +192,7 @@ object MupaBackupCodec {
         val savedCollections: List<MupaSavedCollection> = emptyList(),
         val listeningEvents: List<BackupPlayEventRecord> = emptyList(),
         val listeningArchive: ListeningArchive? = null,
+        val smartPlaylists: List<SmartPlaylist> = emptyList(),
         val statsOnlyImport: Boolean = false,
         val replaceExistingStats: Boolean = false,
     )
@@ -295,6 +300,7 @@ object MupaBackupCodec {
                 listeningArchive = payload.listeningArchive?.takeIf { a ->
                     a.plays > 0 && a.months.values.all { it.plays >= 0 && it.seconds >= 0L }
                 },
+                smartPlaylists = payload.smartPlaylists.filter { it.isValid },
                 statsOnlyImport = payload.statsOnlyImport,
                 replaceExistingStats = payload.replaceExistingStats,
             ),

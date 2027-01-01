@@ -881,7 +881,7 @@ class MupaPlayerViewModel @Inject constructor(
         }
     }
 
-    private fun toMediaItems(tracks: List<Track>): List<MediaItem> =
+    internal fun toMediaItems(tracks: List<Track>): List<MediaItem> =
         tracks.map { track ->
             MupaPlaybackService.buildMediaItem(
                 trackId = track.id,

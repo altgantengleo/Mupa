@@ -1,5 +1,7 @@
 package com.xeno.mupa.data.favorites
 
+import com.xeno.mupa.ui.undo.MupaUndo
+import com.xeno.mupa.core.designsystem.theme.mupaText
 import android.content.Context
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Track
@@ -21,6 +23,15 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/**
+ * Isi daftar Favorit untuk satu sumber. Lagu yang sama bisa muncul di pustaka dengan ID provider lain dan tetap
+ * menampilkan hati, jadi yang dihitung adalah [sourceFavorites], bukan semua lagu yang hatinya menyala.
+ */
+internal fun favoritesInLibrary(library: List<Track>, sourceFavorites: List<Track>): List<Track> {
+    val byId = library.associateBy { it.id }
+    return sourceFavorites.distinctBy { it.id }.map { (byId[it.id] ?: it).copy(isFavorite = true) }
+}
 
 @Serializable
 private data class FavoriteTrackRecord(
@@ -151,10 +162,12 @@ class FavoritesRepository internal constructor(
     fun toggleFavorite(track: Track): Boolean {
         val nowFavorite: Boolean
         val removedTrack: Track?
+        val removedAt: Int
         val updatedList: List<Track>
         synchronized(lock) {
             val current = _favorites.value.toMutableList()
             val existingIdx = findDuplicateIndexLocked(current, track)
+            removedAt = existingIdx
             if (existingIdx >= 0) {
                 removedTrack = current.removeAt(existingIdx)
                 nowFavorite = false
@@ -175,6 +188,7 @@ class FavoritesRepository internal constructor(
             persistLocked(updatedList)
         }
 
+        if (removedTrack != null) offerUndo(listOf(IndexedValue(removedAt, removedTrack)))
         val syncTarget = removedTrack ?: track
         if (syncTarget.sourceType == AudioSourceType.LOCAL) {
             ioScope.launch {
@@ -200,34 +214,53 @@ class FavoritesRepository internal constructor(
      */
     fun removeFavoritesBatch(trackIds: Set<String>): Int {
         if (trackIds.isEmpty()) return 0
-        val removedLocals = mutableListOf<String>()
-        var removedCount = 0
+        val removed = mutableListOf<IndexedValue<Track>>()
         synchronized(lock) {
             val current = _favorites.value
             val remaining = ArrayList<Track>(current.size)
-            for (tr in current) {
-                if (tr.id in trackIds) {
-                    removedCount++
-                    if (tr.sourceType == AudioSourceType.LOCAL) {
-                        removedLocals += tr.id
-                    }
-                } else {
-                    remaining += tr
-                }
+            current.forEachIndexed { index, tr ->
+                if (tr.id in trackIds) removed += IndexedValue(index, tr) else remaining += tr
             }
-            if (removedCount > 0) {
+            if (removed.isNotEmpty()) {
                 publishFavoritesLocked(remaining)
                 persistLocked(remaining)
             }
         }
-        if (removedLocals.isNotEmpty()) {
-            ioScope.launch {
-                removedLocals.forEach { id ->
-                    localLibraryRepository?.setFavorite(id, false)
-                }
-            }
+        if (removed.isEmpty()) return 0
+        syncLocalFavorites(removed, favorite = false)
+        offerUndo(removed)
+        return removed.size
+    }
+
+    private fun syncLocalFavorites(tracks: List<IndexedValue<Track>>, favorite: Boolean) {
+        val ids = tracks.filter { it.value.sourceType == AudioSourceType.LOCAL }.map { it.value.id }
+        if (ids.isNotEmpty()) ioScope.launch { ids.forEach { localLibraryRepository?.setFavorite(it, favorite) } }
+    }
+
+    private fun offerUndo(removed: List<IndexedValue<Track>>) {
+        val n = removed.size
+        val message = if (n == 1) {
+            mupaText("Dihapus dari Favorit", "Removed from Favorites", "已从收藏中移除")
+        } else {
+            mupaText("$n lagu dihapus dari Favorit", "$n songs removed from Favorites", "已从收藏中移除 $n 首歌曲")
         }
-        return removedCount
+        MupaUndo.offer(message) { restoreRemoved(removed) }
+    }
+
+    /** Kembalikan ke urutan semula. Lagu yang sementara itu sudah difavoritkan lagi dibiarkan. */
+    internal fun restoreRemoved(removed: List<IndexedValue<Track>>) {
+        val restored = synchronized(lock) {
+            val list = _favorites.value.toMutableList()
+            val back = removed.sortedBy { it.index }.filter { (index, track) ->
+                (findDuplicateIndexLocked(list, track) < 0).also { if (it) list.add(index.coerceAtMost(list.size), track) }
+            }
+            if (back.isNotEmpty()) {
+                publishFavoritesLocked(list.toList())
+                persistLocked(list)
+            }
+            back
+        }
+        syncLocalFavorites(restored, favorite = true)
     }
 
     /**

@@ -130,6 +130,14 @@ class OfflineLyricsStore internal constructor(
         }
     }
 
+    /** Simpan terjemahan hanya bila lirik ini memang tersimpan offline. */
+    fun saveTranslationByLines(lines: List<LyricsLine>, targetLang: String, translated: List<String>) {
+        if (lines.isEmpty() || translated.none { it.isNotBlank() }) return
+        val hash = computeLinesHash(lines)
+        val trackId = synchronized(lock) { trackIdByLinesHash[hash] }?.takeIf(::hasLyrics) ?: return
+        saveTranslation(trackId, lines, targetLang, translated)
+    }
+
     /** Simpan romaji/transliterasi lirik offline permanen (Jepang/Korea/Mandarin), 1:1 per baris. */
     fun saveRomaji(trackId: String, lines: List<LyricsLine>, romaji: List<String?>) {
         if (trackId.isBlank() || lines.isEmpty() || romaji.size != lines.size) return

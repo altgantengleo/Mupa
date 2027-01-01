@@ -1,5 +1,6 @@
 package com.xeno.mupa.ui.screens
 
+import com.xeno.mupa.ui.screens.settings.LabSliderTrack
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -18,8 +19,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -77,8 +76,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import com.xeno.mupa.ui.screens.settings.LabSegments
 import kotlin.math.roundToInt
@@ -945,20 +942,15 @@ private fun CrystalGlassSliderRow(
                 color = themePrimary,
             )
         }
-        Slider(
-            value = value.coerceIn(0f, 1f),
-            onValueChange = onValueChange,
-            onValueChangeFinished = onValueChangeFinished,
-            valueRange = 0f..1f,
-            colors = SliderDefaults.colors(
-                thumbColor = themePrimary,
-                activeTrackColor = themePrimary,
-                inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(32.dp)
-                .testTag(sliderTestTag),
+        LabSliderTrack(
+            label = title,
+            valueText = valueBadge,
+            value = value,
+            range = 0f..1f,
+            onChange = onValueChange,
+            modifier = Modifier.testTag(sliderTestTag),
+            color = themePrimary,
+            onFinished = onValueChangeFinished,
         )
     }
 }

@@ -1,5 +1,6 @@
 package com.xeno.mupa.ui.screens
 
+import com.xeno.mupa.ui.screens.settings.LabSliderTrack
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -15,8 +16,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -73,8 +72,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
@@ -228,25 +225,20 @@ internal fun LazyListScope.settingsPlaybackAndHapticItems(
                         },
                         maxLines = 2,
                     )
-                    Slider(
+                    LabSliderTrack(
+                        label = "Crossfade",
+                        valueText = mupaTr("${preferences.crossfadeSeconds} detik", "${preferences.crossfadeSeconds} seconds", "${preferences.crossfadeSeconds} 秒"),
                         value = preferences.crossfadeSeconds.toFloat(),
-                        onValueChange = { raw ->
+                        range = 0f..12f,
+                        steps = 11,
+                        onChange = { raw ->
                             val nextSec = raw.roundToInt().coerceIn(0, 12)
                             if (nextSec != preferences.crossfadeSeconds) {
                                 settingsHaptics.tick()
                                 onCrossfadeSecondsChange(nextSec)
                             }
                         },
-                        valueRange = 0f..12f,
-                        steps = 11,
-                        colors = SliderDefaults.colors(
-                            thumbColor = themePrimary,
-                            activeTrackColor = themePrimary,
-                            inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            activeTickColor = MupaPalette.LogoCharcoal.copy(alpha = 0.45f),
-                            inactiveTickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f),
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
+                        color = themePrimary,
                     )
                 }
                 MupaHairlineDivider(startIndent = 16.dp)
@@ -780,26 +772,21 @@ internal fun LazyListScope.settingsPlaybackAndHapticItems(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                     )
-                    Slider(
+                    LabSliderTrack(
+                        label = mupaTr("Kekuatan getaran", "Vibration strength", "振动强度"),
+                        valueText = preferences.hapticIntensity.label,
                         value = preferences.hapticIntensity.levelIndex.toFloat(),
-                        onValueChange = { raw ->
+                        range = 0f..2f,
+                        steps = 1,
+                        enabled = preferences.hapticEnabled,
+                        onChange = { raw ->
                             val nextIntensity = HapticIntensity.fromIndex(raw.roundToInt())
                             if (nextIntensity != preferences.hapticIntensity) {
                                 settingsHaptics.preview(nextIntensity)
                                 onHapticIntensityChange(nextIntensity)
                             }
                         },
-                        enabled = preferences.hapticEnabled,
-                        valueRange = 0f..2f,
-                        steps = 1,
-                        colors = SliderDefaults.colors(
-                            thumbColor = themePrimary,
-                            activeTrackColor = themePrimary,
-                            inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            activeTickColor = MupaPalette.LogoCharcoal.copy(alpha = 0.55f),
-                            inactiveTickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
+                        color = themePrimary,
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),

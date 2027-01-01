@@ -1,5 +1,6 @@
 package com.xeno.mupa
 
+import com.xeno.mupa.ui.undo.MupaUndoHost
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
@@ -450,6 +451,8 @@ class MainActivity : ComponentActivity() {
                     },
                     onRepairMissingArtworks = appViewModel::repairMissingArtworks,
                 )
+
+                MupaUndoHost(Modifier.align(Alignment.BottomCenter))
 
                 val pulseBanner by MupaPulseReporter.activeBanner.collectAsStateWithLifecycle()
                 LaunchedEffect(pulseBanner?.id) {

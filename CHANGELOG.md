@@ -3,6 +3,23 @@
 Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi yang belum ada di
 [GitHub Releases](https://github.com/altgantengleo/Mupa/releases) ditandai "belum dirilis".
 
+## 8.8.0 (belum dirilis)
+
+### Baru
+- Playlist Pintar: Sering Diputar 30 Hari, Lama Tak Didengar, Baru Difavoritkan, dan Belum Diunduh terisi sendiri. Bisa juga buat sendiri dengan 1-3 syarat: genre, artis, jumlah putar, terakhir diputar, atau status unduhan.
+- Playlist Pintar bisa diunduh sekaligus lewat Siap Jalan, dan yang dibuat sendiri ikut tersimpan di cadangan.
+- Urungkan: lagu yang dihapus dari playlist, antrean, atau favorit bisa dikembalikan ke posisi semula selama 5 detik.
+
+### Berubah
+- Terjemahan lirik mengikuti bahasa aplikasi, tidak lagi selalu Indonesia.
+- Slider dan pilihan yang tersisa di Pengaturan, keluaran audio, Timer Tidur, dan AutoEQ ikut bergerak cair.
+- Jumlah favorit di Pustaka dan Akun sekarang sama.
+
+### Diperbaiki
+- Unduhan yang gagal karena jaringan buruk bisa dilanjutkan dari daftar Unduhan setelah internet pulih, mulai dari bagian yang terputus.
+- Riwayat putar menyimpan panjang lagu yang benar. Sebelumnya lama mendengarkan terpakai sebagai panjang lagu, sehingga lagu yang benar bisa ditolak saat diputar atau diunduh.
+- MupaEngine: batas koneksi langsung menyesuaikan saat mode atau jaringan berganti, dan Optimalkan Koneksi benar-benar mengatur ulang sumber lagu.
+
 ## 8.7.0 (2027-01-01)
 
 ### Berubah

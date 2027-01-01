@@ -82,6 +82,10 @@ object FlagshipHyperEngine {
     @Volatile
     private var initialized: Boolean = false
 
+    /** Dipanggil setiap setelan mesin berubah, dari layar mana pun, agar batas koneksi langsung ikut. */
+    @Volatile
+    var onConfigChanged: () -> Unit = {}
+
     fun initialize(context: Context): FlagshipHardwareProfile {
         if (initialized) return currentProfile()
         val appCtx = context.applicationContext ?: context
@@ -283,12 +287,14 @@ object FlagshipHyperEngine {
         runCatching {
             appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().apply(block).apply()
         }
+        onConfigChanged()
     }
 
     private fun persistSync(appCtx: Context, block: android.content.SharedPreferences.Editor.() -> Unit) {
         runCatching {
             appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().apply(block).commit()
         }
+        onConfigChanged()
     }
 
     fun currentProfile(): FlagshipHardwareProfile = FlagshipHardwareProfile(

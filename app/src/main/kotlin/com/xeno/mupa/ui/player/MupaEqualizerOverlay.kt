@@ -13,7 +13,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,8 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -438,22 +435,15 @@ fun MupaEqualizerOverlay(
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        connectedSuggestions.take(3).forEach { entry ->
-                            FilterChip(
-                                selected = activeAutoEqName == entry.name,
-                                onClick = { onApplyAutoEqEntry(entry) },
-                                label = { Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                    selectedLabelColor = MupaPalette.LogoCharcoal,
-                                ),
-                            )
-                        }
-                    }
+                    val suggestions = connectedSuggestions.take(3)
+                    MupaLiquidSlidingPillBar(
+                        items = suggestions.map { it.name },
+                        selectedItem = activeAutoEqName.orEmpty(),
+                        labelOf = { it },
+                        onSelect = { name -> suggestions.firstOrNull { it.name == name }?.let(onApplyAutoEqEntry) },
+                        revealSelection = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
             OutlinedTextField(

@@ -39,7 +39,10 @@ data class BackupPlayEventRecord(
     val artworkUrl: String? = null,
     val sourceType: String = AudioSourceType.STREAMING.name,
     val startedAtMs: Long,
+    /** Lama didengar, bukan panjang lagunya. */
     val durationSec: Int = 180,
+    /** Panjang lagu; 0 bila tidak diketahui. */
+    val trackMs: Long = 0L,
 )
 
 @Serializable
@@ -51,7 +54,10 @@ private data class PlayEventRecord(
     val artworkUrl: String? = null,
     val sourceType: String = AudioSourceType.STREAMING.name,
     val startedAtMs: Long,
+    /** Lama didengar, bukan panjang lagunya. */
     val durationSec: Int = 180,
+    /** Panjang lagu; 0 bila tidak diketahui. */
+    val trackMs: Long = 0L,
 )
 
 @Immutable
@@ -112,6 +118,7 @@ private data class RecentTrackRecord(
     val albumTitle: String? = null,
     val artworkUrl: String? = null,
     val sourceType: String,
+    val durationMs: Long = 0L,
 )
 
 @Serializable
@@ -271,7 +278,7 @@ class ListeningStatsRepository @Inject constructor(
         _stats.value = snapshot
         ioScope.launch {
             val recent = snapshot.recentlyPlayed.map {
-                RecentTrackRecord(it.id, it.title, it.artistName, it.albumTitle, it.artworkUrl, it.sourceType.name)
+                RecentTrackRecord(it.id, it.title, it.artistName, it.albumTitle, it.artworkUrl, it.sourceType.name, it.durationMs)
             }
             if (recent == savedRecent) return@launch
             runCatching { writeTextReplacing(recentFile, json.encodeToString(recent)) }.onSuccess { savedRecent = recent }
@@ -281,7 +288,7 @@ class ListeningStatsRepository @Inject constructor(
     private fun readRecentFromDisk(): List<Track> = runCatching {
         if (!recentFile.exists()) return emptyList()
         json.decodeFromString<List<RecentTrackRecord>>(recentFile.readText()).map {
-            PlayEventRecord(it.id, it.title, it.artistName, it.albumTitle, it.artworkUrl, it.sourceType, 0L).toTrack(playCount = 1)
+            PlayEventRecord(it.id, it.title, it.artistName, it.albumTitle, it.artworkUrl, it.sourceType, 0L, trackMs = it.durationMs).toTrack(playCount = 1)
         }
     }.getOrDefault(emptyList())
 
@@ -307,6 +314,7 @@ class ListeningStatsRepository @Inject constructor(
                         sourceType = track.sourceType.name,
                         startedAtMs = now,
                         durationSec = 0,
+                        trackMs = track.durationMs.coerceAtLeast(0L),
                     ),
                 )
                 archiveOverflowLocked()
@@ -330,7 +338,10 @@ class ListeningStatsRepository @Inject constructor(
                 val lastIdx = events.indexOfLast { it.trackId == track.id }
                 if (lastIdx >= 0 && (now - events[lastIdx].startedAtMs) < 3_600_000L) {
                     val cur = events[lastIdx]
-                    events[lastIdx] = cur.copy(durationSec = (cur.durationSec + clampedDelta).coerceAtMost(14_400))
+                    events[lastIdx] = cur.copy(
+                        durationSec = (cur.durationSec + clampedDelta).coerceAtMost(14_400),
+                        trackMs = track.durationMs.takeIf { it > 0L } ?: cur.trackMs,
+                    )
                 } else {
                     events.add(
                         PlayEventRecord(
@@ -342,6 +353,7 @@ class ListeningStatsRepository @Inject constructor(
                             sourceType = track.sourceType.name,
                             startedAtMs = now,
                             durationSec = clampedDelta,
+                            trackMs = track.durationMs.coerceAtLeast(0L),
                         ),
                     )
                     archiveOverflowLocked()
@@ -386,6 +398,7 @@ class ListeningStatsRepository @Inject constructor(
                 sourceType = e.sourceType,
                 startedAtMs = e.startedAtMs,
                 durationSec = e.durationSec,
+                trackMs = e.trackMs,
             )
         }
     }
@@ -408,6 +421,7 @@ class ListeningStatsRepository @Inject constructor(
                 sourceType = e.sourceType,
                 startedAtMs = e.startedAtMs,
                 durationSec = e.durationSec.coerceIn(0, 14_400),
+                trackMs = e.trackMs.coerceAtLeast(0L),
             )
         }
         synchronized(lock) {
@@ -899,7 +913,7 @@ class ListeningStatsRepository @Inject constructor(
         title = title,
         artistName = artistName,
         albumTitle = albumTitle,
-        durationMs = durationSec * 1000L,
+        durationMs = trackMs,
         artworkUrl = artworkUrl,
         sourceType = sourceTypeOf(sourceType),
         playCount = playCount,

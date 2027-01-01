@@ -1,15 +1,14 @@
 package com.xeno.mupa.ui.player
 
+import androidx.compose.runtime.remember
+import com.xeno.mupa.ui.screens.settings.LabSegments
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -119,38 +118,23 @@ fun MupaSleepTimerProSheet(
             }
 
             val sleepHaptics = LocalMupaHaptics.current
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf(10, 15, 30, 45, 60).forEach { mins ->
-                    val selected = !playerState.sleepTimerEndOfTrack && playerState.sleepTimerMinutes == mins && remaining != null
-                    FilterChip(
-                        selected = selected,
-                        onClick = {
-                            sleepHaptics.confirm()
-                            onSelectMinutes(mins)
-                        },
-                        label = { Text("${mins}m") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MupaPalette.LogoCharcoal,
-                        ),
-                    )
-                }
-                FilterChip(
-                    selected = playerState.sleepTimerEndOfTrack,
-                    onClick = {
-                        sleepHaptics.confirm()
-                        onEndOfTrack()
-                    },
-                    label = { Text(mupaTr(id = "Akhir Lagu Ini", en = "End of Track", zh = "本曲结束")) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedLabelColor = MupaPalette.LogoCharcoal,
-                    ),
-                )
-            }
+            val minuteOptions = remember { listOf(10, 15, 30, 45, 60) }
+            LabSegments(
+                options = minuteOptions.map { "${it}m" },
+                selectedIndex = if (playerState.sleepTimerEndOfTrack || remaining == null) -1 else minuteOptions.indexOf(playerState.sleepTimerMinutes),
+                onSelect = { index ->
+                    sleepHaptics.confirm()
+                    onSelectMinutes(minuteOptions[index])
+                },
+            )
+            LabSegments(
+                options = listOf(mupaTr(id = "Akhir Lagu Ini", en = "End of Track", zh = "本曲结束")),
+                selectedIndex = if (playerState.sleepTimerEndOfTrack) 0 else -1,
+                onSelect = {
+                    sleepHaptics.confirm()
+                    onEndOfTrack()
+                },
+            )
 
             if (remaining != null) {
                 Row(

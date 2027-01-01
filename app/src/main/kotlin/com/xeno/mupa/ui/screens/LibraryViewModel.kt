@@ -1,5 +1,8 @@
 package com.xeno.mupa.ui.screens
 
+import com.xeno.mupa.data.playlists.SmartRule
+import com.xeno.mupa.data.playlists.SmartPlaylistRepository
+import com.xeno.mupa.data.playlists.SmartPlaylist
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -230,9 +233,13 @@ data class LibraryUiState(
     val batchArtistTracks: List<Track> = emptyList(),
     val isBatchLoading: Boolean = false,
     val streamingFavorites: List<Track> = emptyList(),
+    /** ID di daftar Favorit; null sebelum daftarnya terbaca. */
+    val favoriteIds: Set<String>? = null,
     val streamingPlaylists: List<MupaUserPlaylist> = emptyList(),
     val playlists: List<UserPlaylistEntity> = emptyList(),
     val userPlaylists: List<MupaUserPlaylist> = emptyList(),
+    val smartPlaylists: List<MupaUserPlaylist> = emptyList(),
+    val customSmartPlaylists: List<SmartPlaylist> = emptyList(),
     val savedCollections: List<MupaSavedCollection> = emptyList(),
     val connectedFolders: List<LocalFolderEntity> = emptyList(),
     val importProgress: LocalImportProgress = LocalImportProgress(),
@@ -257,7 +264,10 @@ data class LibraryUiState(
     val recentlyAddedTracks: List<Track>
         get() = tracks.sortedByDescending { it.dateAddedEpochMs }.take(30)
     val favoriteTracks: List<Track>
-        get() = tracks.filter { it.isFavorite }
+        get() = tracks.filter(::isInFavorites)
+
+    /** Hati bisa menyala di lagu yang sama dengan ID lain; yang masuk daftar hanya satu. */
+    private fun isInFavorites(track: Track): Boolean = favoriteIds?.contains(track.id) ?: track.isFavorite
 
     fun tracksForOpenCategory(): List<Track> {
         val base = when (openCategory) {
@@ -309,6 +319,7 @@ class LibraryViewModel @Inject constructor(
     private val favoritesRepository: FavoritesRepository,
     private val listeningStatsRepository: ListeningStatsRepository,
     private val userPlaylistStore: UserPlaylistStore,
+    private val smartPlaylistRepository: SmartPlaylistRepository,
     private val offlineDownloadRepository: OfflineDownloadRepository,
     private val publicPlaylistLinkImporter: com.xeno.mupa.data.playlist.PublicPlaylistLinkImporter,
 ) : ViewModel() {
@@ -431,6 +442,11 @@ class LibraryViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            combine(smartPlaylistRepository.playlists, smartPlaylistRepository.custom, ::Pair).collect { (playlists, custom) ->
+                _uiState.update { it.copy(smartPlaylists = playlists, customSmartPlaylists = custom) }
+            }
+        }
+        viewModelScope.launch {
             userPlaylistStore.savedCollections.collect { saved ->
                 _uiState.update { it.copy(savedCollections = saved) }
             }
@@ -450,7 +466,10 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             favoritesRepository.favorites.collect { allFavs ->
                 _uiState.update {
-                    it.copy(streamingFavorites = allFavs.filter { t -> t.sourceType == AudioSourceType.STREAMING })
+                    it.copy(
+                        streamingFavorites = allFavs.filter { t -> t.sourceType == AudioSourceType.STREAMING },
+                        favoriteIds = allFavs.mapTo(HashSet(allFavs.size)) { t -> t.id },
+                    )
                 }
             }
         }
@@ -767,6 +786,12 @@ class LibraryViewModel @Inject constructor(
         if (trimmed.isEmpty()) return
         userPlaylistStore.createPlaylist(trimmed, _uiState.value.activeSource)
     }
+
+    fun saveSmartPlaylist(id: String?, name: String, rules: List<SmartRule>) = smartPlaylistRepository.save(id, name, rules)
+
+    fun deleteSmartPlaylist(id: String) = smartPlaylistRepository.delete(id)
+
+    suspend fun countSmartMatches(rules: List<SmartRule>): Int = smartPlaylistRepository.count(rules)
 
     fun deletePlaylist(playlistId: String) {
         userPlaylistStore.deletePlaylist(playlistId)

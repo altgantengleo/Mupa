@@ -1,5 +1,10 @@
 package com.xeno.mupa.ui.screens
 
+import com.xeno.mupa.data.playlists.isAutoOfflinePlaylistId
+import com.xeno.mupa.data.playlists.isSmartPlaylistId
+import com.xeno.mupa.data.playlists.SmartRule
+import com.xeno.mupa.data.playlists.SmartPlaylist
+import com.xeno.mupa.core.designsystem.theme.LocalMupaLanguage
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -103,6 +108,9 @@ fun LibraryScreen(
     onPlayTrack: (List<Track>, Int) -> Unit,
     onRetry: () -> Unit,
     onDeletePlaylist: (String) -> Unit = {},
+    onSaveSmartPlaylist: (id: String?, name: String, rules: List<SmartRule>) -> Unit = { _, _, _ -> },
+    onDeleteSmartPlaylist: (String) -> Unit = {},
+    onCountSmartMatches: suspend (List<SmartRule>) -> Int = { 0 },
     onRenamePlaylist: (String, String) -> Unit = { _, _ -> },
     onTogglePinPlaylist: (String) -> Unit = {},
     onSetPlaylistCover: (String, Uri) -> Unit = { _, _ -> },
@@ -238,8 +246,30 @@ fun LibraryScreen(
     val allKnownPlaylists = remember(autoOfflinePlaylists, uiState.userPlaylists, uiState.streamingPlaylists) {
         (autoOfflinePlaylists + uiState.userPlaylists + uiState.streamingPlaylists).distinctBy { it.id }
     }
-    val openPlaylist = remember(allKnownPlaylists, openPlaylistId) {
-        openPlaylistId?.let { id -> allKnownPlaylists.firstOrNull { it.id == id } }
+    // Di mode offline hanya lagu yang ada di HP yang bisa diputar.
+    val smartPlaylists = remember(uiState.smartPlaylists, uiState.activeSource, uiState.offlineTrackIds, LocalMupaLanguage.current) {
+        val named = uiState.smartPlaylists.map { pl -> readySmartName(pl.id)?.let { pl.copy(name = it) } ?: pl }
+        if (uiState.activeSource != AudioSourceType.LOCAL) {
+            named
+        } else {
+            named.map { pl -> pl.copy(tracks = pl.tracks.filter { it.sourceType == AudioSourceType.LOCAL || it.id in uiState.offlineTrackIds }) }
+                .filter { it.tracks.isNotEmpty() }
+        }
+    }
+    val openablePlaylists = smartPlaylists + allKnownPlaylists
+    val openPlaylist = remember(openablePlaylists, openPlaylistId) {
+        openPlaylistId?.let { id -> openablePlaylists.firstOrNull { it.id == id } }
+    }
+    var showSmartEditor by remember { mutableStateOf(false) }
+    var smartBeingEdited by remember { mutableStateOf<SmartPlaylist?>(null) }
+    if (showSmartEditor) {
+        SmartPlaylistSheet(
+            editing = smartBeingEdited,
+            onCount = onCountSmartMatches,
+            onSave = onSaveSmartPlaylist,
+            onDelete = onDeleteSmartPlaylist,
+            onDismiss = { showSmartEditor = false },
+        )
     }
 
     MupaAddToPlaylistSheet(
@@ -284,7 +314,7 @@ fun LibraryScreen(
 
     contextTrack?.let { tr ->
         val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
-        val activePl = openPlaylist
+        val activePl = openPlaylist?.takeUnless { isSmartPlaylistId(it.id) || isAutoOfflinePlaylistId(it.id) }
         MupaTrackContextSheet(
             visible = true,
             title = disp.title,
@@ -540,7 +570,7 @@ fun LibraryScreen(
         label = "library_category_transition",
         modifier = modifier.fillMaxSize(),
     ) { (openCategory, activePlaylistId) ->
-        val activePlaylist = activePlaylistId?.let { id -> allKnownPlaylists.firstOrNull { it.id == id } }
+        val activePlaylist = activePlaylistId?.let { id -> openablePlaylists.firstOrNull { it.id == id } }
 
         openSavedCollection?.let { saved ->
             val liveSaved = uiState.savedCollections.firstOrNull { it.id == saved.id } ?: saved
@@ -564,6 +594,14 @@ fun LibraryScreen(
             LibraryPlaylistDetailView(
                 playlist = activePlaylist,
                 offlineTrackIds = uiState.offlineTrackIds,
+                smartSummary = if (isSmartPlaylistId(activePlaylist.id)) smartSummary(activePlaylist.id, uiState.customSmartPlaylists) else null,
+                downloads = uiState.activeDownloads.associate { it.track.id to it.status },
+                onEditSmart = uiState.customSmartPlaylists.firstOrNull { it.id == activePlaylist.id }?.let { custom ->
+                    {
+                        smartBeingEdited = custom
+                        showSmartEditor = true
+                    }
+                },
                 stripArtistName = stripArtistName,
                 currentPlayingTrackId = currentPlayingTrackId,
                 contentPadding = contentPadding,
@@ -652,8 +690,8 @@ fun LibraryScreen(
                     LibrarySort.RECENT -> basePlaylists
                 }
             }
-            val favoriteTracksForAll = remember(uiState.tracks, uiState.streamingFavorites, uiState.activeSource) {
-                val localFavs = uiState.tracks.filter { it.isFavorite }
+            val favoriteTracksForAll = remember(uiState.tracks, uiState.favoriteIds, uiState.streamingFavorites, uiState.activeSource) {
+                val localFavs = uiState.favoriteTracks
                 if (uiState.activeSource == AudioSourceType.STREAMING && localFavs.isEmpty()) {
                     uiState.streamingFavorites
                 } else {
@@ -1166,6 +1204,17 @@ fun LibraryScreen(
                                 onClearInlineSearch = { inlineSearchQuery = "" },
                                 onOpenFolderDetail = { openFolderDetail = it },
                                 onPlayTrack = onPlayTrack,
+                            )
+                        }
+
+                        if (tabFilter == LibraryFilterChip.PLAYLISTS && inlineQ.isEmpty()) {
+                            librarySmartPlaylistItems(
+                                playlists = smartPlaylists,
+                                onOpen = { openPlaylistId = it },
+                                onCreate = {
+                                    smartBeingEdited = null
+                                    showSmartEditor = true
+                                },
                             )
                         }
 

@@ -44,7 +44,7 @@ object MupaLyricsTranslator {
 
     suspend fun translateLines(
         lines: List<LyricsLine>,
-        targetLang: String = "id",
+        targetLang: String,
     ): Result<List<String>> = withContext(Dispatchers.IO) {
         if (lines.isEmpty()) return@withContext Result.success(emptyList())
         val cacheKey = "$targetLang|${lines.size}|${lines.joinToString("\u0001") { it.text }.hashCode()}"
@@ -119,6 +119,8 @@ object MupaLyricsTranslator {
             if (!hadAnyNetworkFailure) {
                 if (cache.size >= MAX_CACHE_ENTRIES) cache.clear()
                 cache[cacheKey] = out
+                // Lagu yang liriknya tersimpan offline ikut menyimpan bahasa ini.
+                OfflineLyricsStore.activeInstance?.saveTranslationByLines(lines, targetLang, out)
             }
             out
         }

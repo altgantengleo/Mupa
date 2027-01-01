@@ -1,5 +1,7 @@
 package com.xeno.mupa.ui.player
 
+import com.xeno.mupa.ui.undo.MupaUndo
+import com.xeno.mupa.core.designsystem.theme.mupaText
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
@@ -182,8 +184,53 @@ internal fun MupaPlayerViewModel.moveQueueItemImpl(fromIndex: Int, toIndex: Int)
     preResolveNextTrack()
 }
 
+/** Semua yang dibutuhkan untuk menaruh kembali satu lagu yang dihapus dari antrean. */
+internal data class RemovedQueueItem(
+    val track: Track,
+    val index: Int,
+    val originalIndex: Int,
+    val wasManual: Boolean,
+    val wasSmartPick: Boolean,
+    val remainingIds: Set<String>,
+)
+
+/** Null bila antreannya sudah diganti atau lagunya sudah kembali. Lagu yang sedang diputar tidak berubah. */
+internal fun MupaPlayerUiState.withRestored(removed: RemovedQueueItem): MupaPlayerUiState? {
+    val ids = queue.mapTo(HashSet()) { it.id }
+    if (!ids.containsAll(removed.remainingIds) || (removed.track.id in ids && removed.track.id !in removed.remainingIds)) return null
+    val at = removed.index.coerceIn(0, queue.size)
+    val newIndex = if (at <= currentIndex) currentIndex + 1 else currentIndex
+    val isManual = removed.wasManual && at in (newIndex + 1)..(newIndex + manualQueueCount + 1)
+    return copy(
+        queue = queue.toMutableList().apply { add(at, removed.track) },
+        originalQueueOrder = originalQueueOrder.toMutableList().apply {
+            add(removed.originalIndex.takeIf { it >= 0 }?.coerceAtMost(size) ?: size, removed.track)
+        },
+        currentIndex = newIndex,
+        manualQueueCount = if (isManual) manualQueueCount + 1 else manualQueueCount,
+        smartPickIds = if (removed.wasSmartPick) smartPickIds + removed.track.id else smartPickIds,
+    )
+}
+
+private fun MupaPlayerViewModel.restoreQueueItem(removed: RemovedQueueItem) {
+    val before = _uiState.value
+    val restored = before.withRestored(removed) ?: return
+    if (!_uiState.compareAndSet(before, restored)) return restoreQueueItem(removed)
+    dismissedSmartPickIds.remove(removed.track.id)
+    val at = removed.index.coerceIn(0, before.queue.size)
+    withController { ctrl ->
+        if (ctrl.mediaItemCount == restored.queue.size - 1) {
+            ctrl.addMediaItems(at, toMediaItems(listOf(removed.track)))
+        } else {
+            syncUpcomingControllerItems(ctrl, restored.queue, restored.currentIndex)
+        }
+    }
+    persistCurrentQueue()
+    preResolveNextTrack()
+}
+
 internal fun MupaPlayerViewModel.removeQueueItemImpl(index: Int) {
-    var removedOk = false
+    var removedItem: RemovedQueueItem? = null
     var finalQueue: List<Track> = emptyList()
     var finalCurrentIndex = 0
     _uiState.update { state ->
@@ -205,7 +252,14 @@ internal fun MupaPlayerViewModel.removeQueueItemImpl(index: Int) {
         if (removed.id in state.smartPickIds) {
             dismissedSmartPickIds.add(removed.id)
         }
-        removedOk = true
+        removedItem = RemovedQueueItem(
+            track = removed,
+            index = index,
+            originalIndex = state.originalQueueOrder.indexOfFirst { it.id == removed.id },
+            wasManual = wasManual,
+            wasSmartPick = removed.id in state.smartPickIds,
+            remainingIds = mutable.mapTo(HashSet()) { it.id },
+        )
         finalQueue = mutable
         finalCurrentIndex = newIndex
         state.copy(
@@ -218,7 +272,7 @@ internal fun MupaPlayerViewModel.removeQueueItemImpl(index: Int) {
             durationMs = nextTrack.durationMs.coerceAtLeast(0L),
         )
     }
-    if (!removedOk) return
+    val removed = removedItem ?: return
     withController { ctrl ->
         runCatching {
             if (index in 0 until ctrl.mediaItemCount && ctrl.mediaItemCount > 1) {
@@ -232,6 +286,7 @@ internal fun MupaPlayerViewModel.removeQueueItemImpl(index: Int) {
     }
     persistCurrentQueue()
     preResolveNextTrack()
+    MupaUndo.offer(mupaText("Dihapus dari antrean", "Removed from queue", "已从队列中移除")) { restoreQueueItem(removed) }
 }
 
 internal fun MupaPlayerViewModel.clearUpcomingQueueImpl() {

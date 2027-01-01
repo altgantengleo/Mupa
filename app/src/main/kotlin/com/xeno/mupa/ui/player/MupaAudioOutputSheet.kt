@@ -1,5 +1,6 @@
 package com.xeno.mupa.ui.player
 
+import com.xeno.mupa.ui.screens.settings.LabSliderTrack
 import android.Manifest
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
@@ -44,7 +45,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -474,19 +474,18 @@ fun MupaAudioOutputSheet(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
                 )
-                Slider(
+                LabSliderTrack(
+                    label = mupaTr(id = "Volume Media", en = "Media Volume", zh = "媒体音量"),
+                    valueText = "${(volumeFraction * 100).toInt()}%",
                     value = volumeFraction,
-                    onValueChange = { next ->
+                    range = 0f..1f,
+                    onChange = { next ->
                         volumeFraction = next.coerceIn(0f, 1f)
                         val targetIdx = (volumeFraction * maxVol).toInt().coerceIn(0, maxVol)
                         runCatching { am?.setStreamVolume(AudioManager.STREAM_MUSIC, targetIdx, 0) }
                     },
                     modifier = Modifier.weight(1f),
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color.White,
-                        activeTrackColor = Color.White,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.20f),
-                    ),
+                    color = Color.White,
                 )
                 Text(
                     text = "${(volumeFraction * 100).toInt()}%",

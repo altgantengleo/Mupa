@@ -1,5 +1,6 @@
 package com.xeno.mupa.ui.player
 
+import com.xeno.mupa.core.designsystem.theme.LocalMupaLanguage
 import android.content.res.Configuration
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -119,12 +120,13 @@ fun MupaInlineLyricsPanel(
         MupaLyricsRomanizer.hasRomanizableScript(playerState.lyrics)
     }
     var shareCardLineIndex by remember(playerState.currentTrack?.id) { mutableStateOf<Int?>(null) }
-    var cardTranslatedLines by remember(playerState.lyrics) { mutableStateOf<List<String>>(emptyList()) }
+    val translationLang = LocalMupaLanguage.current.bcp47Tag
+    var cardTranslatedLines by remember(playerState.lyrics, translationLang) { mutableStateOf<List<String>>(emptyList()) }
     var cardRomajiLines by remember(playerState.lyrics) { mutableStateOf<List<String?>>(emptyList()) }
-    LaunchedEffect(shareCardLineIndex, playerState.lyrics) {
+    LaunchedEffect(shareCardLineIndex, playerState.lyrics, translationLang) {
         if (shareCardLineIndex != null && playerState.lyrics.isNotEmpty()) {
             if (cardTranslatedLines.size != playerState.lyrics.size) {
-                MupaLyricsTranslator.translateLines(playerState.lyrics, "id").onSuccess { cardTranslatedLines = it }
+                MupaLyricsTranslator.translateLines(playerState.lyrics, translationLang).onSuccess { cardTranslatedLines = it }
             }
             if (hasCjkOrKorean && cardRomajiLines.size != playerState.lyrics.size) {
                 MupaLyricsRomanizer.romanizeLinesOnline(playerState.lyrics).onSuccess { cardRomajiLines = it }
@@ -512,9 +514,9 @@ fun MupaInlineLyricsPanel(
                                 )
                                 Text(
                                     text = mupaTr(
-                                        id = "Terjemahan Bahasa Indonesia",
-                                        en = "Indonesian Translation",
-                                        zh = "印尼语翻译",
+                                        id = "Terjemahan Lirik",
+                                        en = "Lyrics Translation",
+                                        zh = "歌词翻译",
                                     ),
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                     color = Color.White,

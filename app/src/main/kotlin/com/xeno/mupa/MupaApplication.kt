@@ -141,6 +141,7 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
             if (::okHttpClient.isInitialized) {
                 val client = okHttpClient.get()
                 sharedOkHttpClient = client
+                com.xeno.mupa.performance.FlagshipHyperEngine.onConfigChanged = { applyConnectionLimits(client) }
                 val registry = if (::providerRegistry.isInitialized) providerRegistry.get() else null
                 val innerTube = if (::innerTubeProvider.isInitialized) innerTubeProvider.get() else null
                 if (netCoordinator != null) {
@@ -195,6 +196,7 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                 MupaHyperEngineConfig.isOsDataSaverActive = snap.isOsDataSaverOn
                 MupaHyperEngineConfig.isCurrentlyOnMeteredCellular =
                     snap.transport == TransportKind.CELLULAR && snap.isMetered
+                applyConnectionLimits(client)
             }
         }
         appScope.launch {
@@ -217,6 +219,10 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                     }
                     TransitionKind.RESTORED -> {
                         runCatching { client.connectionPool.evictAll() }
+                        // Profil yang diturunkan saat sinyal mati belum tentu bermasalah.
+                        if (::innerTubeProvider.isInitialized) {
+                            runCatching { innerTubeProvider.get().onNetworkHandover() }
+                        }
                         if (::catalogAggregator.isInitialized) {
                             catalogAggregator.get().resetCircuitBreakers()
                         }
@@ -229,6 +235,11 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                 }
             }
         }
+    }
+
+    private fun applyConnectionLimits(client: OkHttpClient) {
+        client.dispatcher.maxRequests = MupaHyperEngineConfig.okHttpMaxRequests
+        client.dispatcher.maxRequestsPerHost = MupaHyperEngineConfig.okHttpMaxPerHost
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {

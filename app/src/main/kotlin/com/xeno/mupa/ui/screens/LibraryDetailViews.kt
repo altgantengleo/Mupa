@@ -1,5 +1,8 @@
 package com.xeno.mupa.ui.screens
 
+import com.xeno.mupa.ui.mix.travelState
+import com.xeno.mupa.ui.mix.travelLabel
+import com.xeno.mupa.data.offline.DownloadStatus
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -630,6 +633,10 @@ internal fun LibraryCategoryDetailList(
 internal fun LibraryPlaylistDetailView(
     playlist: MupaUserPlaylist,
     offlineTrackIds: Set<String> = emptySet(),
+    /** Terisi untuk Playlist Pintar: cara lagunya dipilih. */
+    smartSummary: String? = null,
+    downloads: Map<String, DownloadStatus> = emptyMap(),
+    onEditSmart: (() -> Unit)? = null,
     stripArtistName: Boolean,
     currentPlayingTrackId: String?,
     contentPadding: PaddingValues,
@@ -651,7 +658,8 @@ internal fun LibraryPlaylistDetailView(
     var showRenameDialog by remember { mutableStateOf(false) }
     var showOptionsMenu by remember { mutableStateOf(false) }
     var renameText by remember(playlist.name) { mutableStateOf(playlist.name) }
-    val isAutoPlaylist = isAutoOfflinePlaylistId(playlist.id)
+    val isSmart = smartSummary != null
+    val isAutoPlaylist = isSmart || isAutoOfflinePlaylistId(playlist.id)
     var isReorderMode by remember { mutableStateOf(false) }
 
     val readyOfflineCount = remember(playlist.tracks, offlineTrackIds) {
@@ -712,6 +720,13 @@ internal fun LibraryPlaylistDetailView(
                     onClick = onBack,
                 )
 
+                if (onEditSmart != null) {
+                    MupaGlassIconButton(
+                        icon = Icons.Rounded.Edit,
+                        contentDescription = mupaTr(id = "Ubah syarat", en = "Edit rules", zh = "编辑条件"),
+                        onClick = onEditSmart,
+                    )
+                }
                 if (!isAutoPlaylist) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -918,6 +933,11 @@ internal fun LibraryPlaylistDetailView(
                     )
                     Text(
                         text = when {
+                            isSmart -> mupaTr(
+                                id = "${playlist.tracks.size} lagu · Playlist Pintar",
+                                en = "${playlist.tracks.size} songs · Smart Playlist",
+                                zh = "${playlist.tracks.size} 首 · 智能歌单",
+                            )
                             isAutoPlaylist -> mupaTr(
                                 id = "${playlist.tracks.size} lagu · Playlist Otomatis Offline",
                                 en = "${playlist.tracks.size} songs · Auto Offline Playlist",
@@ -938,6 +958,14 @@ internal fun LibraryPlaylistDetailView(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
+                    if (!smartSummary.isNullOrEmpty()) {
+                        Text(
+                            text = smartSummary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                     if (playlist.tracks.isNotEmpty()) {
                         Text(
                             text = if (allOfflineReady) {
@@ -994,6 +1022,18 @@ internal fun LibraryPlaylistDetailView(
                     }
                 }
 
+                if (isSmart && playlist.tracks.isNotEmpty()) {
+                    val missing = remember(playlist.tracks, offlineTrackIds) {
+                        playlist.tracks.filter { it.sourceType == AudioSourceType.STREAMING && it.id !in offlineTrackIds }
+                    }
+                    MupaAppleTonalPill(
+                        label = travelLabel(travelState(missing, downloads), ready = readyOfflineCount, total = playlist.tracks.size),
+                        selected = false,
+                        leadingIcon = if (missing.isEmpty()) Icons.Rounded.Check else Icons.Rounded.DownloadForOffline,
+                        onClick = { if (missing.any { it.id !in downloads }) onDownloadAll() },
+                    )
+                }
+
                 if (!isAutoPlaylist && playlist.tracks.isNotEmpty() && (missingOfflineCount > 0 || isReorderMode)) {
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -1038,7 +1078,11 @@ internal fun LibraryPlaylistDetailView(
                 MupaEmptyState(
                     icon = Icons.AutoMirrored.Rounded.QueueMusic,
                     title = mupaTr(id = "Playlist masih kosong", en = "Playlist is empty", zh = "歌单还是空的"),
-                    subtitle = mupaTr(
+                    subtitle = if (isSmart) mupaTr(
+                        id = "Belum ada lagu yang cocok. Playlist ini terisi sendiri begitu ada yang memenuhi syaratnya.",
+                        en = "No songs match yet. This playlist fills itself as soon as some do.",
+                        zh = "暂无匹配歌曲，有符合条件的歌曲时会自动填充。",
+                    ) else mupaTr(
                         id = "Ketuk Tambah Lagu di atas, atau ketuk menu ⋮ pada lagu mana saja di Cari/Pustaka lalu pilih Tambahkan ke Playlist.",
                         en = "Tap Add Songs above, or tap ⋮ on any song in Search/Library and select Add to Playlist.",
                         zh = "点击上方“添加歌曲”，或在搜索/曲库中点击任意歌曲的 ⋮ 选择添加到歌单。",

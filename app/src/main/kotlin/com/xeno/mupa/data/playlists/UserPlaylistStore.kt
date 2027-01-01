@@ -1,5 +1,7 @@
 package com.xeno.mupa.data.playlists
 
+import com.xeno.mupa.ui.undo.MupaUndo
+import com.xeno.mupa.core.designsystem.theme.mupaText
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -165,10 +167,24 @@ class UserPlaylistStore @Inject constructor(
     }
 
     fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
-        synchronized(lock) {
-            val updated = _playlists.value.map { pl ->
-                if (pl.id != playlistId) pl else pl.copy(tracks = pl.tracks.filterNot { it.id == trackId })
+        val playlist = _playlists.value.firstOrNull { it.id == playlistId } ?: return
+        val index = playlist.tracks.indexOfFirst { it.id == trackId }
+        if (index < 0) return
+        val removed = playlist.tracks[index]
+        updateTracks(playlistId) { tracks -> tracks.filterNot { it.id == trackId } }
+        MupaUndo.offer(
+            mupaText("Dihapus dari ${playlist.name}", "Removed from ${playlist.name}", "已从 ${playlist.name} 中移除"),
+        ) {
+            updateTracks(playlistId) { tracks ->
+                if (tracks.any { it.id == trackId }) tracks
+                else tracks.toMutableList().apply { add(index.coerceAtMost(size), removed) }
             }
+        }
+    }
+
+    private fun updateTracks(playlistId: String, change: (List<Track>) -> List<Track>) {
+        synchronized(lock) {
+            val updated = _playlists.value.map { if (it.id == playlistId) it.copy(tracks = change(it.tracks)) else it }
             _playlists.value = updated
             persistLocked(updated)
         }
