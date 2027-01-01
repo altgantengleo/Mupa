@@ -10,6 +10,8 @@ import com.xeno.mupa.data.brain.MupaTimeSlot
 import com.xeno.mupa.data.genre.GenreStore
 import com.xeno.mupa.data.genre.localizedLabel
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.data.readOrKeepBroken
+import com.xeno.mupa.data.writeWhole
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -281,7 +283,7 @@ class ListeningStatsRepository @Inject constructor(
                 RecentTrackRecord(it.id, it.title, it.artistName, it.albumTitle, it.artworkUrl, it.sourceType.name, it.durationMs)
             }
             if (recent == savedRecent) return@launch
-            runCatching { writeTextReplacing(recentFile, json.encodeToString(recent)) }.onSuccess { savedRecent = recent }
+            runCatching { writeWhole(recentFile, json.encodeToString(recent)) }.onSuccess { savedRecent = recent }
         }
     }
 
@@ -493,28 +495,23 @@ class ListeningStatsRepository @Inject constructor(
     }
 
     private fun loadFromDisk() {
-        runCatching {
-            if (signalsFile.exists()) {
-                val parsedSig = json.decodeFromString<TasteNegativeSignals>(signalsFile.readText())
-                synchronized(lock) {
-                    skippedTrackIds.clear()
-                    skippedTrackIds.addAll(parsedSig.skippedTrackIds.takeLast(60))
-                    skippedSceneCounts.clear()
-                    // Hitungan lama memakai genre tebakan ("semua yang tak dikenal = pop"), jadi mulai dari awal.
-                    if (parsedSig.genreVersion >= GENRE_VERSION) skippedSceneCounts.putAll(parsedSig.skippedSceneCounts)
-                    skippedArtistCounts.clear()
-                    skippedArtistCounts.putAll(parsedSig.skippedArtistCounts)
-                }
+        readOrKeepBroken(signalsFile) {
+            val parsedSig = json.decodeFromString<TasteNegativeSignals>(signalsFile.readText())
+            synchronized(lock) {
+                skippedTrackIds.clear()
+                skippedTrackIds.addAll(parsedSig.skippedTrackIds.takeLast(60))
+                skippedSceneCounts.clear()
+                // Hitungan lama memakai genre tebakan ("semua yang tak dikenal = pop"), jadi mulai dari awal.
+                if (parsedSig.genreVersion >= GENRE_VERSION) skippedSceneCounts.putAll(parsedSig.skippedSceneCounts)
+                skippedArtistCounts.clear()
+                skippedArtistCounts.putAll(parsedSig.skippedArtistCounts)
             }
         }
-        runCatching {
-            if (archiveFile.exists()) {
-                val parsedArchive = json.decodeFromString<ListeningArchive>(archiveFile.readText())
-                synchronized(lock) { archive = parsedArchive }
-            }
+        readOrKeepBroken(archiveFile) {
+            val parsedArchive = json.decodeFromString<ListeningArchive>(archiveFile.readText())
+            synchronized(lock) { archive = parsedArchive }
         }
-        runCatching {
-            if (!storeFile.exists()) return
+        readOrKeepBroken(storeFile) {
             val parsed = json.decodeFromString<List<PlayEventRecord>>(storeFile.readText())
             synchronized(lock) {
                 val coldStartEvents = events.toList()
@@ -532,26 +529,17 @@ class ListeningStatsRepository @Inject constructor(
     }
 
     private fun writeSignalsToDisk(signals: TasteNegativeSignals) {
-        runCatching { writeTextReplacing(signalsFile, json.encodeToString(signals)) }
+        runCatching { writeWhole(signalsFile, json.encodeToString(signals)) }
     }
 
     /** Ringkasan harus tersimpan lebih dulu; bila gagal, riwayat rinci lama dibiarkan utuh. */
     private fun writeHistoryToDisk(events: List<PlayEventRecord>, archive: ListeningArchive) {
         runCatching {
             if (archive != savedArchive) {
-                writeTextReplacing(archiveFile, json.encodeToString(archive))
+                writeWhole(archiveFile, json.encodeToString(archive))
                 savedArchive = archive
             }
-            writeTextReplacing(storeFile, json.encodeToString(events))
-        }
-    }
-
-    private fun writeTextReplacing(target: File, text: String) {
-        val tmp = File(target.parentFile, "${target.name}.tmp")
-        tmp.writeText(text)
-        if (!tmp.renameTo(target)) {
-            target.writeText(text)
-            tmp.delete()
+            writeWhole(storeFile, json.encodeToString(events))
         }
     }
 

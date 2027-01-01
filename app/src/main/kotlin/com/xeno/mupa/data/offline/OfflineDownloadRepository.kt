@@ -5,6 +5,8 @@ import android.content.Context
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.data.readOrKeepBroken
+import com.xeno.mupa.data.trySaveWhole
 import com.xeno.mupa.streaming.api.MupaHttpLanes
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
@@ -934,14 +936,7 @@ class OfflineDownloadRepository @Inject constructor(
             persistMutex.withLock {
                 // Ambil snapshot terbaru DI DALAM persistMutex agar tidak pernah menimpa penghapusan terbaru!
                 val snapshot = synchronized(lock) { recordsById.values.toList() }
-                runCatching {
-                    val tmp = File(indexFile.parentFile, "${indexFile.name}.tmp")
-                    tmp.writeText(json.encodeToString(snapshot))
-                    if (!tmp.renameTo(indexFile)) {
-                        indexFile.writeText(json.encodeToString(snapshot))
-                        tmp.delete()
-                    }
-                }.onFailure { android.util.Log.w("MupaDownloads", "Daftar unduhan gagal disimpan", it) }
+                trySaveWhole(indexFile) { json.encodeToString(snapshot) }
             }
         }
     }

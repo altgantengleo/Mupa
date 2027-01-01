@@ -1,5 +1,7 @@
 package com.xeno.mupa.data.playlists
 
+import com.xeno.mupa.data.readOrKeepBroken
+import com.xeno.mupa.data.trySaveWhole
 import com.xeno.mupa.ui.undo.MupaUndo
 import com.xeno.mupa.core.designsystem.theme.mupaText
 import android.content.Context
@@ -507,8 +509,7 @@ class UserPlaylistStore @Inject constructor(
     }
 
     private fun loadFromDisk() {
-        runCatching {
-            if (!storeFile.exists()) return
+        readOrKeepBroken(storeFile) {
             val records = json.decodeFromString<List<StoredPlaylistRecord>>(storeFile.readText())
             val mapped = records.map { rec ->
                 val src = runCatching { AudioSourceType.valueOf(rec.sourceType) }
@@ -563,20 +564,12 @@ class UserPlaylistStore @Inject constructor(
             )
         }
         ioScope.launch {
-            runCatching {
-                val tmp = File(storeFile.parentFile, "${storeFile.name}.tmp")
-                tmp.writeText(json.encodeToString(records))
-                if (!tmp.renameTo(storeFile)) {
-                    storeFile.writeText(json.encodeToString(records))
-                    tmp.delete()
-                }
-            }
+            trySaveWhole(storeFile) { json.encodeToString(records) }
         }
     }
 
     private fun loadSavedCollectionsFromDisk() {
-        runCatching {
-            if (!collectionsFile.exists()) return
+        readOrKeepBroken(collectionsFile) {
             val records = json.decodeFromString<List<StoredSavedCollectionRecord>>(collectionsFile.readText())
             val mapped = records.map { rec ->
                 MupaSavedCollection(
@@ -633,14 +626,7 @@ class UserPlaylistStore @Inject constructor(
             )
         }
         ioScope.launch {
-            runCatching {
-                val tmp = File(collectionsFile.parentFile, "${collectionsFile.name}.tmp")
-                tmp.writeText(json.encodeToString(records))
-                if (!tmp.renameTo(collectionsFile)) {
-                    collectionsFile.writeText(json.encodeToString(records))
-                    tmp.delete()
-                }
-            }
+            trySaveWhole(collectionsFile) { json.encodeToString(records) }
         }
     }
 

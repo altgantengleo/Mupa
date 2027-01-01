@@ -1,7 +1,8 @@
 package com.xeno.mupa.data.offline
 
-import android.util.Log
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.data.readOrKeepBroken
+import com.xeno.mupa.data.trySaveWhole
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -178,16 +179,7 @@ internal class OfflineDownloadQueue(
         val saved = synchronized(lock) {
             SavedQueue(tracks().map { it.toSaved() }, _failed.value.map { it.toSaved() }, _paused.value)
         }
-        runCatching {
-            val text = json.encodeToString(saved)
-            val tmp = File(file.parentFile, "${file.name}.tmp")
-            tmp.writeText(text)
-            if (!tmp.renameTo(file)) {
-                file.writeText(text)
-                tmp.delete()
-            }
-        }.onFailure { Log.w("MupaDownloads", "Antrean unduhan gagal disimpan", it) }
-        Unit
+        trySaveWhole(file) { json.encodeToString(saved) }
     }
 
     private fun Track.toSaved() = SavedTrack(id, title, artistName, albumTitle, durationMs, artworkUrl)
@@ -203,14 +195,5 @@ internal class OfflineDownloadQueue(
 
     private companion object {
         const val MAX_FAILED = 100
-    }
-}
-
-/** Berkas yang tidak terbaca disalin ke samping dulu; tanpa ini penyimpanan berikutnya menimpanya dan isinya hilang. */
-internal fun readOrKeepBroken(file: File, read: () -> Unit) {
-    if (!file.exists()) return
-    runCatching(read).onFailure { err ->
-        Log.w("MupaDownloads", "${file.name} tidak terbaca", err)
-        runCatching { file.copyTo(File(file.parentFile, "${file.name}.rusak"), overwrite = true) }
     }
 }

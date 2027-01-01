@@ -1,5 +1,7 @@
 package com.xeno.mupa.data.favorites
 
+import com.xeno.mupa.data.readOrKeepBroken
+import com.xeno.mupa.data.trySaveWhole
 import com.xeno.mupa.ui.undo.MupaUndo
 import com.xeno.mupa.core.designsystem.theme.mupaText
 import android.content.Context
@@ -328,8 +330,7 @@ class FavoritesRepository internal constructor(
     }
 
     private fun loadFromDisk() {
-        runCatching {
-            if (!storeFile.exists()) return
+        readOrKeepBroken(storeFile) {
             val records = json.decodeFromString<List<FavoriteTrackRecord>>(storeFile.readText())
             val seenIds = HashSet<String>(records.size)
             val seenKeysBySource = HashMap<AudioSourceType, MutableSet<String>>()
@@ -383,14 +384,7 @@ class FavoritesRepository internal constructor(
             )
         }
         ioScope.launch {
-            runCatching {
-                val tmp = File(storeFile.parentFile, "${storeFile.name}.tmp")
-                tmp.writeText(json.encodeToString(records))
-                if (!tmp.renameTo(storeFile)) {
-                    storeFile.writeText(json.encodeToString(records))
-                    tmp.delete()
-                }
-            }
+            trySaveWhole(storeFile) { json.encodeToString(records) }
         }
     }
 }

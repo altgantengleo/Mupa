@@ -1,5 +1,7 @@
 package com.xeno.mupa.data.playlists
 
+import com.xeno.mupa.data.readOrKeepBroken
+import com.xeno.mupa.data.trySaveWhole
 import kotlinx.coroutines.flow.distinctUntilChanged
 import android.content.Context
 import com.xeno.mupa.core.model.AudioSourceType
@@ -106,22 +108,18 @@ class SmartPlaylistRepository @Inject constructor(
     private fun change(edit: (List<SmartPlaylist>) -> List<SmartPlaylist>) {
         _custom.update(edit)
         scope.launch(writer) {
-            runCatching {
-                // Membaca nilai terbaru, jadi urutan penulisan tidak berpengaruh.
-                val text = json.encodeToString(_custom.value)
-                val tmp = File(file.parentFile, "${file.name}.tmp")
-                tmp.writeText(text)
-                if (!tmp.renameTo(file)) {
-                    file.writeText(text)
-                    tmp.delete()
-                }
-            }
+            // Membaca nilai terbaru, jadi urutan penulisan tidak berpengaruh.
+            trySaveWhole(file) { json.encodeToString(_custom.value) }
         }
     }
 
-    private fun read(): List<SmartPlaylist> = runCatching {
-        if (!file.exists()) emptyList() else json.decodeFromString<List<SmartPlaylist>>(file.readText()).filter { it.isValid }
-    }.getOrDefault(emptyList())
+    private fun read(): List<SmartPlaylist> {
+        var saved = emptyList<SmartPlaylist>()
+        readOrKeepBroken(file) {
+            saved = json.decodeFromString<List<SmartPlaylist>>(file.readText()).filter { it.isValid }
+        }
+        return saved
+    }
 
     private companion object {
         const val SETTLE_MS = 300L
