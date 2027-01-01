@@ -133,6 +133,7 @@ class MupaPlaybackService : MediaLibraryService() {
             resumeRecoveryAfterSuppression ||
             recoveryPolicy.isAwaitingNetworkRecovery
 
+    private var notificationProvider: MupaIslandMediaNotificationProvider? = null
     private val foregroundHold = MupaRecoveryForegroundHold()
     private val foregroundHoldTimeoutRunnable = Runnable {
         mediaLibrarySession?.let { onUpdateNotification(it, /* startInForegroundRequired = */ false) }
@@ -867,15 +868,16 @@ class MupaPlaybackService : MediaLibraryService() {
             .build().apply {
                 setSmallIcon(serviceConfig.notificationSmallIconRes)
             }
-        setMediaNotificationProvider(
-            MupaIslandMediaNotificationProvider(
-                delegate = baseNotificationProvider,
-                shouldKeepIslandAlive = { recoveryPolicy.isAwaitingNetworkRecovery },
-                isForegroundHeld = {
-                    (mediaLibrarySession?.player ?: player)?.let { foregroundHoldRemainingMs(it) > 0L } ?: false
-                },
-            ),
+        val islandProvider = MupaIslandMediaNotificationProvider(
+            delegate = baseNotificationProvider,
+            shouldKeepIslandAlive = { recoveryPolicy.isAwaitingNetworkRecovery },
+            isForegroundHeld = {
+                (mediaLibrarySession?.player ?: player)?.let { foregroundHoldRemainingMs(it) > 0L } ?: false
+            },
+            show = { getSystemService(android.app.NotificationManager::class.java)?.notify(it.notificationId, it.notification) },
         )
+        notificationProvider = islandProvider
+        setMediaNotificationProvider(islandProvider)
 
         val loadControl = MupaAdaptiveLoadControl()
 
@@ -1110,6 +1112,13 @@ class MupaPlaybackService : MediaLibraryService() {
                 player = newActive
                 updateAdaptiveWakeMode(newActive)
                 mediaLibrarySession?.player = newActive
+                // Dek baru sudah berbunyi sebelum listener dipasang: kabarkan lagu dan statusnya, supaya pemulihan,
+                // pengawas macet, dan pemuat lagu berikutnya jalan lagi untuk lagu ini.
+                serviceRecoveryListener.onMediaItemTransition(
+                    newActive.currentMediaItem,
+                    Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
+                )
+                serviceRecoveryListener.onPlaybackStateChanged(newActive.playbackState)
                 refreshSessionCustomLayout()
             },
         ).also { it.attach() }
@@ -1179,7 +1188,7 @@ class MupaPlaybackService : MediaLibraryService() {
         }
         runCatching {
             super.onUpdateNotification(session, keepForeground)
-        }
+        }.onFailure { notificationProvider?.showLatestWithoutForeground() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

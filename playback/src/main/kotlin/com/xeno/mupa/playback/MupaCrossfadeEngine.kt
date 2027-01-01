@@ -1037,13 +1037,6 @@ class MupaCrossfadeEngine(
         outgoingDeck.removeListener(activeListener)
         incomingDeck.removeListener(standbyListener)
 
-        outgoingDeck.setAudioAttributes(musicAudioAttributes, /* handleAudioFocus = */ false)
-        outgoingDeck.pause()
-        outgoingDeck.stop()
-        outgoingDeck.clearMediaItems()
-
-        incomingDeck.setAudioAttributes(musicAudioAttributes, /* handleAudioFocus = */ true)
-
         val outgoingProcs = activeExtraProcessors
         val incomingProcs = standbyExtraProcessors
         activePlayer = incomingDeck
@@ -1067,7 +1060,16 @@ class MupaCrossfadeEngine(
         isStandbyReady = false
         handoffTargetIndex = C.INDEX_UNSET
 
+        // Sesi pindah ke dek baru SEBELUM dek lama dihentikan. Bila dibalik, Media3 melihat musik berhenti sesaat dan
+        // melepas foreground, lalu Android menolak memintanya lagi dari latar belakang.
         onActivePlayerSwapped(activePlayer)
+
+        outgoingDeck.setAudioAttributes(musicAudioAttributes, /* handleAudioFocus = */ false)
+        outgoingDeck.pause()
+        outgoingDeck.stop()
+        outgoingDeck.clearMediaItems()
+
+        incomingDeck.setAudioAttributes(musicAudioAttributes, /* handleAudioFocus = */ true)
 
         // Setelah swap selesai, luncurkan kecepatan dek aktif kembali ke Kecepatan & Nada Studio pengguna (0 stutter!)
         activeTempoLockRatio = 1f
