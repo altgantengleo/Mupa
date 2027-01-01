@@ -36,7 +36,8 @@ internal class MupaDynamicsStage {
     private var boostSmoothCoeff = 0f
 
     // Lookahead peak limiter state (O(1) monotonic deque)
-    private var latencyFrames = 1
+    var latencyFrames = 1
+        private set
     private var window = 2
     private var holdFrames = 1
     private var releaseStep = 0.001f
@@ -96,6 +97,24 @@ internal class MupaDynamicsStage {
 
     val isLimiterResting: Boolean
         get() = limEnvelope >= 0.9999f && heldOnes == window
+
+    /** Benar bila limiter aktif, sehingga keluaran tertunda [latencyFrames]. */
+    fun delaysOutput(config: MupaLoudnessConfig): Boolean = config.limiterEnabled || !isLimiterResting
+
+    /**
+     * Menyalin [latencyFrames] terakhir yang masih tertahan di limiter tanpa mengubah keadaannya,
+     * sehingga suara berikutnya bisa menyambung tepat setelah bagian ini dilewati.
+     */
+    fun copyTail(into: FloatArray) {
+        val nextGain = if (minSize > 0) minGainDeque[minHead] else 1f
+        var sum = heldSum
+        for (f in 0 until latencyFrames) {
+            sum += nextGain.toDouble() - held[(heldPos + f) % window].toDouble()
+            val gain = (sum / window).toFloat().coerceIn(0.05f, 1f)
+            val source = ((delayPos + f) % latencyFrames) * channels
+            for (c in 0 until channels) into[f * channels + c] = delayBuf[source + c] * gain
+        }
+    }
 
     fun isIdle(config: MupaLoudnessConfig): Boolean =
         !config.enabled && compAmount <= 0.0005f && isLimiterResting

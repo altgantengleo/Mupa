@@ -135,6 +135,7 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
         private set
 
     private var sampleRateHz: Int = 48_000
+    private var drained = false
     private var channelCount: Int = 2
     private var isFloatEncoding: Boolean = false
 
@@ -724,8 +725,14 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
         return ((60f * HOP_HZ) / bestLag.toFloat()).coerceIn(68f, 176f)
     }
 
+    override fun onQueueEndOfStream() {
+        drained = true
+    }
+
+    /** Filter crossfade tetap hidup saat kecepatan berubah; hanya pindah posisi yang mengulangnya. */
     override fun onFlush() {
-        resetFilterState()
+        if (!drained) resetFilterState()
+        drained = false
         com.xeno.mupa.core.model.MupaLiveAudioTelemetry.reset()
     }
 
@@ -742,6 +749,7 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
         smoothedJointDuck = 1f
         lastFilterRole = MixDeckRole.PASS_THROUGH
         hasDetectedAudioOnDeck = false
+        drained = false
         resetFilterState()
         resetAnalyzerWindow()
         com.xeno.mupa.core.model.MupaLiveAudioTelemetry.reset()

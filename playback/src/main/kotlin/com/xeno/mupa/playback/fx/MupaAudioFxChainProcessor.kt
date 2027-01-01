@@ -46,6 +46,10 @@ class MupaAudioFxChainProcessor : BaseAudioProcessor() {
 
     private var workBuffer = FloatArray(0)
     private var tailDrained = false
+    private var configured = false
+
+    /** Sisa hening awal limiter yang dibuang setelah ekornya sudah dikeluarkan saat rantai dikuras. */
+    private var framesToSkip = 0
 
     private val syncedClones = CopyOnWriteArrayList<MupaAudioFxChainProcessor>()
 
@@ -116,21 +120,34 @@ class MupaAudioFxChainProcessor : BaseAudioProcessor() {
         if (inputAudioFormat.channelCount !in 1..2) {
             return AudioProcessor.AudioFormat.NOT_SET
         }
+        inputEncoding = inputAudioFormat.encoding
+        // Media3 memanggil ini di tiap pergantian lagu; format yang sama tidak boleh memotong gema lagu sebelumnya.
+        if (configured && sampleRateHz == inputAudioFormat.sampleRate && channelCount == inputAudioFormat.channelCount) {
+            return inputAudioFormat
+        }
+        configured = true
         sampleRateHz = inputAudioFormat.sampleRate
         channelCount = inputAudioFormat.channelCount
-        inputEncoding = inputAudioFormat.encoding
         reverbStage.configure(sampleRateHz, channelCount)
         spatialAndPanStage.setHrtfSphere(sharedHrtfSphere)
         spatialAndPanStage.configure(sampleRateHz, channelCount)
         dynamicsStage.configure(sampleRateHz, channelCount)
         tailDrained = false
+        framesToSkip = 0
         return inputAudioFormat
     }
 
+    /**
+     * Rantai yang sudah dikuras berarti suaranya berlanjut (kecepatan berubah atau lagu berikutnya menyambung),
+     * jadi gema, putaran 8D, dan kompresor dibiarkan hidup. Tanpa dikuras berarti pengguna pindah posisi.
+     */
     override fun onFlush() {
-        reverbStage.reset()
-        spatialAndPanStage.reset()
-        dynamicsStage.reset()
+        if (!tailDrained) {
+            reverbStage.reset()
+            spatialAndPanStage.reset()
+            dynamicsStage.reset()
+            framesToSkip = 0
+        }
         tailDrained = false
     }
 
@@ -140,6 +157,7 @@ class MupaAudioFxChainProcessor : BaseAudioProcessor() {
         dynamicsStage.reset()
         workBuffer = FloatArray(0)
         tailDrained = false
+        framesToSkip = 0
     }
 
     override fun onQueueEndOfStream() {
@@ -150,15 +168,13 @@ class MupaAudioFxChainProcessor : BaseAudioProcessor() {
         }
         // Keluarkan hanya buffer tail sekali agar transisi lagu berikutnya tidak pernah terkunci
         tailDrained = true
-        val tailFrames = if (cfg.loudness.limiterEnabled || !dynamicsStage.isLimiterResting) {
-            (sampleRateHz * 0.005f).roundToInt().coerceAtLeast(1)
-        } else {
-            return
-        }
+        if (!dynamicsStage.delaysOutput(cfg.loudness)) return
+        val tailFrames = dynamicsStage.latencyFrames
         val totalSamples = tailFrames * channelCount
         ensureWorkBuffer(totalSamples)
-        workBuffer.fill(0f, 0, totalSamples)
-        processStagesAndWriteOutput(tailFrames, totalSamples, cfg, recordTelemetry = false)
+        dynamicsStage.copyTail(workBuffer)
+        writeOutput(0, totalSamples)
+        framesToSkip = tailFrames
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -173,6 +189,7 @@ class MupaAudioFxChainProcessor : BaseAudioProcessor() {
             dynamicsStage.isIdle(cfg.loudness)
 
         if (allIdle) {
+            framesToSkip = 0
             // 0% overhead DSP: salin langsung tanpa konversi float atau alokasi
             MupaSignalPathTelemetry.recordIdle(sampleRateHz, channelCount, isFloat)
             val out = replaceOutputBuffer(remaining)
@@ -204,31 +221,44 @@ class MupaAudioFxChainProcessor : BaseAudioProcessor() {
             inputBuffer.position(inputBuffer.position() + validSamples * 2)
         }
 
-        processStagesAndWriteOutput(frames, validSamples, cfg, recordTelemetry = true)
+        processStagesAndWriteOutput(frames, validSamples, cfg)
     }
 
-    private fun processStagesAndWriteOutput(
-        frames: Int,
-        validSamples: Int,
-        cfg: MupaAudioFxConfig,
-        recordTelemetry: Boolean,
-    ) {
+    private fun processStagesAndWriteOutput(frames: Int, validSamples: Int, cfg: MupaAudioFxConfig) {
+        if (!dynamicsStage.delaysOutput(cfg.loudness)) framesToSkip = 0
         // Rantai fused single-pass in-place (32-bit Float headroom penuh)
         spatialAndPanStage.processInPlace(workBuffer, frames, cfg.spatial, cfg.eightD, cfg.seatPan)
         reverbStage.processInPlace(workBuffer, frames, cfg.reverb)
         val metrics = dynamicsStage.processInPlace(workBuffer, frames, cfg.loudness)
 
+        val skipped = minOf(framesToSkip, frames)
+        framesToSkip -= skipped
+        writeOutput(skipped * channelCount, validSamples)
+
+        MupaSignalPathTelemetry.recordActiveBlock(
+            sampleRate = sampleRateHz,
+            channels = channelCount,
+            floatInput = inputEncoding == C.ENCODING_PCM_FLOAT,
+            blockPeakLinear = metrics.peakLinear,
+            gainReductionLinear = metrics.minGainApplied,
+            clippedSamples = metrics.clippedSamples,
+            stages = cfg.activeStageLabels(),
+            nowMs = runCatching { SystemClock.elapsedRealtime() }.getOrDefault(0L),
+        )
+    }
+
+    private fun writeOutput(from: Int, until: Int) {
         val isFloat = inputEncoding == C.ENCODING_PCM_FLOAT
-        val outBytes = validSamples * (if (isFloat) 4 else 2)
+        val outBytes = (until - from) * (if (isFloat) 4 else 2)
         val out = replaceOutputBuffer(outBytes).order(ByteOrder.nativeOrder())
 
         if (isFloat) {
-            for (i in 0 until validSamples) {
+            for (i in from until until) {
                 val s = workBuffer[i]
                 out.putFloat(if (s.isFinite()) s.coerceIn(-1f, 1f) else 0f)
             }
         } else {
-            for (i in 0 until validSamples) {
+            for (i in from until until) {
                 val s = workBuffer[i]
                 val safe = if (s.isFinite()) s + dynamicsStage.nextTpdfDitherOffset() else 0f
                 val pcm = (safe.coerceIn(-1f, 1f) * SHORT_MAX).roundToInt()
@@ -237,20 +267,6 @@ class MupaAudioFxChainProcessor : BaseAudioProcessor() {
             }
         }
         out.flip()
-
-        if (recordTelemetry) {
-            val nowMs = runCatching { SystemClock.elapsedRealtime() }.getOrDefault(0L)
-            MupaSignalPathTelemetry.recordActiveBlock(
-                sampleRate = sampleRateHz,
-                channels = channelCount,
-                floatInput = isFloat,
-                blockPeakLinear = metrics.peakLinear,
-                gainReductionLinear = metrics.minGainApplied,
-                clippedSamples = metrics.clippedSamples,
-                stages = cfg.activeStageLabels(),
-                nowMs = nowMs,
-            )
-        }
     }
 
     private fun ensureWorkBuffer(requiredSamples: Int) {

@@ -91,6 +91,8 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
     private var limReleaseCoeff: Double = exp(-1.0 / (LIMITER_RELEASE_SECONDS * 48_000.0))
     @Volatile
     private var hasProcessedFrame: Boolean = false
+    private var configured = false
+    private var drained = false
     private var prngState: Int = 0x9E3779B9.toInt()
 
     // Klon tersinkron untuk dek sekunder crossfade agar tiap ExoPlayer punya ByteBuffer & state filter terpisah
@@ -166,6 +168,11 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
             return AudioProcessor.AudioFormat.NOT_SET
         }
         inputEncoding = inputAudioFormat.encoding
+        // Format yang sama (pergantian lagu) tidak mengulang filter dari nol supaya sambungannya tidak berbunyi "krek".
+        if (configured && sampleRateHz == inputAudioFormat.sampleRate && channelCount == inputAudioFormat.channelCount) {
+            return inputAudioFormat
+        }
+        configured = true
         sampleRateHz = inputAudioFormat.sampleRate.coerceAtLeast(8_000)
         channelCount = inputAudioFormat.channelCount.coerceIn(1, 8)
         updateDynamicsCoeffs(sampleRateHz)
@@ -325,12 +332,19 @@ class FiveBandEqualizerProcessor : BaseAudioProcessor() {
         output.flip()
     }
 
+    override fun onQueueEndOfStream() {
+        drained = true
+    }
+
+    /** Hanya pindah posisi yang mengulang filter; setelah rantai dikuras suaranya masih berlanjut. */
     override fun onFlush() {
-        resetFilterState()
+        if (!drained) resetFilterState()
+        drained = false
     }
 
     override fun onReset() {
         hasProcessedFrame = false
+        drained = false
         resetFilterState()
     }
 
