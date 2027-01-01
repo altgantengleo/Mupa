@@ -85,7 +85,6 @@ import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
 import com.xeno.mupa.core.designsystem.component.MupaRealGlassIconButton
 import com.xeno.mupa.core.designsystem.component.MupaRealGlassPill
 import com.xeno.mupa.core.designsystem.component.mupaBackdropSource
-import com.xeno.mupa.core.designsystem.component.mupaInteractiveLiquidTouch
 import com.xeno.mupa.core.designsystem.component.mupaTactilePress
 import com.xeno.mupa.core.designsystem.component.rememberMupaBackdropState
 import com.xeno.mupa.core.designsystem.component.MupaChipRow
@@ -780,7 +779,6 @@ internal fun SearchArtistDetailView(
                             modifier = Modifier
                                 .width(114.dp)
                                 .clip(RoundedCornerShape(14.dp))
-                                .mupaInteractiveLiquidTouch()
                                 .clickable { onOpenRelatedArtist(relArtist) }
                                 .padding(horizontal = 4.dp, vertical = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,

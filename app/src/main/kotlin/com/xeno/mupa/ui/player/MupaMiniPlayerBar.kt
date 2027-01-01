@@ -159,7 +159,6 @@ import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaKineticFavoriteButton
 import com.xeno.mupa.core.designsystem.component.MupaGlassSurface
 import com.xeno.mupa.core.designsystem.component.UltraDynamicBackground
-import com.xeno.mupa.core.designsystem.component.mupaInteractiveLiquidTouch
 import com.xeno.mupa.core.designsystem.component.mupaTactilePress
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
@@ -350,7 +349,6 @@ fun MiniPlayerBar(
                         .size(40.dp)
                         .mupaTactilePress(playInteraction, pressedScale = 0.89f)
                         .clip(CircleShape)
-                        .mupaInteractiveLiquidTouch(causticColor = Color.White)
                         .background(MaterialTheme.colorScheme.primary)
                         .clickable(
                             interactionSource = playInteraction,

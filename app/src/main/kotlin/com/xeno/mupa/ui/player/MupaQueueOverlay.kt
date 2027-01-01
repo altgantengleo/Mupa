@@ -102,8 +102,6 @@ fun MupaQueueOverlay(
     stripArtistName: Boolean = true,
     queueSourceLabel: String? = null,
     trackBpms: Map<String, Float> = emptyMap(),
-    superCrossfadeEnabled: Boolean = false,
-    superCrossfadeStatusLabel: String? = null,
     isOptimizingQueueBpm: Boolean = false,
     onOptimizeQueueByBpm: () -> Unit = {},
     manualQueueCount: Int = 0,
@@ -119,9 +117,6 @@ fun MupaQueueOverlay(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    @Suppress("UNUSED_EXPRESSION")
-    listOf(superCrossfadeEnabled, superCrossfadeStatusLabel)
-
     val appearance = LocalMupaAppearance.current
     val haptics = LocalMupaHaptics.current
     val density = LocalDensity.current

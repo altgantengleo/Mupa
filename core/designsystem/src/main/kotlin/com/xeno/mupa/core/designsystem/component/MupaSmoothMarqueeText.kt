@@ -49,7 +49,6 @@ fun MupaSmoothMarqueeText(
     initialDelayMs: Long = 2_500L,
     endPauseMs: Long = 2_500L,
     scrollSpeedDpPerSec: Dp = 26.dp,
-    @Suppress("UNUSED_PARAMETER") returnSpeedDpPerSec: Dp = 26.dp,
     edgeFadeWidth: Dp = 14.dp,
     isActive: Boolean = true,
 ) {

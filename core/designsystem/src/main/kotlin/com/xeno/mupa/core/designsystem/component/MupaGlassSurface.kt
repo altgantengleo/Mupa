@@ -597,8 +597,6 @@ fun MupaProgressiveTopStatusBar(
         Modifier.mupaProgressiveTopBlur(
             backdropState = backdropState!!,
             blurRadiusPx = blurPx,
-            tintColor = bgColor,
-            tintAlpha = 0f,
         )
     } else {
         Modifier

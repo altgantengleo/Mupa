@@ -44,7 +44,6 @@ import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
 import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
-import com.xeno.mupa.core.designsystem.component.mupaInteractiveLiquidTouch
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.mupaTr
@@ -420,7 +419,6 @@ internal fun ReleaseCardCompact(
         modifier = Modifier
             .width(cardWidth)
             .clip(RoundedCornerShape(14.dp))
-            .mupaInteractiveLiquidTouch()
             .clickable(onClick = onClick)
             .padding(bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -469,7 +467,6 @@ internal fun ArtistAvatarTile(
         modifier = Modifier
             .width(90.dp)
             .clip(RoundedCornerShape(10.dp))
-            .mupaInteractiveLiquidTouch()
             .clickable(onClick = onClick)
             .padding(horizontal = 2.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

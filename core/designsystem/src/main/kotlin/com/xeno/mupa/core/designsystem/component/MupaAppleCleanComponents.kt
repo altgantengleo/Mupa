@@ -533,22 +533,6 @@ fun MupaAppleLibraryCategoryRow(
 }
 
 /**
- * Compatibility modifier (v8.3.0): hold flash / gel-squish caustic dihapus
- * agar kartu & tombol tetap tenang tanpa kilatan putih saat ditekan atau ditahan.
- */
-@Composable
-fun Modifier.mupaInteractiveLiquidTouch(
-    enabled: Boolean = true,
-    causticColor: Color = Color.White,
-): Modifier {
-    @Suppress("UNUSED_EXPRESSION")
-    enabled
-    @Suppress("UNUSED_EXPRESSION")
-    causticColor
-    return this
-}
-
-/**
  * Kapsul **Soft Glass** borderless berbasis [MupaGlassSurface] (tanpa double-border putih)
  * dengan smoked-glass satin backing & tactile press bersih (`mupaTactilePress`).
  */

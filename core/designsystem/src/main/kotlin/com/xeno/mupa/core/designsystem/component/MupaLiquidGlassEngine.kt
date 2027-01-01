@@ -1040,12 +1040,7 @@ internal object MupaMochyProgressiveBlurApi33 {
 fun Modifier.mupaProgressiveTopBlur(
     backdropState: MupaBackdropState,
     blurRadiusPx: Float,
-    tintColor: Color,
-    tintAlpha: Float = 0.45f,
 ): Modifier = composed {
-    @Suppress("UNUSED_EXPRESSION")
-    listOf(tintColor, tintAlpha)
-
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !LocalView.current.isHardwareAccelerated) {
         return@composed this
     }

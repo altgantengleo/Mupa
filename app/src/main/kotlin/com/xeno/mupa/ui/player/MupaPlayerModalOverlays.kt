@@ -300,8 +300,6 @@ internal fun BoxScope.MupaPlayerModalOverlays(
                 stripArtistName = stripArtistName,
                 queueSourceLabel = playerState.queueSource.displayLabel,
                 trackBpms = playerState.trackBpms,
-                superCrossfadeEnabled = playerState.superCrossfadeEnabled,
-                superCrossfadeStatusLabel = playerState.superCrossfadeStatusLabel,
                 isOptimizingQueueBpm = playerState.isOptimizingQueueBpm,
                 onOptimizeQueueByBpm = onOptimizeQueueByBpm,
                 manualQueueCount = playerState.manualQueueCount,
