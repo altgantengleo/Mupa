@@ -1,9 +1,4 @@
 package com.xeno.mupa.playback
-
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -23,15 +18,12 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
@@ -46,9 +38,11 @@ import com.xeno.mupa.streaming.aggregator.ProviderRegistry
 import com.xeno.mupa.streaming.api.MupaHttpLanes
 import com.xeno.mupa.streaming.api.MupaStreamingDiagnostics
 import com.xeno.mupa.streaming.api.StreamLookupRequest
-import com.xeno.mupa.streaming.api.VerifiedStreamIdStore
 import com.xeno.mupa.streaming.api.runSuspendCatching
 import dagger.hilt.android.AndroidEntryPoint
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -56,14 +50,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import okhttp3.Call
 import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import okhttp3.Response
-import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
-import javax.inject.Inject
 
 /**
  * Layanan pemutaran latar belakang Mupa berbasis Media3 MediaLibraryService + ExoPlayer.
@@ -100,42 +90,42 @@ class MupaPlaybackService : MediaLibraryService() {
     @Inject
     lateinit var queueStore: dagger.Lazy<QueuePersistenceStore>
 
-    private var player: ExoPlayer? = null
-    private var streamingHttpClient: OkHttpClient? = null
+    internal var player: ExoPlayer? = null
+    internal var streamingHttpClient: OkHttpClient? = null
     private var sharedCacheDataSourceFactory: CacheDataSource.Factory? = null
-    private var streamPreloader: MupaStreamPreloader? = null
-    private var resilientBitmapLoader: MupaResilientBitmapLoader? = null
+    internal var streamPreloader: MupaStreamPreloader? = null
+    internal var resilientBitmapLoader: MupaResilientBitmapLoader? = null
     private var crossfadeEngine: MupaCrossfadeEngine? = null
-    private var mediaLibrarySession: MediaLibrarySession? = null
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal var mediaLibrarySession: MediaLibrarySession? = null
+    internal val mainHandler = Handler(Looper.getMainLooper())
+    internal val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     // V8.2 Single Recovery Policy & Coordinated Stall Watchdog
-    private val recoveryPolicy = MupaPlaybackRecoveryPolicy()
-    private var recoveryMediaIndex: Int = C.INDEX_UNSET
-    private var recoveryMediaId: String? = null
-    private val resumePosition = MupaResumePositionTracker()
-    private var pendingRetryAction: RecoveryAction.RetryTrack? = null
+    internal val recoveryPolicy = MupaPlaybackRecoveryPolicy()
+    internal var recoveryMediaIndex: Int = C.INDEX_UNSET
+    internal var recoveryMediaId: String? = null
+    internal val resumePosition = MupaResumePositionTracker()
+    internal var pendingRetryAction: RecoveryAction.RetryTrack? = null
     private var lastPlaybackState: Int = Player.STATE_IDLE
     private var lastPlaybackStateTrackId: String? = null
     private var readyPlayingSinceElapsedMs: Long = 0L
 
-    private val forceRefreshTrackIds = ConcurrentHashMap.newKeySet<String>()
-    private val evictCacheBeforeResumeTrackIds = ConcurrentHashMap.newKeySet<String>()
+    internal val forceRefreshTrackIds = ConcurrentHashMap.newKeySet<String>()
+    internal val evictCacheBeforeResumeTrackIds = ConcurrentHashMap.newKeySet<String>()
 
     /** Byte tempat HTTP 403 muncul di tengah lagu: URL pengganti harus terbukti melayani byte itu. */
-    private val refusedByteOffsets = ConcurrentHashMap<String, Long>()
+    internal val refusedByteOffsets = ConcurrentHashMap<String, Long>()
     private val preloadResolvedHeadersByUrl = ConcurrentHashMap<String, Map<String, String>>()
     private var stallTrackId: String? = null
     private var stallLastBufferedMs: Long = -1L
     private var stallLastPositionMs: Long = -1L
     private var stallSinceElapsedMs: Long = 0L
     @Volatile
-    private var stallRescueInFlight: Boolean = false
+    internal var stallRescueInFlight: Boolean = false
 
     // v8.4.1: hanya diakses dari main thread.
-    private var recoveryExecutionsInFlight: Int = 0
-    private var resumeRecoveryAfterSuppression: Boolean = false
+    internal var recoveryExecutionsInFlight: Int = 0
+    internal var resumeRecoveryAfterSuppression: Boolean = false
 
     private fun isRecoveryPending(): Boolean =
         pendingRetryAction != null ||
@@ -156,14 +146,14 @@ class MupaPlaybackService : MediaLibraryService() {
     )
 
     /** Pemulihan bisa berakhir tanpa perubahan status player; tanpa ini foreground baru lepas saat batas waktu habis. */
-    private fun releaseForegroundIfRecoveryEnded() {
+    internal fun releaseForegroundIfRecoveryEnded() {
         val session = mediaLibrarySession ?: return
         if (session.player.playbackState == Player.STATE_IDLE && !isRecoveryPending()) {
             onUpdateNotification(session, /* startInForegroundRequired = */ false)
         }
     }
 
-    private val outageFallback = MupaOutageFallback(
+    internal val outageFallback = MupaOutageFallback(
         player = { mediaLibrarySession?.player ?: player },
         isEnabled = { MupaHyperEngineConfig.keepsPlayingWithoutInternet },
         schedule = { delayMs, task ->
@@ -232,7 +222,7 @@ class MupaPlaybackService : MediaLibraryService() {
         }
     }
 
-    private fun hidePhoneNotice() {
+    internal fun hidePhoneNotice() {
         if (MupaMediaSessionBridge.streamIssue.value == MupaStreamIssue.PLAYING_FROM_PHONE) {
             MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.NONE)
         }
@@ -367,27 +357,6 @@ class MupaPlaybackService : MediaLibraryService() {
         }
     }
 
-    /** Jatah rescue cepat habis: hentikan buffering yang macet, lalu coba lagi pelan-pelan atau laporkan gagal. */
-    private fun handleExhaustedStall(active: Player, trackId: String, positionMs: Long, action: RecoveryAction) {
-        recoveryMediaIndex = active.currentMediaItemIndex.takeIf { it >= 0 } ?: 0
-        recoveryMediaId = trackId
-        resumePosition.onFailure(positionMs)
-        mainHandler.removeCallbacks(pendingRecoveryRunnable)
-        if (action is RecoveryAction.WaitForSignal) {
-            android.util.Log.w("MupaNet", "play $trackId STALL -> wait-signal#${action.attempt} in ${action.retry.delayMs}ms")
-            pendingRetryAction = action.retry
-            MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.WAITING_FOR_NETWORK)
-            mainHandler.postDelayed(pendingRecoveryRunnable, action.retry.delayMs)
-            outageFallback.onWaiting(isOffline = networkCoordinator.snapshot.value.health == NetworkHealth.OFFLINE)
-        } else {
-            android.util.Log.w("MupaNet", "play $trackId STALL -> stop")
-            pendingRetryAction = null
-            resumeRecoveryAfterSuppression = false
-            MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.FAILED_NETWORK)
-        }
-        active.stop()
-    }
-
     private fun startStallWatchdog() {
         mainHandler.removeCallbacks(stallWatchdogRunnable)
         mainHandler.postDelayed(stallWatchdogRunnable, STALL_POLL_INTERVAL_MS)
@@ -398,7 +367,7 @@ class MupaPlaybackService : MediaLibraryService() {
         stallSinceElapsedMs = 0L
     }
 
-    private val pendingRecoveryRunnable = Runnable {
+    internal val pendingRecoveryRunnable = Runnable {
         val action = pendingRetryAction
         pendingRetryAction = null
         if (action != null) {
@@ -690,236 +659,6 @@ class MupaPlaybackService : MediaLibraryService() {
         }
     }
 
-    /** Satu baris logcat (tag MupaNet) per kegagalan: penyebab asli tanpa judul lagu maupun URL. */
-    private fun logRecovery(
-        trackId: String,
-        failureClass: FailureClass,
-        error: PlaybackException,
-        action: RecoveryAction,
-        health: NetworkHealth,
-    ) {
-        val step = when (action) {
-            is RecoveryAction.WaitForNetwork -> "wait-network"
-            is RecoveryAction.WaitForSignal -> "wait-signal#${action.attempt} in ${action.retry.delayMs}ms"
-            is RecoveryAction.RetryTrack -> "retry in ${action.delayMs}ms"
-            is RecoveryAction.FailoverRateLimited -> "failover"
-            is RecoveryAction.TerminalFailure -> "stop"
-        }
-        val http = generateSequence<Throwable>(error) { it.cause }
-            .take(8)
-            .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
-            .firstOrNull()
-        val httpInfo = http?.let {
-            val client = runCatching { it.dataSpec.uri.getQueryParameter("c") }.getOrNull()
-            " http=${it.responseCode} client=${client ?: "?"} pos=${it.dataSpec.position}"
-        }.orEmpty()
-        android.util.Log.w("MupaNet", "play $trackId ${failureClass.name}$httpInfo net=${health.name} -> $step")
-    }
-
-    private fun retryPlaybackFromUser() {
-        mainHandler.post {
-            val p = mediaLibrarySession?.player ?: player ?: return@post
-            val trackId = p.currentMediaItem?.mediaId ?: return@post
-            pendingRetryAction = null
-            mainHandler.removeCallbacks(pendingRecoveryRunnable)
-            if (!p.playWhenReady) p.playWhenReady = true
-            recoveryPolicy.onUserManualPlayOrSkip(trackId)
-            MupaMediaSessionBridge.publishStreamIssue(MupaStreamIssue.RETRYING)
-            executeRecoveryAction(
-                action = RecoveryAction.RetryTrack(
-                    delayMs = 0L,
-                    evictUrlCache = true,
-                    resetProviderBreakers = true,
-                ),
-                targetMediaId = trackId,
-                fallbackIdx = p.currentMediaItemIndex,
-                basePositionMs = if (trackId == recoveryMediaId) {
-                    resumePosition.networkResumeMs(p.currentPosition)
-                } else {
-                    p.currentPosition
-                },
-                isStallRescue = false,
-                stallStartPosMs = 0L,
-            )
-        }
-    }
-
-    private fun performScheduledRetry(action: RecoveryAction.RetryTrack) {
-        val active = mediaLibrarySession?.player ?: player ?: return
-        if (!active.playWhenReady || active.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
-            return
-        }
-        val targetMediaId = recoveryMediaId ?: active.currentMediaItem?.mediaId ?: return
-        val targetIdx = recoveryMediaIndex.takeIf { it in 0 until active.mediaItemCount }
-            ?: active.currentMediaItemIndex.takeIf { it in 0 until active.mediaItemCount }
-            ?: return
-        val targetPos = resumePosition.recoveryMs
-        executeRecoveryAction(
-            action = action,
-            targetMediaId = targetMediaId,
-            fallbackIdx = targetIdx,
-            basePositionMs = targetPos,
-            isStallRescue = false,
-            stallStartPosMs = 0L,
-        )
-    }
-
-    private fun executeRecoveryAction(
-        action: RecoveryAction.RetryTrack,
-        targetMediaId: String,
-        fallbackIdx: Int,
-        basePositionMs: Long,
-        isStallRescue: Boolean,
-        stallStartPosMs: Long,
-    ) {
-        recoveryExecutionsInFlight += 1
-        serviceScope.launch {
-            try {
-                if (action.demoteProfileAndClearVisitor) {
-                    runCatching { MupaMediaSessionBridge.onStreamForbidden?.invoke() }
-                    runCatching { providerRegistry.resetCircuitBreakers() }
-                } else if (action.rotateProfile) {
-                    runCatching { MupaMediaSessionBridge.onRotateStreamProfile?.invoke() }
-                }
-                if (action.resetProviderBreakers) {
-                    runCatching { providerRegistry.resetCircuitBreakers() }
-                }
-                if (action.evictVerifiedId && targetMediaId.isNotBlank()) {
-                    runCatching { VerifiedStreamIdStore.invalidate(targetMediaId) }
-                }
-                if (action.evictHttpPool) {
-                    runCatching { streamingHttpClient?.connectionPool?.evictAll() }
-                }
-                if (action.evictAudioDiskCache && targetMediaId.isNotBlank()) {
-                    evictCacheBeforeResumeTrackIds.add(targetMediaId)
-                    runCatching { audioCache.evictTrack(targetMediaId) }
-                }
-                if (action.evictUrlCache && targetMediaId.isNotBlank()) {
-                    forceRefreshTrackIds.add(targetMediaId)
-                    runCatching { providerRegistry.invalidateCachedStream(targetMediaId) }
-                }
-            } finally {
-                mainHandler.post {
-                    if (isStallRescue) {
-                        stallRescueInFlight = false
-                    }
-                    try {
-                        restartPlayerForRecovery(action, targetMediaId, fallbackIdx, basePositionMs, isStallRescue, stallStartPosMs)
-                    } finally {
-                        // Baru setelah prepare(): sebelum itu player masih IDLE dan foreground akan terlepas.
-                        recoveryExecutionsInFlight = (recoveryExecutionsInFlight - 1).coerceAtLeast(0)
-                        releaseForegroundIfRecoveryEnded()
-                    }
-                }
-            }
-        }
-    }
-
-    private fun restartPlayerForRecovery(
-        action: RecoveryAction.RetryTrack,
-        targetMediaId: String,
-        fallbackIdx: Int,
-        basePositionMs: Long,
-        isStallRescue: Boolean,
-        stallStartPosMs: Long,
-    ) {
-        val p = mediaLibrarySession?.player ?: player ?: return
-        if (!p.playWhenReady || p.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) return
-        if (isStallRescue) {
-            if (p.currentMediaItem?.mediaId != targetMediaId) return
-            if (p.playbackState == Player.STATE_READY && p.isPlaying && p.currentPosition > stallStartPosMs + 200L) return
-        } else if (p.playbackState == Player.STATE_READY && p.isPlaying) {
-            return
-        }
-        val resolvedIdx = if (targetMediaId.isNotBlank()) {
-            (0 until p.mediaItemCount).firstOrNull { p.getMediaItemAt(it).mediaId == targetMediaId } ?: -1
-        } else {
-            fallbackIdx
-        }
-        if (resolvedIdx !in 0 until p.mediaItemCount) return
-        val seekPos = if (action.restartFromZero) 0L else basePositionMs.coerceAtLeast(0L)
-        p.stop()
-        p.seekTo(resolvedIdx, seekPos)
-        p.prepare()
-        if (p.playWhenReady) p.play()
-        // Tanpa onUpdateNotification di sini: controller Media3 bisa masih melihat IDLE sesaat dan melepas foreground.
-        // Media3 memanggilnya sendiri begitu status BUFFERING sampai ke controller.
-    }
-
-    private fun observeNetworkCoordinatorTransitions() {
-        networkCoordinator.start()
-        serviceScope.launch {
-            networkCoordinator.transitions.collect { ev ->
-                when (ev.kind) {
-                    TransitionKind.HANDOVER -> {
-                        runCatching { streamingHttpClient?.connectionPool?.evictAll() }
-                        runCatching { providerRegistry.clearCachedStreamsForOldEpoch(ev.epoch) }
-                        resumeAwaitingTrackOnNetworkOnline()
-                        refreshArtworkIfNeededAfterNetwork()
-                    }
-                    TransitionKind.RESTORED -> {
-                        runCatching { streamingHttpClient?.connectionPool?.evictAll() }
-                        resumeAwaitingTrackOnNetworkOnline()
-                        refreshArtworkIfNeededAfterNetwork()
-                    }
-                    TransitionKind.LOST -> {
-                        streamPreloader?.cancel()
-                    }
-                }
-            }
-        }
-    }
-
-    private fun resumeAwaitingTrackOnNetworkOnline() {
-        mainHandler.post {
-            outageFallback.onNetworkRestored()
-            hidePhoneNotice()
-            val active = mediaLibrarySession?.player ?: player ?: return@post
-            val isSuppressed =
-                active.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
-            val shouldResume = recoveryPolicy.onNetworkRestored(
-                playWhenReady = active.playWhenReady,
-                isSuppressed = isSuppressed,
-            )
-            if (shouldResume) {
-                pendingRetryAction = null
-                mainHandler.removeCallbacks(pendingRecoveryRunnable)
-                val targetId = recoveryMediaId ?: active.currentMediaItem?.mediaId.orEmpty()
-                val idx = recoveryMediaIndex.takeIf { it in 0 until active.mediaItemCount }
-                    ?: active.currentMediaItemIndex.takeIf { it in 0 until active.mediaItemCount }
-                    ?: 0
-                val pos = resumePosition.networkResumeMs(active.currentPosition)
-                executeRecoveryAction(
-                    action = RecoveryAction.RetryTrack(
-                        delayMs = 0L,
-                        evictUrlCache = true,
-                        evictAudioDiskCache = false,
-                    ),
-                    targetMediaId = targetId,
-                    fallbackIdx = idx,
-                    basePositionMs = pos,
-                    isStallRescue = false,
-                    stallStartPosMs = 0L,
-                )
-            }
-            releaseForegroundIfRecoveryEnded()
-        }
-    }
-
-    private fun refreshArtworkIfNeededAfterNetwork() {
-        if (resilientBitmapLoader?.hadRecentFailure == true) {
-            resilientBitmapLoader?.clearFailureFlag()
-            mainHandler.postDelayed({
-                mediaLibrarySession?.let { session ->
-                    runCatching {
-                        refreshSessionCustomLayout()
-                        onUpdateNotification(session, /* startInForegroundRequired = */ false)
-                    }
-                }
-            }, 650L)
-        }
-    }
-
     private fun isDevicePowerRestricted(): Boolean {
         val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
         if (powerManager?.isPowerSaveMode == true) return true
@@ -1012,7 +751,7 @@ class MupaPlaybackService : MediaLibraryService() {
         )
     }
 
-    private fun currentStreamQualityTag(): String =
+    internal fun currentStreamQualityTag(): String =
         if (MupaHyperEngineConfig.effectiveDataSaverEnabled) "low" else "high"
 
     private fun schedulePreloaderForCurrentQueue(active: Player) {
@@ -1061,22 +800,6 @@ class MupaPlaybackService : MediaLibraryService() {
     private fun isDirectYouTubeVideoId(trackId: String): Boolean =
         trackId.length == 11 && trackId.all { it.isLetterOrDigit() || it == '_' || it == '-' }
 
-    private fun ensureMediaNotificationChannel() {
-        val nm = getSystemService(NotificationManager::class.java) ?: return
-        val channel = NotificationChannel(
-            NOTIFICATION_CHANNEL_ID,
-            "Pemutar Musik Mupa",
-            NotificationManager.IMPORTANCE_LOW,
-        ).apply {
-            description = "Kontrol pemutaran, layar kunci, HyperIsland & notifikasi pulau dinamis"
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            setShowBadge(false)
-            setSound(null, null)
-            enableVibration(false)
-        }
-        nm.createNotificationChannel(channel)
-    }
-
     private val sessionCallback = object : MupaLibraryCallback(
         catalog = { mediaCatalog.get() },
         queueStore = { queueStore.get() },
@@ -1114,91 +837,6 @@ class MupaPlaybackService : MediaLibraryService() {
                 }
             }
             return super.onCustomCommand(session, controller, customCommand, args)
-        }
-    }
-
-    /** Tanpa layar aplikasi (misalnya di mobil), layanan sendiri yang menyimpan favorit. */
-    private fun toggleFavoriteFromSession() {
-        val item = (mediaLibrarySession?.player ?: player)?.currentMediaItem
-        if (MupaMediaSessionBridge.onToggleFavoriteCommand != null || item == null) {
-            MupaMediaSessionBridge.dispatchToggleFavorite()
-            refreshSessionCustomLayout()
-            return
-        }
-        serviceScope.launch {
-            val isFavorite = mediaCatalog.get().toggleFavorite(item.toTrack())
-            publishFavoriteIfCurrent(item.mediaId, isFavorite)
-        }
-    }
-
-    private fun refreshFavoriteWithoutScreen(item: MediaItem?) {
-        if (item == null || MupaMediaSessionBridge.onToggleFavoriteCommand != null) return
-        serviceScope.launch { publishFavoriteIfCurrent(item.mediaId, mediaCatalog.get().isFavorite(item.toTrack())) }
-    }
-
-    private fun publishFavoriteIfCurrent(mediaId: String, isFavorite: Boolean) {
-        mainHandler.post {
-            val current = (mediaLibrarySession?.player ?: player)?.currentMediaItem?.mediaId
-            if (current == mediaId && MupaMediaSessionBridge.onToggleFavoriteCommand == null) {
-                MupaMediaSessionBridge.updateState(isFavorite, MupaMediaSessionBridge.isShuffleEnabled)
-            }
-        }
-    }
-
-    /** Tanpa layar aplikasi, menyalakan acak mengocok lagu yang belum diputar. */
-    private fun toggleShuffleFromSession() {
-        val p = mediaLibrarySession?.player ?: player
-        val withoutScreen = MupaMediaSessionBridge.onToggleShuffleCommand == null
-        MupaMediaSessionBridge.dispatchToggleShuffle()
-        if (withoutScreen && MupaMediaSessionBridge.isShuffleEnabled && p != null) {
-            val from = p.currentMediaItemIndex + 1
-            if (from < p.mediaItemCount) {
-                val upcoming = (from until p.mediaItemCount).map(p::getMediaItemAt).shuffled()
-                MupaMediaSessionBridge.markQueueEditedByService()
-                p.replaceMediaItems(from, p.mediaItemCount, upcoming)
-            }
-        }
-        refreshSessionCustomLayout()
-    }
-
-    private fun buildSessionActivityPendingIntent(): PendingIntent? {
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
-            putExtra(EXTRA_OPEN_NOW_PLAYING, true)
-        } ?: return null
-        return PendingIntent.getActivity(
-            this,
-            SESSION_ACTIVITY_REQUEST_CODE,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-    }
-
-    private fun buildCustomLayoutButtons(): List<CommandButton> {
-        val isFav = MupaMediaSessionBridge.isCurrentFavorite
-        val isShuf = MupaMediaSessionBridge.isShuffleEnabled
-        val favoriteBtn = CommandButton.Builder()
-            .setDisplayName(if (isFav) "Hapus Favorit" else "Favorit")
-            .setIconResId(if (isFav) serviceConfig.favoriteOnIconRes else serviceConfig.favoriteOffIconRes)
-            .setSessionCommand(COMMAND_TOGGLE_FAVORITE)
-            .setEnabled(true)
-            .build()
-        val shuffleBtn = CommandButton.Builder()
-            .setDisplayName(if (isShuf) "Matikan Acak" else "Acak")
-            .setIconResId(if (isShuf) serviceConfig.shuffleOnIconRes else serviceConfig.shuffleOffIconRes)
-            .setSessionCommand(COMMAND_TOGGLE_SHUFFLE)
-            .setEnabled(true)
-            .build()
-        return listOf(favoriteBtn, shuffleBtn)
-    }
-
-    private fun refreshSessionCustomLayout() {
-        val session = mediaLibrarySession ?: return
-        val buttons = buildCustomLayoutButtons()
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            session.setCustomLayout(buttons)
-        } else {
-            mainHandler.post { mediaLibrarySession?.setCustomLayout(buttons) }
         }
     }
 
@@ -1632,136 +1270,6 @@ class MupaPlaybackService : MediaLibraryService() {
         super.onDestroy()
     }
 
-    private fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
-        val uri = dataSpec.uri
-        if (uri.scheme != STREAM_SCHEME) {
-            return dataSpec
-        }
-
-        val trackId = uri.host.orEmpty().ifBlank { uri.lastPathSegment.orEmpty() }
-        val title = uri.getQueryParameter("title").orEmpty()
-        val artist = uri.getQueryParameter("artist").orEmpty()
-        val durationMs = uri.getQueryParameter("dur")?.toLongOrNull() ?: 0L
-        if (trackId.isBlank()) {
-            throw IOException("TrackId streaming kosong")
-        }
-
-        // v5.8.0 Smart Offline-First: prioritaskan berkas unduhan offline atau folder lokal (0 kuota, 0ms, bebas buffering!)
-        if (MupaHyperEngineConfig.preferOfflineWhenStreaming || trackId == outageFallback.onDeviceId) {
-            val offlineTarget = MupaMediaSessionBridge.resolveOfflineFilePath?.invoke(trackId, title, artist)
-            if (!offlineTarget.isNullOrBlank()) {
-                when {
-                    offlineTarget.startsWith("content://") -> {
-                        return dataSpec.buildUpon()
-                            .setUri(Uri.parse(offlineTarget))
-                            .build()
-                    }
-                    offlineTarget.startsWith("file://") -> {
-                        val parsed = Uri.parse(offlineTarget)
-                        val f = parsed.path?.let { java.io.File(it) }
-                        if (f != null && f.exists() && f.length() > 1024L) {
-                            return dataSpec.buildUpon()
-                                .setUri(parsed)
-                                .build()
-                        }
-                    }
-                    else -> {
-                        val offlineFile = java.io.File(offlineTarget)
-                        if (offlineFile.exists() && offlineFile.length() > 1024L) {
-                            return dataSpec.buildUpon()
-                                .setUri(Uri.fromFile(offlineFile))
-                                .build()
-                        }
-                    }
-                }
-            }
-        }
-
-        val shouldForceRefresh = forceRefreshTrackIds.remove(trackId)
-        val shouldEvictDiskCache = evictCacheBeforeResumeTrackIds.remove(trackId)
-        val activeQualityTag = currentStreamQualityTag()
-        if (shouldEvictDiskCache) {
-            runCatching { audioCache.evictTrack(trackId) }
-        } else if (!shouldForceRefresh) {
-            // v5.4.0 Cache-First 0ms (setara Mochy): bila seluruh lagu sudah tersimpan utuh di SimpleCache disk,
-            // langsung putar dari disk dalam 0ms TANPA memanggil InnerTube / jaringan sama sekali!
-            val cachedKey = audioCache.findWholeCachedKey(trackId, dataSpec.position, activeQualityTag)
-            if (cachedKey != null) {
-                return dataSpec.buildUpon()
-                    .setKey(cachedKey)
-                    .build()
-            }
-        }
-
-        val resumeByteOffset = if (shouldForceRefresh) {
-            refusedByteOffsets[trackId] ?: 0L
-        } else {
-            refusedByteOffsets.remove(trackId)
-            0L
-        }
-        val lookupRequest = StreamLookupRequest(
-            trackId = trackId,
-            resumeByteOffset = resumeByteOffset,
-            title = title,
-            artistName = artist,
-            durationMs = durationMs,
-            quality = if (MupaHyperEngineConfig.effectiveDataSaverEnabled) {
-                com.xeno.mupa.streaming.api.AudioQualityPreference.LOW
-            } else {
-                com.xeno.mupa.streaming.api.AudioQualityPreference.HIGH
-            },
-        )
-        val outcome = runBlocking(Dispatchers.IO) {
-            withTimeout(12_500L) {
-                providerRegistry.resolve(
-                    lookupRequest,
-                    forceRefresh = shouldForceRefresh,
-                    totalBudgetMs = 12_000L,
-                    isPreload = false,
-                )
-            }
-        }.getOrElse { err ->
-            throw IOException("Gagal menyelesaikan stream untuk $trackId: ${err.message}", err)
-        }
-
-        // Hanya simpan permanen ke cache disk bila berasal dari InnerTube terverifikasi;
-        // hasil fallback sementara maupun FLAC besar memakai kunci sementara agar cache reguler tidak tergusur!
-        val isFlacStream = outcome.providerId == "monochrome" ||
-            outcome.stream.mimeType?.contains("flac", ignoreCase = true) == true
-        val resolvedQualityTag = if (lookupRequest.quality == com.xeno.mupa.streaming.api.AudioQualityPreference.LOW) {
-            "low"
-        } else {
-            "high"
-        }
-        val cacheKey = when {
-            isFlacStream -> "mupa_tmp_flac_${trackId}_${System.currentTimeMillis() / 300_000L}"
-            outcome.providerId == "innertube" || outcome.providerId == "cache" ->
-                audioCache.buildCacheKey(trackId, outcome.stream.mimeType, resolvedQualityTag)
-            else ->
-                "mupa_tmp_${outcome.providerId}_${trackId}_${System.currentTimeMillis() / 60_000L}"
-        }
-
-        val resolvedUri = Uri.parse(outcome.stream.url)
-        val resolvedLength = resolvedUri.getQueryParameter("clen")?.toLongOrNull()
-            ?: outcome.stream.headers.entries
-                .firstOrNull { it.key.equals("Content-Length", ignoreCase = true) }
-                ?.value?.toLongOrNull()
-        val specBuilder = dataSpec.buildUpon()
-            .setUri(resolvedUri)
-            .setKey(cacheKey)
-            .setHttpRequestHeaders(outcome.stream.headers)
-        if (resolvedLength != null && resolvedLength > 0L) {
-            val cachedLength = runCatching {
-                ContentMetadata.getContentLength(audioCache.simpleCache.getContentMetadata(cacheKey))
-            }.getOrDefault(C.LENGTH_UNSET.toLong())
-            if (cachedLength > 0L && cachedLength != resolvedLength) {
-                runCatching { audioCache.simpleCache.removeResource(cacheKey) }
-            }
-            specBuilder.setCustomData(ResolvedContentLength(resolvedLength))
-        }
-        return specBuilder.build()
-    }
-
     companion object {
         @Volatile
         var isPlaybackActive: Boolean = false
@@ -1777,13 +1285,13 @@ class MupaPlaybackService : MediaLibraryService() {
         const val ACTION_WIDGET_PREV = "com.xeno.mupa.action.WIDGET_PREV"
         const val ACTION_WIDGET_FAVORITE = "com.xeno.mupa.action.WIDGET_FAVORITE"
         const val ACTION_WIDGET_REPEAT = "com.xeno.mupa.action.WIDGET_REPEAT"
-        private const val SESSION_ACTIVITY_REQUEST_CODE = 1001
+        internal const val SESSION_ACTIVITY_REQUEST_CODE = 1001
         private const val STALL_POLL_INTERVAL_MS = 1_500L
         private const val PHONE_NOTICE_MS = 12_000L
         private const val SKIP_NOTICE_MS = 8_000L
 
-        private val COMMAND_TOGGLE_FAVORITE = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
-        private val COMMAND_TOGGLE_SHUFFLE = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
+        internal val COMMAND_TOGGLE_FAVORITE = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
+        internal val COMMAND_TOGGLE_SHUFFLE = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
 
         fun buildStreamingUri(trackId: String, title: String, artist: String, durationMs: Long = 0L): Uri =
             Uri.Builder()
