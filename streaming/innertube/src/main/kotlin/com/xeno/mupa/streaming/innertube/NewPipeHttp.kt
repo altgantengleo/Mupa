@@ -52,7 +52,7 @@ internal class OkHttpNewPipeDownloader(
     }
 
     override fun execute(request: NpRequest): NpResponse {
-        val tracker = InnerTubeProvider.activeNewPipeTracker.get()
+        val tracker = NewPipeFallback.activeNewPipeTracker.get()
         if (Thread.currentThread().isInterrupted || tracker?.isCancelled == true) {
             throw IOException("NewPipe request dibatalkan")
         }
