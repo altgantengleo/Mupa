@@ -25,8 +25,15 @@ object GenreIndex {
     @Volatile
     private var artists: Map<String, ArtistGenre> = emptyMap()
 
+    /** Berubah setiap kali isi indeks diganti, supaya genre yang disimpan di luar tahu harus dihitung ulang. */
+    @Volatile
+    var version: Int = 0
+        private set
+
+    @Synchronized
     fun replaceAll(entries: Map<String, ArtistGenre>) {
         artists = entries
+        version++
     }
 
     fun entry(artistKey: String): ArtistGenre? = artists[artistKey]

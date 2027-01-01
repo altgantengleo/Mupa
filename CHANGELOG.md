@@ -11,6 +11,7 @@ Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi ya
 - Lagu Teratas di Cari tidak lagi berisi lagu yang tidak nyambung saat mengetik judul dan artis. Cari lewat potongan lirik tetap jalan.
 - Reverb, 8D, EQ, dan penguat volume tidak lagi terpotong atau berbunyi "krek" saat kecepatan berubah, termasuk setelah crossfade menyamakan tempo.
 - Mupa tidak lagi tertutup sendiri saat layar mati. Sebelumnya setiap crossfade membuat Android menganggap musik berhenti, lalu menolak Mupa tetap aktif di latar belakang.
+- Memutar lagu dengan layar mati lebih ringan. Statistik dengar tidak lagi menebak ulang genre seluruh riwayat dan menulis ulang filenya setiap 5 detik.
 
 ### Pengembang
 - Tes sinyal jelek: pencarian, pemutaran, dan unduhan diuji lewat server lokal yang bisa lambat, putus, diam, atau berpindah jaringan (`BadSignalServer`).

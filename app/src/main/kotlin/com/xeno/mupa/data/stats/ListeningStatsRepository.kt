@@ -198,6 +198,7 @@ class ListeningStatsRepository @Inject constructor(
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val lock = Any()
+    private val songText = SongTextCache()
 
     private val events = mutableListOf<PlayEventRecord>()
     private var archive = ListeningArchive()
@@ -701,7 +702,7 @@ class ListeningStatsRepository @Inject constructor(
         var unknownScore = 0f
         var variantCount = 0
         for (rec in records) {
-            val scene = MupaTasteClassifier.classifyScene(rec.title, rec.artistName, rec.albumTitle)
+            val scene = songText.scene(rec.title, rec.artistName, rec.albumTitle)
             val baseWeight = genreWeight(rec.durationSec)
             if (scene == MusicScene.UNKNOWN) {
                 unknownScore += baseWeight
@@ -755,18 +756,18 @@ class ListeningStatsRepository @Inject constructor(
             val ageDays = ((nowMs - rec.startedAtMs).coerceAtLeast(0L)).toDouble() / 86_400_000.0
             if (ageDays > 90.0) continue
             val tr = rec.toTrack(playCount = 1)
-            heardKeys.add(com.xeno.mupa.core.model.SmartQueueFilter.canonicalTrackKey(tr, preserveOfficialVariants = false))
+            heardKeys.add(songText.trackKey(tr))
             val weight = com.xeno.mupa.data.streaming.MupaHomeTasteEngine.computeRecencyWeight(ageDays, rec.durationSec)
             if (weight <= 0.0) continue
             if (tr.sourceType == AudioSourceType.STREAMING && tr.id !in skippedTrackIds) {
-                val pArtist = com.xeno.mupa.core.model.SmartQueueFilter.extractPrimaryArtist(tr.artistName)
+                val pArtist = songText.primaryArtist(tr.artistName)
                 if (pArtist !in avoidArtists) {
                     val prev = recencyTrackScores[tr.id]
                     recencyTrackScores[tr.id] = ((prev?.first ?: 0.0) + weight) to tr
                 }
             }
             val cleanArt = rec.artistName.trim()
-            val primaryArtKey = com.xeno.mupa.core.model.SmartQueueFilter.extractPrimaryArtist(cleanArt)
+            val primaryArtKey = songText.primaryArtist(cleanArt)
             if (primaryArtKey.isNotEmpty() && primaryArtKey !in avoidArtists &&
                 !cleanArt.equals("Artis tidak dikenal", true) && !cleanArt.equals("Artis Tidak Diketahui", true)
             ) {
@@ -777,7 +778,7 @@ class ListeningStatsRepository @Inject constructor(
         val recencySeeds = recencyTrackScores.values
             .sortedByDescending { it.first }
             .map { it.second }
-            .distinctBy { com.xeno.mupa.core.model.SmartQueueFilter.extractPrimaryArtist(it.artistName).ifEmpty { it.id } }
+            .distinctBy { songText.primaryArtist(it.artistName).ifEmpty { it.id } }
             .take(6)
         val recencyTopArtists = recencyArtistScores.values
             .sortedByDescending { it.first }
@@ -797,7 +798,7 @@ class ListeningStatsRepository @Inject constructor(
             recencyTopArtistNames = recencyTopArtists,
             heardTrackKeys = heardKeys,
             topGenreArtists = topGenres.firstOrNull()?.let { sceneArtists[it.scene] }.orEmpty().entries
-                .filter { it.value > 0.0 && com.xeno.mupa.core.model.SmartQueueFilter.extractPrimaryArtist(it.key) !in avoidArtists }
+                .filter { it.value > 0.0 && songText.primaryArtist(it.key) !in avoidArtists }
                 .sortedByDescending { it.value }
                 .take(6)
                 .map { it.key },

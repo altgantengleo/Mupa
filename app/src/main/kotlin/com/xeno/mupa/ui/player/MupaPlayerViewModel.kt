@@ -22,6 +22,7 @@ import com.xeno.mupa.data.local.LocalLibraryRepository
 import com.xeno.mupa.data.lyrics.LyricsRepository
 import com.xeno.mupa.data.offline.OfflineDownloadRepository
 import com.xeno.mupa.data.stats.ListeningStatsRepository
+import com.xeno.mupa.data.stats.listenedFlushMs
 import com.xeno.mupa.data.streaming.TrackBpmResolver
 import com.xeno.mupa.performance.NetworkConnectivityMonitor
 import com.xeno.mupa.playback.MupaCrossfadeConfig
@@ -1734,7 +1735,7 @@ class MupaPlayerViewModel @Inject constructor(
                 val deltaMs = (nowElapsed - lastListenTickElapsedMs).coerceIn(0L, 4_000L)
                 lastListenTickElapsedMs = nowElapsed
                 pendingListenedMs += deltaMs
-                if (pendingListenedMs >= 5_000L) {
+                if (pendingListenedMs >= listenedFlushMs(isForeground)) {
                     flushPendingListenedSeconds()
                 }
                 val pos = ctrl.currentPosition.coerceAtLeast(0L)
