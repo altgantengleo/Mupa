@@ -255,10 +255,13 @@ object MupaHyperEngineConfig {
             else -> 4_000L
         }
 
-    /** Batas koneksi OkHttp Dispatcher. */
+    /**
+     * Batas koneksi OkHttp Dispatcher. Mode hemat memakai batas biasa: batas lebih kecil tidak menghemat kuota,
+     * hanya membuat permintaan mengantre saat sinyal jelek.
+     */
     val okHttpMaxRequests: Int
         get() = when {
-            effectiveDataSaverEnabled -> 36
+            effectiveDataSaverEnabled -> 64
             isUnliActive -> 160
             isOverdriveAudioOn || isOverdriveSearchOn -> 128
             isEnabled -> 96
@@ -267,7 +270,7 @@ object MupaHyperEngineConfig {
 
     val okHttpMaxPerHost: Int
         get() = when {
-            effectiveDataSaverEnabled -> 6
+            effectiveDataSaverEnabled -> 12
             isUnliActive -> 32
             isOverdriveAudioOn || isOverdriveSearchOn -> 24
             isEnabled -> 20

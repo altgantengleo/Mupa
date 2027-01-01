@@ -18,6 +18,7 @@ Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi ya
 ### Diperbaiki
 - Unduhan yang gagal karena jaringan buruk bisa dilanjutkan dari daftar Unduhan setelah internet pulih, mulai dari bagian yang terputus.
 - Riwayat putar menyimpan panjang lagu yang benar. Sebelumnya lama mendengarkan terpakai sebagai panjang lagu, sehingga lagu yang benar bisa ditolak saat diputar atau diunduh.
+- Lagu yang diputar punya jalur koneksi sendiri, jadi tidak lagi mengantre di belakang Beranda saat sinyal jelek.
 - MupaEngine: batas koneksi langsung menyesuaikan saat mode atau jaringan berganti, dan Optimalkan Koneksi benar-benar mengatur ulang sumber lagu.
 
 ## 8.7.0 (2027-01-01)

@@ -85,8 +85,14 @@ class InnerTubeProvider(
     // Cooldown sementara untuk profil yang baru saja stall/403 agar retry langsung berpindah ke klien/edge CDN lain
     private val demotedProfilesUntilMs = ConcurrentHashMap<String, Long>()
 
+    // Jalur sendiri untuk lagu yang mau diputar. Saat sinyal jelek, permintaan Beranda yang menggantung memenuhi
+    // jatah koneksi per server, dan tanpa ini tombol Putar ikut mengantre di belakangnya.
+    private val playbackClient: OkHttpClient by lazy {
+        httpClient.newBuilder().dispatcher(okhttp3.Dispatcher().apply { maxRequestsPerHost = 16 }).build()
+    }
+
     private val playerFastClient: OkHttpClient by lazy {
-        httpClient.newBuilder()
+        playbackClient.newBuilder()
             .connectTimeout(3_500L, TimeUnit.MILLISECONDS)
             .readTimeout(4_500L, TimeUnit.MILLISECONDS)
             .writeTimeout(4_000L, TimeUnit.MILLISECONDS)
@@ -96,7 +102,7 @@ class InnerTubeProvider(
     }
 
     private val probeFastClient: OkHttpClient by lazy {
-        httpClient.newBuilder()
+        playbackClient.newBuilder()
             .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
             .connectTimeout(2_500L, TimeUnit.MILLISECONDS)
             .readTimeout(3_000L, TimeUnit.MILLISECONDS)
@@ -628,7 +634,7 @@ class InnerTubeProvider(
             put("query", cleanedQuery)
             put("params", SONGS_FILTER_PARAMS)
         }
-        return postInnerTube(InnerTubeProfiles.WEB_REMIX, "search", withFilter.toString(), reqCount = reqCount)
+        return postInnerTube(InnerTubeProfiles.WEB_REMIX, "search", withFilter.toString(), reqCount = reqCount, forPlayback = reqCount != null)
             .fold(
                 onSuccess = { Result.success(InnerTubeParser.parseSearchTracks(it, limit).getOrDefault(emptyList())) },
                 onFailure = { Result.failure(it) },
@@ -649,7 +655,7 @@ class InnerTubeProvider(
             put("context", InnerTubeProfiles.WEB_REMIX.buildContextJson())
             put("query", cleanedQuery)
         }
-        return postInnerTube(InnerTubeProfiles.WEB_REMIX, "search", plainBody.toString(), reqCount = reqCount)
+        return postInnerTube(InnerTubeProfiles.WEB_REMIX, "search", plainBody.toString(), reqCount = reqCount, forPlayback = reqCount != null)
             .fold(
                 onSuccess = { Result.success(InnerTubeParser.parseSearchTracks(it, limit).getOrDefault(emptyList())) },
                 onFailure = { Result.failure(it) },
@@ -1445,6 +1451,7 @@ class InnerTubeProvider(
         jsonBody: String,
         visitorData: String? = null,
         reqCount: AtomicInteger? = null,
+        forPlayback: Boolean = false,
     ): Result<String> {
         reqCount?.incrementAndGet()
         val url = "${profile.apiOrigin}/youtubei/v1/$endpoint?prettyPrint=false"
@@ -1488,7 +1495,11 @@ class InnerTubeProvider(
         }
 
         return try {
-            val activeClient = if (endpoint == "player" || endpoint == "visitor_id") playerFastClient else httpClient
+            val activeClient = when {
+                endpoint == "player" || endpoint == "visitor_id" -> playerFastClient
+                forPlayback -> playbackClient
+                else -> httpClient
+            }
             activeClient.newCall(reqBuilder.build()).awaitResponse().use { response ->
                 val text = response.body?.string().orEmpty()
                 when (response.code) {
