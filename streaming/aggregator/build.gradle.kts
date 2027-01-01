@@ -13,6 +13,8 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
 
+    testImplementation(testFixtures(project(":streaming:api")))
+    testImplementation(project(":streaming:innertube"))
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
 }

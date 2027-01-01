@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    `java-test-fixtures`
 }
 
 kotlin {
@@ -11,6 +12,8 @@ dependencies {
     api(project(":core:domain"))
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.okhttp)
+
+    testFixturesImplementation(libs.okhttp)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

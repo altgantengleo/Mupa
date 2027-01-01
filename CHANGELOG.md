@@ -3,6 +3,14 @@
 Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi yang belum ada di
 [GitHub Releases](https://github.com/altgantengleo/Mupa/releases) ditandai "belum dirilis".
 
+## 8.9.0 (belum dirilis)
+
+### Diperbaiki
+- Lagu tetap ketemu di sinyal lambat. Sebelumnya pencarian dibatalkan sesaat sebelum selesai lalu diulang dari nol, sehingga lagu terus memuat.
+
+### Pengembang
+- Tes sinyal jelek: pencarian, pemutaran, dan unduhan diuji lewat server lokal yang bisa lambat, putus, diam, atau berpindah jaringan (`BadSignalServer`).
+
 ## 8.8.0 (belum dirilis)
 
 ### Baru

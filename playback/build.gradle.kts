@@ -48,6 +48,7 @@ dependencies {
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
 
+    testImplementation(testFixtures(project(":streaming:api")))
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
 }

@@ -20,6 +20,10 @@ import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.monotonicMillis
 import com.xeno.mupa.streaming.api.remainingBudgetMs
 import com.xeno.mupa.streaming.api.runSuspendCatching
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -45,6 +49,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 import kotlin.math.abs
 
@@ -91,12 +96,27 @@ class InnerTubeProvider(
         httpClient.newBuilder().dispatcher(okhttp3.Dispatcher().apply { maxRequestsPerHost = 16 }).build()
     }
 
+    /**
+     * Naik saat satu langkah kehabisan waktu, kembali normal begitu server menjawab cepat. Tanpa ini sinyal lambat
+     * membuat setiap langkah dibatalkan sesaat sebelum selesai lalu diulang dari nol, dan lagu tidak pernah mulai.
+     */
+    @Volatile
+    private var stepPatience: Int = 1
+
+    private fun stepBudget(baseMs: Long): Long = baseMs * stepPatience
+
+    private class FoundCandidates(val tracks: List<Pair<Track, Float>>, val untilMs: Long)
+
+    /** Hasil pencarian terakhir, supaya percobaan berikutnya melanjutkan dan tidak mencari lagi. */
+    private val foundCandidates = ConcurrentHashMap<String, FoundCandidates>()
+
     private val playerFastClient: OkHttpClient by lazy {
         playbackClient.newBuilder()
-            .connectTimeout(3_500L, TimeUnit.MILLISECONDS)
-            .readTimeout(4_500L, TimeUnit.MILLISECONDS)
-            .writeTimeout(4_000L, TimeUnit.MILLISECONDS)
-            .callTimeout(5_500L, TimeUnit.MILLISECONDS)
+            // Batas per langkah diatur stepBudget; angka di sini hanya pengaman untuk sinyal lambat.
+            .connectTimeout(6L, TimeUnit.SECONDS)
+            .readTimeout(7L, TimeUnit.SECONDS)
+            .writeTimeout(7L, TimeUnit.SECONDS)
+            .callTimeout(8L, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
             .build()
     }
@@ -104,9 +124,9 @@ class InnerTubeProvider(
     private val probeFastClient: OkHttpClient by lazy {
         playbackClient.newBuilder()
             .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
-            .connectTimeout(2_500L, TimeUnit.MILLISECONDS)
-            .readTimeout(3_000L, TimeUnit.MILLISECONDS)
-            .callTimeout(3_500L, TimeUnit.MILLISECONDS)
+            .connectTimeout(6L, TimeUnit.SECONDS)
+            .readTimeout(6L, TimeUnit.SECONDS)
+            .callTimeout(7L, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
             .build()
     }
@@ -827,50 +847,69 @@ class InnerTubeProvider(
         }
 
         val rankedCandidates = ArrayList<Pair<Track, Float>>(MAX_SEARCH_CANDIDATES)
-        val fastResult = withTimeoutOrNull(minOf(SEARCH_FAST_TIMEOUT_MS, remSearch1)) {
-            searchSongsFast(primaryQuery, limit = 8, reqCount = reqCount)
-        }
-        val fastErr = fastResult?.exceptionOrNull()
-        // Pencarian yang gagal koneksi bukan berarti lagunya tidak ada.
-        var searchFailure: Throwable? = if (fastResult == null) StreamingError.Network("Pencarian YouTube Music timeout") else fastErr
-        if (fastErr is StreamingError.RateLimited) {
-            emitBench(null, 0L, "rate_limited")
-            return@withContext Result.failure(fastErr)
-        }
-        val fastList = fastResult?.getOrDefault(emptyList()).orEmpty()
-        pickRankedStrictMatchesScored(request, fastList, maxCandidates = MAX_SEARCH_CANDIDATES).forEach {
-            rankedCandidates.add(it)
-        }
-        if (rankedCandidates.isEmpty() && fastList.isNotEmpty()) {
-            pickCrossScriptFallbackMatches(request, fastList, maxCandidates = MAX_SEARCH_CANDIDATES).forEach {
-                rankedCandidates.add(it to 0.72f)
-            }
-        }
-
-        // Fallback maks 1 broad search HANYA bila 0 strict/cross-script match dan sisa budget > 4.000 ms
-        val remSearch2 = remainingMs(deadlineMs)
-        if (rankedCandidates.isEmpty() && remSearch2 > BROAD_FALLBACK_MIN_REMAINING_MS) {
-            val broadResult = withTimeoutOrNull(minOf(SEARCH_FAST_TIMEOUT_MS, remSearch2)) {
-                searchBroadFast(primaryQuery, limit = 8, reqCount = reqCount)
-            }
-            val broadErr = broadResult?.exceptionOrNull()
-            searchFailure = if (broadResult == null) StreamingError.Network("Pencarian YouTube Music timeout") else broadErr
-            if (broadErr is StreamingError.RateLimited) {
-                emitBench(null, 0L, "rate_limited")
-                return@withContext Result.failure(broadErr)
-            }
-            val broadList = broadResult?.getOrDefault(emptyList()).orEmpty()
-            pickRankedStrictMatchesScored(request, broadList, maxCandidates = MAX_SEARCH_CANDIDATES).forEach {
-                rankedCandidates.add(it)
-            }
-            if (rankedCandidates.isEmpty() && broadList.isNotEmpty()) {
-                pickCrossScriptFallbackMatches(request, broadList, maxCandidates = MAX_SEARCH_CANDIDATES).forEach {
-                    rankedCandidates.add(it to 0.72f)
+        var searchFailure: Throwable? = null
+        val candidatesKey = "${request.trackId}|$primaryQuery|${request.durationMs}"
+        val remembered = foundCandidates[candidatesKey]?.takeIf { it.untilMs > monotonicClockMs() }
+        if (remembered != null) rankedCandidates.addAll(remembered.tracks)
+        if (remembered == null) {
+            val searchJob = SupervisorJob(coroutineContext[Job])
+            val searchScope = CoroutineScope(coroutineContext + searchJob)
+            try {
+                val fastSearch = searchScope.async { searchSongsFast(primaryQuery, limit = 8, reqCount = reqCount) }
+                val fastResult = withTimeoutOrNull(minOf(SEARCH_FAST_TIMEOUT_MS, remSearch1)) { fastSearch.await() }
+                val fastErr = fastResult?.exceptionOrNull()
+                // Pencarian yang gagal koneksi bukan berarti lagunya tidak ada.
+                searchFailure = if (fastResult == null) StreamingError.Network("Pencarian YouTube Music timeout") else fastErr
+                if (fastErr is StreamingError.RateLimited) {
+                    emitBench(null, 0L, "rate_limited")
+                    return@withContext Result.failure(fastErr)
                 }
+                val fastList = fastResult?.getOrDefault(emptyList()).orEmpty()
+                pickRankedStrictMatchesScored(request, fastList, maxCandidates = MAX_SEARCH_CANDIDATES).forEach {
+                    rankedCandidates.add(it)
+                }
+                if (rankedCandidates.isEmpty() && fastList.isNotEmpty()) {
+                    pickCrossScriptFallbackMatches(request, fastList, maxCandidates = MAX_SEARCH_CANDIDATES).forEach {
+                        rankedCandidates.add(it to 0.72f)
+                    }
+                }
+
+                // Fallback maks 1 broad search HANYA bila 0 strict/cross-script match dan sisa budget > 4.000 ms
+                val remSearch2 = remainingMs(deadlineMs)
+                if (rankedCandidates.isEmpty() && remSearch2 > BROAD_FALLBACK_MIN_REMAINING_MS) {
+                    val broadSearch = searchScope.async { searchBroadFast(primaryQuery, limit = 8, reqCount = reqCount) }
+                    // Pencarian pertama yang belum dijawab tetap ditunggu: di sinyal lambat jawabannya sering hampir tiba.
+                    val broadResult = if (fastResult == null) {
+                        withTimeoutOrNull(minOf(SEARCH_SLOW_TIMEOUT_MS, remSearch2)) { firstSuccess(fastSearch, broadSearch) }
+                    } else {
+                        withTimeoutOrNull(minOf(SEARCH_FAST_TIMEOUT_MS, remSearch2)) { broadSearch.await() }
+                    }
+                    val broadErr = broadResult?.exceptionOrNull()
+                    searchFailure = if (broadResult == null) StreamingError.Network("Pencarian YouTube Music timeout") else broadErr
+                    if (broadErr is StreamingError.RateLimited) {
+                        emitBench(null, 0L, "rate_limited")
+                        return@withContext Result.failure(broadErr)
+                    }
+                    val broadList = broadResult?.getOrDefault(emptyList()).orEmpty()
+                    pickRankedStrictMatchesScored(request, broadList, maxCandidates = MAX_SEARCH_CANDIDATES).forEach {
+                        rankedCandidates.add(it)
+                    }
+                    if (rankedCandidates.isEmpty() && broadList.isNotEmpty()) {
+                        pickCrossScriptFallbackMatches(request, broadList, maxCandidates = MAX_SEARCH_CANDIDATES).forEach {
+                            rankedCandidates.add(it to 0.72f)
+                        }
+                    }
+                }
+            } finally {
+                searchJob.cancel()
             }
         }
 
         val topCandidates = rankedCandidates.distinctBy { it.first.id }.take(MAX_SEARCH_CANDIDATES)
+        if (remembered == null && topCandidates.isNotEmpty()) {
+            if (foundCandidates.size >= MAX_REMEMBERED_SEARCHES) foundCandidates.clear()
+            foundCandidates[candidatesKey] = FoundCandidates(topCandidates, monotonicClockMs() + REMEMBER_SEARCH_MS)
+        }
         if (topCandidates.isEmpty()) {
             searchFailure?.let {
                 emitBench(null, 0L, "search_failed")
@@ -911,6 +950,8 @@ class InnerTubeProvider(
             if (err != null) lastError = err
         }
 
+        // Hanya gangguan jaringan yang layak dilanjutkan dengan kandidat yang sama.
+        if (lastError !is StreamingError.Network) foundCandidates.remove(candidatesKey)
         emitBench(null, 0L, "failed")
         Result.failure(lastError)
     }
@@ -954,7 +995,7 @@ class InnerTubeProvider(
 
         // A. Jika preferredStreamProfileId aktif & tidak demoted, coba 1x lebih dulu (min(3000ms, remainingMs))
         if (preferredProfile != null) {
-            val prefBudget = minOf(PREFERRED_PROFILE_TIMEOUT_MS, remainingMs(deadlineMs))
+            val prefBudget = minOf(stepBudget(PREFERRED_PROFILE_TIMEOUT_MS), remainingMs(deadlineMs))
             if (prefBudget > MIN_STEP_BUDGET_MS) {
                 when (
                     val res = attemptProfile(
@@ -991,7 +1032,7 @@ class InnerTubeProvider(
         val remainingPairs = nonDemoted.filterNot { it.id == preferredProfile?.id }.chunked(2)
         for (raceProfiles in remainingPairs) {
             if (unplayableFamilies.size >= 2) break
-            val raceBudget = minOf(PROFILE_RACE_TIMEOUT_MS, remainingMs(deadlineMs))
+            val raceBudget = minOf(stepBudget(PROFILE_RACE_TIMEOUT_MS), remainingMs(deadlineMs))
             if (raceBudget <= MIN_STEP_BUDGET_MS) break
 
             if (raceProfiles.size == 1) {
@@ -1023,6 +1064,7 @@ class InnerTubeProvider(
                 }
             } else {
                 val pairUnplayable = arrayOf(false, false)
+                val raceStartedMs = monotonicClockMs()
                 val raceResult = raceTwoWithGrace(
                     graceMs = PROFILE_RACE_GRACE_MS,
                     budgetMs = raceBudget,
@@ -1061,6 +1103,7 @@ class InnerTubeProvider(
                 if (winner != null) {
                     return Result.success(winner)
                 }
+                if (monotonicClockMs() - raceStartedMs >= raceBudget - 50L) stepPatience = SLOW_SIGNAL_PATIENCE
 
                 if (pairUnplayable[0]) unplayableFamilies.add(clientFamily(raceProfiles[0]))
                 if (pairUnplayable[1]) unplayableFamilies.add(clientFamily(raceProfiles[1]))
@@ -1089,7 +1132,7 @@ class InnerTubeProvider(
         if (demotedFallback.isNotEmpty()) {
             for (fallbackProfile in demotedFallback) {
                 if (unplayableFamilies.size >= 2 && !isKnownPlayable()) break
-                val fbBudget = minOf(PREFERRED_PROFILE_TIMEOUT_MS, remainingMs(deadlineMs))
+                val fbBudget = minOf(stepBudget(PREFERRED_PROFILE_TIMEOUT_MS), remainingMs(deadlineMs))
                 if (fbBudget <= MIN_STEP_BUDGET_MS) break
                 if (fallbackProfile.ownVisitorId) visitorCache.remove(visitorCacheKey(fallbackProfile))
                 when (
@@ -1183,6 +1226,7 @@ class InnerTubeProvider(
         reqCount: AtomicInteger,
         cappedOutcome: AtomicReference<SingleVideoOutcome?>,
     ): ProfileAttemptResult {
+        val startedMs = monotonicClockMs()
         val result = withTimeoutOrNull(timeoutMs) {
             val visitorData = if (!profile.isNativeApp && !InnerTubeAuthConfig.visitorData.isNullOrBlank()) {
                 InnerTubeAuthConfig.visitorData
@@ -1244,6 +1288,7 @@ class InnerTubeProvider(
                 }
                 when (probeResult) {
                     StreamProbeResult.PLAYABLE -> {
+                        if (monotonicClockMs() - startedMs <= QUICK_ANSWER_MS) stepPatience = 1
                         preferredStreamProfileId = profile.id
                         provenProfileEpochs[profile.id] = currentEpoch
                         if (probeOffset > 0L) uncappedProfileEpochs[profile.id] = currentEpoch
@@ -1294,6 +1339,11 @@ class InnerTubeProvider(
                 isUnplayable = (err is StreamingError.Unavailable || err is StreamingError.GeoBlocked),
             )
         }
+        if (result == null) {
+            stepPatience = SLOW_SIGNAL_PATIENCE
+            // Klien yang macet tidak boleh menghabiskan waktu sendirian lagi; berikutnya ia dipasangkan dengan klien lain.
+            if (preferredStreamProfileId == profile.id) preferredStreamProfileId = null
+        }
         return result ?: ProfileAttemptResult.Failed(
             error = StreamingError.Network("Timeout profil ${profile.id} (${timeoutMs}ms)"),
             isUnplayable = false,
@@ -1317,6 +1367,7 @@ class InnerTubeProvider(
 
     /** Dipanggil saat handover jaringan (Wi-Fi <-> 5G / IP baru) agar demosi profil dari IP lama langsung bersih. */
     fun onNetworkHandover() {
+        stepPatience = 1
         demotedProfilesUntilMs.clear()
         provenProfileEpochs.clear()
         uncappedProfileEpochs.clear()
@@ -1547,6 +1598,21 @@ class InnerTubeProvider(
         private const val PREFERRED_PROFILE_TIMEOUT_MS: Long = 3_000L
         private const val PROFILE_RACE_TIMEOUT_MS: Long = 3_500L
         private const val SEARCH_FAST_TIMEOUT_MS: Long = 3_500L
+        private const val SEARCH_SLOW_TIMEOUT_MS: Long = 5_000L
+        private const val SLOW_SIGNAL_PATIENCE = 3
+        private const val QUICK_ANSWER_MS: Long = 1_500L
+        private const val MAX_REMEMBERED_SEARCHES = 64
+        private const val REMEMBER_SEARCH_MS: Long = 600_000L
+
+        /** Jawaban sukses pertama; kegagalan hanya dikembalikan bila keduanya gagal. */
+        private suspend fun <T> firstSuccess(a: Deferred<Result<T>>, b: Deferred<Result<T>>): Result<T> {
+            val (first, other) = select {
+                a.onAwait { it to b }
+                b.onAwait { it to a }
+            }
+            return if (first.isSuccess) first else other.await()
+        }
+
         private const val BROAD_FALLBACK_MIN_REMAINING_MS: Long = 4_000L
         private const val MIN_NEWPIPE_BUDGET_MS: Long = 2_000L
         private const val MIN_STEP_BUDGET_MS: Long = 200L
