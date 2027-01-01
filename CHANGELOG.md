@@ -3,7 +3,7 @@
 Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi yang belum ada di
 [GitHub Releases](https://github.com/altgantengleo/Mupa/releases) ditandai "belum dirilis".
 
-## 8.7.0 (belum dirilis)
+## 8.7.0 (2027-01-01)
 
 ### Berubah
 - Geser sampul di Beranda mengikuti jari sampai selesai, tanpa loncatan. Judul, warna, dan batas kedua sampul ikut bergerak.
@@ -14,7 +14,7 @@ Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi ya
 - Ganti sumber lirik lebih halus, dan lirik langsung terbuka di baris yang sedang dinyanyikan.
 - Kartu Lirik: tema, baris yang dipilih, dan pratinjaunya berganti halus.
 
-## 8.6.0 (belum dirilis)
+## 8.6.0 (terbit bersama 8.7.0)
 
 ### Baru
 - Mix Kita: dua orang saling memindai kode QR dan mendapat satu mix yang sama, dengan angka kecocokan. Tanpa akun dan tanpa server.
@@ -24,7 +24,7 @@ Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi ya
 - Hari Ini, Dulu: kartu kenangan di Beranda yang membuka Jurnal Musik.
 - Pintasan di ikon aplikasi, dan layar tetap menyala saat lirik terbuka.
 - Android Auto: buka mix, favorit, playlist, dan unduhan dari layar mobil, atau minta lagu lewat suara.
-- Scrobble ke Last.fm, termasuk lagu yang didengar tanpa internet.
+- Scrobble ke Last.fm, termasuk lagu yang didengar tanpa internet. Menunya baru tampil di build yang memakai kunci Last.fm; APK resmi 8.7.0 belum.
 
 ### Berubah
 - Genre diambil dari katalog dan bisa dikoreksi sendiri. Lagu yang belum dikenal tidak lagi dihitung sebagai Pop.
@@ -37,7 +37,7 @@ Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi ya
 - Ikon putar dan jeda berganti halus dan langsung bereaksi saat ditekan.
 - Lagu yang tidak ditemukan sumbernya dilewati otomatis, paling banyak tiga kali berturut-turut.
 
-## 8.5.0 (belum dirilis)
+## 8.5.0 (terbit bersama 8.7.0)
 - Kilas Balik dan Jurnal Musik baru, bisa dibagikan sebagai video.
 - Antrean unduhan bertahan saat aplikasi ditutup, dengan aturan untuk data seluler.
 - Audio Lab mendapat grafik EQ dan spektrum baru.
