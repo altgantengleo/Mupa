@@ -290,7 +290,6 @@ class DataStorePreferencesRepository @Inject constructor(
         audioPrefetch: Boolean,
         zeroCrossfade: Boolean,
         searchBoost: Boolean,
-        @Suppress("UNUSED_PARAMETER") networkLock: Boolean,
     ) {
         dataStore.edit { prefs ->
             prefs[KEY_OD_AUDIO_PREFETCH] = audioPrefetch

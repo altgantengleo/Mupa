@@ -1,6 +1,7 @@
 package com.xeno.mupa
 
 import com.xeno.mupa.data.offline.AudioFileDownloader
+import com.xeno.mupa.streaming.api.MupaHttpLanes
 import com.xeno.mupa.streaming.api.runSuspendCatching
 import com.xeno.mupa.testing.BadSignalServer
 import kotlinx.coroutines.Dispatchers
@@ -13,18 +14,13 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
-import java.util.concurrent.TimeUnit
 
 /** Mengunduh lewat sinyal jelek dengan pengunduh yang asli. */
 class BadSignalDownloadTest {
     private val audio = ByteArray(2_500_000) { (it * 31 + it / 977).toByte() }
     private val server = BadSignalServer { BadSignalServer.audio(audio, it) }
     private val target = File.createTempFile("unduh", ".part")
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .addInterceptor(server.route())
-        .build()
+    private val client = MupaHttpLanes.downloads(OkHttpClient()).addInterceptor(server.route()).build()
 
     @After
     fun tearDown() {

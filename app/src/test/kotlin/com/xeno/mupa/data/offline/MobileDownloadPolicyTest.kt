@@ -45,7 +45,7 @@ class MobileDownloadPolicyTest {
     @Test
     fun switchingFromWifiToMobile_stopsTheBulkQueue_andWifiContinuesIt() {
         val queue = OfflineDownloadQueue(File(dir.root, "q.json"), CoroutineScope(Dispatchers.Unconfined))
-        (1..3).forEach { queue.add(song(it), showFeedback = false, needsUnmetered = true) }
+        (1..3).forEach { queue.add(song(it), needsUnmetered = true) }
         val current = queue.takeNext(UNMETERED)!!
         assertFalse(queue.currentMustWait(UNMETERED))
         assertTrue(queue.currentMustWait(METERED))
@@ -58,7 +58,7 @@ class MobileDownloadPolicyTest {
     @Test
     fun allowingMobileData_doesNotUnpauseAQueueTheUserPaused() {
         val queue = OfflineDownloadQueue(File(dir.root, "q.json"), CoroutineScope(Dispatchers.Unconfined))
-        queue.add(song(1), showFeedback = false, needsUnmetered = true)
+        queue.add(song(1), needsUnmetered = true)
         queue.pause()
         queue.allowMetered()
         assertTrue(queue.paused.value)

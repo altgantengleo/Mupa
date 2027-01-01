@@ -43,9 +43,11 @@ import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.aggregator.ProviderRegistry
+import com.xeno.mupa.streaming.api.MupaHttpLanes
 import com.xeno.mupa.streaming.api.MupaStreamingDiagnostics
 import com.xeno.mupa.streaming.api.StreamLookupRequest
 import com.xeno.mupa.streaming.api.VerifiedStreamIdStore
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,7 +63,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 /**
@@ -244,7 +245,7 @@ class MupaPlaybackService : MediaLibraryService() {
     ) {
         val qualityTag = currentStreamQualityTag()
         serviceScope.launch {
-            val pick = runCatching {
+            val pick = runSuspendCatching {
                 upcoming.indexOfFirst { isOnDevice(it, qualityTag) }.takeIf { it >= 0 }?.let { MupaOutageFallback.Pick.Upcoming(it) }
                     ?: MupaMediaSessionBridge.pickOfflineBackup
                         ?.invoke(current, upcoming.mapTo(hashSetOf(current.mediaId)) { it.mediaId })
@@ -1240,20 +1241,6 @@ class MupaPlaybackService : MediaLibraryService() {
 
         val loadControl = MupaAdaptiveLoadControl()
 
-        // V8.2 Single Clean Streaming OkHttp: HTTP/2 + HTTP/1.1, stateless IPv4-first DNS,
-        // retryOnConnectionFailure(false), Content-Type integrity guard, 0-overhead debug EventListener.
-        val streamingDispatcher = okhttp3.Dispatcher().apply {
-            maxRequests = 16
-            maxRequestsPerHost = 8
-        }
-        val statelessIpv4Dns = object : okhttp3.Dns {
-            override fun lookup(hostname: String): List<java.net.InetAddress> {
-                val all = okhttp3.Dns.SYSTEM.lookup(hostname)
-                val v4 = all.filterIsInstance<java.net.Inet4Address>()
-                val v6 = all.filter { it !is java.net.Inet4Address }
-                return if (v4.isNotEmpty() && v6.isNotEmpty()) v4 + v6 else all
-            }
-        }
         val netBenchEventListenerFactory = EventListener.Factory { _ ->
             if (MupaStreamingDiagnostics.onNetBenchEvent == null) {
                 EventListener.NONE
@@ -1291,16 +1278,7 @@ class MupaPlaybackService : MediaLibraryService() {
             }
             resp
         }
-        val streamingOkHttp = OkHttpClient.Builder()
-            .dispatcher(streamingDispatcher)
-            .dns(statelessIpv4Dns)
-            .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .writeTimeout(8, TimeUnit.SECONDS)
-            .callTimeout(0, TimeUnit.SECONDS)
-            .connectionPool(okhttp3.ConnectionPool(10, 45, TimeUnit.SECONDS))
-            .retryOnConnectionFailure(false)
+        val streamingOkHttp = MupaHttpLanes.player()
             .eventListenerFactory(netBenchEventListenerFactory)
             .addInterceptor(nonAudioContentGuard)
             .build()

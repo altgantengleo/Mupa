@@ -245,16 +245,6 @@ object MupaHyperEngineConfig {
             else -> 8
         }
 
-    /** Jeda hedging fallback provider streaming (v4.1.0: cegah fallback prematur menyalip InnerTube primer). */
-    val providerHedgeDelayMs: Long
-        get() = when {
-            effectiveDataSaverEnabled -> 4_200L
-            isUnliActive -> 3_400L
-            isOverdriveSearchOn -> 3_600L
-            isEnabled -> 3_800L
-            else -> 4_000L
-        }
-
     /**
      * Batas koneksi OkHttp Dispatcher. Mode hemat memakai batas biasa: batas lebih kecil tidak menghemat kuota,
      * hanya membuat permintaan mengantre saat sinyal jelek.

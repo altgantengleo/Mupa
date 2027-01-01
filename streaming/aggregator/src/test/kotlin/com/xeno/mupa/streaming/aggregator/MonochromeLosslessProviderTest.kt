@@ -101,7 +101,7 @@ class MonochromeLosslessProviderTest {
                 return Result.success(ResolvedStream(url = "https://yt.example/stream.m4a", mimeType = "audio/mp4"))
             }
         }
-        val registry = ProviderRegistry(listOf(fakeMonochrome, fakeInnerTube), hedgeDelayMs = 0L)
+        val registry = ProviderRegistry(listOf(fakeMonochrome, fakeInnerTube))
         val req = StreamLookupRequest("abc12345678", "Jatuh Suka", "Tulus", 236_000L)
 
         // OFF -> 0 calls to monochrome

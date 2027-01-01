@@ -83,7 +83,7 @@ class V4SearchDedupAndLyricPinTest {
                 }
             }
         }
-        val registry = ProviderRegistry(providers = listOf(primary), hedgeDelayMs = 0L)
+        val registry = ProviderRegistry(providers = listOf(primary))
         repeat(5) {
             registry.resolve(StreamLookupRequest("missing", "Missing Song", "Artist"))
         }

@@ -98,7 +98,7 @@ fun MupaNavHost(
     onUnlockSecretFlagship: (String) -> Boolean = { false },
     onSecretFlagshipActiveChange: (Boolean) -> Unit = {},
     onRemoveSecretFlagship: () -> Unit = {},
-    onOverdriveFlagsChange: (Boolean, Boolean, Boolean, Boolean) -> Unit = { _, _, _, _ -> },
+    onOverdriveFlagsChange: (Boolean, Boolean, Boolean) -> Unit = { _, _, _ -> },
     onOptimizeHyperEngineNow: () -> Unit = {},
     homeScrollToTopSignal: Int = 0,
     searchScrollToTopSignal: Int = 0,

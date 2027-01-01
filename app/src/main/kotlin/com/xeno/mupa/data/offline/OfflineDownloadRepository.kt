@@ -5,6 +5,7 @@ import android.content.Context
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.streaming.api.MupaHttpLanes
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
 import com.xeno.mupa.data.local.LocalLibraryRepository
@@ -43,15 +44,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import okhttp3.ConnectionPool
-import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
-import okhttp3.Protocol
 import okhttp3.Request
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -87,8 +84,7 @@ private data class OfflineTrackRecord(
 
 /**
  * Pengelola Unduhan Offline Turbo Mupa V5.0:
- * - Pool HTTP/1.1 terisolasi (maxRequests=32, maxRequestsPerHost=16) -> bebas HTTP/2 head-of-line stall
- *   & +64% lebih cepat di googlevideo.com; hingga 4 lagu diunduh serentak!
+ * - Jalur HTTP/1.1 sendiri ([MupaHttpLanes.downloads]), satu lagu sekaligus dengan beberapa potongan paralel.
  * - 0ms `clen` URL probe + worker pool 4-thread potongan Range 1 MB anti-throttle YouTube CDN.
  * - Auto-unduh lirik sinkron (Word-Sync/Line-Sync) secara paralel ke [OfflineLyricsStore] permanen
  *   tanpa memperlambat unduhan audio + tombol backfill lirik untuk lagu unduhan/folder lama.
@@ -121,23 +117,7 @@ class OfflineDownloadRepository @Inject constructor(
     private var currentActiveTrackJob: Job? = null
 
     /** Pool HTTP/1.1 terisolasi khusus unduhan Hyper-Sequential 1-per-1 (100% bandwidth ke 1 lagu). */
-    private val downloadHttpClient: OkHttpClient by lazy {
-        val dlDispatcher = Dispatcher().apply {
-            maxRequests = 16
-            maxRequestsPerHost = 10
-        }
-        okHttpClient.newBuilder()
-            .dispatcher(dlDispatcher)
-            .protocols(listOf(Protocol.HTTP_1_1))
-            .connectionPool(ConnectionPool(10, 45, TimeUnit.SECONDS))
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .writeTimeout(20, TimeUnit.SECONDS)
-            // Tanpa batas total: di sinyal lemah satu potongan wajar butuh > 35 detik. Yang macet dihentikan readTimeout.
-            .callTimeout(0, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
-            .build()
-    }
+    private val downloadHttpClient: OkHttpClient by lazy { MupaHttpLanes.downloads(okHttpClient).build() }
 
     private val fileDownloader = AudioFileDownloader { downloadHttpClient }
 
@@ -201,10 +181,6 @@ class OfflineDownloadRepository @Inject constructor(
 
     private val _totalBytes = MutableStateFlow(0L)
     val totalBytes: StateFlow<Long> = _totalBytes.asStateFlow()
-
-    /** Notifikasi sistem dimatikan: status unduhan cukup tampil di UI Pustaka (progres per lagu). */
-    @Suppress("UNUSED_PARAMETER")
-    private fun showToast(message: String) = Unit
 
     private fun refreshOnDeviceKeys() {
         _localImportTrackKeys.value = localTrackKeys
@@ -414,31 +390,26 @@ class OfflineDownloadRepository @Inject constructor(
         return null
     }
 
-    fun downloadTrack(track: Track, showFeedback: Boolean = true): DownloadStartResult {
+    fun downloadTrack(track: Track): DownloadStartResult {
         if (track.sourceType == AudioSourceType.LOCAL) {
             return DownloadStartResult.UNSUPPORTED_LOCAL
         }
         if (isDownloaded(track.id)) {
             android.util.Log.i("MupaDownloadBench", "SKIP_ALREADY_DL \"${track.title}\"")
-            if (showFeedback) showToast("\"${track.title}\" sudah tersimpan offline")
             return DownloadStartResult.ALREADY_DOWNLOADED
         }
         if (isAlreadyInLocalImports(track)) {
             android.util.Log.i("MupaDownloadBench", "SKIP_LOCAL_IMPORT \"${track.title}\"")
-            if (showFeedback) showToast("\"${track.title}\" sudah ada di perangkat (Impor Lokal)")
             return DownloadStartResult.ALREADY_IN_LOCAL_IMPORTS
         }
         if (isAlreadyOnDevice(track)) {
             android.util.Log.i("MupaDownloadBench", "SKIP_ON_DEVICE \"${track.title}\"")
-            if (showFeedback) showToast("\"${track.title}\" sudah tersimpan offline")
             return DownloadStartResult.ALREADY_DOWNLOADED
         }
         if (_activeProgress.value.containsKey(track.id)) {
-            if (showFeedback) showToast("\"${track.title}\" sudah ada di antrean unduhan...")
             return DownloadStartResult.ALREADY_IN_PROGRESS
         }
 
-        if (showFeedback) showToast("Mengunduh \"${track.title}\"...")
         if (!askBeforeMobileData(listOf(track))) enqueue(listOf(track), MobileDownloadPolicy.choice.value)
         return DownloadStartResult.STARTED
     }
@@ -576,6 +547,7 @@ class OfflineDownloadRepository @Inject constructor(
                                     runCatching { tmpFile.delete() }
                                     throw err
                                 }
+                                android.util.Log.w("MupaDownloadBench", "ATTEMPT_FAILED #${attempt + 1} \"${track.title}\"", err)
                                 runCatching { tmpFile.delete() }
                                 if (err is StreamRefusedException) refusedAt = maxOf(err.offset, ANY_BYTE)
                                 val errMsg = err?.message.orEmpty()
@@ -621,7 +593,6 @@ class OfflineDownloadRepository @Inject constructor(
                                 publishAndPersistLocked()
                             }
                             trackOk = true
-                            if (nextItem.showFeedback) showToast("Tersimpan offline: ${track.title}")
                             if (eagerLyricsJob != null) {
                                 runSuspendCatching { withTimeoutOrNull(750L) { eagerLyricsJob.join() } }
                             } else {
@@ -637,7 +608,6 @@ class OfflineDownloadRepository @Inject constructor(
                             coverDeferred.cancel()
                             eagerLyricsJob?.cancel()
                             runCatching { tmpFile.delete() }
-                            if (nextItem.showFeedback) showToast("Gagal mengunduh \"${track.title}\" — cek koneksi")
                         }
                     } finally {
                         if (tmpFile.exists()) runCatching { tmpFile.delete() }
@@ -843,7 +813,7 @@ class OfflineDownloadRepository @Inject constructor(
     private fun enqueue(tracks: List<Track>, choice: MobileDownloadChoice) {
         val needsUnmetered =
             MobileDownloadPolicy.needsUnmetered(choice, tracks.size, MupaHyperEngineConfig.isDataSaverEnabled)
-        tracks.forEach { queue.add(it, showFeedback = tracks.size == 1, needsUnmetered = needsUnmetered) }
+        tracks.forEach { queue.add(it, needsUnmetered = needsUnmetered) }
         _activeProgress.update { progress -> tracks.associate { it.id to QUEUED_PROGRESS } + progress }
         publishActiveDownloads()
         startQueueIfPossible()
@@ -884,21 +854,14 @@ class OfflineDownloadRepository @Inject constructor(
     }
 
     fun deleteDownload(trackId: String) {
-        val deletedTitle: String? = synchronized(lock) {
-            val removed = recordsById.remove(trackId)
-            if (removed != null) {
+        synchronized(lock) {
+            recordsById.remove(trackId)?.let { removed ->
                 runCatching { File(removed.audioFilePath).delete() }
                 removed.localCoverPath?.let { runCatching { File(it).delete() } }
                 publishAndPersistLocked()
-                removed.title
-            } else {
-                null
             }
         }
         offlineLyricsStore.delete(trackId)
-        if (deletedTitle != null) {
-            showToast("Unduhan \"$deletedTitle\" dihapus")
-        }
     }
 
     fun clearAllDownloads() {
@@ -950,8 +913,7 @@ class OfflineDownloadRepository @Inject constructor(
     }
 
     private fun loadFromDisk() {
-        runCatching {
-            if (!indexFile.exists()) return
+        readOrKeepBroken(indexFile) {
             val parsed = json.decodeFromString<List<OfflineTrackRecord>>(indexFile.readText())
             synchronized(lock) {
                 recordsById.clear()
@@ -979,7 +941,7 @@ class OfflineDownloadRepository @Inject constructor(
                         indexFile.writeText(json.encodeToString(snapshot))
                         tmp.delete()
                     }
-                }
+                }.onFailure { android.util.Log.w("MupaDownloads", "Daftar unduhan gagal disimpan", it) }
             }
         }
     }

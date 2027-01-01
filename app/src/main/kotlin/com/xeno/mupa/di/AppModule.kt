@@ -13,7 +13,6 @@ import com.xeno.mupa.core.domain.ArtistRepository
 import com.xeno.mupa.core.domain.MusicSource
 import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
-import com.xeno.mupa.performance.MupaIpv4PreferredDns
 import com.xeno.mupa.data.local.db.LocalFolderDao
 import com.xeno.mupa.data.local.db.LocalTrackDao
 import com.xeno.mupa.data.local.db.LyricsCacheDao
@@ -41,17 +40,12 @@ import com.xeno.mupa.streaming.aggregator.providers.ItunesCatalogProvider
 import com.xeno.mupa.streaming.aggregator.providers.SpotifyCatalogProvider
 import com.xeno.mupa.streaming.aggregator.providers.MonochromeLosslessProvider
 import com.xeno.mupa.streaming.aggregator.providers.PipedInvidiousStreamProvider
+import com.xeno.mupa.streaming.api.MupaHttpLanes
 import com.xeno.mupa.streaming.api.StreamingLyricsProvider
 import com.xeno.mupa.streaming.api.StreamingRadioProvider
 import com.xeno.mupa.streaming.innertube.InnerTubeProvider
 import com.xeno.mupa.streaming.jiosaavn.JioSaavnProvider
-import okhttp3.ConnectionPool
-import okhttp3.Dispatcher
-import okhttp3.Dns
 import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import java.net.Inet4Address
-import java.net.InetAddress
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -59,7 +53,6 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import java.io.File
-import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 
 private val Context.mupaPreferencesDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -109,27 +102,11 @@ object AppInfrastructureModule {
 
     @Provides
     @Singleton
-    fun provideOkHttpClient(): OkHttpClient {
-        val flagship = MupaHyperEngineConfig.isEnabled
-        val dispatcher = Dispatcher().apply {
-            maxRequests = MupaHyperEngineConfig.okHttpMaxRequests
-            maxRequestsPerHost = MupaHyperEngineConfig.okHttpMaxPerHost
-        }
-        return OkHttpClient.Builder()
-            .dns(MupaIpv4PreferredDns)
-            .dispatcher(dispatcher)
-            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-            .connectTimeout(if (flagship) 4 else 6, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .writeTimeout(8, TimeUnit.SECONDS)
-            // v2.7 NetFix: keepAlive 45s (di bawah ambang NAT ISP 60s) -> 0 zombie HTTP/2 stall & 0 ping baterai!
-            .retryOnConnectionFailure(true)
-            .connectionPool(
-                if (flagship) ConnectionPool(24, 45, TimeUnit.SECONDS)
-                else ConnectionPool(12, 40, TimeUnit.SECONDS),
-            )
-            .build()
-    }
+    fun provideOkHttpClient(): OkHttpClient = MupaHttpLanes.app(
+        isFast = MupaHyperEngineConfig.isEnabled,
+        maxRequests = MupaHyperEngineConfig.okHttpMaxRequests,
+        maxPerHost = MupaHyperEngineConfig.okHttpMaxPerHost,
+    ).build()
 
     @Provides
     @Singleton
@@ -204,7 +181,6 @@ object AppInfrastructureModule {
             pipedInvidiousStreamProvider,
             jioSaavnProvider,
         ),
-        hedgeDelayMs = MupaHyperEngineConfig.providerHedgeDelayMs,
     )
 
     @Provides

@@ -1,5 +1,6 @@
 package com.xeno.mupa.data.offline
 
+import android.util.Log
 import com.xeno.mupa.core.model.Track
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,7 +31,6 @@ internal class OfflineDownloadQueue(
     /** Dibandingkan per objek: lagu yang dibatalkan lalu ditambah lagi adalah item yang berbeda. */
     class Item(
         val track: Track,
-        val showFeedback: Boolean = false,
         val deferCount: Int = 0,
         val needsUnmetered: Boolean = false,
     )
@@ -66,13 +66,11 @@ internal class OfflineDownloadQueue(
     val paused: StateFlow<Boolean> = _paused.asStateFlow()
 
     init {
-        runCatching {
-            if (file.exists()) {
-                val saved = json.decodeFromString<SavedQueue>(file.readText())
-                saved.waiting.distinctBy { it.id }.forEach { waiting.add(Item(it.toTrack(), needsUnmetered = true)) }
-                _failed.value = saved.failed.map { it.toTrack() }
-                _paused.value = saved.paused
-            }
+        readOrKeepBroken(file) {
+            val saved = json.decodeFromString<SavedQueue>(file.readText())
+            saved.waiting.distinctBy { it.id }.forEach { waiting.add(Item(it.toTrack(), needsUnmetered = true)) }
+            _failed.value = saved.failed.map { it.toTrack() }
+            _paused.value = saved.paused
         }
     }
 
@@ -85,9 +83,9 @@ internal class OfflineDownloadQueue(
 
     fun isCurrent(item: Item): Boolean = synchronized(lock) { current === item }
 
-    fun add(track: Track, showFeedback: Boolean, needsUnmetered: Boolean = false) = change {
+    fun add(track: Track, needsUnmetered: Boolean = false) = change {
         _failed.value = _failed.value.filterNot { it.id == track.id }
-        if (!isQueued(track.id)) waiting.addLast(Item(track, showFeedback, needsUnmetered = needsUnmetered))
+        if (!isQueued(track.id)) waiting.addLast(Item(track, needsUnmetered = needsUnmetered))
     }
 
     fun peekNext(network: DownloadNetwork): Item? = synchronized(lock) {
@@ -119,7 +117,7 @@ internal class OfflineDownloadQueue(
     fun moveToEnd(item: Item) = change {
         if (current === item) {
             current = null
-            waiting.addLast(Item(item.track, false, item.deferCount + 1, item.needsUnmetered))
+            waiting.addLast(Item(item.track, item.deferCount + 1, item.needsUnmetered))
         }
     }
 
@@ -154,7 +152,7 @@ internal class OfflineDownloadQueue(
     fun allowMetered() = change { allowMeteredLocked() }
 
     private fun allowMeteredLocked() {
-        val allowed = waiting.map { Item(it.track, it.showFeedback, it.deferCount) }
+        val allowed = waiting.map { Item(it.track, it.deferCount) }
         waiting.clear()
         waiting.addAll(allowed)
     }
@@ -188,7 +186,7 @@ internal class OfflineDownloadQueue(
                 file.writeText(text)
                 tmp.delete()
             }
-        }
+        }.onFailure { Log.w("MupaDownloads", "Antrean unduhan gagal disimpan", it) }
         Unit
     }
 
@@ -205,5 +203,14 @@ internal class OfflineDownloadQueue(
 
     private companion object {
         const val MAX_FAILED = 100
+    }
+}
+
+/** Berkas yang tidak terbaca disalin ke samping dulu; tanpa ini penyimpanan berikutnya menimpanya dan isinya hilang. */
+internal fun readOrKeepBroken(file: File, read: () -> Unit) {
+    if (!file.exists()) return
+    runCatching(read).onFailure { err ->
+        Log.w("MupaDownloads", "${file.name} tidak terbaca", err)
+        runCatching { file.copyTo(File(file.parentFile, "${file.name}.rusak"), overwrite = true) }
     }
 }

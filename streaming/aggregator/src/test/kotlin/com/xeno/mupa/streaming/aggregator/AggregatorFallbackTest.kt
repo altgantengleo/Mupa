@@ -45,7 +45,6 @@ class AggregatorFallbackTest {
 
         val registry = ProviderRegistry(
             providers = listOf(secondary, primary), // sengaja dibalik untuk uji sorting prioritas
-            baseRetryDelayMs = 1L,
         )
         val req = StreamLookupRequest("trk-1", "Evaluasi", "Hindia")
 

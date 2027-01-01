@@ -236,7 +236,7 @@ fun SettingsScreen(
     onUnlockSecretFlagship: (String) -> Boolean = { false },
     onSecretFlagshipActiveChange: (Boolean) -> Unit = {},
     onRemoveSecretFlagship: () -> Unit = {},
-    onOverdriveFlagsChange: (Boolean, Boolean, Boolean, Boolean) -> Unit = { _, _, _, _ -> },
+    onOverdriveFlagsChange: (Boolean, Boolean, Boolean) -> Unit = { _, _, _ -> },
     onOptimizeHyperEngineNow: () -> Unit = {},
     onClearAudioCache: () -> Unit,
     onImportLocalFolder: () -> Unit,

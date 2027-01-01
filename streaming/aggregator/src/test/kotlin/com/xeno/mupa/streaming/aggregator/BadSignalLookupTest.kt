@@ -1,5 +1,6 @@
 package com.xeno.mupa.streaming.aggregator
 
+import com.xeno.mupa.streaming.api.MupaHttpLanes
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.async
 import com.xeno.mupa.streaming.api.StreamLookupRequest
@@ -9,13 +10,10 @@ import com.xeno.mupa.testing.BadSignalServer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import okhttp3.ConnectionPool
-import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.util.concurrent.TimeUnit
 
 /** Mencari alamat lagu lewat sinyal jelek, dengan batas waktu yang sama seperti di aplikasi. */
 class BadSignalLookupTest {
@@ -30,11 +28,7 @@ class BadSignalLookupTest {
     }
 
     // Sama dengan AppModule.provideOkHttpClient.
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .writeTimeout(8, TimeUnit.SECONDS)
-        .connectionPool(ConnectionPool(24, 45, TimeUnit.SECONDS))
+    private val client = MupaHttpLanes.app(isFast = true, maxRequests = 64, maxPerHost = 12)
         .addInterceptor(youtube.route())
         .build()
     private val provider = InnerTubeProvider(client)

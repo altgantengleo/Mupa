@@ -2,6 +2,7 @@ package com.xeno.mupa.performance
 
 import com.xeno.mupa.streaming.aggregator.ProviderRegistry
 import com.xeno.mupa.streaming.api.AudioQualityPreference
+import com.xeno.mupa.streaming.api.MupaIpv4PreferredDns
 import com.xeno.mupa.streaming.api.StreamLookupRequest
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching

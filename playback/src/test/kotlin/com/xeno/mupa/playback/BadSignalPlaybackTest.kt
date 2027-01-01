@@ -4,8 +4,8 @@ import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import com.xeno.mupa.streaming.api.MupaHttpLanes
 import com.xeno.mupa.testing.BadSignalServer
-import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertTrue
@@ -15,7 +15,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /** Membaca audio lewat sinyal jelek dengan pembaca dan batas waktu yang dipakai pemutar. */
@@ -26,12 +25,7 @@ class BadSignalPlaybackTest {
     private val server = BadSignalServer { BadSignalServer.audio(audio, it) }
 
     // Sama dengan streamingOkHttp di MupaPlaybackService.
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(false)
-        .addInterceptor(server.route())
-        .build()
+    private val client = MupaHttpLanes.player().addInterceptor(server.route()).build()
     private val heard = ByteArrayOutputStream()
 
     @After

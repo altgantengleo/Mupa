@@ -29,24 +29,24 @@ class OfflineDownloadQueueTest {
     @Test
     fun killedInTheMiddleOf20_resumesTheRestInOrderWithoutDuplicates() {
         val queue = open()
-        (1..20).forEach { queue.add(song(it), showFeedback = true) }
+        (1..20).forEach { queue.add(song(it)) }
         repeat(7) { queue.finish(queue.takeNext(UNMETERED)!!) }
         assertEquals("s8", queue.takeNext(UNMETERED)!!.track.id) // mati saat lagu ke-8
 
         val reopened = open()
         assertEquals((8..20).map { "s$it" }, reopened.ids())
         assertEquals(8_000L, reopened.tracks().first().durationMs)
-        reopened.add(song(10), showFeedback = true)
+        reopened.add(song(10))
         assertEquals(13, reopened.ids().size)
     }
 
     @Test
     fun restoredQueue_waitsForWifi_butNewDownloadsStillRunOnMobileData() {
-        open().add(song(1), showFeedback = true)
+        open().add(song(1))
         val queue = open()
         assertNull(queue.takeNext(METERED))
         assertEquals(DownloadStatus.WAITING_WIFI, queue.statusOf("s1", METERED))
-        queue.add(song(2), showFeedback = true)
+        queue.add(song(2))
         val taken = queue.takeNext(METERED)!!
         assertEquals("s2", taken.track.id)
         assertEquals(DownloadStatus.DOWNLOADING, queue.statusOf("s2", METERED))
@@ -59,7 +59,7 @@ class OfflineDownloadQueueTest {
     @Test
     fun pausedState_survivesRestart_andKeepsTheInterruptedSongFirst() {
         val queue = open()
-        (1..3).forEach { queue.add(song(it), showFeedback = true) }
+        (1..3).forEach { queue.add(song(it)) }
         val current = queue.takeNext(UNMETERED)!!
         queue.pause()
         queue.putBackFirst(current)
@@ -75,7 +75,7 @@ class OfflineDownloadQueueTest {
     @Test
     fun offline_nothingStartsAndNothingFails() {
         val queue = open()
-        queue.add(song(1), showFeedback = true)
+        queue.add(song(1))
         assertNull(queue.takeNext(OFFLINE))
         assertEquals(DownloadStatus.WAITING_NETWORK, queue.statusOf("s1", OFFLINE))
         assertTrue(queue.failed.value.isEmpty())
@@ -84,12 +84,12 @@ class OfflineDownloadQueueTest {
     @Test
     fun failedList_survivesRestart_andRetryClearsIt() {
         val queue = open()
-        queue.add(song(1), showFeedback = true)
+        queue.add(song(1))
         queue.fail(queue.takeNext(UNMETERED)!!)
         val reopened = open()
         assertEquals(listOf("s1"), reopened.failed.value.map { it.id })
         assertTrue(reopened.ids().isEmpty())
-        reopened.takeFailed().forEach { reopened.add(it, showFeedback = true) }
+        reopened.takeFailed().forEach { reopened.add(it) }
         assertTrue(open().failed.value.isEmpty())
         assertEquals(listOf("s1"), open().ids())
     }
@@ -97,10 +97,10 @@ class OfflineDownloadQueueTest {
     @Test
     fun cancelledThenAddedAgain_isNotTouchedByTheOldDownload() {
         val queue = open()
-        queue.add(song(1), showFeedback = true)
+        queue.add(song(1))
         val old = queue.takeNext(UNMETERED)!!
         queue.remove("s1")
-        queue.add(song(1), showFeedback = true)
+        queue.add(song(1))
         assertFalse(queue.isCurrent(old))
         queue.finish(old)
         queue.putBackFirst(old)

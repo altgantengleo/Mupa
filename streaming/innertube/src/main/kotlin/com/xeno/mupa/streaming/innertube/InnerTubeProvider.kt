@@ -6,6 +6,7 @@ import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.api.AudioQualityPreference
 import com.xeno.mupa.streaming.api.ExtendedCollectionCatalogProvider
+import com.xeno.mupa.streaming.api.MupaHttpLanes
 import com.xeno.mupa.streaming.api.MupaStreamingDiagnostics
 import com.xeno.mupa.streaming.api.RadioPage
 import com.xeno.mupa.streaming.api.RemoteAlbumItem
@@ -92,9 +93,7 @@ class InnerTubeProvider(
 
     // Jalur sendiri untuk lagu yang mau diputar. Saat sinyal jelek, permintaan Beranda yang menggantung memenuhi
     // jatah koneksi per server, dan tanpa ini tombol Putar ikut mengantre di belakangnya.
-    private val playbackClient: OkHttpClient by lazy {
-        httpClient.newBuilder().dispatcher(okhttp3.Dispatcher().apply { maxRequestsPerHost = 16 }).build()
-    }
+    private val playbackClient: OkHttpClient by lazy { MupaHttpLanes.songLookup(httpClient).build() }
 
     /**
      * Naik saat satu langkah kehabisan waktu, kembali normal begitu server menjawab cepat. Tanpa ini sinyal lambat
@@ -110,26 +109,9 @@ class InnerTubeProvider(
     /** Hasil pencarian terakhir, supaya percobaan berikutnya melanjutkan dan tidak mencari lagi. */
     private val foundCandidates = ConcurrentHashMap<String, FoundCandidates>()
 
-    private val playerFastClient: OkHttpClient by lazy {
-        playbackClient.newBuilder()
-            // Batas per langkah diatur stepBudget; angka di sini hanya pengaman untuk sinyal lambat.
-            .connectTimeout(6L, TimeUnit.SECONDS)
-            .readTimeout(7L, TimeUnit.SECONDS)
-            .writeTimeout(7L, TimeUnit.SECONDS)
-            .callTimeout(8L, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(false)
-            .build()
-    }
+    private val playerFastClient: OkHttpClient by lazy { MupaHttpLanes.songAddress(playbackClient).build() }
 
-    private val probeFastClient: OkHttpClient by lazy {
-        playbackClient.newBuilder()
-            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
-            .connectTimeout(6L, TimeUnit.SECONDS)
-            .readTimeout(6L, TimeUnit.SECONDS)
-            .callTimeout(7L, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(false)
-            .build()
-    }
+    private val probeFastClient: OkHttpClient by lazy { MupaHttpLanes.songProbe(playbackClient).build() }
 
     override suspend fun getTrendingArtists(limit: Int): Result<List<Artist>> =
         withContext(Dispatchers.IO) {

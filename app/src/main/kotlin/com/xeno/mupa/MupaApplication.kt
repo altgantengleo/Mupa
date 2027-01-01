@@ -29,6 +29,7 @@ import com.xeno.mupa.playback.TransitionKind
 import com.xeno.mupa.playback.TransportKind
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
 import com.xeno.mupa.streaming.aggregator.ProviderPrewarmer
+import com.xeno.mupa.streaming.api.MupaHttpLanes
 import com.xeno.mupa.streaming.api.MupaStreamingDiagnostics
 import com.xeno.mupa.streaming.api.VerifiedStreamIdStore
 import dagger.hilt.android.HiltAndroidApp
@@ -256,19 +257,11 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                 if (::okHttpClient.isInitialized) {
                     // Fast-Lane Coil Pool: terisolasi dari InnerTube/Lirik, dibatasi agar tidak meledakkan
                     // arena native ImageDecoder saat fling scroll, dan referensi pool disimpan agar bisa di-evict saat BG.
-                    val imageDispatcher = okhttp3.Dispatcher().apply {
-                        maxRequests = if (MupaHyperEngineConfig.isOverdriveRenderOn) 24 else 16
-                        maxRequestsPerHost = if (MupaHyperEngineConfig.isOverdriveRenderOn) 10 else 8
-                    }
-                    val imgPool = okhttp3.ConnectionPool(10, 30, java.util.concurrent.TimeUnit.SECONDS)
-                    coilConnectionPool = imgPool
-                    val coilHttpClient = okHttpClient.get().newBuilder()
-                        .dispatcher(imageDispatcher)
-                        .connectionPool(imgPool)
-                        .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
-                        .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
-                        .callTimeout(9, java.util.concurrent.TimeUnit.SECONDS)
-                        .build()
+                    val coilHttpClient = MupaHttpLanes.images(
+                        app = okHttpClient.get(),
+                        isBoosted = MupaHyperEngineConfig.isOverdriveRenderOn,
+                    ).build()
+                    coilConnectionPool = coilHttpClient.connectionPool
                     add(OkHttpNetworkFetcherFactory(callFactory = { coilHttpClient }))
                 }
             }

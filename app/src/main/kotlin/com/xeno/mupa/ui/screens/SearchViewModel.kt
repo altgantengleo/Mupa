@@ -796,7 +796,7 @@ class SearchViewModel @Inject constructor(
         if (offlineDownloadRepository.isDownloaded(track.id)) {
             offlineDownloadRepository.deleteDownload(track.id)
         } else {
-            offlineDownloadRepository.downloadTrack(track, showFeedback = true)
+            offlineDownloadRepository.downloadTrack(track)
         }
     }
 

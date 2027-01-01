@@ -87,7 +87,6 @@ interface PreferencesRepository {
         audioPrefetch: Boolean,
         zeroCrossfade: Boolean,
         searchBoost: Boolean,
-        networkLock: Boolean,
     ) = Unit
     suspend fun setProfileIdentity(displayName: String, accentIndex: Int) = Unit
     suspend fun setProfileAvatarPath(path: String?) = Unit

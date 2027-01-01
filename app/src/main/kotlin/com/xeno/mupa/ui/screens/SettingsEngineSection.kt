@@ -174,7 +174,7 @@ internal fun LazyListScope.settingsEngineItems(
     onMupaEngineHiddenChange: (Boolean) -> Unit,
     onSecretFlagshipActiveChange: (Boolean) -> Unit,
     onRemoveSecretFlagship: () -> Unit,
-    onOverdriveFlagsChange: (Boolean, Boolean, Boolean, Boolean) -> Unit,
+    onOverdriveFlagsChange: (Boolean, Boolean, Boolean) -> Unit,
     onOptimizeHyperEngineNow: () -> Unit,
 ) {
     item(key = "group_mupa_engine") {
@@ -489,7 +489,6 @@ internal fun LazyListScope.settingsEngineItems(
                                             checked,
                                             preferences.overdriveZeroCrossfade,
                                             preferences.overdriveSearchBoost,
-                                            false,
                                         )
                                     },
                                 )
@@ -507,7 +506,6 @@ internal fun LazyListScope.settingsEngineItems(
                                             preferences.overdriveAudioPrefetch,
                                             checked,
                                             preferences.overdriveSearchBoost,
-                                            false,
                                         )
                                     },
                                 )
@@ -525,7 +523,6 @@ internal fun LazyListScope.settingsEngineItems(
                                             preferences.overdriveAudioPrefetch,
                                             preferences.overdriveZeroCrossfade,
                                             checked,
-                                            false,
                                         )
                                     },
                                 )

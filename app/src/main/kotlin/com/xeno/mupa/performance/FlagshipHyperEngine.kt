@@ -8,9 +8,6 @@ import android.os.Build
 import android.view.Display
 import androidx.compose.runtime.Immutable
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
-import okhttp3.Dns
-import java.net.Inet4Address
-import java.net.InetAddress
 import kotlin.math.roundToInt
 
 @Immutable
@@ -368,18 +365,5 @@ object FlagshipHyperEngine {
             }
             window.attributes = attrs
         }
-    }
-}
-
-/**
- * Stateless IPv4-first DNS Resolver (V8.2):
- * Delegates directly to Android `netd` (`Dns.SYSTEM.lookup`) and orders IPv4 addresses before IPv6
- * with ZERO mutable RAM cache or stale-IP state across VPN/handovers.
- */
-object MupaIpv4PreferredDns : Dns {
-    override fun lookup(hostname: String): List<InetAddress> {
-        val all = Dns.SYSTEM.lookup(hostname)
-        val v4 = all.filterIsInstance<Inet4Address>()
-        return if (v4.isEmpty()) all else v4 + all.filterNot { it is Inet4Address }
     }
 }

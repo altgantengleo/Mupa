@@ -747,7 +747,6 @@ class MupaAppViewModel @Inject constructor(
         audioPrefetch: Boolean,
         zeroCrossfade: Boolean,
         searchBoost: Boolean,
-        @Suppress("UNUSED_PARAMETER") networkLock: Boolean = false,
     ) {
         FlagshipHyperEngine.setOverdriveFlags(
             context = appContext,
@@ -766,7 +765,7 @@ class MupaAppViewModel @Inject constructor(
             )
         }
         viewModelScope.launch {
-            preferencesRepository.setOverdriveFlags(audioPrefetch, zeroCrossfade, searchBoost, false)
+            preferencesRepository.setOverdriveFlags(audioPrefetch, zeroCrossfade, searchBoost)
         }
     }
 
