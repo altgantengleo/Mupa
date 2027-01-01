@@ -75,6 +75,8 @@ object BluetoothCodecInspector {
         return ActiveOutputAudioInfo("Speaker HP", "Internal DAC PCM")
     }
 
+    // Kelas codec sudah ada sejak Android 8 walau baru resmi di 13; bila tidak ada, runCatching memakai nama umum.
+    @android.annotation.SuppressLint("NewApi")
     private suspend fun queryActiveA2dpCodec(context: Context): Pair<String, String> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val granted = ContextCompat.checkSelfPermission(

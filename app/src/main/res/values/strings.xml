@@ -8,10 +8,6 @@
     <string name="nav_library">Pustaka</string>
     <string name="nav_account">Akun</string>
 
-    <!-- Accessibility -->
-    <string name="cd_bottom_nav">Navigasi utama Mupa</string>
-    <string name="cd_tab_selected">%1$s, dipilih</string>
-
     <!-- Home Screen Widgets -->
     <string name="widget_label_2x2">Mupa Mini (2×2)</string>
     <string name="widget_desc_2x2">Kartu sampul ringkas dengan tombol Putar dan Berikutnya.</string>

@@ -129,6 +129,8 @@ android {
         abortOnError = true
         warningsAsErrors = false
         checkDependencies = true
+        // Perintah suara "putar lagu X di Mupa" belum didukung, jadi filternya sengaja tidak dipasang.
+        disable += "MissingIntentFilterForMediaSearch"
     }
 
     testOptions {

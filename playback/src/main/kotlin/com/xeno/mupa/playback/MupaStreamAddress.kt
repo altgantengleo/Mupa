@@ -1,3 +1,5 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package com.xeno.mupa.playback
 import android.net.Uri
 import androidx.media3.common.C

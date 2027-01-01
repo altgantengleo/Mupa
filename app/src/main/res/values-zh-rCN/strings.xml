@@ -8,10 +8,6 @@
     <string name="nav_library">音乐库</string>
     <string name="nav_account">我的</string>
 
-    <!-- Accessibility -->
-    <string name="cd_bottom_nav">Mupa 主导航</string>
-    <string name="cd_tab_selected">%1$s，已选中</string>
-
     <!-- Home Screen Widgets -->
     <string name="widget_label_2x2">Mupa 迷你 (2×2)</string>
     <string name="widget_desc_2x2">精简封面卡片，含播放与下一首按钮。</string>

@@ -156,11 +156,12 @@ fun MusicJournalDialog(
     val firstMonth = remember { firstJournalMonth(shown, thisMonth) }
     val firstDay = remember { openAt?.takeIf { date -> shown.days.any { it.epochDay.toLong() == date.toEpochDay() } } }
     val texts = remember { WrappedTexts(shown, "") }
-    val field = rememberMemoryCoverField().also {
-        remember(it) {
-            it.setBars(shown.weekdayMinutes)
-            it.setHours(shown.hourlyMinutes)
-            if (firstDay != null) it.selectedDay = firstDay.dayOfMonth - 1
+    val emptyField = rememberMemoryCoverField()
+    val field = remember(emptyField) {
+        emptyField.apply {
+            setBars(shown.weekdayMinutes)
+            setHours(shown.hourlyMinutes)
+            if (firstDay != null) this.selectedDay = firstDay.dayOfMonth - 1
         }
     }
     val cache = remember { HashMap<String, MemoryCover>() }
@@ -240,6 +241,7 @@ fun MusicJournalDialog(
                 with(density) { layout.applyTo(field, data) { it.toPx() } }
                 if (pendingDeal) field.dealCalendar()
                 pendingDeal = false
+                layout
             }
 
             AnimatedContent(

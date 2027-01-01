@@ -12,6 +12,8 @@ Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi ya
 ### Pengembang
 - Tes sinyal jelek: pencarian, pemutaran, dan unduhan diuji lewat server lokal yang bisa lambat, putus, diam, atau berpindah jaringan (`BadSignalServer`).
 - Batas koneksi dan waktu jalur penting ada di satu tempat (`MupaHttpLanes`); nilainya tidak berubah. Parameter yang sudah tidak terpakai dibuang.
+- Enam file terbesar dipecah menurut tugasnya: layar Cari, Beranda, dan Akun, pencari lagu (`InnerTubeCatalog`, `NewPipeFallback`), `MupaPlayerViewModel`, dan `MupaPlaybackService`. Kode hanya dipindah.
+- Galat lint dibereskan; kode dan gambar yang tidak terpakai dihapus.
 
 ## 8.8.0 (belum dirilis)
 
