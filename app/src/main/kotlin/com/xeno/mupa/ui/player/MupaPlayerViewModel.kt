@@ -1,5 +1,4 @@
 package com.xeno.mupa.ui.player
-
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
@@ -11,30 +10,18 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
-import coil3.SingletonImageLoader
-import coil3.request.ImageRequest
-import coil3.request.allowHardware
-import coil3.toBitmap
 import com.google.common.util.concurrent.ListenableFuture
-import com.xeno.mupa.core.designsystem.theme.UltraDynamicPalette
-import com.xeno.mupa.core.designsystem.theme.UltraDynamicPaletteCache
 import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.AudioSourceType
-import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.QueueSource
 import com.xeno.mupa.core.model.SmartQueueFilter
 import com.xeno.mupa.core.model.SmartShuffleEngine
 import com.xeno.mupa.core.model.Track
-import com.xeno.mupa.streaming.api.runSuspendCatching
-import java.io.File
 import com.xeno.mupa.data.favorites.FavoritesRepository
 import com.xeno.mupa.data.local.LocalLibraryRepository
 import com.xeno.mupa.data.lyrics.LyricsRepository
-import com.xeno.mupa.data.lyrics.LyricsRequest
-import com.xeno.mupa.data.lyrics.syncQuality
 import com.xeno.mupa.data.offline.OfflineDownloadRepository
 import com.xeno.mupa.data.stats.ListeningStatsRepository
-import com.xeno.mupa.data.streaming.SmartTempoQueueOrderer
 import com.xeno.mupa.data.streaming.TrackBpmResolver
 import com.xeno.mupa.performance.NetworkConnectivityMonitor
 import com.xeno.mupa.playback.MupaCrossfadeConfig
@@ -48,13 +35,14 @@ import com.xeno.mupa.playback.fx.MupaAudioFxConfig
 import com.xeno.mupa.playback.fx.MupaFxScenePreset
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
 import com.xeno.mupa.streaming.aggregator.ProviderRegistry
-import com.xeno.mupa.streaming.api.StreamLookupRequest
-import com.xeno.mupa.streaming.api.StreamingError
 import com.xeno.mupa.streaming.api.StreamingRadioProvider
+import com.xeno.mupa.streaming.api.runSuspendCatching
 import com.xeno.mupa.streaming.innertube.InnerTubeProvider
 import com.xeno.mupa.widget.MupaWidgetUpdater
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
+import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -67,7 +55,6 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 /**
  * ViewModel pemutar Mupa terhubung langsung ke MupaPlaybackService via Media3 MediaController.
@@ -81,26 +68,26 @@ class MupaPlayerViewModel @Inject constructor(
     internal val equalizerProcessor: FiveBandEqualizerProcessor,
     internal val audioFxChainProcessor: MupaAudioFxChainProcessor,
     internal val lyricsRepository: LyricsRepository,
-    private val localLibraryRepository: LocalLibraryRepository,
-    private val favoritesRepository: FavoritesRepository,
-    private val listeningStatsRepository: ListeningStatsRepository,
-    private val offlineDownloadRepository: OfflineDownloadRepository,
-    private val radioProvider: StreamingRadioProvider,
-    private val catalogAggregator: MultiProviderCatalogAggregator,
+    internal val localLibraryRepository: LocalLibraryRepository,
+    internal val favoritesRepository: FavoritesRepository,
+    internal val listeningStatsRepository: ListeningStatsRepository,
+    internal val offlineDownloadRepository: OfflineDownloadRepository,
+    internal val radioProvider: StreamingRadioProvider,
+    internal val catalogAggregator: MultiProviderCatalogAggregator,
     private val providerRegistry: ProviderRegistry,
     private val innerTubeProvider: InnerTubeProvider,
     internal val trackBpmResolver: TrackBpmResolver,
     internal val preferencesRepository: PreferencesRepository,
     private val okHttpClient: okhttp3.OkHttpClient,
     private val audioCache: com.xeno.mupa.playback.MupaAudioCache,
-    private val networkConnectivityMonitor: NetworkConnectivityMonitor,
+    internal val networkConnectivityMonitor: NetworkConnectivityMonitor,
     internal val autoEqRepository: com.xeno.mupa.data.audio.AutoEqRepository,
     internal val songTuningStore: com.xeno.mupa.data.audio.MupaSongTuningStore,
     private val listenBrainzClient: com.xeno.mupa.data.streaming.ListenBrainzClient,
     private val lastFmScrobbler: com.xeno.mupa.data.lastfm.LastFmScrobbler,
     private val sponsorBlockRepository: com.xeno.mupa.data.playback.MupaSponsorBlockRepository,
     private val animatedArtworkRepository: com.xeno.mupa.data.artwork.AppleMusicAnimatedArtworkRepository,
-    private val brainEngine: com.xeno.mupa.data.brain.MupaBrainEngine,
+    internal val brainEngine: com.xeno.mupa.data.brain.MupaBrainEngine,
 ) : ViewModel() {
 
     internal val _uiState = MutableStateFlow(MupaPlayerUiState())
@@ -115,11 +102,11 @@ class MupaPlayerViewModel @Inject constructor(
     private val pendingCommands = ArrayDeque<(MediaController) -> Unit>()
     private var positionSyncJob: Job? = null
     internal var lyricsFetchJob: Job? = null
-    private var radioLoadJob: Job? = null
-    private var smartPickerJob: Job? = null
+    internal var radioLoadJob: Job? = null
+    internal var smartPickerJob: Job? = null
     internal val dismissedSmartPickIds = LinkedHashSet<String>()
-    private val quickSkippedTrackIds = LinkedHashSet<String>()
-    private var preResolveJob: Job? = null
+    internal val quickSkippedTrackIds = LinkedHashSet<String>()
+    internal var preResolveJob: Job? = null
     internal var bpmAnalyzeJob: Job? = null
     private var transportFadeJob: Job? = null
     private val sleepTimerCoordinator by lazy {
@@ -155,12 +142,12 @@ class MupaPlayerViewModel @Inject constructor(
     private var lastSponsorSkipElapsedMs: Long = 0L
     private var sponsorBannerClearJob: Job? = null
 
-    private fun Track.withFavoriteStatus(): Track {
+    internal fun Track.withFavoriteStatus(): Track {
         val fav = favoritesRepository.isTrackFavorited(this)
         return if (isFavorite == fav) this else copy(isFavorite = fav)
     }
 
-    private fun List<Track>.withFavoriteStatuses(): List<Track> = map { it.withFavoriteStatus() }
+    internal fun List<Track>.withFavoriteStatuses(): List<Track> = map { it.withFavoriteStatus() }
 
     private fun resetListenBrainzSession(track: Track) {
         // Laporkan sesi lagu sebelumnya ke Mupa Brain jika belum dilaporkan (seek-immune wall-clock fraction)
@@ -1172,28 +1159,7 @@ class MupaPlayerViewModel @Inject constructor(
         expectedTrackId: String?,
         minBufferedMs: Long = 3_000L,
         maxWaitMs: Long = 6_000L,
-    ): Boolean {
-        if (expectedTrackId.isNullOrBlank()) return true
-        val deadline = android.os.SystemClock.elapsedRealtime() + maxWaitMs
-        while (android.os.SystemClock.elapsedRealtime() < deadline) {
-            val st = _uiState.value
-            val cur = st.currentTrack ?: return false
-            if (cur.id != expectedTrackId) return false
-            if (cur.sourceType == AudioSourceType.LOCAL) {
-                delay(150L)
-                return _uiState.value.currentTrack?.id == expectedTrackId
-            }
-            if (st.isPlaying && !st.isBuffering) {
-                val liveBuf = maxOf(st.bufferedPositionMs, _playbackProgress.value.bufferedPositionMs)
-                if (liveBuf >= minBufferedMs) {
-                    return true
-                }
-            }
-            delay(200L)
-        }
-        val finalState = _uiState.value
-        return finalState.currentTrack?.id == expectedTrackId && !finalState.isBuffering
-    }
+    ): Boolean = awaitActiveTrackReadyImpl(expectedTrackId, minBufferedMs, maxWaitMs)
 
     /**
      * Pra-resolusi cerdas lagu berikutnya (Active-Track-First & berurutan agar 0 rebutan bandwidth):
@@ -1207,351 +1173,16 @@ class MupaPlayerViewModel @Inject constructor(
      * ViewModel only performs lightweight foreground-only artwork (capped: 0 Data Saver,
      * max 2 cellular, max 6 Wi-Fi) & lyrics prefetch after the active track is ready.
      */
-    internal fun preResolveNextTrack() {
-        if (MupaHyperEngineConfig.effectiveDataSaverEnabled) {
-            preResolveJob?.cancel()
-            return
-        }
-        val state = _uiState.value
-        val activeTrackId = state.currentTrack?.id
-        val lyricsCount = MupaHyperEngineConfig.lyricsPrefetchCount
-        val upcomingQueue = state.queue.drop(state.currentIndex + 1)
-        if (upcomingQueue.isEmpty()) return
-        preResolveJob?.cancel()
-        preResolveJob = viewModelScope.launch(Dispatchers.IO) {
-            kotlinx.coroutines.delay(1_200L)
-            if (_uiState.value.currentTrack?.id != activeTrackId) return@launch
-            if (MupaHyperEngineConfig.effectiveDataSaverEnabled) return@launch
-            if (!com.xeno.mupa.performance.MupaAppLifecycle.isForeground.value) return@launch
-            if (!networkConnectivityMonitor.checkCurrentlyOnline()) return@launch
-
-            if (!awaitActiveTrackReady(activeTrackId, minBufferedMs = 3_000L, maxWaitMs = 8_000L)) {
-                return@launch
-            }
-            if (!com.xeno.mupa.performance.MupaAppLifecycle.isForeground.value) return@launch
-
-            val isMetered = networkConnectivityMonitor.isMetered.value || MupaHyperEngineConfig.isEffectivelyMetered
-            val artWarmCount = when {
-                MupaHyperEngineConfig.effectiveDataSaverEnabled -> 0
-                isMetered -> 2
-                else -> 6
-            }
-            if (artWarmCount > 0) {
-                val queueArts = _uiState.value.queue
-                    .drop(_uiState.value.currentIndex + 1)
-                    .take(artWarmCount)
-                    .mapNotNull { it.artworkUrl?.takeIf { u -> u.startsWith("http") } }
-                    .distinct()
-                if (queueArts.isNotEmpty()) {
-                    runCatching {
-                        val loader = coil3.SingletonImageLoader.get(appContext)
-                        queueArts.forEach { artUrl ->
-                            loader.enqueue(
-                                coil3.request.ImageRequest.Builder(appContext)
-                                    .data(artUrl)
-                                    .size(192)
-                                    .build(),
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (!isMetered && lyricsCount > 0) {
-                val lyricsUpcoming = _uiState.value.queue
-                    .drop(_uiState.value.currentIndex + 1)
-                    .take(minOf(lyricsCount, 2))
-                for (nextTrack in lyricsUpcoming) {
-                    if (_uiState.value.currentTrack?.id != activeTrackId) return@launch
-                    if (!com.xeno.mupa.performance.MupaAppLifecycle.isForeground.value) return@launch
-                    if (_uiState.value.isBuffering) return@launch
-                    runSuspendCatching {
-                        lyricsRepository.getLyrics(
-                            LyricsRequest(
-                                trackId = nextTrack.id,
-                                title = nextTrack.title,
-                                artistName = nextTrack.artistName,
-                                albumTitle = nextTrack.albumTitle,
-                                durationMs = nextTrack.durationMs,
-                                sourceType = nextTrack.sourceType,
-                            ),
-                            forceRefresh = false,
-                        )
-                    }
-                    delay(250L)
-                }
-            }
-        }
-    }
-
-    private suspend fun buildOfflinePlayablePool(): List<Track> {
-        val local = runSuspendCatching { localLibraryRepository.localTracksFlow.firstOrNull().orEmpty() }.getOrDefault(emptyList())
-        val downloaded = offlineDownloadRepository.offlineTracks.value
-        if (local.isEmpty()) return downloaded
-        if (downloaded.isEmpty()) return local
-        val merged = LinkedHashMap<String, Track>(local.size + downloaded.size)
-        downloaded.forEach { merged[it.id] = it }
-        local.forEach { merged.putIfAbsent(it.id, it) }
-        return merged.values.toList()
-    }
-
-    private fun isOfflinePlaybackContext(seed: Track): Boolean {
-        if (!networkConnectivityMonitor.checkCurrentlyOnline()) return true
-        if (seed.sourceType == AudioSourceType.LOCAL) return true
-        return _uiState.value.queueSource is QueueSource.Local
-    }
+    internal fun preResolveNextTrack() = preResolveNextTrackImpl()
 
     /**
      * Memulai Radio Se-DNA dari sheet DNA Lagu tanpa me-reset lagu yang sedang diputar!
      * Lagu aktif tetap berlanjut dari posisi saat ini, sementara antrean berikutnya diisi lagu se-DNA.
      */
-    fun startSimilarRadioFromCurrent(seedTrack: Track) {
-        val state = _uiState.value
-        val curTrack = state.currentTrack
-        if (curTrack == null || curTrack.id != seedTrack.id) {
-            playFromSearch(seedTrack)
-            return
-        }
-        radioLoadJob?.cancel()
-        radioLoadJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingMoreQueue = true) }
-            val offlineContext = isOfflinePlaybackContext(curTrack)
-            val picked = if (offlineContext) {
-                OfflineSmartQueueEngine.pickSmartOfflineTracks(
-                    seed = curTrack,
-                    offlinePool = buildOfflinePlayablePool(),
-                    existingQueue = listOf(curTrack),
-                    recentTrackIds = state.recentPlayedIds.toSet(),
-                    skippedTrackIds = quickSkippedTrackIds.toSet() + listeningStatsRepository.stats.value.tasteProfile.skippedTrackIds,
-                    favoriteTrackIds = favoritesRepository.favoriteIds.value,
-                    trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
-                    limit = 12,
-                )
-            } else {
-                val relatedFromCatalog = runSuspendCatching {
-                    catalogAggregator.getSeedRelatedRadioTracks(curTrack, limit = 16)
-                }.getOrDefault(emptyList())
-                val ytNext = runSuspendCatching {
-                    radioProvider.getRadioNext(seedTrack = curTrack, continuationToken = null, playlistId = null).getOrNull()?.tracks.orEmpty()
-                }.getOrDefault(emptyList())
-                val filtered = SmartQueueFilter.filterAndOrderRadioCandidates(
-                    seed = curTrack,
-                    candidates = relatedFromCatalog + ytNext,
-                    existingQueue = listOf(curTrack),
-                    recentTrackIds = state.recentPlayedIds.toSet(),
-                    skippedTrackIds = quickSkippedTrackIds.toSet() + listeningStatsRepository.stats.value.tasteProfile.skippedTrackIds,
-                    trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
-                )
-                brainEngine.rerankTracks(
-                    tracks = filtered,
-                    surface = com.xeno.mupa.data.brain.MupaBrainSurface.AUTO_QUEUE,
-                ).take(14).ifEmpty {
-                    OfflineSmartQueueEngine.pickSmartOfflineTracks(
-                        seed = curTrack,
-                        offlinePool = buildOfflinePlayablePool(),
-                        existingQueue = listOf(curTrack),
-                        recentTrackIds = state.recentPlayedIds.toSet(),
-                        skippedTrackIds = quickSkippedTrackIds.toSet() + listeningStatsRepository.stats.value.tasteProfile.skippedTrackIds,
-                        favoriteTrackIds = favoritesRepository.favoriteIds.value,
-                        trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
-                        limit = 10,
-                    )
-                }
-            }
-            val latest = _uiState.value
-            if (latest.currentTrack?.id != curTrack.id || picked.isEmpty()) {
-                _uiState.update { it.copy(isLoadingMoreQueue = false) }
-                return@launch
-            }
-            val curIdx = latest.currentIndex.coerceIn(0, (latest.queue.size - 1).coerceAtLeast(0))
-            val prefix = latest.queue.take(curIdx + 1)
-            val hydratedPicked = picked.withFavoriteStatuses()
-            val newQueue = prefix + hydratedPicked
-            _uiState.update {
-                it.copy(
-                    queue = newQueue,
-                    originalQueueOrder = newQueue,
-                    manualQueueCount = 0,
-                    queueSource = if (offlineContext) QueueSource.Local("Radio Se-DNA") else QueueSource.MixMupa("Radio Se-DNA"),
-                    isLoadingMoreQueue = false,
-                )
-            }
-            withController { ctrl ->
-                syncUpcomingControllerItems(ctrl, newQueue, curIdx)
-            }
-            persistCurrentQueue()
-        }
-    }
+    fun startSimilarRadioFromCurrent(seedTrack: Track) = startSimilarRadioFromCurrentImpl(seedTrack)
 
     /** Muat lanjutan radio otomatis saat sisa antrean <= 3 (Online Radio + Offline Endless Smart Queue v5.7.0). */
-    fun maybeLoadMoreRadioQueue() {
-        val state = _uiState.value
-        if (state.isLoadingMoreQueue) return
-        val remaining = (state.queue.size - 1) - state.currentIndex
-        if (remaining > 3) return
-        val seedTrack = state.queue.lastOrNull() ?: state.currentTrack ?: return
-
-        if (isOfflinePlaybackContext(seedTrack)) {
-            if (state.repeatMode == RepeatMode.ONE) return
-            val allowOfflineAutoExtend = state.isSmartPickerEnabled ||
-                state.queueSource is QueueSource.Local ||
-                state.queueSource.isInfinite
-            if (!allowOfflineAutoExtend || remaining > 2) return
-            radioLoadJob?.cancel()
-            radioLoadJob = viewModelScope.launch {
-                val curState = _uiState.value
-                val (picked, pickedHydrated) = kotlinx.coroutines.withContext(Dispatchers.Default) {
-                    val offlinePool = buildOfflinePlayablePool()
-                    if (offlinePool.size <= curState.queue.size) {
-                        emptyList<Track>() to emptyList<Track>()
-                    } else {
-                        val rawPicked = OfflineSmartQueueEngine.pickSmartOfflineTracks(
-                            seed = curState.queue.lastOrNull() ?: curState.currentTrack ?: seedTrack,
-                            offlinePool = offlinePool,
-                            existingQueue = curState.queue,
-                            recentTrackIds = curState.recentPlayedIds.toSet(),
-                            skippedTrackIds = quickSkippedTrackIds.toSet() + listeningStatsRepository.stats.value.tasteProfile.skippedTrackIds,
-                            favoriteTrackIds = favoritesRepository.favoriteIds.value,
-                            trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
-                            limit = 6,
-                        )
-                        rawPicked to rawPicked.withFavoriteStatuses()
-                    }
-                }
-                if (picked.isEmpty()) return@launch
-                val latestState = _uiState.value
-                val newOriginal = latestState.originalQueueOrder + pickedHydrated
-                val newQueue = if (latestState.isShuffleEnabled) {
-                    SmartShuffleEngine.insertShuffledContinuation(
-                        currentQueue = latestState.queue,
-                        currentIndex = latestState.currentIndex,
-                        incoming = pickedHydrated,
-                        seed = latestState.shuffleSeed.takeIf { it != 0L } ?: System.nanoTime(),
-                    )
-                } else {
-                    latestState.queue + pickedHydrated
-                }
-                _uiState.update {
-                    it.copy(
-                        queue = newQueue,
-                        originalQueueOrder = newOriginal,
-                    )
-                }
-                withController { ctrl ->
-                    if (latestState.isShuffleEnabled) {
-                        syncUpcomingControllerItems(ctrl, newQueue, latestState.currentIndex)
-                    } else {
-                        ctrl.addMediaItems(toMediaItems(picked))
-                    }
-                }
-                persistCurrentQueue()
-            }
-            return
-        }
-
-        val allowInfinite = state.queueSource.isInfinite || state.isSmartPickerEnabled
-        if (!allowInfinite) return
-        if (seedTrack.sourceType != AudioSourceType.STREAMING) return
-
-        loadRadioForSeed(
-            seedTrack = seedTrack,
-            expectedSource = state.queueSource,
-            continuation = state.continuationToken,
-            playlistId = state.radioPlaylistId,
-        )
-    }
-
-    private fun loadRadioForSeed(
-        seedTrack: Track,
-        expectedSource: QueueSource,
-        continuation: String?,
-        playlistId: String?,
-    ) {
-        radioLoadJob?.cancel()
-        radioLoadJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingMoreQueue = true) }
-            // Beri prioritas penuh pada lagu aktif yang baru ditekan agar mulai berbunyi duluan sebelum menarik daftar radio!
-            if (continuation == null && expectedSource is QueueSource.Radio) {
-                awaitActiveTrackReady(seedTrack.id, minBufferedMs = 2_000L, maxWaitMs = 3_500L)
-            }
-
-            // Untuk halaman pertama Radio (mis. putar "Super Shy" dari Pencarian):
-            // utamakan lagu artis terkait resmi Deezer (K-Pop tetap K-Pop!) sebelum fallback ke YT Radio agar tidak melenceng ke pop lokal/artis onboarding.
-            val seedRelated = if (continuation == null && expectedSource is QueueSource.Radio) {
-                runSuspendCatching { catalogAggregator.getSeedRelatedRadioTracks(seedTrack, limit = 16) }
-                    .getOrDefault(emptyList())
-            } else {
-                emptyList()
-            }
-
-            val ytResult = radioProvider.getRadioNext(
-                seedTrack = seedTrack,
-                continuationToken = continuation,
-                playlistId = playlistId,
-            )
-            val ytPage = ytResult.getOrNull()
-            val combinedRaw = if (seedRelated.isNotEmpty()) {
-                // Utamakan kandidat terkait genre/artis resmi, lalu tambahkan YT radio untuk lanjutan tak terbatas
-                seedRelated + ytPage?.tracks.orEmpty().take(8)
-            } else {
-                ytPage?.tracks.orEmpty()
-            }
-
-            val current = _uiState.value
-            if (current.queueSource != expectedSource) return@launch
-            val filtered = SmartQueueFilter.filterAndOrderRadioCandidates(
-                seed = current.currentTrack ?: seedTrack,
-                candidates = combinedRaw,
-                existingQueue = current.queue,
-                recentTrackIds = current.recentPlayedIds.toSet(),
-                skippedTrackIds = quickSkippedTrackIds.toSet() + listeningStatsRepository.stats.value.tasteProfile.skippedTrackIds,
-                trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
-            )
-            if (filtered.isNotEmpty()) {
-                val filteredHydrated = filtered.withFavoriteStatuses()
-                val newOriginal = current.originalQueueOrder + filteredHydrated
-                val newQueue = if (current.isShuffleEnabled) {
-                    SmartShuffleEngine.insertShuffledContinuation(
-                        currentQueue = current.queue,
-                        currentIndex = current.currentIndex,
-                        incoming = filteredHydrated,
-                        seed = current.shuffleSeed.takeIf { it != 0L } ?: System.nanoTime(),
-                    )
-                } else {
-                    current.queue + filteredHydrated
-                }
-                _uiState.update {
-                    it.copy(
-                        queue = newQueue,
-                        originalQueueOrder = newOriginal,
-                        continuationToken = ytPage?.continuationToken,
-                        radioPlaylistId = ytPage?.playlistId ?: it.radioPlaylistId,
-                        isLoadingMoreQueue = false,
-                    )
-                }
-                withController { ctrl ->
-                    if (current.isShuffleEnabled) {
-                        syncUpcomingControllerItems(ctrl, newQueue, current.currentIndex)
-                    } else {
-                        ctrl.addMediaItems(toMediaItems(filtered))
-                    }
-                }
-                persistCurrentQueue()
-                prewarmUpcomingUltraDynamic()
-                if (_uiState.value.superCrossfadeEnabled) {
-                    analyzeQueueBpm(autoReorder = true)
-                }
-            } else {
-                _uiState.update {
-                    it.copy(
-                        continuationToken = ytPage?.continuationToken,
-                        radioPlaylistId = ytPage?.playlistId ?: it.radioPlaylistId,
-                        isLoadingMoreQueue = false,
-                    )
-                }
-            }
-        }
-    }
+    fun maybeLoadMoreRadioQueue() = maybeLoadMoreRadioQueueImpl()
 
     /** Tombol Putar di Beranda: lanjut dari posisi terakhir, antrean dan liriknya tidak dimuat ulang. */
     fun resumePlayback() {
@@ -1650,88 +1281,12 @@ class MupaPlayerViewModel @Inject constructor(
      * - addToQueue: sisipkan di ujung zona "Antrean Berikutnya" (currentIndex + 1 + manualQueueCount),
      *   SEBELUM sisa playlist/radio, sehingga lagu yang kamu antrekan pasti diputar duluan!
      */
-    fun playNext(track: Track) {
-        val hydratedTrack = track.withFavoriteStatus()
-        val state = _uiState.value
-        if (state.queue.isEmpty() || state.currentTrack == null) {
-            playQueue(listOf(hydratedTrack), 0)
-            return
-        }
-        val insertIdx = (state.currentIndex + 1).coerceIn(0, state.queue.size)
-        val newQueue = state.queue.toMutableList().apply { add(insertIdx, hydratedTrack) }
-        val newOrig = state.originalQueueOrder.toMutableList().apply {
-            val idx = indexOfFirst { it.id == state.currentTrack.id }
-            if (idx >= 0) add(idx + 1, hydratedTrack) else add(hydratedTrack)
-        }
-        _uiState.update {
-            it.copy(
-                queue = newQueue,
-                originalQueueOrder = newOrig,
-                manualQueueCount = it.manualQueueCount + 1,
-            )
-        }
-        withController { ctrl ->
-            syncUpcomingControllerItems(ctrl, newQueue, state.currentIndex)
-        }
-        persistCurrentQueue()
-    }
+    fun playNext(track: Track) = playNextImpl(track)
 
-    fun addToQueue(track: Track) {
-        val hydratedTrack = track.withFavoriteStatus()
-        val state = _uiState.value
-        if (state.queue.isEmpty() || state.currentTrack == null) {
-            playQueue(listOf(hydratedTrack), 0)
-            return
-        }
-        val insertIdx = (state.currentIndex + 1 + state.manualQueueCount).coerceIn(0, state.queue.size)
-        val newQueue = state.queue.toMutableList().apply { add(insertIdx, hydratedTrack) }
-        val newOrig = state.originalQueueOrder.toMutableList().apply {
-            val idx = indexOfFirst { it.id == state.currentTrack.id }
-            if (idx >= 0) {
-                add((idx + 1 + state.manualQueueCount).coerceIn(0, size), hydratedTrack)
-            } else {
-                add(hydratedTrack)
-            }
-        }
-        _uiState.update {
-            it.copy(
-                queue = newQueue,
-                originalQueueOrder = newOrig,
-                manualQueueCount = it.manualQueueCount + 1,
-            )
-        }
-        withController { ctrl ->
-            syncUpcomingControllerItems(ctrl, newQueue, state.currentIndex)
-        }
-        persistCurrentQueue()
-    }
+    fun addToQueue(track: Track) = addToQueueImpl(track)
 
     /** Hapus hanya zona prioritas "Antrean Berikutnya" tanpa menghapus sisa playlist/radio. */
-    fun clearManualQueue() {
-        val state = _uiState.value
-        val count = state.manualQueueCount
-        if (count <= 0 || state.queue.isEmpty()) return
-        val start = (state.currentIndex + 1).coerceIn(0, state.queue.size)
-        val end = (start + count).coerceIn(start, state.queue.size)
-        if (start >= end) {
-            _uiState.update { it.copy(manualQueueCount = 0) }
-            return
-        }
-        val removedIds = state.queue.subList(start, end).map { it.id }.toSet()
-        val newQueue = state.queue.toMutableList().apply { subList(start, end).clear() }
-        val newOrig = state.originalQueueOrder.filterNot { it.id in removedIds }
-        _uiState.update {
-            it.copy(
-                queue = newQueue,
-                originalQueueOrder = newOrig.ifEmpty { newQueue },
-                manualQueueCount = 0,
-            )
-        }
-        withController { ctrl ->
-            syncUpcomingControllerItems(ctrl, newQueue, state.currentIndex)
-        }
-        persistCurrentQueue()
-    }
+    fun clearManualQueue() = clearManualQueueImpl()
 
     /**
      * Spotify-style Smart Shuffle / Pilihan Pintar (100% Gratis):
@@ -1740,131 +1295,7 @@ class MupaPlayerViewModel @Inject constructor(
      *   (tanpa mengganggu zona prioritas Antrean Berikutnya).
      * - Nonaktif: mencabut bersih seluruh lagu Pilihan Pintar yang belum diputar.
      */
-    fun toggleSmartPicker() {
-        val state = _uiState.value
-        if (state.queue.isEmpty() || state.currentTrack == null) return
-        if (state.isSmartPickerEnabled) {
-            smartPickerJob?.cancel()
-            val curIdx = state.currentIndex
-            val smartIds = state.smartPickIds
-            val head = state.queue.take((curIdx + 1).coerceIn(1, state.queue.size))
-            val tail = state.queue.drop(head.size).filterNot { it.id in smartIds }
-            val cleaned = head + tail
-            _uiState.update {
-                it.copy(
-                    queue = cleaned,
-                    originalQueueOrder = it.originalQueueOrder.filterNot { t -> t.id in smartIds }.ifEmpty { cleaned },
-                    smartPickIds = emptySet(),
-                    isSmartPickerEnabled = false,
-                    isSmartPickerLoading = false,
-                )
-            }
-            withController { ctrl ->
-                syncUpcomingControllerItems(ctrl, cleaned, curIdx)
-            }
-            persistCurrentQueue()
-            return
-        }
-
-        _uiState.update { it.copy(isSmartPickerEnabled = true, isSmartPickerLoading = true) }
-        smartPickerJob?.cancel()
-        smartPickerJob = viewModelScope.launch {
-            val seed = _uiState.value.currentTrack ?: return@launch
-            val offlineContext = isOfflinePlaybackContext(seed)
-            val snapshotBefore = _uiState.value
-            val picked = if (offlineContext) {
-                OfflineSmartQueueEngine.pickSmartOfflineTracks(
-                    seed = seed,
-                    offlinePool = buildOfflinePlayablePool().filterNot { it.id in dismissedSmartPickIds },
-                    existingQueue = snapshotBefore.queue,
-                    recentTrackIds = snapshotBefore.recentPlayedIds.toSet(),
-                    skippedTrackIds = quickSkippedTrackIds.toSet() + listeningStatsRepository.stats.value.tasteProfile.skippedTrackIds,
-                    favoriteTrackIds = favoritesRepository.favoriteIds.value,
-                    trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
-                    limit = 5,
-                )
-            } else {
-                val relatedFromCatalog = runSuspendCatching {
-                    catalogAggregator.getSeedRelatedRadioTracks(seed, limit = 12)
-                }.getOrDefault(emptyList())
-                val ytNext = runSuspendCatching {
-                    radioProvider.getRadioNext(seedTrack = seed, continuationToken = null, playlistId = null).getOrNull()?.tracks.orEmpty()
-                }.getOrDefault(emptyList())
-
-                val snapshot = _uiState.value
-                if (!snapshot.isSmartPickerEnabled) return@launch
-                val rawCandidates = (relatedFromCatalog + ytNext)
-                    .filterNot { it.id in dismissedSmartPickIds }
-
-                val filteredRadio = SmartQueueFilter.filterAndOrderRadioCandidates(
-                    seed = snapshot.currentTrack ?: seed,
-                    candidates = rawCandidates,
-                    existingQueue = snapshot.queue,
-                    recentTrackIds = snapshot.recentPlayedIds.toSet(),
-                    skippedTrackIds = quickSkippedTrackIds.toSet() + listeningStatsRepository.stats.value.tasteProfile.skippedTrackIds,
-                    trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
-                )
-                brainEngine.rerankTracks(
-                    tracks = filteredRadio,
-                    surface = com.xeno.mupa.data.brain.MupaBrainSurface.AUTO_QUEUE,
-                ).take(5).ifEmpty {
-                    // Fallback cerdas ke kolam offline jika jaringan sedang tersendat
-                    OfflineSmartQueueEngine.pickSmartOfflineTracks(
-                        seed = snapshot.currentTrack ?: seed,
-                        offlinePool = buildOfflinePlayablePool().filterNot { it.id in dismissedSmartPickIds },
-                        existingQueue = snapshot.queue,
-                        recentTrackIds = snapshot.recentPlayedIds.toSet(),
-                        skippedTrackIds = quickSkippedTrackIds.toSet() + listeningStatsRepository.stats.value.tasteProfile.skippedTrackIds,
-                        favoriteTrackIds = favoritesRepository.favoriteIds.value,
-                        trackBpms = MupaCrossfadeConfig.snapshotTrackBpms(),
-                        limit = 5,
-                    )
-                }
-            }
-            val snapshot = _uiState.value
-            if (!snapshot.isSmartPickerEnabled) return@launch
-
-            if (picked.isEmpty()) {
-                _uiState.update { it.copy(isSmartPickerLoading = false) }
-                return@launch
-            }
-
-            // Sisipkan 1 Pilihan Pintar tiap 2 lagu di zona konteks (SESUDAH manualQueueCount!)
-            val curIdx = snapshot.currentIndex
-            val manualEnd = (curIdx + 1 + snapshot.manualQueueCount).coerceIn(curIdx + 1, snapshot.queue.size)
-            val prefix = snapshot.queue.take(manualEnd)
-            val contextTail = snapshot.queue.drop(manualEnd)
-            val woven = ArrayList<Track>(prefix.size + contextTail.size + picked.size)
-            woven.addAll(prefix)
-            var pickCursor = 0
-            if (contextTail.isEmpty()) {
-                woven.addAll(picked)
-            } else {
-                contextTail.forEachIndexed { idx, track ->
-                    woven.add(track)
-                    if ((idx + 1) % 2 == 0 && pickCursor < picked.size) {
-                        woven.add(picked[pickCursor++])
-                    }
-                }
-                while (pickCursor < picked.size) {
-                    woven.add(picked[pickCursor++])
-                }
-            }
-
-            val addedIds = picked.map { it.id }.toSet()
-            _uiState.update {
-                it.copy(
-                    queue = woven,
-                    smartPickIds = it.smartPickIds + addedIds,
-                    isSmartPickerLoading = false,
-                )
-            }
-            withController { ctrl ->
-                syncUpcomingControllerItems(ctrl, woven, curIdx)
-            }
-            persistCurrentQueue()
-        }
-    }
+    fun toggleSmartPicker() = toggleSmartPickerImpl()
 
     fun skipNext() {
         val state = _uiState.value
@@ -2063,122 +1494,7 @@ class MupaPlayerViewModel @Inject constructor(
         )
     }
 
-    fun toggleShuffle() {
-        val state = _uiState.value
-        if (state.queue.isEmpty() || state.currentIndex !in state.queue.indices) return
-        val next = !state.isShuffleEnabled
-        val oldIndex = state.currentIndex
-        val oldSize = state.queue.size
-        val currentTrack = state.queue[oldIndex]
-        val manualEnd = (oldIndex + 1 + state.manualQueueCount).coerceIn(oldIndex + 1, state.queue.size)
-        val manualSlice = state.queue.subList(oldIndex + 1, manualEnd).toList()
-        val original = state.originalQueueOrder.ifEmpty { state.queue }
-        if (next) {
-            val seed = System.nanoTime()
-            // Spotify/Apple Music-style: pertahankan lagu aktif + zona manual persis sesudahnya,
-            // lalu acak SELURUH lagu lain (termasuk lagu sebelum currentIndex saat berada di ujung antrean!)
-            val lockedIds = buildSet {
-                add(currentTrack.id)
-                manualSlice.forEach { add(it.id) }
-            }
-            val poolFromOriginal = original.filter { it.id !in lockedIds }
-            val poolIds = poolFromOriginal.mapTo(HashSet()) { it.id }
-            val extraFromQueue = state.queue.filter { it.id !in lockedIds && it.id !in poolIds }
-            val pool = poolFromOriginal + extraFromQueue
-            val anchor = manualSlice.lastOrNull() ?: currentTrack
-            val shuffledPool = if (pool.size >= 2) {
-                SmartShuffleEngine.shuffleUpcoming(
-                    queue = listOf(anchor) + pool,
-                    currentIndex = 0,
-                    seed = seed,
-                ).drop(1)
-            } else {
-                pool
-            }
-            val newQueue = listOf(currentTrack) + manualSlice + shuffledPool
-            val newIndex = 0
-            _uiState.update {
-                it.copy(
-                    queue = newQueue,
-                    currentIndex = newIndex,
-                    originalQueueOrder = original,
-                    isShuffleEnabled = true,
-                    shuffleSeed = seed,
-                )
-            }
-            withController { ctrl ->
-                ctrl.shuffleModeEnabled = false
-                ctrl.repeatMode = _uiState.value.repeatMode.toPlayerRepeatMode()
-                val liveIdx = when {
-                    ctrl.mediaItemCount == oldSize && ctrl.currentMediaItemIndex == oldIndex -> oldIndex
-                    ctrl.mediaItemCount > 0 && ctrl.currentMediaItem?.mediaId == currentTrack.id -> ctrl.currentMediaItemIndex
-                    else -> -1
-                }
-                if (liveIdx >= 0) {
-                    if (liveIdx > 0) {
-                        ctrl.removeMediaItems(0, liveIdx)
-                    }
-                    syncUpcomingControllerItems(ctrl, newQueue, newIndex)
-                }
-            }
-        } else {
-            // Kembalikan urutan asli penuh di sekitar lagu aktif + pertahankan zona manual tepat sesudahnya
-            val manualIds = manualSlice.mapTo(HashSet()) { it.id }
-            val origIdx = original.indexOfFirst { it.id == currentTrack.id }
-            val beforeTracks: List<Track>
-            val afterTracks: List<Track>
-            if (origIdx >= 0) {
-                beforeTracks = original.subList(0, origIdx).filter { it.id != currentTrack.id && it.id !in manualIds }
-                val afterOriginal = original.subList(origIdx + 1, original.size).filter { it.id != currentTrack.id && it.id !in manualIds }
-                val placedIds = buildSet {
-                    beforeTracks.forEach { add(it.id) }
-                    add(currentTrack.id)
-                    manualSlice.forEach { add(it.id) }
-                    afterOriginal.forEach { add(it.id) }
-                }
-                val extras = state.queue.filter { it.id !in placedIds }
-                afterTracks = afterOriginal + extras
-            } else {
-                beforeTracks = emptyList()
-                val remainingOriginal = original.filter { it.id != currentTrack.id && it.id !in manualIds }
-                val placedIds = buildSet {
-                    add(currentTrack.id)
-                    manualSlice.forEach { add(it.id) }
-                    remainingOriginal.forEach { add(it.id) }
-                }
-                val extras = state.queue.filter { it.id !in placedIds }
-                afterTracks = remainingOriginal + extras
-            }
-            val restored = beforeTracks + listOf(currentTrack) + manualSlice + afterTracks
-            val newIndex = beforeTracks.size
-            _uiState.update {
-                it.copy(
-                    queue = restored,
-                    currentIndex = newIndex,
-                    isShuffleEnabled = false,
-                )
-            }
-            withController { ctrl ->
-                ctrl.shuffleModeEnabled = false
-                ctrl.repeatMode = _uiState.value.repeatMode.toPlayerRepeatMode()
-                val liveIdx = when {
-                    ctrl.mediaItemCount == oldSize && ctrl.currentMediaItemIndex == oldIndex -> oldIndex
-                    ctrl.mediaItemCount > 0 && ctrl.currentMediaItem?.mediaId == currentTrack.id -> ctrl.currentMediaItemIndex
-                    else -> -1
-                }
-                if (liveIdx >= 0) {
-                    if (liveIdx > 0) {
-                        ctrl.removeMediaItems(0, liveIdx)
-                    }
-                    if (beforeTracks.isNotEmpty()) {
-                        ctrl.addMediaItems(0, toMediaItems(beforeTracks))
-                    }
-                    syncUpcomingControllerItems(ctrl, restored, newIndex)
-                }
-            }
-        }
-        persistCurrentQueue()
-    }
+    fun toggleShuffle() = toggleShuffleImpl()
 
     /** Memperbarui item sesudah currentIndex di MediaController tanpa memotong lagu yang sedang diputar. */
     internal fun syncUpcomingControllerItems(
@@ -2201,7 +1517,7 @@ class MupaPlayerViewModel @Inject constructor(
         }
     }
 
-    private fun RepeatMode.toPlayerRepeatMode(): Int = when (this) {
+    internal fun RepeatMode.toPlayerRepeatMode(): Int = when (this) {
         RepeatMode.OFF -> Player.REPEAT_MODE_OFF
         RepeatMode.ALL -> Player.REPEAT_MODE_ALL
         RepeatMode.ONE -> Player.REPEAT_MODE_ONE
@@ -2401,11 +1717,10 @@ class MupaPlayerViewModel @Inject constructor(
     }
 
     fun optimizeQueueByBpm() = optimizeQueueByBpmImpl()
-    private fun analyzeQueueBpm(autoReorder: Boolean) = analyzeQueueBpmImpl(autoReorder)
+    internal fun analyzeQueueBpm(autoReorder: Boolean) = analyzeQueueBpmImpl(autoReorder)
     fun moveQueueItem(fromIndex: Int, toIndex: Int) = moveQueueItemImpl(fromIndex, toIndex)
     fun removeQueueItem(index: Int) = removeQueueItemImpl(index)
     fun clearUpcomingQueue() = clearUpcomingQueueImpl()
-
 
     private fun startPositionSync() {
         if (positionSyncJob?.isActive == true) return
@@ -2550,7 +1865,7 @@ class MupaPlayerViewModel @Inject constructor(
 
     private fun extractUltraDynamicForTrack(track: Track) = ultraDynamicPrewarmer.extractForTrack(track)
 
-    private fun prewarmUpcomingUltraDynamic() = ultraDynamicPrewarmer.prewarmUpcoming()
+    internal fun prewarmUpcomingUltraDynamic() = ultraDynamicPrewarmer.prewarmUpcoming()
 
     override fun onCleared() {
         isCleared = true
