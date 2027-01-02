@@ -84,13 +84,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        MupaAppLifecycle.onForeground()
+        MupaAppLifecycle.onWindowShown()
         MupaApplication.onWindowShown()
     }
 
     override fun onStop() {
         super.onStop()
-        MupaAppLifecycle.onBackground()
+        if (!MupaAppLifecycle.onWindowHidden()) return
         MupaApplication.onWindowHidden(applicationContext)
         // Catat satu snapshot kuota terakhir sebelum UI tidur agar statistik tetap akurat dengan 0 wakeup background
         quietly { MupaDataUsageTracker.sampleNow(applicationContext) }

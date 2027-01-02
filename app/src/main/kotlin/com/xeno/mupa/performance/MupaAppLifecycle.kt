@@ -13,13 +13,26 @@ object MupaAppLifecycle {
     private val _isForeground = MutableStateFlow(true)
     val isForeground: StateFlow<Boolean> = _isForeground.asStateFlow()
 
-    fun onForeground() {
-        _isForeground.value = true
-        com.xeno.mupa.playback.MupaMediaSessionBridge.isAppForeground = true
+    private var visibleWindows = 0
+
+    fun onWindowShown() {
+        visibleWindows++
+        publish(true)
     }
 
-    fun onBackground() {
-        _isForeground.value = false
-        com.xeno.mupa.playback.MupaMediaSessionBridge.isAppForeground = false
+    /**
+     * Saat sistem mengganti jendela (sesudah pembaruan atau ganti ikon), yang lama baru berhenti setelah yang baru tampil.
+     * Mengembalikan true hanya kalau tidak ada lagi jendela yang terlihat.
+     */
+    fun onWindowHidden(): Boolean {
+        visibleWindows = (visibleWindows - 1).coerceAtLeast(0)
+        if (visibleWindows > 0) return false
+        publish(false)
+        return true
+    }
+
+    private fun publish(foreground: Boolean) {
+        _isForeground.value = foreground
+        com.xeno.mupa.playback.MupaMediaSessionBridge.isAppForeground = foreground
     }
 }
