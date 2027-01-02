@@ -394,7 +394,7 @@ private fun OfflineCard(engine: MupaEngineStatus) {
         Text(
             mupaTr(id = "Mengunduh banyak lagu di data seluler", en = "Downloading many songs on mobile data", zh = "使用移动数据批量下载"),
             Modifier.padding(top = 8.dp, bottom = 2.dp),
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurface,
         )
         MupaSegments(

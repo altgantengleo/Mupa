@@ -130,7 +130,9 @@ class SettingsSectionsTest {
 
     @Test
     fun `Equalizer dan cache tidak lagi dobel di Pemutaran`() {
+        preferences = preferences.copy(crossfadeSeconds = 5, superCrossfadeEnabled = true)
         open("Audio Lab")
+        rule.onNodeWithText("Super Crossfade 5 detik").assertExists()
         rule.onNodeWithText("Transisi & Pemutaran").performScrollTo().performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Super Crossfade", substring = true).assertExists()

@@ -54,7 +54,7 @@ internal fun AudioLabHubContent(
     eqGainsDb: List<Float>,
     eqSubBassDb: Float = 0f,
     audioFxConfig: MupaAudioFxConfig,
-    crossfadeLabel: String,
+    crossfadeSeconds: Int,
     superCrossfadeEnabled: Boolean,
     outputRouteLabel: String,
     activeProfileKey: String = "speaker",
@@ -144,22 +144,19 @@ internal fun AudioLabHubContent(
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(mupaAppleTonalFill()).clickable(role = Role.Button, onClick = onOpenCrossfade)) {
             LabRow(
                 title = s.audioLabTransitionTitle,
-                detail = transitionDetail(crossfadeLabel, superCrossfadeEnabled) +
+                detail = transitionDetail(crossfadeSeconds, superCrossfadeEnabled) +
                     if (speedChanged) tempoText(playbackSpeed) else "",
-                isOn = crossfadeLabel != "Mati" || superCrossfadeEnabled,
+                isOn = crossfadeSeconds > 0 || superCrossfadeEnabled,
             ) { LabChevron() }
         }
     }
 }
 
 @Composable
-private fun transitionDetail(crossfadeLabel: String, superCrossfade: Boolean): String {
-    val seconds = crossfadeLabel.removeSuffix(" dtk")
-    return when {
-        crossfadeLabel == "Mati" && !superCrossfade -> mupaTr(id = "Tanpa crossfade", en = "No crossfade", zh = "无交叉淡入淡出")
-        superCrossfade -> mupaTr(id = "Super Crossfade $seconds detik", en = "Super Crossfade, ${seconds}s", zh = "超级交叉淡入淡出 $seconds 秒")
-        else -> mupaTr(id = "Crossfade $seconds detik", en = "Crossfade, ${seconds}s", zh = "交叉淡入淡出 $seconds 秒")
-    }
+private fun transitionDetail(seconds: Int, superCrossfade: Boolean): String = when {
+    superCrossfade -> mupaTr(id = "Super Crossfade $seconds detik", en = "Super Crossfade, ${seconds}s", zh = "超级交叉淡入淡出 $seconds 秒")
+    seconds <= 0 -> mupaTr(id = "Tanpa crossfade", en = "No crossfade", zh = "无交叉淡入淡出")
+    else -> mupaTr(id = "Crossfade $seconds detik", en = "Crossfade, ${seconds}s", zh = "交叉淡入淡出 $seconds 秒")
 }
 
 @Composable

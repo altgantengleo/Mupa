@@ -827,9 +827,9 @@ internal fun SearchArtistDetailView(
                     }
                     .background(
                         Brush.verticalGradient(
-                            0.0f to bgColor.copy(alpha = 0.94f),
-                            0.72f to bgColor.copy(alpha = 0.72f),
-                            1.0f to Color.Transparent,
+                            0.0f to bgColor,
+                            0.72f to bgColor.copy(alpha = 0.98f),
+                            1.0f to bgColor.copy(alpha = 0f),
                         ),
                     ),
             )
@@ -840,7 +840,7 @@ internal fun SearchArtistDetailView(
                         start = 16.dp,
                         end = 16.dp,
                         top = topPadding + 8.dp,
-                        bottom = 12.dp,
+                        bottom = 28.dp,
                     ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,

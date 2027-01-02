@@ -102,7 +102,7 @@ class AudioLabUiTest {
             MupaTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     AudioLabHubContent(
-                        eqPresetLabel = "Flat", eqGainsDb = List(5) { 0f }, audioFxConfig = config, crossfadeLabel = "Mati",
+                        eqPresetLabel = "Flat", eqGainsDb = List(5) { 0f }, audioFxConfig = config, crossfadeSeconds = 0,
                         superCrossfadeEnabled = false, outputRouteLabel = "TWS", playbackSpeed = 1f,
                         onOpenEqualizer = { opened = "eq" }, onOpenAudioFx = { opened = "fx" },
                         onOpenCrossfade = { opened = "crossfade" }, onOpenSignalPath = { opened = "path" },

@@ -230,8 +230,8 @@ private fun OpenPage(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(contentPadding.calculateTopPadding() + 86.dp)
-                .drawBehind { drawRect(Brush.verticalGradient(0.4f to tint, 1f to tint.copy(alpha = 0f)), alpha = folded()) },
+                .height(contentPadding.calculateTopPadding() + 92.dp)
+                .drawBehind { drawRect(Brush.verticalGradient(0.68f to tint, 1f to tint.copy(alpha = 0f)), alpha = folded()) },
         )
         PageTopBar(
             shown = shown,
@@ -414,8 +414,11 @@ private fun TravelPill(total: Int, missing: List<Track>, downloads: Map<String, 
         Box(
             Modifier.size(24.dp).drawBehind {
                 val stroke = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round)
-                drawArc(color, 0f, 360f, false, alpha = 0.22f, style = stroke)
-                drawArc(accent, -90f, 360f * filled, false, style = stroke)
+                // Garisnya di dalam kotak: animateContentSize memotong apa pun yang keluar.
+                val edge = Offset(stroke.width / 2, stroke.width / 2)
+                val ring = Size(size.width - stroke.width, size.height - stroke.width)
+                drawArc(color, 0f, 360f, false, edge, ring, alpha = 0.22f, style = stroke)
+                drawArc(accent, -90f, 360f * filled, false, edge, ring, style = stroke)
             },
             contentAlignment = Alignment.Center,
         ) {
@@ -458,7 +461,7 @@ private fun PageTopBar(
         ) {
             val shape = RoundedCornerShape(9.dp)
             if (shown.pictures.size > 1) MupaCollageCover(shown.pictures, 32.dp, shape = shape) else MupaArtworkBox(shown.pictures.firstOrNull(), null, 32.dp, shape)
-            Text(shown.title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(shown.title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         // Satu tempat, dua tugas: tambah lagu selama sampulnya besar, putar sesudah judulnya pindah ke sini.
         SwapButton(folded, actions.onAddSongs, onPlay = { actions.onPlay(shown.tracks, 0) }.takeIf { shown.tracks.isNotEmpty() })

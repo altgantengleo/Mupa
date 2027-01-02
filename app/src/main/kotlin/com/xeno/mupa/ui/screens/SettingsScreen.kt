@@ -442,9 +442,9 @@ fun SettingsScreen(
                             "Spotify · ListenBrainz · ${preferences.searchRegion.displayName}"
                         }
                         SettingsCategory.DATA -> if (engine.isDataSaverOn) {
-                            mupaText("Hemat Kuota · Backup", "Data Saver · Backup", "省流模式 · 备份")
+                            mupaText("Hemat Kuota menyala", "Data Saver is on", "省流模式已开启")
                         } else {
-                            mupaText("Kuota, backup & cache", "Data, backup & cache", "流量、备份与缓存")
+                            mupaText("Kuota, ruang, dan cadangan", "Data, space and backup", "流量、空间与备份")
                         }
                         SettingsCategory.ENGINE -> engineName
                         SettingsCategory.ABOUT -> mupaText(
@@ -515,7 +515,7 @@ fun SettingsScreen(
                             eqGainsDb = eqGainsDb,
                             eqSubBassDb = eqSubBassDb,
                             audioFxConfig = audioFxConfig,
-                            crossfadeLabel = crossfadeLabel,
+                            crossfadeSeconds = preferences.crossfadeSeconds,
                             superCrossfadeEnabled = preferences.superCrossfadeEnabled,
                             outputRouteLabel = activeOutputRouteName,
                             activeProfileKey = activeAudioProfileKey,

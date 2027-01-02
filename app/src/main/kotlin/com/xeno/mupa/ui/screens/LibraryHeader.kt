@@ -56,7 +56,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Shape
@@ -246,11 +245,6 @@ private fun FilterChips(
             val edge = endEdge.roundToPx()
             val placeable = measurable.measure(constraints.copy(minWidth = constraints.maxWidth + edge, maxWidth = constraints.maxWidth + edge))
             layout(constraints.maxWidth, placeable.height) { placeable.place(0, 0) }
-        }.graphicsLayer { compositingStrategy = if (scroll.value > 0) CompositingStrategy.Offscreen else CompositingStrategy.Auto }.drawWithContent {
-            drawContent()
-            // Yang sudah lewat di kiri melebur sebelum sampai ke tombol cari.
-            val fade = minOf(scroll.value.toFloat(), 22.dp.toPx())
-            if (fade > 0f) drawRect(Brush.horizontalGradient(0f to Color.Transparent, 1f to Color.Black, endX = fade), size = Size(fade, size.height), blendMode = BlendMode.DstIn)
         },
     )
 }

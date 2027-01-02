@@ -778,7 +778,7 @@ fun <T> MupaLiquidSlidingPillBar(
     val livePillX = if (hasLivePill) startEdge.value else targetBounds?.first ?: -1f
     val livePillW = if (hasLivePill) endEdge.value - startEdge.value else targetBounds?.second ?: 0f
 
-    Box(modifier = modifier) {
+    Box(modifier = modifier.mupaFadingEdges(scrollState)) {
         Row(
             modifier = Modifier
                 .horizontalScroll(scrollState)

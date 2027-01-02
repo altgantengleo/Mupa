@@ -61,10 +61,10 @@ object MupaFoldingPage {
             Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .height(statusBar() + HeaderHeight + 20.dp)
+                .height(statusBar() + HeaderHeight + 32.dp)
                 // Di paling atas belum ada yang lewat di belakang judul.
                 .graphicsLayer { alpha = list.fold(this) }
-                .background(Brush.verticalGradient(0f to background, 0.62f to background.copy(alpha = 0.95f), 1f to clear)),
+                .background(Brush.verticalGradient(0f to background, 0.68f to background.copy(alpha = 0.98f), 1f to clear)),
         )
         Box(
             Modifier
