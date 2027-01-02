@@ -108,7 +108,10 @@ def check_on_device(apk):
         print("Tidak ada HP atau emulator di adb; pemeriksaan dengan dex2oat dilewati.")
         return True
     run = lambda *args: subprocess.run([adb, "-s", device, *args], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
-    target = {"arm64-v8a": "arm64", "x86_64": "x86_64"}[run("shell", "getprop", "ro.product.cpu.abi").strip()]
+    target = {"arm64-v8a": "arm64", "x86_64": "x86_64"}.get(run("shell", "getprop", "ro.product.cpu.abi").strip())
+    if not target:
+        print("%s terputus atau bukan 64-bit, jadi kodenya belum diperiksa." % device)
+        return False
     folder = "/data/local/tmp/mupa-check"
     run("shell", "rm -rf %s; mkdir -p %s" % (folder, folder))
     run("push", apk, folder + "/app.apk")
