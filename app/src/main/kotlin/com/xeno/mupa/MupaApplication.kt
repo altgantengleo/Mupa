@@ -12,7 +12,6 @@ import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.intercept.Interceptor
 import coil3.memory.MemoryCache
-import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.CachePolicy
 import coil3.request.ErrorResult
 import coil3.request.ImageResult
@@ -21,6 +20,7 @@ import coil3.request.allowRgb565
 import coil3.request.crossfade
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.quietly
+import com.xeno.mupa.data.artwork.coverFetcher
 import com.xeno.mupa.data.local.db.RoomVerifiedStreamIdPersistence
 import com.xeno.mupa.performance.FlagshipHyperEngine
 import com.xeno.mupa.playback.MupaAudioCache
@@ -263,7 +263,7 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                         isBoosted = MupaHyperEngineConfig.isOverdriveRenderOn,
                     ).build()
                     coilConnectionPool = coilHttpClient.connectionPool
-                    add(OkHttpNetworkFetcherFactory(callFactory = { coilHttpClient }))
+                    add(coverFetcher { coilHttpClient })
                 }
             }
             .allowHardware(android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P)
