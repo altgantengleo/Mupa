@@ -74,6 +74,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.xeno.mupa.core.designsystem.component.rememberMupaSheetState
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.QueueSource
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -90,7 +91,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -174,7 +174,7 @@ internal fun LibraryAddSongsToPlaylistSheet(
     onToggleTrack: (Track, Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberMupaSheetState()
     val inPlaylistIds = remember(playlist.tracks) { playlist.tracks.mapTo(HashSet()) { it.id } }
     val hasQuery = searchQuery.isNotBlank()
     val displayedTracks = if (hasQuery) searchResults else availableTracks
@@ -422,7 +422,7 @@ internal fun LibraryOfflineArtistSheet(
     onTrackMore: (Track) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberMupaSheetState()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -542,7 +542,7 @@ internal fun LibraryMultiDownloadSheet(
     onDownloadSelected: (List<Track>) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberMupaSheetState()
     var activeTab by remember { mutableStateOf(0) } // 0 = Artis, 1 = Favorit, 2 = Playlist
     var selectedTrackIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
@@ -1115,7 +1115,7 @@ internal fun OfflinePlaylistBuilderSheet(
     onCreateAndSave: (name: String, tracks: List<Track>, playNow: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberMupaSheetState()
     var playlistName by remember(initialName) { mutableStateOf(initialName) }
     var searchQuery by remember { mutableStateOf("") }
     var sourceFilter by remember { mutableStateOf(0) } // 0 = Semua, 1 = Unduhan, 2 = Folder Lokal

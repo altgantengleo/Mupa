@@ -1,5 +1,6 @@
 package com.xeno.mupa.ui.screens
 
+import com.xeno.mupa.core.designsystem.component.rememberMupaSheetState
 import com.xeno.mupa.ui.mix.travelState
 import com.xeno.mupa.ui.mix.travelLabel
 import com.xeno.mupa.data.offline.DownloadStatus
@@ -63,7 +64,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -1234,7 +1234,7 @@ internal fun LibraryFolderDetailSheet(
     onTrackMore: (Track) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberMupaSheetState()
     var folderSubTab by remember { mutableIntStateOf(0) }
     val folderArtists = remember(tracks, offlineLyricsTrackIds) {
         OfflineArtistGrouping.groupArtists(

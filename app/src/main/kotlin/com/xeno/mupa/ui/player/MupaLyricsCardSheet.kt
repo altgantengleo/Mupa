@@ -58,7 +58,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,6 +88,7 @@ import coil3.toBitmap
 import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaLiquidSlidingPillBar
+import com.xeno.mupa.core.designsystem.component.rememberMupaSheetState
 import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
@@ -221,7 +221,7 @@ fun MupaLyricsCardSheet(
     val cardSubText by animateColorAsState(Color(activeTheme.subTextArgb), MupaMotion.standardTween(320), label = "cardSubText")
     val cardAccent by animateColorAsState(Color(activeTheme.accentArgb), MupaMotion.standardTween(320), label = "cardAccent")
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberMupaSheetState()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,

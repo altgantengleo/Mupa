@@ -4,6 +4,8 @@
         <item name="android:windowBackground">@color/mupa_icon_background</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <!-- Mupa memakai getaran, bukan bunyi klik; berlaku juga untuk dialog dan lembar. -->
+        <item name="android:soundEffectsEnabled">false</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
 </resources>

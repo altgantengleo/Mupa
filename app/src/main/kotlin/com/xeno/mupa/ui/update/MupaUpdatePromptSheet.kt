@@ -25,7 +25,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.xeno.mupa.BuildConfig
+import com.xeno.mupa.core.designsystem.component.rememberMupaSheetState
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.data.update.GitHubReleaseInfo
@@ -49,7 +49,7 @@ fun MupaUpdatePromptSheet(
 ) {
     val context = LocalContext.current
     val themePrimary = MaterialTheme.colorScheme.primary
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberMupaSheetState()
 
     val update = rememberMupaApkUpdateState()
 

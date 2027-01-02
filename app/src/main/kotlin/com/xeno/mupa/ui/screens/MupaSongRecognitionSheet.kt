@@ -21,12 +21,12 @@ import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextAlign
 import androidx.core.content.ContextCompat
 import androidx.compose.runtime.rememberCoroutineScope
+import com.xeno.mupa.core.designsystem.component.rememberMupaSheetState
 import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.recognition.MupaSongRecognizer
 import com.xeno.mupa.data.recognition.RecognizedSongMatch
@@ -191,7 +191,7 @@ internal fun MupaSongRecognitionSheet(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberMupaSheetState()
     // 0 = Dengarkan Musik (Akustik RAW 4-Window + High-Pass), 1 = Nyanyi / Suara (Speech + LRCLIB Lyric Resolver)
     var activeMode by remember { mutableStateOf(0) }
     var attemptNonce by remember { mutableStateOf(0) }

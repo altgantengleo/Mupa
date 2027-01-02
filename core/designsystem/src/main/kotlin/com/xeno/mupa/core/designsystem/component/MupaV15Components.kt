@@ -46,7 +46,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -423,7 +422,7 @@ fun MupaTrackContextSheet(
     removeLabel: String = com.xeno.mupa.core.designsystem.theme.mupaText("Hapus dari pustaka lokal", "Remove from local library", "从本地音乐库移除"),
 ) {
     if (!visible) return
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberMupaSheetState()
     val contentReveal = remember { Animatable(0f) }
     val density = LocalDensity.current
     val slideStartPx = with(density) { 16.dp.toPx() }

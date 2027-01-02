@@ -38,9 +38,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxDefaults
+import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -166,6 +167,7 @@ fun MupaQueueOverlay(
     }
 
     val latestOnMoveItem by rememberUpdatedState(onMoveItem)
+    val latestOnRemoveItem by rememberUpdatedState(onRemoveItem)
     val latestBaseUpcoming by rememberUpdatedState(baseUpcoming)
     val latestUpcomingStartQueueIdx by rememberUpdatedState(upcomingStartQueueIdx)
     val latestQueueSize by rememberUpdatedState(queue.size)
@@ -653,6 +655,8 @@ fun MupaQueueOverlay(
                     val isManualPriority = listIdx < manualQueueCount
                     val isSmartPick = !isManualPriority && track.id in smartPickIds
                     val currentQueueIdx by rememberUpdatedState(entry.originalQueueIndex)
+                    // Satu lambda tetap per baris; yang berganti-ganti akan dijalankan ulang dan menghapus lagu kedua.
+                    val removeSwiped = remember<(SwipeToDismissBoxValue) -> Unit> { { latestOnRemoveItem(currentQueueIdx) } }
                     val disp = TrackDisplayRules.formatTrack(track, stripArtistName)
                     val trackBpm = trackBpms[track.id]
                     val prioritySuffix = mupaTr(
@@ -677,21 +681,15 @@ fun MupaQueueOverlay(
                         animationSpec = MupaMotion.standardTween(140),
                         label = "queueDragElev",
                     )
-                    val dismissState = rememberSwipeToDismissBoxState(
-                        confirmValueChange = { value ->
-                            if (draggingKey == null && value == SwipeToDismissBoxValue.EndToStart) {
-                                onRemoveItem(currentQueueIdx)
-                                true
-                            } else {
-                                false
-                            }
-                        },
-                    )
+                    val swipeThreshold = SwipeToDismissBoxDefaults.positionalThreshold
+                    // Sengaja tidak disimpan: lagu yang diurungkan kembali dengan kunci yang sama dan harus mulai dari posisi diam.
+                    val dismissState = remember { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, swipeThreshold) }
 
                     SwipeToDismissBox(
                         state = dismissState,
                         enableDismissFromStartToEnd = false,
                         enableDismissFromEndToStart = draggingKey == null,
+                        onDismiss = removeSwiped,
                         modifier = Modifier
                             .animateItem(
                                 fadeInSpec = null,

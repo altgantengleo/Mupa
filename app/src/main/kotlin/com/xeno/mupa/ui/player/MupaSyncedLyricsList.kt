@@ -49,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.FrameRateCategory
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
@@ -65,11 +66,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.xeno.mupa.core.designsystem.component.MupaHighRefreshWhile
 import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
@@ -307,16 +308,15 @@ fun MupaSyncedLyricsList(
     }
 
     Box(modifier = modifier) {
-        MupaHighRefreshWhile(
-            active = !isPlain && lines.isNotEmpty() && isAppForeground && isPlaying && !isThermalSaver &&
-                (activeIndex >= 0 || listState.isScrollInProgress),
-        )
+        // Sapuan kata hanya menggambar ulang tanpa bergeser, jadi layar harus diminta tetap di laju puncaknya.
+        val isSweeping = !isPlain && isAppForeground && isPlaying && !isThermalSaver && activeIndex >= 0
         val viewportHeightDp = with(LocalDensity.current) { viewportHeightPx.toDp() }
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .onSizeChanged { viewportHeightPx = it.height }
+                .then(if (isSweeping) Modifier.preferredFrameRate(FrameRateCategory.High) else Modifier)
                 .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                 .drawWithContent {
                     drawContent()

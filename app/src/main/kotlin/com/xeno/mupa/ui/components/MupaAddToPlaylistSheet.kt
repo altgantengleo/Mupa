@@ -25,7 +25,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.xeno.mupa.core.designsystem.component.MupaCollageCover
 import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
 import com.xeno.mupa.core.designsystem.component.MupaTextButton
+import com.xeno.mupa.core.designsystem.component.rememberMupaSheetState
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.model.SameSong
 import com.xeno.mupa.core.model.Track
@@ -58,7 +58,7 @@ fun MupaAddToPlaylistSheet(
     onCreatePlaylistWithTrack: (String, Track) -> Unit,
 ) {
     if (track == null) return
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberMupaSheetState()
     var isCreatingNew by remember(track.id) { mutableStateOf(false) }
     var newName by remember(track.id) { mutableStateOf("") }
 

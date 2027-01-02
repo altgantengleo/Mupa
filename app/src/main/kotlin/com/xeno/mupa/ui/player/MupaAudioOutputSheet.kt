@@ -1,5 +1,6 @@
 package com.xeno.mupa.ui.player
 
+import com.xeno.mupa.core.designsystem.component.rememberMupaSheetState
 import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.ui.screens.settings.LabSliderTrack
 import android.Manifest
@@ -47,7 +48,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
@@ -284,7 +284,7 @@ fun MupaAudioOutputSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberMupaSheetState()
     val am = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     val maxVol = remember(am) { (am?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15).coerceAtLeast(1) }
     var volumeFraction by remember(am) {

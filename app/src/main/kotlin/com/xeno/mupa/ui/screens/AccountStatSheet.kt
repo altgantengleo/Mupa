@@ -30,6 +30,7 @@ import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
+import com.xeno.mupa.core.designsystem.component.rememberMupaSheetState
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.Track
@@ -55,7 +56,7 @@ internal fun AccountStatDetailSheet(
 ) {
     val isOled = com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance.current.isOledMode
     val sheetBg = if (isOled) Color(0xFF0C0E14) else Color(0xFF131620)
-    val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberMupaSheetState()
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,

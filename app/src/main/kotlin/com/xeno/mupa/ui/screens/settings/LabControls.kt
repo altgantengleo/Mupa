@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -176,8 +177,10 @@ internal fun LabSliderTrack(
         label = "labBack",
     )
     var trackWidth by remember { mutableFloatStateOf(0f) }
+    val state = remember(steps, range) { SliderState(current, steps, range) }
+    state.value = current
     Slider(
-        value = current,
+        state = state,
         onValueChange = { next ->
             // Titik normal sedikit "lengket" supaya mudah kembali ke sana.
             val snapped = if (origin > 0f && abs(next - neutral) < span * 0.015f) neutral else next
@@ -187,9 +190,7 @@ internal fun LabSliderTrack(
             }
         },
         enabled = enabled,
-        steps = steps,
         onValueChangeFinished = onFinished,
-        valueRange = range,
         interactionSource = interaction,
         modifier = modifier
             .fillMaxWidth()

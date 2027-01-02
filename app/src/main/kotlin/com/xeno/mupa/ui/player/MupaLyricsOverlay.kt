@@ -1,5 +1,6 @@
 package com.xeno.mupa.ui.player
 
+import com.xeno.mupa.core.designsystem.component.rememberMupaSheetState
 import com.xeno.mupa.core.designsystem.theme.LocalMupaLanguage
 import android.content.res.Configuration
 import android.net.Uri
@@ -47,7 +48,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -158,7 +158,7 @@ fun MupaInlineLyricsPanel(
     }
 
     if (showSourcesSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val sheetState = rememberMupaSheetState()
         val sheetScope = rememberCoroutineScope()
         val configuration = LocalConfiguration.current
         val isLandscapeSheet = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE || isLandscapeMode
