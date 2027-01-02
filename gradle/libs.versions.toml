@@ -1,5 +1,6 @@
 [versions]
 agp = "9.5.3"
+r8 = "9.5.39"
 kotlin = "2.5.0"
 ksp = "2.3.16"
 hilt = "2.61"
@@ -26,6 +27,7 @@ zxing = "3.5.3"
 junit = "4.13.2"
 
 [libraries]
+r8 = { module = "com.android.tools:r8", version.ref = "r8" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscreen", version.ref = "coreSplashscreen" }
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
