@@ -196,12 +196,12 @@ internal fun MupaPlaybackService.observeNetworkCoordinatorTransitions() {
                     quietly { streamingHttpClient?.connectionPool?.evictAll() }
                     quietly { providerRegistry.clearCachedStreamsForOldEpoch(ev.epoch) }
                     resumeAwaitingTrackOnNetworkOnline()
-                    refreshArtworkIfNeededAfterNetwork()
+                    resilientBitmapLoader?.onNetworkBack()
                 }
                 TransitionKind.RESTORED -> {
                     quietly { streamingHttpClient?.connectionPool?.evictAll() }
                     resumeAwaitingTrackOnNetworkOnline()
-                    refreshArtworkIfNeededAfterNetwork()
+                    resilientBitmapLoader?.onNetworkBack()
                 }
                 TransitionKind.LOST -> {
                     streamPreloader?.cancel()
@@ -244,19 +244,5 @@ internal fun MupaPlaybackService.resumeAwaitingTrackOnNetworkOnline() {
             )
         }
         releaseForegroundIfRecoveryEnded()
-    }
-}
-
-internal fun MupaPlaybackService.refreshArtworkIfNeededAfterNetwork() {
-    if (resilientBitmapLoader?.hadRecentFailure == true) {
-        resilientBitmapLoader?.clearFailureFlag()
-        mainHandler.postDelayed({
-            mediaLibrarySession?.let { session ->
-                quietly {
-                    refreshSessionCustomLayout()
-                    onUpdateNotification(session, /* startInForegroundRequired = */ false)
-                }
-            }
-        }, 650L)
     }
 }

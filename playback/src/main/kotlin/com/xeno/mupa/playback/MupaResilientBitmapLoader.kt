@@ -15,19 +15,20 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import java.io.IOException
+import okhttp3.Request
 
-/**
- * BitmapLoader tangguh untuk HyperIsland / MediaNotification (v2.8):
- * - Menyimpan LRU cache 20 sampul terakhir di RAM sehingga saat internet mati sebentar, sampul
- *   TIDAK pernah hilang/kembali ke logo "M".
- * - Tidak men-cache kegagalan, dan menandai `hadRecentFailure` agar saat internet kembali pulih
- *   `MupaPlaybackService` otomatis memuat ulang sampul HD ke HyperIsland!
- */
 internal const val MAX_ARTWORK_BITMAP_BYTES = 5 * 1024 * 1024
 
 internal fun readBytesCapped(input: java.io.InputStream, maxBytes: Int = MAX_ARTWORK_BITMAP_BYTES): ByteArray? {
@@ -45,6 +46,10 @@ internal fun readBytesCapped(input: java.io.InputStream, maxBytes: Int = MAX_ART
     return out.toByteArray()
 }
 
+/**
+ * Sampul untuk notifikasi dan kartu media sistem. Media3 memintanya sekali per lagu dan mau menunggu,
+ * jadi selama internet mati jawabannya ditahan sampai sampulnya didapat atau lagunya berganti.
+ */
 @OptIn(UnstableApi::class)
 internal class MupaResilientBitmapLoader(
     private val context: Context,
@@ -53,12 +58,13 @@ internal class MupaResilientBitmapLoader(
 ) : BitmapLoader {
     private val cache = object : LruCache<String, Bitmap>(20) {}
 
-    @Volatile
-    var hadRecentFailure: Boolean = false
-        private set
+    private val loading = ConcurrentHashMap<String, ListenableFuture<Bitmap>>()
+    private val wanted = MutableStateFlow("")
+    private val networkBack = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
-    fun clearFailureFlag() {
-        hadRecentFailure = false
+    /** Sampul yang masih ditunggu langsung dicoba lagi. */
+    fun onNetworkBack() {
+        networkBack.tryEmit(Unit)
     }
 
     override fun supportsMimeType(mimeType: String): Boolean =
@@ -100,102 +106,116 @@ internal class MupaResilientBitmapLoader(
 
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
         val key = uri.toString()
+        wanted.value = key
         cache.get(key)?.takeIf { !it.isRecycled }?.let { cached ->
             return Futures.immediateFuture(cached)
         }
-        val future = SettableFuture.create<Bitmap>()
-        val job = scope.launch {
-            try {
-                val bmp = runSuspendCatching {
-                    when (uri.scheme?.lowercase()) {
-                        "http", "https" -> {
-                            val diskFile = diskCacheFileFor(key)
-                            val fromNet = runSuspendCatching {
-                                val req = okhttp3.Request.Builder().url(key).get().build()
-                                okHttpClient.newCall(req).awaitResponse().use { resp ->
-                                    if (!resp.isSuccessful) return@use null
-                                    val body = resp.body ?: return@use null
-                                    val declaredLen = body.contentLength()
-                                    if (declaredLen > MAX_ARTWORK_BITMAP_BYTES.toLong()) return@use null
-                                    val bytes = body.byteStream().use { readBytesCapped(it, MAX_ARTWORK_BITMAP_BYTES) }
-                                        ?: return@use null
-                                    decodeScaledBitmap(bytes, maxDim = 512)?.also { decoded ->
-                                        quietly {
-                                            val tmp = java.io.File(diskCoverDir, "${diskFile.name}.${System.nanoTime()}.tmp")
-                                            try {
-                                                java.io.FileOutputStream(tmp).use { fos ->
-                                                    decoded.compress(Bitmap.CompressFormat.JPEG, 86, fos)
-                                                }
-                                                if (!tmp.renameTo(diskFile)) {
-                                                    tmp.copyTo(diskFile, overwrite = true)
-                                                }
-                                            } finally {
-                                                if (tmp.exists()) quietly { tmp.delete() }
-                                            }
-                                        }
-                                    }
-                                }
-                            }.getOrNull()
-                            fromNet ?: readFileCapped(diskFile)?.let { bytes ->
-                                decodeScaledBitmap(bytes, maxDim = 512)
-                            }
-                        }
-                        "file" -> uri.path?.let { p ->
-                            readFileCapped(java.io.File(p))?.let { bytes ->
-                                decodeScaledBitmap(bytes, maxDim = 512)
-                            }
-                        }
-                        null, "" -> {
-                            // Path file lokal/offline langsung tanpa skema file:// (mis. /data/user/0/.../cover.jpg)
-                            readFileCapped(java.io.File(key))?.let { bytes ->
-                                decodeScaledBitmap(bytes, maxDim = 512)
-                            }
-                        }
-                        "content" -> {
-                            val direct = runCatching {
-                                context.contentResolver.openInputStream(uri)?.use { ins ->
-                                    readBytesCapped(ins, MAX_ARTWORK_BITMAP_BYTES)?.let { bytes ->
-                                        decodeScaledBitmap(bytes, maxDim = 512)
-                                    }
-                                }
-                            }.getOrNull()
-                            val thumb = direct ?: if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                                runCatching {
-                                    context.contentResolver.loadThumbnail(uri, android.util.Size(512, 512), null)
-                                }.getOrNull()
-                            } else {
-                                null
-                            }
-                            thumb ?: runCatching {
-                                val retriever = android.media.MediaMetadataRetriever()
-                                try {
-                                    retriever.setDataSource(context, uri)
-                                    retriever.embeddedPicture
-                                        ?.takeIf { it.size <= MAX_ARTWORK_BITMAP_BYTES }
-                                        ?.let { pic -> decodeScaledBitmap(pic, maxDim = 512) }
-                                } finally {
-                                    quietly { retriever.release() }
-                                }
-                            }.getOrNull()
-                        }
-                        else -> null
-                    }
-                }.getOrNull()
+        // Sesi dan notifikasi meminta sampul yang sama; keduanya menunggu satu unduhan.
+        return synchronized(loading) { Futures.nonCancellationPropagating(loading[key] ?: startLoading(uri, key)) }
+    }
 
-                if (bmp != null) {
-                    cache.put(key, bmp)
-                    hadRecentFailure = false
-                    future.set(bmp)
-                } else {
-                    hadRecentFailure = true
-                    future.setException(IOException("Gagal memuat sampul HyperIsland: $key"))
+    private fun startLoading(uri: Uri, key: String): ListenableFuture<Bitmap> {
+        val future = SettableFuture.create<Bitmap>()
+        loading[key] = future
+        val job = scope.launch {
+            val bmp = runSuspendCatching {
+                when (uri.scheme?.lowercase()) {
+                    "http", "https" -> loadRemote(key)
+                    "file" -> uri.path?.let { p ->
+                        readFileCapped(java.io.File(p))?.let { bytes ->
+                            decodeScaledBitmap(bytes, maxDim = 512)
+                        }
+                    }
+                    null, "" -> {
+                        // Path file lokal/offline langsung tanpa skema file:// (mis. /data/user/0/.../cover.jpg)
+                        readFileCapped(java.io.File(key))?.let { bytes ->
+                            decodeScaledBitmap(bytes, maxDim = 512)
+                        }
+                    }
+                    "content" -> {
+                        val direct = runCatching {
+                            context.contentResolver.openInputStream(uri)?.use { ins ->
+                                readBytesCapped(ins, MAX_ARTWORK_BITMAP_BYTES)?.let { bytes ->
+                                    decodeScaledBitmap(bytes, maxDim = 512)
+                                }
+                            }
+                        }.getOrNull()
+                        val thumb = direct ?: if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                            runCatching {
+                                context.contentResolver.loadThumbnail(uri, android.util.Size(512, 512), null)
+                            }.getOrNull()
+                        } else {
+                            null
+                        }
+                        thumb ?: runCatching {
+                            val retriever = android.media.MediaMetadataRetriever()
+                            try {
+                                retriever.setDataSource(context, uri)
+                                retriever.embeddedPicture
+                                    ?.takeIf { it.size <= MAX_ARTWORK_BITMAP_BYTES }
+                                    ?.let { pic -> decodeScaledBitmap(pic, maxDim = 512) }
+                            } finally {
+                                quietly { retriever.release() }
+                            }
+                        }.getOrNull()
+                    }
+                    else -> null
                 }
-            } finally {
-                if (!future.isDone) future.cancel(false)
+            }.getOrNull()
+
+            if (bmp != null) {
+                cache.put(key, bmp)
+                future.set(bmp)
+            } else {
+                future.setException(IOException("Gagal memuat sampul: $key"))
             }
         }
-        future.addListener({ if (future.isCancelled) job.cancel() }, java.util.concurrent.Executor { it.run() })
+        job.invokeOnCompletion {
+            loading.remove(key, future)
+            if (!future.isDone) future.cancel(false)
+        }
         return future
+    }
+
+    private suspend fun loadRemote(key: String): Bitmap? {
+        val diskFile = diskCacheFileFor(key)
+        readFileCapped(diskFile)?.let { bytes -> decodeScaledBitmap(bytes, maxDim = 512) }?.let { return it }
+        var attempt = 0
+        while (true) {
+            try {
+                val bytes = download(key) ?: return null
+                return decodeScaledBitmap(bytes, maxDim = 512)?.also { saveToDisk(it, diskFile) }
+            } catch (_: IOException) {
+                if (!waitToRetry(key, attempt++)) return null
+            }
+        }
+    }
+
+    /** `null` berarti sampulnya memang tidak ada; gangguan sementara dilempar sebagai [IOException]. */
+    private suspend fun download(key: String): ByteArray? =
+        okHttpClient.newCall(Request.Builder().url(key).build()).awaitResponse().use { resp ->
+            if (resp.code == 408 || resp.code == 429 || resp.code >= 500) throw IOException("HTTP ${resp.code}")
+            val body = resp.body
+            if (!resp.isSuccessful || body == null || body.contentLength() > MAX_ARTWORK_BITMAP_BYTES) return@use null
+            body.byteStream().use { readBytesCapped(it, MAX_ARTWORK_BITMAP_BYTES) }
+        }
+
+    private fun saveToDisk(bitmap: Bitmap, diskFile: java.io.File) = quietly {
+        val tmp = java.io.File(diskCoverDir, "${diskFile.name}.${System.nanoTime()}.tmp")
+        try {
+            java.io.FileOutputStream(tmp).use { fos -> bitmap.compress(Bitmap.CompressFormat.JPEG, 86, fos) }
+            if (!tmp.renameTo(diskFile)) tmp.copyTo(diskFile, overwrite = true)
+        } finally {
+            if (tmp.exists()) quietly { tmp.delete() }
+        }
+    }
+
+    /** Menunggu jeda berikutnya atau internet kembali. `false` bila lagunya sudah berganti. */
+    private suspend fun waitToRetry(key: String, attempt: Int): Boolean {
+        val wake = merge(networkBack, wanted.filter { it != key })
+        val delayMs = RETRY_DELAYS_MS.getOrNull(attempt)
+        if (delayMs != null) withTimeoutOrNull(delayMs) { wake.first() } else wake.first()
+        return wanted.value == key
     }
 
     private fun decodeScaledBitmap(bytes: ByteArray, maxDim: Int): Bitmap? {
@@ -206,5 +226,10 @@ internal class MupaResilientBitmapLoader(
         while (longest / sample > maxDim * 2) sample *= 2
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
+
+    private companion object {
+        /** Sesudah semua jeda ini habis, menunggu internet kembali. */
+        val RETRY_DELAYS_MS = longArrayOf(2_000L, 5_000L, 10_000L, 30_000L, 60_000L)
     }
 }
