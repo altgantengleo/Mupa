@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import com.xeno.mupa.core.model.quietly
 import kotlin.math.abs
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -204,7 +205,7 @@ private object MupaSwipeHintPrefs {
         val next = (swipeCount.intValue + 1).coerceAtMost(MAX_LABEL_SHOWS + 1)
         if (next == swipeCount.intValue) return
         swipeCount.intValue = next
-        runCatching {
+        quietly {
             context.applicationContext
                 .getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
                 .edit()

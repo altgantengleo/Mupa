@@ -11,6 +11,7 @@ import com.xeno.mupa.core.designsystem.theme.UltraDynamicPalette
 import com.xeno.mupa.core.designsystem.theme.UltraDynamicPaletteCache
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,7 +51,7 @@ internal class MupaUltraDynamicPrewarmer(
         udExtractJob = scope.launch(Dispatchers.IO) {
             val model: Any = if (art.startsWith("/")) File(art) else art
             val loader = SingletonImageLoader.get(appContext)
-            runCatching {
+            quietly {
                 loader.enqueue(
                     ImageRequest.Builder(appContext)
                         .data(model)

@@ -8,6 +8,7 @@ import android.os.Build
 import android.view.Display
 import androidx.compose.runtime.Immutable
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
+import com.xeno.mupa.core.model.quietly
 import kotlin.math.roundToInt
 
 @Immutable
@@ -88,7 +89,7 @@ object FlagshipHyperEngine {
         val appCtx = context.applicationContext ?: context
         val am = runCatching { appCtx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager }.getOrNull()
         val memInfo = ActivityManager.MemoryInfo()
-        runCatching { am?.getMemoryInfo(memInfo) }
+        quietly { am?.getMemoryInfo(memInfo) }
         val rawGb = memInfo.totalMem.toDouble() / (1024.0 * 1024.0 * 1024.0)
         val roundedRamGb = when {
             rawGb >= 14.5 -> 16
@@ -281,14 +282,14 @@ object FlagshipHyperEngine {
     }
 
     private fun persist(appCtx: Context, block: android.content.SharedPreferences.Editor.() -> Unit) {
-        runCatching {
+        quietly {
             appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().apply(block).apply()
         }
         onConfigChanged()
     }
 
     private fun persistSync(appCtx: Context, block: android.content.SharedPreferences.Editor.() -> Unit) {
-        runCatching {
+        quietly {
             appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().apply(block).commit()
         }
         onConfigChanged()
@@ -323,7 +324,7 @@ object FlagshipHyperEngine {
         enabled: Boolean,
         forceLock120Hz: Boolean = false,
     ) {
-        runCatching {
+        quietly {
             val window = activity.window ?: return
             val attrs = window.attributes
             val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

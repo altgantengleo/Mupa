@@ -80,6 +80,7 @@ import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.mupaTr
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.spotify.MupaSpotifyImporter
 import com.xeno.mupa.data.spotify.SpotifyCapturedSession
 import com.xeno.mupa.data.spotify.isSpotifyPlayerUrl
@@ -904,7 +905,7 @@ private fun MupaSpotifyWebView(
             ): Boolean {
                 if (!isUserGesture || view == null || resultMsg == null) return false
                 val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
-                popupWebView?.let { old -> runCatching { old.stopLoading(); old.destroy() } }
+                popupWebView?.let { old -> quietly { old.stopLoading(); old.destroy() } }
                 val popup = WebView(view.context).also { configureSpotifyWebView(it, isPopup = true) }
                 popupWebView = popup
                 transport.webView = popup
@@ -915,7 +916,7 @@ private fun MupaSpotifyWebView(
             override fun onCloseWindow(window: WebView?) {
                 if (window != null && window == popupWebView) {
                     popupWebView = null
-                    runCatching { window.destroy() }
+                    quietly { window.destroy() }
                 }
             }
 
@@ -1021,12 +1022,12 @@ private fun MupaSpotifyWebView(
 
     DisposableEffect(Unit) {
         onDispose {
-            runCatching {
+            quietly {
                 popupWebView?.stopLoading()
                 popupWebView?.destroy()
                 popupWebView = null
             }
-            runCatching {
+            quietly {
                 mainWebView?.stopLoading()
                 mainWebView?.destroy()
                 mainWebView = null
@@ -1077,7 +1078,7 @@ private fun MupaSpotifyWebView(
                     val pop = popupWebView
                     if (pop != null) {
                         popupWebView = null
-                        runCatching { pop.stopLoading(); pop.destroy() }
+                        quietly { pop.stopLoading(); pop.destroy() }
                     } else {
                         onClose()
                     }

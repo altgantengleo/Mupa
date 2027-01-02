@@ -9,6 +9,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
 import android.util.Base64
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.Dispatchers
@@ -206,8 +207,8 @@ object MupaSongRecognizer {
                 if (elapsedSec >= MAX_RECORD_SEC) break
             }
         } finally {
-            runCatching { recorder.stop() }
-            runCatching { recorder.release() }
+            quietly { recorder.stop() }
+            quietly { recorder.release() }
         }
 
         if (!currentCoroutineContext().isActive) return@withContext null
@@ -270,7 +271,7 @@ object MupaSongRecognizer {
                 if (rec != null && rec.state == AudioRecord.STATE_INITIALIZED) {
                     return Triple(rec, rate, minBuf)
                 }
-                runCatching { rec?.release() }
+                quietly { rec?.release() }
             }
         }
         return null

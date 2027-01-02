@@ -7,6 +7,7 @@ import android.media.MediaFormat
 import android.net.Uri
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.playback.MupaCrossfadeConfig
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
@@ -77,7 +78,7 @@ class TrackBpmResolver @Inject constructor(
             // 2. Bila Deezer bpm == 0, ukur BPM nyata dari potongan 140KB preview MP3 via MediaCodec!
             if (bpm == null && !meta?.previewUrl.isNullOrBlank()) {
                 val pcmFeat = decodeSemaphore.withPermit {
-                    runSuspendCatching { analyzePreviewUrlPcm(meta!!.previewUrl!!) }.getOrNull()
+                    runSuspendCatching { analyzePreviewUrlPcm(meta.previewUrl) }.getOrNull()
                 }
                 if (pcmFeat != null) {
                     bpm = pcmFeat.bpm
@@ -199,10 +200,10 @@ class TrackBpmResolver @Inject constructor(
                 extractor.setDataSource(tempFile.absolutePath)
                 analyzeExtractorPcm(extractor, maxDecodeMs = 8_000L, measureIntroSilence = false)
             } finally {
-                runCatching { extractor.release() }
+                quietly { extractor.release() }
             }
         } finally {
-            runCatching { tempFile.delete() }
+            quietly { tempFile.delete() }
         }
     }
 
@@ -212,7 +213,7 @@ class TrackBpmResolver @Inject constructor(
             extractor.setDataSource(appContext, uri, null)
             analyzeExtractorPcm(extractor, maxDecodeMs = 9_000L, measureIntroSilence = true)
         } finally {
-            runCatching { extractor.release() }
+            quietly { extractor.release() }
         }
     }
 
@@ -356,8 +357,8 @@ class TrackBpmResolver @Inject constructor(
                 }
             }
         } finally {
-            runCatching { codec.stop() }
-            runCatching { codec.release() }
+            quietly { codec.stop() }
+            quietly { codec.release() }
         }
 
         if (fluxList.size < 120) return null

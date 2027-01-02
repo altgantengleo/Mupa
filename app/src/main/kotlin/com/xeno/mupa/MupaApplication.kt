@@ -20,6 +20,7 @@ import coil3.request.allowHardware
 import coil3.request.allowRgb565
 import coil3.request.crossfade
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.local.db.RoomVerifiedStreamIdPersistence
 import com.xeno.mupa.performance.FlagshipHyperEngine
 import com.xeno.mupa.playback.MupaAudioCache
@@ -83,18 +84,18 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
         // Deteksi hardware flagship & muat status HyperEngine SEBELUM Hilt membentuk OkHttp/Cache/AudioEngine!
-        runCatching { FlagshipHyperEngine.initialize(base) }
-        runCatching {
+        quietly { FlagshipHyperEngine.initialize(base) }
+        quietly {
             val audioPrefs = base.getSharedPreferences("mupa_audio_prefs", Context.MODE_PRIVATE)
             MupaHyperEngineConfig.losslessFlacEnabled = audioPrefs.getBoolean("lossless_flac_enabled", false)
             MupaHyperEngineConfig.losslessWifiOnly = audioPrefs.getBoolean("lossless_wifi_only", true)
             MupaHyperEngineConfig.losslessServerUrl = audioPrefs.getString("lossless_server_url", "").orEmpty()
             MupaHyperEngineConfig.losslessBearerToken = audioPrefs.getString("lossless_bearer_token", "").orEmpty()
         }
-        runCatching { com.xeno.mupa.data.playback.SponsorBlockConfig.init(base) }
-        runCatching { com.xeno.mupa.data.artwork.AnimatedArtworkConfig.init(base) }
-        runCatching { com.xeno.mupa.data.auth.MupaYouTubeAuthStore.init(base) }
-        runCatching { com.xeno.mupa.data.spotify.MupaSpotifyAuthStore.init(base) }
+        quietly { com.xeno.mupa.data.playback.SponsorBlockConfig.init(base) }
+        quietly { com.xeno.mupa.data.artwork.AnimatedArtworkConfig.init(base) }
+        quietly { com.xeno.mupa.data.auth.MupaYouTubeAuthStore.init(base) }
+        quietly { com.xeno.mupa.data.spotify.MupaSpotifyAuthStore.init(base) }
     }
 
     override fun onCreate() {
@@ -122,9 +123,9 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
         }
         // Post-Frame-1 Lazy Staging: seluruh registrasi OS, OkHttp/TLS init, attachHttpClient, & prewarm berjalan off-main-thread
         appScope.launch {
-            runCatching { com.xeno.mupa.performance.MupaThermalGovernor.initialize(this@MupaApplication) }
+            quietly { com.xeno.mupa.performance.MupaThermalGovernor.initialize(this@MupaApplication) }
             if (::verifiedStreamIdPersistence.isInitialized) {
-                runCatching {
+                quietly {
                     VerifiedStreamIdStore.attachPersistence(verifiedStreamIdPersistence.get())
                 }
             }
@@ -204,11 +205,11 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
             coordinator.transitions.collect { ev ->
                 when (ev.kind) {
                     TransitionKind.HANDOVER -> {
-                        runCatching { client.connectionPool.evictAll() }
+                        quietly { client.connectionPool.evictAll() }
                         registry?.clearCachedStreamsForOldEpoch(ev.epoch)
                         registry?.clearRateLimits()
                         if (::innerTubeProvider.isInitialized) {
-                            runCatching { innerTubeProvider.get().onNetworkHandover() }
+                            quietly { innerTubeProvider.get().onNetworkHandover() }
                         }
                         if (::catalogAggregator.isInitialized) {
                             catalogAggregator.get().resetCircuitBreakers()
@@ -219,10 +220,10 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                         }
                     }
                     TransitionKind.RESTORED -> {
-                        runCatching { client.connectionPool.evictAll() }
+                        quietly { client.connectionPool.evictAll() }
                         // Profil yang diturunkan saat sinyal mati belum tentu bermasalah.
                         if (::innerTubeProvider.isInitialized) {
-                            runCatching { innerTubeProvider.get().onNetworkHandover() }
+                            quietly { innerTubeProvider.get().onNetworkHandover() }
                         }
                         if (::catalogAggregator.isInitialized) {
                             catalogAggregator.get().resetCircuitBreakers()
@@ -288,9 +289,9 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
             if (::okHttpClient.isInitialized) {
                 appScope.launch {
-                    runCatching { coilConnectionPool?.evictAll() }
+                    quietly { coilConnectionPool?.evictAll() }
                     if (!MupaPlaybackService.isPlaybackActive) {
-                        runCatching { okHttpClient.get().connectionPool.evictAll() }
+                        quietly { okHttpClient.get().connectionPool.evictAll() }
                     }
                 }
             }
@@ -336,7 +337,7 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
         /** Lepas RAM & VRAM UI tersembunyi (Coil Bitmaps, BlurEffectCache, Glass Layers, TLS pools, SQLite, PoToken). */
         fun trimHiddenUiMemory(context: Context, aggressive: Boolean) {
             val appCtx = context.applicationContext ?: context
-            runCatching {
+            quietly {
                 val cache = SingletonImageLoader.get(appCtx).memoryCache
                 if (cache != null) {
                     if (aggressive) {
@@ -346,22 +347,22 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                     }
                 }
             }
-            runCatching {
+            quietly {
                 com.xeno.mupa.core.designsystem.component.MupaBlurEffectCache.clear()
             }
-            runCatching {
+            quietly {
                 com.xeno.mupa.core.designsystem.component.MupaGlassLayerRegistry.discardAll()
             }
-            runCatching {
+            quietly {
                 com.xeno.mupa.data.auth.MupaPoTokenManager.onAppBackgrounded()
             }
             trimScope.launch {
-                runCatching { coilConnectionPool?.evictAll() }
+                quietly { coilConnectionPool?.evictAll() }
                 // V8.2 Fix: DO NOT evict sharedOkHttpClient while MupaPlaybackService is actively playing!
                 if (aggressive && !MupaPlaybackService.isPlaybackActive) {
-                    runCatching { sharedOkHttpClient?.connectionPool?.evictAll() }
+                    quietly { sharedOkHttpClient?.connectionPool?.evictAll() }
                 }
-                runCatching { android.database.sqlite.SQLiteDatabase.releaseMemory() }
+                quietly { android.database.sqlite.SQLiteDatabase.releaseMemory() }
             }
         }
     }

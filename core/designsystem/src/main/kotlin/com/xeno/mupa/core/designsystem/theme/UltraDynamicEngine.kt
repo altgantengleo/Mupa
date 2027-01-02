@@ -178,7 +178,7 @@ object UltraDynamicExtractor {
                 val dx = (sx + 0.5f) / SAMPLE_SIZE - 0.5f
                 val r2 = dx * dx + dy * dy
                 // Bobot spasial Gaussian lembut (tengah 1.30x, tepi 0.60x — persis HTML V15 L11414)
-                val w = (0.60 + 0.70 * exp((-r2 * 7.5).toDouble())).toFloat()
+                val w = (0.60 + 0.70 * exp(-r2 * 7.5)).toFloat()
 
                 val mx = max(r, max(g, b))
                 val mn = min(r, min(g, b))

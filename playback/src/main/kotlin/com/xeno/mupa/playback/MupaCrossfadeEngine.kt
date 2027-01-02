@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import com.xeno.mupa.core.model.quietly
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -570,14 +571,14 @@ class MupaCrossfadeEngine(
         standbyPlayer = null
         standbyMixDsp = null
         standbyExtraProcessors = null
-        runCatching {
+        quietly {
             stale.removeListener(standbyListener)
             stale.setWakeMode(C.WAKE_MODE_NONE)
             stale.release()
         }
         if (staleProcs != null) {
             createdExtraProcessors.remove(staleProcs)
-            runCatching { onReleaseProcessors(staleProcs) }
+            quietly { onReleaseProcessors(staleProcs) }
         }
     }
 
@@ -640,16 +641,16 @@ class MupaCrossfadeEngine(
 
     fun release() {
         handler.removeCallbacksAndMessages(null)
-        runCatching { activePlayer.removeListener(activeListener) }
-        runCatching {
+        quietly { activePlayer.removeListener(activeListener) }
+        quietly {
             standbyPlayer?.removeListener(standbyListener)
             standbyPlayer?.release()
         }
         standbyPlayer = null
         standbyMixDsp = null
-        runCatching { activePlayer.release() }
+        quietly { activePlayer.release() }
         createdExtraProcessors.forEach { list ->
-            runCatching { onReleaseProcessors(list) }
+            quietly { onReleaseProcessors(list) }
         }
         createdExtraProcessors.clear()
     }
@@ -841,7 +842,7 @@ class MupaCrossfadeEngine(
         val standby = ensureStandbyPlayer()
         val scheme = item.localConfiguration?.uri?.scheme?.lowercase()
         val isStreaming = scheme == MupaPlaybackService.STREAM_SCHEME || scheme == "http" || scheme == "https"
-        runCatching { standby.setWakeMode(if (isStreaming) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL) }
+        quietly { standby.setWakeMode(if (isStreaming) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL) }
         stagedMediaId = item.mediaId
         stagedTargetIndex = index
         isStandbyReady = false
@@ -1102,7 +1103,7 @@ class MupaCrossfadeEngine(
         }
         activeTempoLockRatio = 1f
         standbyPlayer?.let { standby ->
-            runCatching {
+            quietly {
                 standby.volume = 0f
                 standby.playbackParameters = MupaCrossfadeConfig.getUserPlaybackParameters()
                 standby.pause()
@@ -1119,7 +1120,7 @@ class MupaCrossfadeEngine(
         isStandbyReady = false
         standbyMixDsp?.setPassThrough()
         standbyPlayer?.let { standby ->
-            runCatching {
+            quietly {
                 standby.setWakeMode(C.WAKE_MODE_NONE)
                 standby.playbackParameters = MupaCrossfadeConfig.getUserPlaybackParameters()
                 standby.stop()

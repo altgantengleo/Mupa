@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.mupaTr
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.playback.MupaMediaSessionBridge
 import com.xeno.mupa.playback.fx.MupaAudioFxConfig
 import com.xeno.mupa.playback.fx.MupaSignalPathSnapshot
@@ -58,7 +59,7 @@ internal fun SignalPathSheet(
         if (visible) {
             isMounted = true
         } else if (isMounted) {
-            runCatching { sheetState.hide() }
+            quietly { sheetState.hide() }
             isMounted = false
         }
     }

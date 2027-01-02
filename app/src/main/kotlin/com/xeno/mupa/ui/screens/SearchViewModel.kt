@@ -26,6 +26,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextAlign
 import androidx.core.content.ContextCompat
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.recognition.MupaSongRecognizer
 import com.xeno.mupa.data.recognition.SongRecognitionPhase
 import com.xeno.mupa.streaming.api.runSuspendCatching
@@ -659,7 +660,7 @@ class SearchViewModel @Inject constructor(
 
     private fun persistRecentQueries(list: List<String>) {
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { recentStoreFile.writeText(recentJson.encodeToString(list)) }
+            quietly { recentStoreFile.writeText(recentJson.encodeToString(list)) }
         }
     }
 
@@ -691,7 +692,7 @@ class SearchViewModel @Inject constructor(
 
     private fun persistRecentTracks(list: List<Track>) {
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
+            quietly {
                 val arr = org.json.JSONArray()
                 list.take(12).forEach { t ->
                     arr.put(

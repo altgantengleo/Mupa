@@ -34,6 +34,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.streaming.aggregator.ProviderRegistry
 import com.xeno.mupa.streaming.api.MupaHttpLanes
 import com.xeno.mupa.streaming.api.MupaStreamingDiagnostics
@@ -178,7 +179,7 @@ class MupaPlaybackService : MediaLibraryService() {
 
     /** Sesudah galat ExoPlayer melepas WakeLock-nya; tanpa ini penghitung waktu ikut tidur saat layar mati. */
     private fun holdAwakeForOutage(delayMs: Long) {
-        runCatching {
+        quietly {
             val lock = outageWakeLock
                 ?: (getSystemService(POWER_SERVICE) as android.os.PowerManager)
                     .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "mupa:outage")
@@ -190,7 +191,7 @@ class MupaPlaybackService : MediaLibraryService() {
     }
 
     private fun releaseOutageWakeLock() {
-        runCatching { outageWakeLock?.takeIf { it.isHeld }?.release() }
+        quietly { outageWakeLock?.takeIf { it.isHeld }?.release() }
     }
 
     private val hidePhoneNoticeRunnable = Runnable { hidePhoneNotice() }
@@ -279,7 +280,7 @@ class MupaPlaybackService : MediaLibraryService() {
                 return
             }
 
-            val mediaId = currentItem?.mediaId.orEmpty()
+            val mediaId = currentItem.mediaId
             val now = android.os.SystemClock.elapsedRealtime()
             val curPos = active.currentPosition.coerceAtLeast(0L)
             val bufPos = active.bufferedPosition.coerceAtLeast(0L)
@@ -460,7 +461,7 @@ class MupaPlaybackService : MediaLibraryService() {
                         recoveryPolicy.onUserManualPlayOrSkip(it)
                     }
                 }
-                if (!suppressed && (active?.playbackState == Player.STATE_BUFFERING || active?.playbackState == Player.STATE_READY)) {
+                if (!suppressed && (active.playbackState == Player.STATE_BUFFERING || active.playbackState == Player.STATE_READY)) {
                     if (active.playbackState == Player.STATE_READY) {
                         readyPlayingSinceElapsedMs = android.os.SystemClock.elapsedRealtime()
                     }
@@ -658,7 +659,7 @@ class MupaPlaybackService : MediaLibraryService() {
             // Setelah status pemulihan tercatat, supaya layanan tidak lepas dari foreground saat menunggu retry.
             mediaLibrarySession?.let { session ->
                 val allowFg = MupaMediaSessionBridge.isAppForeground || active.isPlaying
-                runCatching { onUpdateNotification(session, /* startInForegroundRequired = */ allowFg) }
+                quietly { onUpdateNotification(session, /* startInForegroundRequired = */ allowFg) }
             }
         }
     }
@@ -859,7 +860,7 @@ class MupaPlaybackService : MediaLibraryService() {
             },
         )
         // Muat Kecepatan & Nada Studio persisten sejak milidetik ke-0 agar dek awal & standby selalu sinkron
-        runCatching {
+        quietly {
             val audioPrefs = getSharedPreferences("mupa_audio_prefs", Context.MODE_PRIVATE)
             val savedSpeed = audioPrefs.getFloat("playback_speed", 1.0f).coerceIn(0.50f, 2.0f)
             val savedPitch = audioPrefs.getFloat("playback_pitch", 1.0f).coerceIn(0.75f, 1.25f)
@@ -1109,7 +1110,7 @@ class MupaPlaybackService : MediaLibraryService() {
             onActivePlayerSwapped = { newActive ->
                 player?.removeListener(serviceRecoveryListener)
                 player?.removeAnalyticsListener(statsAnalyticsListener)
-                (player as? ExoPlayer)?.setWakeMode(C.WAKE_MODE_NONE)
+                player?.setWakeMode(C.WAKE_MODE_NONE)
                 newActive.addListener(serviceRecoveryListener)
                 newActive.addAnalyticsListener(statsAnalyticsListener)
                 player = newActive
@@ -1161,7 +1162,7 @@ class MupaPlaybackService : MediaLibraryService() {
             val isStreaming = scheme == STREAM_SCHEME || scheme == "http" || scheme == "https"
             if (isStreaming) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL
         }
-        runCatching { active.setWakeMode(targetMode) }
+        quietly { active.setWakeMode(targetMode) }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
@@ -1259,7 +1260,7 @@ class MupaPlaybackService : MediaLibraryService() {
         streamPreloader = null
         sharedCacheDataSourceFactory = null
         serviceScope.cancel()
-        runCatching { player?.removeListener(serviceRecoveryListener) }
+        quietly { player?.removeListener(serviceRecoveryListener) }
         MupaMediaSessionBridge.onApplyPlaybackParameters = null
         MupaMediaSessionBridge.attachSessionRefresher(null)
         MupaMediaSessionBridge.onRetryPlayback = null
@@ -1269,7 +1270,7 @@ class MupaPlaybackService : MediaLibraryService() {
         mediaLibrarySession = null
         crossfadeEngine?.release()
         crossfadeEngine = null
-        runCatching {
+        quietly {
             streamingHttpClient?.dispatcher?.apply {
                 cancelAll()
                 executorService.shutdown()

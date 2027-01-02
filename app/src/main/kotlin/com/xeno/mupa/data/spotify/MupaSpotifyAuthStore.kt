@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.webkit.CookieManager
 import android.webkit.WebStorage
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.streaming.api.SpotifyAuthConfig
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
@@ -418,9 +419,9 @@ object MupaSpotifyAuthStore {
      * sesi YouTube disimpan di brankasnya sendiri dan WebView-nya sudah dibersihkan setelah login.
      */
     private fun clearWebViewSession() {
-        runCatching {
+        quietly {
             val cookies = CookieManager.getInstance()
-            cookies.removeAllCookies { runCatching { cookies.flush() } }
+            cookies.removeAllCookies { quietly { cookies.flush() } }
             WebStorage.getInstance().deleteAllData()
         }
     }

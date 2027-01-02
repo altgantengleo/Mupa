@@ -10,6 +10,7 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.xeno.mupa.BuildConfig
 import com.xeno.mupa.core.designsystem.theme.mupaText
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.CancellationException
@@ -307,7 +308,7 @@ object MupaGitHubUpdater {
             val arm64Sha = parseSha256(androidObj?.optString("arm64Sha256"))
             val universalSha = parseSha256(androidObj?.optString("universalSha256"))
             val apkName = if (preferredArm64 && arm64Url != null) {
-                androidObj?.optString("arm64FileName")?.takeIf { it.isNotBlank() } ?: "Mupa-arm64-$tag.apk"
+                androidObj.optString("arm64FileName").takeIf { it.isNotBlank() } ?: "Mupa-arm64-$tag.apk"
             } else {
                 androidObj?.optString("universalFileName")?.takeIf { it.isNotBlank() } ?: "Mupa-universal-$tag.apk"
             }
@@ -354,7 +355,7 @@ object MupaGitHubUpdater {
             )
         }
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-        updatesDir.listFiles()?.forEach { old -> if (old.isFile) runCatching { old.delete() } }
+        updatesDir.listFiles()?.forEach { old -> if (old.isFile) quietly { old.delete() } }
         val safeName = (release.apkFileName ?: "Mupa-${release.tagName}.apk").replace(Regex("[^A-Za-z0-9._-]"), "_")
         val targetFile = File(updatesDir, safeName)
         // Nama .part baru diganti setelah lolos pemeriksaan, jadi berkas setengah jadi tidak pernah bisa dipasang.
@@ -484,7 +485,7 @@ object MupaGitHubUpdater {
                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 Uri.parse("package:${context.packageName}"),
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { context.startActivity(permIntent) }
+            quietly { context.startActivity(permIntent) }
             return false
         }
         val contentUri = FileProvider.getUriForFile(
@@ -504,7 +505,7 @@ object MupaGitHubUpdater {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        runCatching { context.startActivity(intent) }
+        quietly { context.startActivity(intent) }
     }
 
     /** Bandingkan semver remote vs lokal secara akurat (abaikan prefix `v` & suffix prerelease). */

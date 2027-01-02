@@ -9,6 +9,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.CacheDataSource
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.playback.MupaAudioCache
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -63,7 +64,7 @@ class SongAudioSource @Inject constructor(
             Log.w("MupaSongAudio", "Salinan cache gagal", e)
             false
         } finally {
-            runCatching { source.close() }
+            quietly { source.close() }
         }
     }
 

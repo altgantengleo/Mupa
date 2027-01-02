@@ -4,6 +4,7 @@ import android.content.Context
 import com.xeno.mupa.core.model.MupaTasteClassifier
 import com.xeno.mupa.core.model.MusicScene
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.favorites.FavoritesRepository
 import com.xeno.mupa.data.stats.ListeningStatsRepository
 import com.xeno.mupa.data.stats.TasteProfileSnapshot
@@ -284,7 +285,7 @@ class MupaBrainEngine @Inject constructor(
     }
 
     private fun saveToDiskSnapshot(payload: String) {
-        runCatching {
+        quietly {
             val target = storageFile
             val tmp = File(target.parentFile, "${target.name}.tmp")
             tmp.writeText(payload)

@@ -6,6 +6,7 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.xeno.mupa.core.designsystem.theme.mupaText
+import com.xeno.mupa.core.model.quietly
 
 /** Tujuan yang dibuka dari menu ikon aplikasi. */
 enum class MupaShortcut(internal val id: String, internal val icon: Int) {
@@ -20,7 +21,7 @@ internal object MupaShortcuts {
 
     /** Dibuat di kode, bukan XML, supaya mengikuti bahasa yang dipilih di dalam aplikasi. */
     fun publish(context: Context) {
-        runCatching {
+        quietly {
             ShortcutManagerCompat.setDynamicShortcuts(
                 context,
                 MupaShortcut.entries.mapIndexed { rank, shortcut ->

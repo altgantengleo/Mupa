@@ -529,7 +529,7 @@ fun MupaVinylTonearmOverlay(
                         alpha = ((1f - retractEase) * ((if (softShadow) 0.46f else 0.30f) - 0.14f * lift)).coerceIn(0f, 1f)
                         translationX = retractEase * 44.dp.toPx() + depthShiftPx * 0.50f
                         translationY = depthShiftPx * 1.05f
-                        rotationZ = if (isScrub) (carouselState?.tonearmScrubAngleDeg ?: autoTonearmAngleState.value) else autoTonearmAngleState.value
+                        rotationZ = if (isScrub) carouselState.tonearmScrubAngleDeg else autoTonearmAngleState.value
                         transformOrigin = armOrigin
                         renderEffect = shadowBlur
                     }
@@ -562,7 +562,7 @@ fun MupaVinylTonearmOverlay(
                         translationX = retractEase * 44.dp.toPx()
                         scaleX = s
                         scaleY = s
-                        rotationZ = if (isScrub) (carouselState?.tonearmScrubAngleDeg ?: autoTonearmAngleState.value) else autoTonearmAngleState.value
+                        rotationZ = if (isScrub) carouselState.tonearmScrubAngleDeg else autoTonearmAngleState.value
                         transformOrigin = armOrigin
                     }
                     .drawBehind {

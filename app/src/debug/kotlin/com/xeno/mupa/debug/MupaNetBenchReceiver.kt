@@ -14,6 +14,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.xeno.mupa.core.model.MupaNetworkAbConfig
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.performance.MupaNetworkDiagnosticsRunner
 import com.xeno.mupa.playback.MupaMediaSessionBridge
 import com.xeno.mupa.playback.MupaPlaybackService
@@ -105,7 +106,7 @@ class MupaNetBenchReceiver : BroadcastReceiver() {
                 }
                 withBenchController(
                     appContext = appContext,
-                    onFailure = { runCatching { pending.finish() } },
+                    onFailure = { quietly { pending.finish() } },
                 ) { controller ->
                     try {
                         controller.stop()
@@ -134,7 +135,7 @@ class MupaNetBenchReceiver : BroadcastReceiver() {
                         controller.prepare()
                         controller.play()
                     } finally {
-                        runCatching { pending.finish() }
+                        quietly { pending.finish() }
                     }
                 }
             } catch (t: Throwable) {
@@ -143,7 +144,7 @@ class MupaNetBenchReceiver : BroadcastReceiver() {
                     "EVENT=BENCH_ERROR trackId=$trackId reason=\"${sanitize(t.message ?: t.javaClass.simpleName)}\" " +
                         "tMs=${SystemClock.elapsedRealtime()}",
                 )
-                runCatching { pending.finish() }
+                quietly { pending.finish() }
             }
         }
     }
@@ -152,7 +153,7 @@ class MupaNetBenchReceiver : BroadcastReceiver() {
         val pending = goAsync()
         withBenchController(
             appContext = appContext,
-            onFailure = { runCatching { pending.finish() } },
+            onFailure = { quietly { pending.finish() } },
         ) { controller ->
             try {
                 controller.stop()
@@ -164,7 +165,7 @@ class MupaNetBenchReceiver : BroadcastReceiver() {
                 }
                 Log.i(TAG, "EVENT=BENCH_STOP tMs=${SystemClock.elapsedRealtime()}")
             } finally {
-                runCatching { pending.finish() }
+                quietly { pending.finish() }
             }
         }
     }
@@ -182,7 +183,7 @@ class MupaNetBenchReceiver : BroadcastReceiver() {
                         "tMs=${SystemClock.elapsedRealtime()}",
                 )
             } finally {
-                runCatching { pending.finish() }
+                quietly { pending.finish() }
             }
         }
     }

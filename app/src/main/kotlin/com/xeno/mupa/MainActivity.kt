@@ -1,5 +1,6 @@
 package com.xeno.mupa
 
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.ui.undo.MupaUndoHost
 import android.content.Intent
 import android.graphics.Color
@@ -92,7 +93,7 @@ class MainActivity : ComponentActivity() {
         MupaAppLifecycle.onBackground()
         MupaApplication.onWindowHidden(applicationContext)
         // Catat satu snapshot kuota terakhir sebelum UI tidur agar statistik tetap akurat dengan 0 wakeup background
-        runCatching { MupaDataUsageTracker.sampleNow(applicationContext) }
+        quietly { MupaDataUsageTracker.sampleNow(applicationContext) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -216,7 +217,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(uiState.isReady) {
                 if (!uiState.isReady) return@LaunchedEffect
                 // v7.3.8 Overdraw Diet: lepas windowBackground setelah frame UI siap (0 kilatan putih saat cold start)
-                runCatching { window.setBackgroundDrawable(null) }
+                quietly { window.setBackgroundDrawable(null) }
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
                     com.xeno.mupa.performance.MupaLiveIslandLyricsManager.shouldAutoRequestNotificationPermission(applicationContext)
                 ) {
@@ -348,7 +349,7 @@ class MainActivity : ComponentActivity() {
                     onAppLanguageChange = { lang ->
                         appViewModel.setAppLanguage(lang)
                         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                            runCatching {
+                            quietly {
                                 val lm = applicationContext.getSystemService(android.app.LocaleManager::class.java)
                                 lm?.applicationLocales = android.os.LocaleList.forLanguageTags(lang.bcp47Tag)
                             }

@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import com.xeno.mupa.core.model.MupaAppIconStyle
+import com.xeno.mupa.core.model.quietly
 
 /**
  * Mengganti ikon aplikasi launcher antara Mupa Klasik & Maskot Anime Miyu (:3)
@@ -23,7 +24,7 @@ object MupaAppIconSwitcher {
             MupaAppIconStyle.MIYU_CORAL -> ALIAS_MIYU_CORAL
         }
         val allAliases = listOf(ALIAS_CLASSIC, ALIAS_MIYU_DARK, ALIAS_MIYU_CORAL)
-        runCatching {
+        quietly {
             // Aktifkan target lebih dulu sebelum mematikan alias lama agar launcher tidak kehilangan shortcut
             pm.setComponentEnabledSetting(
                 ComponentName(pkg, targetAlias),

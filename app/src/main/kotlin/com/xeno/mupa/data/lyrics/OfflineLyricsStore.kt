@@ -2,6 +2,7 @@ package com.xeno.mupa.data.lyrics
 
 import android.content.Context
 import com.xeno.mupa.core.model.LyricsLine
+import com.xeno.mupa.core.model.quietly
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -260,8 +261,8 @@ class OfflineLyricsStore internal constructor(
             val removed = entriesByTrackId.remove(trackId) ?: return
             if (removed.linesHash.isNotBlank()) trackIdByLinesHash.remove(removed.linesHash)
             val base = sha1Hex(trackId)
-            runCatching { File(lyricsDir, removed.fileName).delete() }
-            runCatching { deleteExtraFilesLocked(base) }
+            quietly { File(lyricsDir, removed.fileName).delete() }
+            quietly { deleteExtraFilesLocked(base) }
             publishAndPersistLocked()
         }
     }
@@ -270,8 +271,8 @@ class OfflineLyricsStore internal constructor(
         synchronized(lock) {
             entriesByTrackId.values.forEach { entry ->
                 val base = sha1Hex(entry.trackId)
-                runCatching { File(lyricsDir, entry.fileName).delete() }
-                runCatching { deleteExtraFilesLocked(base) }
+                quietly { File(lyricsDir, entry.fileName).delete() }
+                quietly { deleteExtraFilesLocked(base) }
             }
             entriesByTrackId.clear()
             trackIdByLinesHash.clear()
@@ -282,11 +283,11 @@ class OfflineLyricsStore internal constructor(
     private fun deleteExtraFilesLocked(baseHash: String) {
         lyricsDir.listFiles { _, name ->
             name.startsWith("$baseHash.tr_") && name.endsWith(".json") || name == "$baseHash.rm.json"
-        }?.forEach { runCatching { it.delete() } }
+        }?.forEach { quietly { it.delete() } }
     }
 
     private fun loadMetaFromDisk() {
-        runCatching {
+        quietly {
             if (!metaIndexFile.exists()) return
             val parsed = json.decodeFromString<List<OfflineLyricsMetaEntry>>(metaIndexFile.readText(Charsets.UTF_8))
             synchronized(lock) {
@@ -312,17 +313,17 @@ class OfflineLyricsStore internal constructor(
         synchronized(lock) {
             metaIndexFile.parentFile?.mkdirs()
             val tmp = File(metaIndexFile.parentFile, "${metaIndexFile.name}.${System.nanoTime()}.tmp")
-            runCatching {
+            quietly {
                 val encoded = json.encodeToString(snapshot)
                 try {
                     java.io.FileOutputStream(tmp).use { fos ->
                         fos.write(encoded.toByteArray(Charsets.UTF_8))
                         fos.flush()
-                        runCatching { fos.fd.sync() }
+                        quietly { fos.fd.sync() }
                     }
                     tmp.renameTo(metaIndexFile)
                 } finally {
-                    if (tmp.exists()) runCatching { tmp.delete() }
+                    if (tmp.exists()) quietly { tmp.delete() }
                 }
             }
         }

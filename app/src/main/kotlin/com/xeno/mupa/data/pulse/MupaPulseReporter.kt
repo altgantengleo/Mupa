@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
 import android.os.Build
@@ -337,6 +338,6 @@ object MupaPulseReporter {
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build()
-        runCatching { NotificationManagerCompat.from(context).notify(notifId, notif) }
+        quietly { NotificationManagerCompat.from(context).notify(notifId, notif) }
     }
 }

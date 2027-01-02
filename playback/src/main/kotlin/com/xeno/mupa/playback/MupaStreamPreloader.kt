@@ -4,6 +4,7 @@ import com.xeno.mupa.core.domain.ResolvedStream
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.quietly
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -129,7 +130,7 @@ class MupaStreamPreloader(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (err: Throwable) {
-                runCatching { android.util.Log.d(TAG, "Preload resolve skipped for ${track.id}: ${err.message}") }
+                quietly { android.util.Log.d(TAG, "Preload resolve skipped for ${track.id}: ${err.message}") }
                 null
             } ?: continue
 
@@ -152,7 +153,7 @@ class MupaStreamPreloader(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (err: Throwable) {
-                runCatching { android.util.Log.d(TAG, "Preload warm skipped for ${track.id}: ${err.message}") }
+                quietly { android.util.Log.d(TAG, "Preload warm skipped for ${track.id}: ${err.message}") }
             }
         }
     }

@@ -12,6 +12,7 @@ import com.google.common.util.concurrent.SettableFuture
 import androidx.media3.session.MediaNotification
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.CoroutineScope
@@ -119,7 +120,7 @@ internal class MupaResilientBitmapLoader(
                                     val bytes = body.byteStream().use { readBytesCapped(it, MAX_ARTWORK_BITMAP_BYTES) }
                                         ?: return@use null
                                     decodeScaledBitmap(bytes, maxDim = 512)?.also { decoded ->
-                                        runCatching {
+                                        quietly {
                                             val tmp = java.io.File(diskCoverDir, "${diskFile.name}.${System.nanoTime()}.tmp")
                                             try {
                                                 java.io.FileOutputStream(tmp).use { fos ->
@@ -129,7 +130,7 @@ internal class MupaResilientBitmapLoader(
                                                     tmp.copyTo(diskFile, overwrite = true)
                                                 }
                                             } finally {
-                                                if (tmp.exists()) runCatching { tmp.delete() }
+                                                if (tmp.exists()) quietly { tmp.delete() }
                                             }
                                         }
                                     }
@@ -173,7 +174,7 @@ internal class MupaResilientBitmapLoader(
                                         ?.takeIf { it.size <= MAX_ARTWORK_BITMAP_BYTES }
                                         ?.let { pic -> decodeScaledBitmap(pic, maxDim = 512) }
                                 } finally {
-                                    runCatching { retriever.release() }
+                                    quietly { retriever.release() }
                                 }
                             }.getOrNull()
                         }

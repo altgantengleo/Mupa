@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.PowerManager
+import com.xeno.mupa.core.model.quietly
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,7 +39,7 @@ object MupaThermalGovernor {
         refreshState(pm)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            runCatching {
+            quietly {
                 pm.addThermalStatusListener { status ->
                     val saver = pm.isPowerSaveMode || status >= PowerManager.THERMAL_STATUS_MODERATE
                     _isThermalSaverActive.value = saver
@@ -46,7 +47,7 @@ object MupaThermalGovernor {
             }
         }
 
-        runCatching {
+        quietly {
             val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(ctx: Context?, intent: Intent?) {

@@ -2,6 +2,7 @@ package com.xeno.mupa.data.lyrics
 
 import android.content.Context
 import com.xeno.mupa.core.model.TrackDisplayRules
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.streaming.api.StreamingError
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
@@ -572,7 +573,7 @@ class MupaLyricsResourceStore @Inject constructor(
     }
 
     private fun persistToDisk(items: List<MupaLyricsResourceEntry>) {
-        runCatching {
+        quietly {
             val arr = JSONArray()
             items.forEach { item ->
                 arr.put(
@@ -596,7 +597,7 @@ class MupaLyricsResourceStore @Inject constructor(
                     storeFile.writeText(arr.toString(), Charsets.UTF_8)
                 }
             } finally {
-                if (tmp.exists()) runCatching { tmp.delete() }
+                if (tmp.exists()) quietly { tmp.delete() }
             }
         }
     }

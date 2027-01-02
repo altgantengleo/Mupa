@@ -15,6 +15,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.xeno.mupa.core.model.quietly
 
 /**
  * Mupa v3.8.0 — True 120Hz Refresh-Rate Voter untuk Android 15+ (terinspirasi Mochy v10 HighRefreshVote):
@@ -52,7 +53,7 @@ fun MupaHighRefreshWhile(active: Boolean) {
                     val maxHz = runCatching {
                         display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: 120f
                     }.getOrDefault(120f)
-                    runCatching {
+                    quietly {
                         val method = View::class.java.getMethod("setRequestedFrameRate", Float::class.javaPrimitiveType)
                         method.invoke(this, if (enable) maxHz else 0f)
                     }
@@ -60,7 +61,7 @@ fun MupaHighRefreshWhile(active: Boolean) {
             }
         },
         update = { view ->
-            runCatching {
+            quietly {
                 val m = view.javaClass.getMethod("applyVote", Boolean::class.javaPrimitiveType)
                 m.invoke(view, shouldVote)
             }

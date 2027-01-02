@@ -156,7 +156,7 @@ fun MupaGlassSurface(
             val refractPx = with(density) { 9.5.dp.toPx() }
             val dispersionPx = with(density) { 2.4.dp.toPx() }
             Modifier.mupaOpticalLiquidGlass(
-                backdropState = backdropState!!,
+                backdropState = backdropState,
                 cornerRadiusPxProvider = { cornerPx },
                 blurRadiusPx = blurPx,
                 bezelWidthPx = bezelPx,
@@ -175,7 +175,7 @@ fun MupaGlassSurface(
             val hasAgslFrost = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
             Modifier
                 .mupaCrystalFrostedGlass(
-                    backdropState = backdropState!!,
+                    backdropState = backdropState,
                     blurRadiusPx = blurPx,
                     tintColor = crystalTintBase,
                     baseVeilAlpha = crystalVeilAlpha,
@@ -193,7 +193,7 @@ fun MupaGlassSurface(
             val blurPx = with(density) { 12.dp.toPx() }
             Modifier
                 .mupaCrystalFrostedGlass(
-                    backdropState = backdropState!!,
+                    backdropState = backdropState,
                     blurRadiusPx = blurPx,
                     tintColor = Color(0xFF0A0C12),
                     baseVeilAlpha = 0.24f,
@@ -595,7 +595,7 @@ fun MupaProgressiveTopStatusBar(
     val blurModifier = if (useOpticalProgressive) {
         val blurPx = with(density) { 14.dp.toPx() }
         Modifier.mupaProgressiveTopBlur(
-            backdropState = backdropState!!,
+            backdropState = backdropState,
             blurRadiusPx = blurPx,
         )
     } else {

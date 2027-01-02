@@ -1,5 +1,6 @@
 package com.xeno.mupa.streaming.api
 
+import com.xeno.mupa.core.model.quietly
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
@@ -17,13 +18,13 @@ import kotlin.coroutines.resumeWithException
  */
 suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { continuation ->
     continuation.invokeOnCancellation {
-        runCatching { cancel() }
+        quietly { cancel() }
     }
     enqueue(
         object : Callback {
             override fun onResponse(call: Call, response: Response) {
                 continuation.resume(response) { _, res, _ ->
-                    runCatching { res.close() }
+                    quietly { res.close() }
                 }
             }
 

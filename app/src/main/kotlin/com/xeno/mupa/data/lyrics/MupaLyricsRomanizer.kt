@@ -184,7 +184,6 @@ object MupaLyricsRomanizer {
                 if (split != null && split.size == batch.size) {
                     batch.forEachIndexed { pos, origIdx ->
                         val rm = split[pos].takeIf { it.isNotBlank() && it != lines[origIdx].text.trim() }
-                        if (rm == null && raw == null) usedOfflineFallback = true
                         out[origIdx] = rm ?: romanize(lines[origIdx].text)
                     }
                 } else {

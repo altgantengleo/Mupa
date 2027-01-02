@@ -1,6 +1,7 @@
 package com.xeno.mupa.data.audio
 
 import android.content.Context
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.playback.fx.MupaAudioFxConfig
 import com.xeno.mupa.playback.fx.MupaEightDConfig
 import com.xeno.mupa.playback.fx.MupaFxScenePreset
@@ -31,7 +32,7 @@ internal object MupaAudioFxStore {
     }.getOrDefault(MupaAudioFxConfig())
 
     fun save(context: Context, profileKey: String, config: MupaAudioFxConfig) {
-        runCatching {
+        quietly {
             val encoded = encode(config).toString()
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
@@ -41,7 +42,7 @@ internal object MupaAudioFxStore {
     }
 
     fun delete(context: Context, profileKey: String) {
-        runCatching {
+        quietly {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .remove("fx_${profileKey}_json")

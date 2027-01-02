@@ -7,6 +7,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.ContentMetadata
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.playback.MupaPlaybackService.Companion.STREAM_SCHEME
 import com.xeno.mupa.streaming.api.StreamLookupRequest
 import java.io.IOException
@@ -67,7 +68,7 @@ internal fun MupaPlaybackService.resolveDataSpec(dataSpec: DataSpec): DataSpec {
     val shouldEvictDiskCache = evictCacheBeforeResumeTrackIds.remove(trackId)
     val activeQualityTag = currentStreamQualityTag()
     if (shouldEvictDiskCache) {
-        runCatching { audioCache.evictTrack(trackId) }
+        quietly { audioCache.evictTrack(trackId) }
     } else if (!shouldForceRefresh) {
         // v5.4.0 Cache-First 0ms (setara Mochy): bila seluruh lagu sudah tersimpan utuh di SimpleCache disk,
         // langsung putar dari disk dalam 0ms TANPA memanggil InnerTube / jaringan sama sekali!
@@ -141,7 +142,7 @@ internal fun MupaPlaybackService.resolveDataSpec(dataSpec: DataSpec): DataSpec {
             ContentMetadata.getContentLength(audioCache.simpleCache.getContentMetadata(cacheKey))
         }.getOrDefault(C.LENGTH_UNSET.toLong())
         if (cachedLength > 0L && cachedLength != resolvedLength) {
-            runCatching { audioCache.simpleCache.removeResource(cacheKey) }
+            quietly { audioCache.simpleCache.removeResource(cacheKey) }
         }
         specBuilder.setCustomData(ResolvedContentLength(resolvedLength))
     }

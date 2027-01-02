@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
 import android.graphics.BitmapShader
@@ -113,7 +114,7 @@ class MupaWidgetActionReceiver : BroadcastReceiver() {
                 putExtra(MupaPlaybackService.EXTRA_OPEN_NOW_PLAYING, true)
                 putExtra(MupaWidgetUpdater.EXTRA_WIDGET_AUTO_PLAY, action == MupaPlaybackService.ACTION_WIDGET_PLAY_PAUSE)
             }
-            runCatching { context.startActivity(launch) }
+            quietly { context.startActivity(launch) }
         }
     }
 }
@@ -300,7 +301,7 @@ object MupaWidgetUpdater {
             setTextViewText(R.id.widget_elapsed, formatClock(livePositionMs))
             setTextViewText(R.id.widget_duration, formatClock(liveDurationMs))
         }
-        runCatching {
+        quietly {
             ids4x2.forEach { widgetId ->
                 mgr.partiallyUpdateAppWidget(widgetId, partial)
             }
@@ -395,7 +396,7 @@ object MupaWidgetUpdater {
         val secondaryLine = if (hasSynced) liveNextLyric else artist
         val headerLine = if (hasSynced) "$title — $artist" else "MUPA"
 
-        runCatching {
+        quietly {
             ids2x2.forEach { widgetId ->
                 val minHeightDp = mgr.getAppWidgetOptions(widgetId)
                     .getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 160)

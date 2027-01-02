@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
+import com.xeno.mupa.core.model.quietly
 import java.lang.ref.WeakReference
 import java.util.Collections
 import androidx.compose.runtime.getValue
@@ -119,7 +120,7 @@ object MupaGlassLayerRegistry {
                 states.mapNotNull { it.get() }
             }
             stateSnap.forEach { st ->
-                runCatching {
+                quietly {
                     st.hasCapturedFrame = false
                     st.layer.renderEffect = null
                 }
@@ -129,7 +130,7 @@ object MupaGlassLayerRegistry {
                 layers.mapNotNull { it.get() }
             }
             layerSnap.forEach { gl ->
-                runCatching {
+                quietly {
                     gl.renderEffect = null
                 }
             }

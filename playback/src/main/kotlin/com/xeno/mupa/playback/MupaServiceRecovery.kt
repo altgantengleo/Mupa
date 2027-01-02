@@ -3,6 +3,7 @@
 package com.xeno.mupa.playback
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.streaming.api.VerifiedStreamIdStore
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -116,27 +117,27 @@ internal fun MupaPlaybackService.executeRecoveryAction(
     serviceScope.launch {
         try {
             if (action.demoteProfileAndClearVisitor) {
-                runCatching { MupaMediaSessionBridge.onStreamForbidden?.invoke() }
-                runCatching { providerRegistry.resetCircuitBreakers() }
+                quietly { MupaMediaSessionBridge.onStreamForbidden?.invoke() }
+                quietly { providerRegistry.resetCircuitBreakers() }
             } else if (action.rotateProfile) {
-                runCatching { MupaMediaSessionBridge.onRotateStreamProfile?.invoke() }
+                quietly { MupaMediaSessionBridge.onRotateStreamProfile?.invoke() }
             }
             if (action.resetProviderBreakers) {
-                runCatching { providerRegistry.resetCircuitBreakers() }
+                quietly { providerRegistry.resetCircuitBreakers() }
             }
             if (action.evictVerifiedId && targetMediaId.isNotBlank()) {
-                runCatching { VerifiedStreamIdStore.invalidate(targetMediaId) }
+                quietly { VerifiedStreamIdStore.invalidate(targetMediaId) }
             }
             if (action.evictHttpPool) {
-                runCatching { streamingHttpClient?.connectionPool?.evictAll() }
+                quietly { streamingHttpClient?.connectionPool?.evictAll() }
             }
             if (action.evictAudioDiskCache && targetMediaId.isNotBlank()) {
                 evictCacheBeforeResumeTrackIds.add(targetMediaId)
-                runCatching { audioCache.evictTrack(targetMediaId) }
+                quietly { audioCache.evictTrack(targetMediaId) }
             }
             if (action.evictUrlCache && targetMediaId.isNotBlank()) {
                 forceRefreshTrackIds.add(targetMediaId)
-                runCatching { providerRegistry.invalidateCachedStream(targetMediaId) }
+                quietly { providerRegistry.invalidateCachedStream(targetMediaId) }
             }
         } finally {
             mainHandler.post {
@@ -192,13 +193,13 @@ internal fun MupaPlaybackService.observeNetworkCoordinatorTransitions() {
         networkCoordinator.transitions.collect { ev ->
             when (ev.kind) {
                 TransitionKind.HANDOVER -> {
-                    runCatching { streamingHttpClient?.connectionPool?.evictAll() }
-                    runCatching { providerRegistry.clearCachedStreamsForOldEpoch(ev.epoch) }
+                    quietly { streamingHttpClient?.connectionPool?.evictAll() }
+                    quietly { providerRegistry.clearCachedStreamsForOldEpoch(ev.epoch) }
                     resumeAwaitingTrackOnNetworkOnline()
                     refreshArtworkIfNeededAfterNetwork()
                 }
                 TransitionKind.RESTORED -> {
-                    runCatching { streamingHttpClient?.connectionPool?.evictAll() }
+                    quietly { streamingHttpClient?.connectionPool?.evictAll() }
                     resumeAwaitingTrackOnNetworkOnline()
                     refreshArtworkIfNeededAfterNetwork()
                 }
@@ -251,7 +252,7 @@ internal fun MupaPlaybackService.refreshArtworkIfNeededAfterNetwork() {
         resilientBitmapLoader?.clearFailureFlag()
         mainHandler.postDelayed({
             mediaLibrarySession?.let { session ->
-                runCatching {
+                quietly {
                     refreshSessionCustomLayout()
                     onUpdateNotification(session, /* startInForegroundRequired = */ false)
                 }

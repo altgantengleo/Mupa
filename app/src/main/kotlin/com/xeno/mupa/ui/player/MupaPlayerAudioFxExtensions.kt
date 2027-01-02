@@ -25,6 +25,7 @@ import com.xeno.mupa.core.model.QueueSource
 import com.xeno.mupa.core.model.SmartQueueFilter
 import com.xeno.mupa.core.model.SmartShuffleEngine
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.quietly
 import java.io.File
 import com.xeno.mupa.data.favorites.FavoritesRepository
 import com.xeno.mupa.data.local.LocalLibraryRepository
@@ -113,7 +114,7 @@ internal fun MupaPlayerViewModel.loadAndApplyDeviceAudioProfileImpl(device: Mupa
     }
     activeDeviceProfileKey = device.profileKey
     activeDeviceProfileKind = device.kind
-    runCatching {
+    quietly {
         val loaded = MupaAudioDeviceProfileHelper.loadProfile(appContext, device.profileKey)
         val loadedFx = com.xeno.mupa.data.audio.MupaAudioFxStore.load(appContext, device.profileKey)
         val savedList = MupaAudioDeviceProfileHelper.listSavedProfiles(appContext).map {

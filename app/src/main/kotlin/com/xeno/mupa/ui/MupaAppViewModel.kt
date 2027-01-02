@@ -1,5 +1,6 @@
 package com.xeno.mupa.ui
 
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.favorites.favoritesInLibrary
 import android.content.Context
 import android.graphics.Bitmap
@@ -836,7 +837,7 @@ class MupaAppViewModel @Inject constructor(
                     }
                     // Hapus avatar lama agar tidak menumpuk
                     appContext.filesDir.listFiles { f -> f.name.startsWith("mupa_profile_avatar_") }
-                        ?.forEach { runCatching { it.delete() } }
+                        ?.forEach { quietly { it.delete() } }
                     val outFile = File(appContext.filesDir, "mupa_profile_avatar_${System.currentTimeMillis()}.jpg")
                     outFile.outputStream().use { out ->
                         finalBmp.compress(Bitmap.CompressFormat.JPEG, 90, out)
@@ -857,7 +858,7 @@ class MupaAppViewModel @Inject constructor(
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 appContext.filesDir.listFiles { f -> f.name.startsWith("mupa_profile_avatar_") }
-                    ?.forEach { runCatching { it.delete() } }
+                    ?.forEach { quietly { it.delete() } }
             }
             preferencesRepository.setProfileAvatarPath(null)
         }
@@ -931,7 +932,7 @@ class MupaAppViewModel @Inject constructor(
     fun clearImageAndLyricsCache() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                runCatching {
+                quietly {
                     val loader = SingletonImageLoader.get(appContext)
                     loader.memoryCache?.clear()
                     loader.diskCache?.clear()

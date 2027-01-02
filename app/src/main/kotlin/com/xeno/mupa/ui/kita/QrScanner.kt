@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.kita.QrCode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -85,10 +86,10 @@ private class ScannerCamera(
 
     fun stop() {
         turn++
-        runCatching { session?.close() }
-        runCatching { device?.close() }
-        runCatching { reader?.close() }
-        runCatching { surface?.release() }
+        quietly { session?.close() }
+        quietly { device?.close() }
+        quietly { reader?.close() }
+        quietly { surface?.release() }
         session = null
         device = null
         reader = null

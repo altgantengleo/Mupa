@@ -4,6 +4,7 @@ import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.lyrics.LyricsRequest
 import com.xeno.mupa.streaming.api.runSuspendCatching
 import kotlinx.coroutines.Dispatchers
@@ -75,7 +76,7 @@ internal fun MupaPlayerViewModel.preResolveNextTrackImpl() {
                 .mapNotNull { it.artworkUrl?.takeIf { u -> u.startsWith("http") } }
                 .distinct()
             if (queueArts.isNotEmpty()) {
-                runCatching {
+                quietly {
                     val loader = coil3.SingletonImageLoader.get(appContext)
                     queueArts.forEach { artUrl ->
                         loader.enqueue(

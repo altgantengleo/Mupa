@@ -9,6 +9,7 @@ import android.media.MediaFormat
 import android.net.Uri
 import android.util.Log
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.offline.SongAudioSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -241,7 +242,7 @@ private suspend inline fun decodeFrames(context: Context, uri: Uri, startSeconds
             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
         }
     } finally {
-        runCatching { codec?.stop() }
+        quietly { codec?.stop() }
         codec?.release()
         extractor.release()
     }
@@ -300,7 +301,7 @@ private suspend fun encodeAac(song: StereoPcm): Pair<MediaFormat, List<StorySoun
         }
         return format!! to packets
     } finally {
-        runCatching { codec.stop() }
+        quietly { codec.stop() }
         codec.release()
     }
 }

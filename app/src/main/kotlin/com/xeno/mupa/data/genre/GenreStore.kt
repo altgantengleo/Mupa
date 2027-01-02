@@ -5,6 +5,7 @@ import com.xeno.mupa.core.model.ArtistGenre
 import com.xeno.mupa.core.model.GenreIndex
 import com.xeno.mupa.core.model.MusicScene
 import com.xeno.mupa.core.model.SmartQueueFilter
+import com.xeno.mupa.core.model.quietly
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -73,7 +74,7 @@ object GenreStore {
 
     private fun save(all: Map<String, ArtistGenre>) {
         val target = file ?: return
-        runCatching {
+        quietly {
             val saved = all.mapValues { (_, g) -> Saved(g.scene?.name, g.songs.mapValues { it.value.name }, g.pinned, g.checkedAtMs) }
             val tmp = File(target.parentFile, "${target.name}.tmp")
             tmp.writeText(json.encodeToString(saved))

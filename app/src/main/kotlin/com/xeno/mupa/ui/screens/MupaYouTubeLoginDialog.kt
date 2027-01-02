@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.auth.MupaPoTokenManager
 import com.xeno.mupa.data.auth.MupaYouTubeAuthStore
 import com.xeno.mupa.streaming.innertube.InnerTubeAuthConfig
@@ -68,7 +69,7 @@ fun MupaYouTubeLoginDialog(
 
     DisposableEffect(Unit) {
         onDispose {
-            runCatching {
+            quietly {
                 activeWebView?.stopLoading()
                 activeWebView?.destroy()
                 activeWebView = null
@@ -201,7 +202,7 @@ fun MupaYouTubeLoginDialog(
 }
 
 private fun clearWebViewSession() {
-    runCatching {
+    quietly {
         CookieManager.getInstance().removeAllCookies(null)
         CookieManager.getInstance().flush()
         WebStorage.getInstance().deleteAllData()

@@ -5,6 +5,7 @@ import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.streaming.api.RemoteAlbumItem
 import com.xeno.mupa.streaming.api.SpotifyAuthConfig
 import com.xeno.mupa.streaming.api.awaitResponse
@@ -213,7 +214,7 @@ class MupaSpotifyPersonalRepository internal constructor(
     fun clearCache() {
         apiBlockedUntilMs = 0L
         _snapshot.value = SpotifyPersonalSnapshot()
-        runCatching { cacheFile.delete() }
+        quietly { cacheFile.delete() }
     }
 
     internal fun parseRecentlyPlayed(root: JsonObject): List<Track> {
@@ -330,7 +331,7 @@ class MupaSpotifyPersonalRepository internal constructor(
     }
 
     private fun loadCacheFromDisk() {
-        runCatching {
+        quietly {
             if (!cacheFile.exists()) return
             val payload = json.decodeFromString<CachedSpotifyPersonalPayload>(cacheFile.readText(Charsets.UTF_8))
             _snapshot.value = SpotifyPersonalSnapshot(
@@ -365,7 +366,7 @@ class MupaSpotifyPersonalRepository internal constructor(
     }
 
     private fun saveCacheToDisk(snap: SpotifyPersonalSnapshot) {
-        runCatching {
+        quietly {
             val payload = CachedSpotifyPersonalPayload(
                 recentlyPlayed = snap.recentlyPlayed.map {
                     CachedSpotifyTrack(it.id, it.title, it.artistName, it.albumTitle, it.durationMs, it.artworkUrl)

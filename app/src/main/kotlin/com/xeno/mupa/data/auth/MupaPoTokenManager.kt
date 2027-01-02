@@ -7,6 +7,7 @@ import android.os.Looper
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.streaming.innertube.InnerTubeAuthConfig
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -98,7 +99,7 @@ object MupaPoTokenManager {
     private fun teardownInternal() {
         pendingTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingTimeoutRunnable = null
-        runCatching {
+        quietly {
             headlessWebView?.let { wv ->
                 wv.stopLoading()
                 wv.loadUrl("about:blank")

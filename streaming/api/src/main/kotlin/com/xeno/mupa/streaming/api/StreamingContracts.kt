@@ -271,15 +271,7 @@ object VerifiedStreamIdStore {
 
     private fun putInMemoryLocked(catalogTrackId: String, videoId: String) {
         lru[catalogTrackId] = videoId
-        if (lru.size > MAX_MEMORY_ENTRIES) {
-            val iterator = lru.entries.iterator()
-            var removed = 0
-            while (iterator.hasNext() && removed < EVICT_BATCH_SIZE) {
-                iterator.next()
-                iterator.remove()
-                removed++
-            }
-        }
+        if (lru.size > MAX_MEMORY_ENTRIES) lru.keys.take(EVICT_BATCH_SIZE).forEach { lru.remove(it) }
     }
 }
 

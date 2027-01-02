@@ -19,6 +19,7 @@ import androidx.core.content.res.ResourcesCompat
 import com.xeno.mupa.core.designsystem.R
 import com.xeno.mupa.core.designsystem.theme.MupaAppLanguageState
 import com.xeno.mupa.core.designsystem.theme.mupaText
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.stats.ListeningStatsSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -63,7 +64,7 @@ internal suspend fun saveVideoToGallery(context: Context, file: File): Uri? = wi
         resolver.update(item, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
         item
     } catch (e: Exception) {
-        uri?.let { runCatching { resolver.delete(it, null, null) } }
+        uri?.let { quietly { resolver.delete(it, null, null) } }
         if (e is CancellationException) throw e
         null
     }

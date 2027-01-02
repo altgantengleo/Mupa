@@ -6,6 +6,7 @@ import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.MupaTasteClassifier
 import com.xeno.mupa.core.model.MupaTasteSignalHolder
 import com.xeno.mupa.core.model.MusicScene
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.brain.MupaTimeSlot
 import com.xeno.mupa.data.genre.GenreStore
 import com.xeno.mupa.data.genre.localizedLabel
@@ -531,12 +532,12 @@ class ListeningStatsRepository @Inject constructor(
     }
 
     private fun writeSignalsToDisk(signals: TasteNegativeSignals) {
-        runCatching { writeWhole(signalsFile, json.encodeToString(signals)) }
+        quietly { writeWhole(signalsFile, json.encodeToString(signals)) }
     }
 
     /** Ringkasan harus tersimpan lebih dulu; bila gagal, riwayat rinci lama dibiarkan utuh. */
     private fun writeHistoryToDisk(events: List<PlayEventRecord>, archive: ListeningArchive) {
-        runCatching {
+        quietly {
             if (archive != savedArchive) {
                 writeWhole(archiveFile, json.encodeToString(archive))
                 savedArchive = archive

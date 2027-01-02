@@ -2,6 +2,7 @@ package com.xeno.mupa.data.playlist
 
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.distinctSongs
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
@@ -264,7 +265,7 @@ class PublicPlaylistLinkImporter @Inject constructor(
         val ssdMatch = Regex("""<script[^>]*id="serialized-server-data"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
             .find(html)
         if (ssdMatch != null) {
-            runCatching {
+            quietly {
                 val raw = ssdMatch.groupValues[1].trim()
                 val pageData = if (raw.startsWith("[")) {
                     JSONArray(raw).optJSONObject(0)?.optJSONObject("data")
@@ -304,9 +305,9 @@ class PublicPlaylistLinkImporter @Inject constructor(
         if (seeds.isEmpty()) {
             val ldRegex = Regex("""<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
             for (match in ldRegex.findAll(html)) {
-                runCatching {
+                quietly {
                     val obj = JSONObject(match.groupValues[1].trim())
-                    val tracks = obj.optJSONArray("track") ?: return@runCatching
+                    val tracks = obj.optJSONArray("track") ?: return@quietly
                     for (i in 0 until tracks.length()) {
                         val tr = tracks.optJSONObject(i) ?: continue
                         val name = tr.optString("name").trim()
@@ -335,7 +336,7 @@ class PublicPlaylistLinkImporter @Inject constructor(
         val initMatch = Regex("""var ytInitialData\s*=\s*(\{.*?\});\s*</script>""", RegexOption.DOT_MATCHES_ALL)
             .find(html)
         if (initMatch != null) {
-            runCatching {
+            quietly {
                 collectYtPlaylistRenderers(JSONObject(initMatch.groupValues[1]), seeds)
             }
         }
@@ -376,7 +377,7 @@ class PublicPlaylistLinkImporter @Inject constructor(
         val hydMatch = Regex("""window\.__sc_hydration\s*=\s*(\[.*?\]);</script>""", RegexOption.DOT_MATCHES_ALL)
             .find(html)
         if (hydMatch != null) {
-            runCatching {
+            quietly {
                 val arr = JSONArray(hydMatch.groupValues[1])
                 for (i in 0 until arr.length()) {
                     val entry = arr.optJSONObject(i) ?: continue

@@ -1,5 +1,6 @@
 package com.xeno.mupa.performance
 
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.streaming.aggregator.ProviderRegistry
 import com.xeno.mupa.streaming.api.AudioQualityPreference
 import com.xeno.mupa.streaming.api.MupaIpv4PreferredDns
@@ -52,14 +53,14 @@ object MupaNetworkDiagnosticsRunner {
      * Bersihkan cache jaringan/URL/profil secara deterministik untuk benchmark cold-start (debug harness).
      */
     fun clearCachesForBench(trackId: String? = null, clearVerifiedId: Boolean = false) {
-        runCatching { okHttpClient?.connectionPool?.evictAll() }
-        runCatching { providerRegistry?.clearCachedStreams() }
-        runCatching { providerRegistry?.resetCircuitBreakers() }
-        runCatching { innerTubeProvider?.clearPreferredProfile() }
+        quietly { okHttpClient?.connectionPool?.evictAll() }
+        quietly { providerRegistry?.clearCachedStreams() }
+        quietly { providerRegistry?.resetCircuitBreakers() }
+        quietly { innerTubeProvider?.clearPreferredProfile() }
         if (!trackId.isNullOrBlank()) {
-            runCatching { audioCacheEvictor?.invoke(trackId) }
+            quietly { audioCacheEvictor?.invoke(trackId) }
             if (clearVerifiedId) {
-                runCatching { com.xeno.mupa.streaming.api.VerifiedStreamIdStore.remove(trackId) }
+                quietly { com.xeno.mupa.streaming.api.VerifiedStreamIdStore.remove(trackId) }
             }
         }
     }
@@ -68,10 +69,10 @@ object MupaNetworkDiagnosticsRunner {
         val client = okHttpClient ?: return@withContext "Mesin jaringan belum siap"
 
         // 1. Segarkan total seluruh state jaringan (soket, URL stream, circuit breaker)
-        runCatching { client.connectionPool.evictAll() }
-        runCatching { providerRegistry?.clearCachedStreams() }
-        runCatching { providerRegistry?.resetCircuitBreakers() }
-        runCatching { innerTubeProvider?.clearPreferredProfile() }
+        quietly { client.connectionPool.evictAll() }
+        quietly { providerRegistry?.clearCachedStreams() }
+        quietly { providerRegistry?.resetCircuitBreakers() }
+        quietly { innerTubeProvider?.clearPreferredProfile() }
 
         // 2. Ukur DNS lookup nyata (OS netd + IPv4-first stateless)
         val tDns = System.nanoTime()

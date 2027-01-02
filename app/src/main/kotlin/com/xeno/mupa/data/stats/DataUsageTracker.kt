@@ -5,6 +5,7 @@ import android.net.TrafficStats
 import android.os.Process
 import androidx.compose.runtime.Immutable
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
+import com.xeno.mupa.core.model.quietly
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -191,8 +192,8 @@ object MupaDataUsageTracker {
                 }
             }
             DataUsageRange.WEEK -> {
-                val dayShortFmt = SimpleDateFormat("EEE", Locale("id", "ID"))
-                val detailFmt = SimpleDateFormat("EEE, d MMM", Locale("id", "ID"))
+                val dayShortFmt = SimpleDateFormat("EEE", Locale.forLanguageTag("id-ID"))
+                val detailFmt = SimpleDateFormat("EEE, d MMM", Locale.forLanguageTag("id-ID"))
                 (6 downTo 0).map { back ->
                     val c = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -back) }
                     val key = formatDayKey(c)
@@ -208,7 +209,7 @@ object MupaDataUsageTracker {
             }
             DataUsageRange.MONTH -> {
                 val dayNumFmt = SimpleDateFormat("d", Locale.US)
-                val detailFmt = SimpleDateFormat("d MMM", Locale("id", "ID"))
+                val detailFmt = SimpleDateFormat("d MMM", Locale.forLanguageTag("id-ID"))
                 (29 downTo 0).map { back ->
                     val c = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -back) }
                     val key = formatDayKey(c)
@@ -283,7 +284,7 @@ object MupaDataUsageTracker {
     }
 
     private fun persistLocked(context: Context, data: PersistedDataUsage) {
-        runCatching {
+        quietly {
             val file = File(context.applicationContext.filesDir, FILE_NAME)
             val tmp = File(context.applicationContext.filesDir, "$FILE_NAME.tmp")
             tmp.writeText(json.encodeToString(data))

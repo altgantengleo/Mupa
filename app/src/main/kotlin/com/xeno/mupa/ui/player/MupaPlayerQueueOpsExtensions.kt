@@ -1,5 +1,6 @@
 package com.xeno.mupa.ui.player
 
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.ui.undo.MupaUndo
 import com.xeno.mupa.core.designsystem.theme.mupaText
 import android.content.ComponentName
@@ -177,7 +178,7 @@ internal fun MupaPlayerViewModel.moveQueueItemImpl(fromIndex: Int, toIndex: Int)
                 syncUpcomingControllerItems(ctrl, finalQueue, finalCurrentIndex)
             }
         }.onFailure {
-            runCatching { syncUpcomingControllerItems(ctrl, finalQueue, finalCurrentIndex) }
+            quietly { syncUpcomingControllerItems(ctrl, finalQueue, finalCurrentIndex) }
         }
     }
     persistCurrentQueue()
@@ -281,7 +282,7 @@ internal fun MupaPlayerViewModel.removeQueueItemImpl(index: Int) {
                 syncUpcomingControllerItems(ctrl, finalQueue, finalCurrentIndex)
             }
         }.onFailure {
-            runCatching { syncUpcomingControllerItems(ctrl, finalQueue, finalCurrentIndex) }
+            quietly { syncUpcomingControllerItems(ctrl, finalQueue, finalCurrentIndex) }
         }
     }
     persistCurrentQueue()

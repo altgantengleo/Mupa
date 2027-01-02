@@ -6,6 +6,7 @@ import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.SongIndex
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.readOrKeepBroken
 import com.xeno.mupa.data.trySaveWhole
 import com.xeno.mupa.streaming.api.MupaHttpLanes
@@ -472,11 +473,11 @@ class OfflineDownloadRepository @Inject constructor(
                             } else {
                                 val err = attemptResult.exceptionOrNull()
                                 if (err is kotlinx.coroutines.CancellationException) {
-                                    runCatching { tmpFile.delete() }
+                                    quietly { tmpFile.delete() }
                                     throw err
                                 }
                                 android.util.Log.w("MupaDownloadBench", "ATTEMPT_FAILED #${attempt + 1} \"${track.title}\"", err)
-                                runCatching { tmpFile.delete() }
+                                quietly { tmpFile.delete() }
                                 if (err is StreamRefusedException) refusedAt = maxOf(err.offset, ANY_BYTE)
                                 val errMsg = err?.message.orEmpty()
                                 val isCircuitOrLimit = errMsg.contains("Circuit", ignoreCase = true) ||
@@ -535,10 +536,10 @@ class OfflineDownloadRepository @Inject constructor(
                         } else if (!deferredByStall.get()) {
                             coverDeferred.cancel()
                             eagerLyricsJob?.cancel()
-                            runCatching { tmpFile.delete() }
+                            quietly { tmpFile.delete() }
                         }
                     } finally {
-                        if (tmpFile.exists()) runCatching { tmpFile.delete() }
+                        if (tmpFile.exists()) quietly { tmpFile.delete() }
                     }
                 }
 
@@ -784,8 +785,8 @@ class OfflineDownloadRepository @Inject constructor(
     fun deleteDownload(trackId: String) {
         synchronized(lock) {
             recordsById.remove(trackId)?.let { removed ->
-                runCatching { File(removed.audioFilePath).delete() }
-                removed.localCoverPath?.let { runCatching { File(it).delete() } }
+                quietly { File(removed.audioFilePath).delete() }
+                removed.localCoverPath?.let { quietly { File(it).delete() } }
                 publishAndPersistLocked()
             }
         }
@@ -799,8 +800,8 @@ class OfflineDownloadRepository @Inject constructor(
         publishActiveDownloads()
         synchronized(lock) {
             recordsById.values.forEach { rec ->
-                runCatching { File(rec.audioFilePath).delete() }
-                rec.localCoverPath?.let { runCatching { File(it).delete() } }
+                quietly { File(rec.audioFilePath).delete() }
+                rec.localCoverPath?.let { quietly { File(it).delete() } }
             }
             recordsById.clear()
             publishAndPersistLocked()

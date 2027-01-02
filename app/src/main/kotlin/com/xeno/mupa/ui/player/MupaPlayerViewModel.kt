@@ -17,6 +17,7 @@ import com.xeno.mupa.core.model.QueueSource
 import com.xeno.mupa.core.model.SmartQueueFilter
 import com.xeno.mupa.core.model.SmartShuffleEngine
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.favorites.FavoritesRepository
 import com.xeno.mupa.data.local.LocalLibraryRepository
 import com.xeno.mupa.data.lyrics.LyricsRepository
@@ -588,7 +589,7 @@ class MupaPlayerViewModel @Inject constructor(
         // v7.3.3 Per-Device Audio Lab Memory (profil terpisah per TWS Bluetooth / USB DAC / Kabel 3.5mm / Speaker HP)
         val initDevice = detectActiveAudioDevice()
         loadAndApplyDeviceAudioProfile(initDevice)
-        runCatching {
+        quietly {
             val am = appContext.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
             val cb = object : android.media.AudioDeviceCallback() {
                 override fun onAudioDevicesAdded(addedDevices: Array<out android.media.AudioDeviceInfo>?) {
@@ -607,7 +608,7 @@ class MupaPlayerViewModel @Inject constructor(
                 _uiState.update { it.copy(trackBpms = snap) }
             }
         }
-        runCatching {
+        quietly {
             val audioPrefs = appContext.getSharedPreferences("mupa_audio_prefs", android.content.Context.MODE_PRIVATE)
             MupaCrossfadeConfig.setClubDjMode(audioPrefs.getBoolean("super_crossfade_club_dj", false))
         }
@@ -1886,7 +1887,7 @@ class MupaPlayerViewModel @Inject constructor(
     override fun onCleared() {
         isCleared = true
         // v5.6.1: Simpan posisi terakhir secara sinkron sebelum proses/ViewModel berakhir (swipe dari Recents)
-        runCatching {
+        quietly {
             val snap = _uiState.value
             if (snap.queue.isNotEmpty()) {
                 val finalPos = maxOf(_playbackProgress.value.positionMs, snap.positionMs).coerceAtLeast(0L)
@@ -1905,7 +1906,7 @@ class MupaPlayerViewModel @Inject constructor(
             }
         }
         audioDeviceCallback?.let { cb ->
-            runCatching {
+            quietly {
                 val am = appContext.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
                 am?.unregisterAudioDeviceCallback(cb)
             }

@@ -1,5 +1,6 @@
 package com.xeno.mupa.ui.screens
 
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.playlists.isAutoOfflinePlaylistId
 import com.xeno.mupa.data.playlists.isSmartPlaylistId
 import com.xeno.mupa.data.playlists.SmartRule
@@ -711,7 +712,7 @@ fun LibraryScreen(
             val searchFocusRequester = remember { FocusRequester() }
             LaunchedEffect(isInlineSearchOpen) {
                 if (isInlineSearchOpen) {
-                    runCatching { searchFocusRequester.requestFocus() }
+                    quietly { searchFocusRequester.requestFocus() }
                 }
             }
 

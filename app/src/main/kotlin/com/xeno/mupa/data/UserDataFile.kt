@@ -1,6 +1,7 @@
 package com.xeno.mupa.data
 
 import android.util.Log
+import com.xeno.mupa.core.model.quietly
 import java.io.File
 
 private const val TAG = "MupaData"
@@ -10,7 +11,7 @@ internal fun readOrKeepBroken(file: File, read: () -> Unit) {
     if (!file.exists()) return
     runCatching(read).onFailure { err ->
         Log.w(TAG, "${file.name} tidak terbaca", err)
-        runCatching { file.copyTo(File(file.parentFile, "${file.name}.rusak"), overwrite = true) }
+        quietly { file.copyTo(File(file.parentFile, "${file.name}.rusak"), overwrite = true) }
     }
 }
 

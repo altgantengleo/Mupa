@@ -12,6 +12,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import com.xeno.mupa.core.model.quietly
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -42,10 +43,10 @@ class MupaAudioCache(
         // v3.9.0: bersihkan otomatis kunci cache lama (`mupa_stream_*`) atau sementara (`mupa_tmp_*`)
         // agar file audio tercemar dari fallback lama tidak pernah diputar permanen dari disk.
         Thread({
-            runCatching {
+            quietly {
                 val staleKeys = simpleCache.keys.filter { !it.startsWith(CACHE_KEY_PREFIX) }
                 staleKeys.forEach { key ->
-                    runCatching { simpleCache.removeResource(key) }
+                    quietly { simpleCache.removeResource(key) }
                 }
             }
         }, "MupaCacheClean").apply { isDaemon = true }.start()
@@ -119,11 +120,11 @@ class MupaAudioCache(
     fun evictTrack(trackId: String) {
         if (trackId.isBlank()) return
         candidateStreamKeys(trackId).forEach { key ->
-            runCatching { simpleCache.removeResource(key) }
+            quietly { simpleCache.removeResource(key) }
         }
         STREAM_MIME_TAGS.forEach { tag ->
-            runCatching { simpleCache.removeResource("mupa_stream_v2_${tag}_$trackId") }
-            runCatching { simpleCache.removeResource("mupa_stream_${tag}_$trackId") }
+            quietly { simpleCache.removeResource("mupa_stream_v2_${tag}_$trackId") }
+            quietly { simpleCache.removeResource("mupa_stream_${tag}_$trackId") }
         }
     }
 
@@ -134,12 +135,12 @@ class MupaAudioCache(
     fun clearAll() {
         val keys = runCatching { simpleCache.keys.toList() }.getOrDefault(emptyList())
         keys.forEach { key ->
-            runCatching { simpleCache.removeResource(key) }
+            quietly { simpleCache.removeResource(key) }
         }
     }
 
     fun release() {
-        runCatching { simpleCache.release() }
+        quietly { simpleCache.release() }
     }
 
     companion object {
@@ -241,9 +242,9 @@ class MupaAudioCache(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (io: IOException) {
-                runCatching { Log.d(TAG, "Audio head prewarm interrupted for $cacheKey after $totalRead B: ${io.message}") }
+                quietly { Log.d(TAG, "Audio head prewarm interrupted for $cacheKey after $totalRead B: ${io.message}") }
             } finally {
-                runCatching { dataSource.close() }
+                quietly { dataSource.close() }
             }
             return totalRead
         }

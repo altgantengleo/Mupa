@@ -1,6 +1,7 @@
 package com.xeno.mupa.data.audio
 
 import android.content.Context
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -139,7 +140,7 @@ class AutoEqRepository @Inject constructor(
                 target.writeText(content, Charsets.UTF_8)
             }
         } finally {
-            if (tmp.exists()) runCatching { tmp.delete() }
+            if (tmp.exists()) quietly { tmp.delete() }
         }
     }
 

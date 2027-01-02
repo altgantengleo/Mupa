@@ -81,6 +81,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.LyricsLine
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.lyrics.LyricsProviderAttempt
 import com.xeno.mupa.data.lyrics.LyricsSyncQuality
 import com.xeno.mupa.data.lyrics.MupaLyricsRomanizer
@@ -167,7 +168,7 @@ fun MupaInlineLyricsPanel(
         }
         val dismissSmoothly: () -> Unit = {
             sheetScope.launch {
-                runCatching { sheetState.hide() }
+                quietly { sheetState.hide() }
                 onDismissSourcesSheet()
             }
         }

@@ -10,6 +10,7 @@ import android.os.Build
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Size
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.local.db.LocalTrackEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -122,7 +123,7 @@ class LocalAudioMetadataExtractor(
                     artworkPath = saveHdArtwork(uri.toString(), picBytes)
                 }
             } finally {
-                runCatching { retriever.release() }
+                quietly { retriever.release() }
             }
 
             val finalTitle = title?.takeIf { it.isNotBlank() }
@@ -148,7 +149,7 @@ class LocalAudioMetadataExtractor(
     private fun queryDisplayNameAndSize(uri: Uri): Pair<String?, Long> {
         var name: String? = null
         var size = 0L
-        runCatching {
+        quietly {
             appContext.contentResolver.query(
                 uri,
                 arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
@@ -188,7 +189,7 @@ class LocalAudioMetadataExtractor(
         } catch (_: Throwable) {
             // Lanjut ke parser biner & MediaStore
         } finally {
-            runCatching { retriever.release() }
+            quietly { retriever.release() }
         }
         if (picBytes == null) {
             picBytes = extractEmbeddedPictureFromStream(uri)

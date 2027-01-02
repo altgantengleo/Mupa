@@ -4,6 +4,7 @@ import android.content.Context
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.SmartQueueFilter
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.brain.MupaBrainEngine
 import com.xeno.mupa.data.brain.MupaDailyMixCluster
 import com.xeno.mupa.data.stats.BackupPlayEventRecord
@@ -249,7 +250,7 @@ class DailyMixRepository internal constructor(
     }.getOrDefault(emptyList())
 
     private fun save(mixes: List<DailyMix>) {
-        runCatching {
+        quietly {
             val saved = mixes.map { m ->
                 SavedMix(
                     id = m.id,

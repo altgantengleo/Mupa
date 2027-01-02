@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.local.db.LocalFolderDao
 import com.xeno.mupa.data.local.db.LocalFolderEntity
 import com.xeno.mupa.data.local.db.LocalTrackDao
@@ -331,12 +332,12 @@ class LocalLibraryRepository @Inject constructor(
         val folderTracks = trackDao.getTracksByFolder(treeUriString)
         folderTracks.forEach { entity ->
             entity.artworkCachePath?.takeIf { it.isNotBlank() }?.let { p ->
-                runCatching { File(p).delete() }
+                quietly { File(p).delete() }
             }
         }
         trackDao.deleteByFolder(treeUriString)
         folderDao.deleteByUri(treeUriString)
-        runCatching {
+        quietly {
             appContext.contentResolver.releasePersistableUriPermission(
                 Uri.parse(treeUriString),
                 Intent.FLAG_GRANT_READ_URI_PERMISSION,
@@ -358,12 +359,12 @@ class LocalLibraryRepository @Inject constructor(
         val allFolders = folderDao.getAllFolders()
         trackDao.deleteAll()
         folderDao.deleteAll()
-        runCatching {
+        quietly {
             val artDir = File(appContext.filesDir, "local_artwork")
             if (artDir.exists()) artDir.listFiles()?.forEach { it.delete() }
         }
         allFolders.forEach { folder ->
-            runCatching {
+            quietly {
                 appContext.contentResolver.releasePersistableUriPermission(
                     Uri.parse(folder.treeUriString),
                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
@@ -385,7 +386,7 @@ class LocalLibraryRepository @Inject constructor(
         val entity = trackDao.getByUri(uriString)
         trackDao.deleteByUri(uriString)
         if (entity != null && entity.folderTreeUri == null) {
-            runCatching {
+            quietly {
                 appContext.contentResolver.releasePersistableUriPermission(
                     Uri.parse(uriString),
                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
@@ -459,7 +460,7 @@ class LocalLibraryRepository @Inject constructor(
     }
 
     private fun takePersistableReadPermissionSafe(uri: Uri) {
-        runCatching {
+        quietly {
             appContext.contentResolver.takePersistableUriPermission(
                 uri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION,
@@ -495,7 +496,7 @@ class LocalLibraryRepository @Inject constructor(
                 if (!newPath.isNullOrBlank() && newPath != oldPath) {
                     trackDao.updateArtworkPath(entity.uriString, newPath)
                     if (!oldPath.isNullOrBlank() && !oldPath.contains("art_hd_")) {
-                        runCatching { File(oldPath).delete() }
+                        quietly { File(oldPath).delete() }
                     }
                 }
             }

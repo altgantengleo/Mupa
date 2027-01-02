@@ -4,6 +4,7 @@ import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.distinctSongs
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.favorites.FavoritesRepository
 import com.xeno.mupa.data.playlist.ImportedSongFinder
 import com.xeno.mupa.data.playlists.MupaUserPlaylist
@@ -134,7 +135,7 @@ class SpotifyCapturedSession {
                 if (cleanVal.length >= 16) capturedSpDc = cleanVal
             }
             MUPA_TOKEN_META_HEADER -> {
-                runCatching {
+                quietly {
                     val obj = json.parseToJsonElement(cleanVal).jsonObject
                     obj["clientId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let {
                         capturedClientId = it
@@ -158,7 +159,7 @@ class SpotifyCapturedSession {
                 }
             }
             MUPA_QUERY_HEADER -> {
-                runCatching {
+                quietly {
                     val obj = json.parseToJsonElement(cleanVal).jsonObject
                     val qName = obj["name"]?.jsonPrimitive?.contentOrNull ?: return
                     val qHash = obj["hash"]?.jsonPrimitive?.contentOrNull ?: return

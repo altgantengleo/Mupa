@@ -679,7 +679,7 @@ class MupaMixDspProcessor : BaseAudioProcessor() {
                     if (fluxFilled >= MIN_HOPS_FOR_BPM && hopsSinceBpm >= BPM_EVAL_INTERVAL_HOPS) {
                         hopsSinceBpm = 0
                         estimateBpmFromFluxRing()?.let { bpm ->
-                            MupaCrossfadeConfig.putTrackBpm(activeId!!, bpm)
+                            MupaCrossfadeConfig.putTrackBpm(activeId, bpm)
                         }
                     }
                 }

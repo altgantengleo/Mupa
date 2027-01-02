@@ -1,5 +1,6 @@
 package com.xeno.mupa.streaming.innertube
 
+import com.xeno.mupa.core.model.quietly
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -24,7 +25,7 @@ internal class NewPipeCallTracker(
     fun register(call: Call) {
         activeCalls.add(call)
         if (isCancelled) {
-            runCatching { call.cancel() }
+            quietly { call.cancel() }
         }
     }
 
@@ -35,7 +36,7 @@ internal class NewPipeCallTracker(
     fun cancelAll() {
         isCancelled = true
         for (call in activeCalls) {
-            runCatching { call.cancel() }
+            quietly { call.cancel() }
         }
         activeCalls.clear()
     }

@@ -4,6 +4,7 @@ import androidx.annotation.DrawableRes
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.QueueSource
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.quietly
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -348,14 +349,14 @@ class QueuePersistenceStore(
         )
         val encoded = runCatching { json.encodeToString(snapshot) }.getOrNull() ?: return
         synchronized(ioLock) {
-            runCatching {
+            quietly {
                 file.parentFile?.mkdirs()
                 val tmp = File(file.parentFile, "${file.name}.tmp")
                 try {
                     java.io.FileOutputStream(tmp).use { fos ->
                         fos.write(encoded.toByteArray(Charsets.UTF_8))
                         fos.flush()
-                        runCatching { fos.fd.sync() }
+                        quietly { fos.fd.sync() }
                     }
                     if (!tmp.renameTo(file)) {
                         try {
@@ -369,7 +370,7 @@ class QueuePersistenceStore(
                         }
                     }
                 } finally {
-                    if (tmp.exists()) runCatching { tmp.delete() }
+                    if (tmp.exists()) quietly { tmp.delete() }
                 }
             }
         }

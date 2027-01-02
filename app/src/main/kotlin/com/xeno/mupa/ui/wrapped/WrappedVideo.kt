@@ -11,6 +11,7 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.util.Log
 import android.view.Surface
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.stats.ListeningStatsSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -155,7 +156,7 @@ private class StoryVideoWriter(file: File, onSurface: Boolean, private val sound
 
     init {
         val video = codec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).videoCapabilities
-        val full = video.isSizeSupported(1080, 1920) && video.areSizeAndRateSupported(1080, 1920, FPS.toDouble())
+        val full = video != null && video.isSizeSupported(1080, 1920) && video.areSizeAndRateSupported(1080, 1920, FPS.toDouble())
         width = if (full) 1080 else 720
         height = if (full) 1920 else 1280
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
@@ -225,7 +226,7 @@ private class StoryVideoWriter(file: File, onSurface: Boolean, private val sound
             }
         } catch (e: Exception) {
             // Melepas encoder membangunkan thread penggambar yang mungkin sedang menunggu tempat kosong.
-            runCatching { codec.stop() }
+            quietly { codec.stop() }
             throw e
         }
     }
@@ -285,10 +286,10 @@ private class StoryVideoWriter(file: File, onSurface: Boolean, private val sound
     }
 
     override fun close() {
-        runCatching { codec.stop() }
+        quietly { codec.stop() }
         codec.release()
         inputSurface?.release()
-        runCatching { muxer.release() }
+        quietly { muxer.release() }
     }
 }
 

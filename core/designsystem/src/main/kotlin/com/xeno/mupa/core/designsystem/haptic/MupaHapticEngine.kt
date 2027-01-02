@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import com.xeno.mupa.core.model.HapticIntensity
+import com.xeno.mupa.core.model.quietly
 import kotlin.math.roundToInt
 
 /**
@@ -150,7 +151,7 @@ private class AndroidMupaHaptics(
             HapticIntensity.HIGH -> 1.0f
         }
 
-        runCatching {
+        quietly {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val primitive = when (kind) {
                     PulseKind.TICK -> VibrationEffect.Composition.PRIMITIVE_TICK

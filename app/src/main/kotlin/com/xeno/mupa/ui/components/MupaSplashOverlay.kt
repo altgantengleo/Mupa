@@ -207,8 +207,8 @@ fun MupaSplashOverlay(
                 // Layer 2: Sampul Album Lagu Terakhir (memekar masuk saat morph)
                 if (hasLastCover) {
                     AsyncImage(
-                        model = lastTrack?.artworkUrl,
-                        contentDescription = lastTrack?.title,
+                        model = lastTrack.artworkUrl,
+                        contentDescription = lastTrack.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxSize()
@@ -245,7 +245,7 @@ fun MupaSplashOverlay(
                     color = MupaPalette.LogoCream,
                 )
 
-                if (hasLastCover && lastTrack != null && morph > 0.15f) {
+                if (hasLastCover && morph > 0.15f) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp),

@@ -3,6 +3,7 @@ package com.xeno.mupa.data.kita
 import android.content.Context
 import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.stats.BackupPlayEventRecord
 import com.xeno.mupa.data.stats.ListeningStatsRepository
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
@@ -135,7 +136,7 @@ class MixKitaRepository internal constructor(
     }.getOrDefault(emptyList())
 
     private fun write(mixes: List<MixKita>) {
-        runCatching {
+        quietly {
             val saved = mixes.map { m ->
                 SavedMix(m.friend, m.percent, m.sharedArtists, m.songs.map { (t, owner) -> SavedSong(t.id, t.title, t.artistName, t.albumTitle, t.durationMs, t.artworkUrl, owner.name) }, m.createdAtMs)
             }

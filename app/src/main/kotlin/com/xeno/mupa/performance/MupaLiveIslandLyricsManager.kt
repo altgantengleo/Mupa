@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.xeno.mupa.R
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.playback.MupaPlaybackService
 
 /**
@@ -201,7 +202,7 @@ object MupaLiveIslandLyricsManager {
             progressRatio = ratio,
         )
 
-        runCatching {
+        quietly {
             nm.notify(NOTIFICATION_ID, notif)
             isCurrentlyPosted = true
             lastTrackId = trackId
@@ -216,7 +217,7 @@ object MupaLiveIslandLyricsManager {
         lastTrackId = ""
         lastLineIndex = -2
         lastLyricText = ""
-        runCatching {
+        quietly {
             val nm = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             nm?.cancel(NOTIFICATION_ID)
         }

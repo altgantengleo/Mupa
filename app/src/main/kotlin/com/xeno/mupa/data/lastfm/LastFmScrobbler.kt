@@ -3,6 +3,7 @@ package com.xeno.mupa.data.lastfm
 import android.content.Context
 import com.xeno.mupa.BuildConfig
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -218,7 +219,7 @@ class LastFmScrobbler internal constructor(
             pendingFile.delete()
             return
         }
-        runCatching {
+        quietly {
             val partial = File(pendingFile.parentFile, pendingFile.name + ".tmp")
             partial.writeText(json.encodeToString(listens))
             partial.renameTo(pendingFile)

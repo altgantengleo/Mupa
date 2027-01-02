@@ -13,6 +13,7 @@ import com.xeno.mupa.core.model.MupaTasteClassifier
 import com.xeno.mupa.core.model.MusicScene
 import com.xeno.mupa.core.model.SmartQueueFilter
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.fake.FakeArtistRepository
 import com.xeno.mupa.data.local.LocalLibraryRepository
 import com.xeno.mupa.data.stats.ListeningStatsRepository
@@ -139,7 +140,7 @@ class StreamingArtistRepository @Inject constructor(
     }
 
     private fun loadDiskArtistCache() {
-        runCatching {
+        quietly {
             if (!cacheFile.exists()) return
             val records = json.decodeFromString<List<CachedArtistRecord>>(cacheFile.readText())
             records.forEach { rec ->
@@ -155,7 +156,7 @@ class StreamingArtistRepository @Inject constructor(
     }
 
     private fun saveDiskArtistCache() {
-        runCatching {
+        quietly {
             // Prioritaskan seluruh artis yang pernah diikuti (pinned) agar tidak pernah tergusur dari cache disk!
             val pinned = pinnedArtistIds.mapNotNull { knownArtistsById[it] }
             val others = knownArtistsById.values.filterNot { it.id in pinnedArtistIds }

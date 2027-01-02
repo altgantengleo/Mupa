@@ -1,5 +1,6 @@
 package com.xeno.mupa.ui.screens
 
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.ui.screens.settings.LabSliderTrack
 import android.net.Uri
 import android.os.Build
@@ -433,7 +434,7 @@ internal fun LazyListScope.settingsPlaybackAndHapticItems(
                                                     android.Manifest.permission.POST_NOTIFICATIONS,
                                                 ) && islandTestFeedback != null
                                             if (permanentlyDenied) {
-                                                runCatching {
+                                                quietly {
                                                     islandCtx.startActivity(
                                                         com.xeno.mupa.performance.MupaLiveIslandLyricsManager.buildNotificationSettingsIntent(islandCtx),
                                                     )
@@ -442,7 +443,7 @@ internal fun LazyListScope.settingsPlaybackAndHapticItems(
                                                 notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                                             }
                                         } else {
-                                            runCatching {
+                                            quietly {
                                                 islandCtx.startActivity(
                                                     com.xeno.mupa.performance.MupaLiveIslandLyricsManager.buildNotificationSettingsIntent(islandCtx),
                                                 )
@@ -454,7 +455,7 @@ internal fun LazyListScope.settingsPlaybackAndHapticItems(
                                     text = mupaTr("Izinkan", "Allow", "允许"),
                                     accent = true,
                                     onClick = {
-                                        runCatching {
+                                        quietly {
                                             islandCtx.startActivity(
                                                 com.xeno.mupa.performance.MupaLiveIslandLyricsManager.buildPromotionSettingsIntent(islandCtx),
                                             )

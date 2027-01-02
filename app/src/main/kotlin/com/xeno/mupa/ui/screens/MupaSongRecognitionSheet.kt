@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextAlign
 import androidx.core.content.ContextCompat
 import androidx.compose.runtime.rememberCoroutineScope
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.recognition.MupaSongRecognizer
 import com.xeno.mupa.data.recognition.RecognizedSongMatch
 import com.xeno.mupa.data.recognition.SongRecognitionPhase
@@ -243,7 +244,7 @@ internal fun MupaSongRecognitionSheet(
         } else {
             null
         }
-        runCatching {
+        quietly {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && focusReq != null) {
                 am?.requestAudioFocus(focusReq)
             } else {
@@ -252,7 +253,7 @@ internal fun MupaSongRecognitionSheet(
             }
         }
         onDispose {
-            runCatching {
+            quietly {
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && focusReq != null) {
                     am?.abandonAudioFocusRequest(focusReq)
                 }
@@ -438,8 +439,8 @@ internal fun MupaSongRecognitionSheet(
             }
         }
         onDispose {
-            runCatching { sr.stopListening() }
-            runCatching { sr.destroy() }
+            quietly { sr.stopListening() }
+            quietly { sr.destroy() }
         }
     }
 
@@ -804,7 +805,7 @@ internal fun MupaSongRecognitionSheet(
                         .clip(MupaRadii.Pill)
                         .background(mupaAppleTonalFill(strong = true))
                         .clickable {
-                            runCatching { context.startActivity(googleHumIntent) }
+                            quietly { context.startActivity(googleHumIntent) }
                             onDismiss()
                         }
                         .padding(horizontal = 16.dp, vertical = 11.dp),

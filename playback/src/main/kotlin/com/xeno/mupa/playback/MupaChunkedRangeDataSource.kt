@@ -9,6 +9,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import com.xeno.mupa.core.model.MupaNetworkAbConfig
+import com.xeno.mupa.core.model.quietly
 import java.io.EOFException
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -282,7 +283,7 @@ class MupaChunkedRangeDataSource(
     private fun closeUpstreamOnly() {
         if (upstreamOpened) {
             upstreamOpened = false
-            runCatching { upstream.close() }
+            quietly { upstream.close() }
         }
     }
 
