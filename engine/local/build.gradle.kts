@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.xeno.mupa.engine.local"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
         minSdk = 26

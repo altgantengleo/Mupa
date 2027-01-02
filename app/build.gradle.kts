@@ -36,7 +36,7 @@ fun lastFmValue(env: String, property: String): String {
 
 android {
     namespace = "com.xeno.mupa"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.xeno.mupa"
