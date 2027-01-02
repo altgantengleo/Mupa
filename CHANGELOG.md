@@ -3,6 +3,32 @@
 Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi yang belum ada di
 [GitHub Releases](https://github.com/altgantengleo/Mupa/releases) ditandai "belum dirilis".
 
+## 9.0.0 (belum dirilis)
+
+### Baru
+- Audio Lab hidup: tiap suasana punya gambar yang bergerak sendiri. Bintang dan bulan di Night, titik yang mengitari kepala di 8D, batang yang naik turun di Warm.
+- Halaman playlist dan album terbuka dari sampulnya, dengan tombol Siap Jalan yang menyebut perkiraan ukurannya sebelum mengunduh.
+- Playlist dan koleksi yang terhapus bisa diurungkan.
+
+### Berubah
+- Semua halaman Pengaturan ditata ulang: satu gaya baris, kata yang lebih sederhana, dan judul yang melipat saat digulir. MupaEngine serta Data & Cadangan punya halaman baru.
+- Gestur kembali menggeser halaman mengikuti jari di semua layar.
+- Keluar dari akun YouTube sekarang meminta kepastian dulu.
+
+### Diperbaiki
+- Lagu yang sama tidak lagi muncul dua kali di Favorit, playlist, Unduhan, dan hasil cari, walaupun datang dari Spotify dan YouTube. Salinan yang sudah tersimpan dirapikan sendiri saat pertama dibuka.
+- Hasil cari menaruh lagu aslinya di atas versi cover, dan tidak lagi memasukkan episode podcast sebagai lagu.
+- Keterangan Slowed, Live, dan Remix tetap terlihat di judul lagu.
+- Hemat Kuota dan batas ruang lagu langsung berlaku, juga setelah memulihkan cadangan.
+- Album di Koleksi Tersimpan dibuka dulu, tidak langsung diputar.
+- Blur di bilah bawah dan mini player tidak lagi hilang setelah Mupa dibuka ulang.
+- Nama album dari radio tidak lagi berisi "&" atau ",".
+
+### Pengembang
+- Gradle 9.9, AGP 9.5, Kotlin 2.5, Compose 1.13, Navigation 2.10, Coil 3.7, dan Media3 1.11.
+- `scripts/check_release_apk.py` menjalankan setiap kelas APK rilis lewat pemeriksa kode Android, juga di CI.
+- Tes pemutar memakai sambungan `MediaController` sungguhan, supaya izin tombol yang hilang langsung ketahuan.
+
 ## 8.9.0 (belum dirilis)
 
 ### Diperbaiki
