@@ -27,6 +27,7 @@ import com.xeno.mupa.core.model.SmartShuffleEngine
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.quietly
 import java.io.File
+import com.xeno.mupa.data.audio.MupaAudioFxStore
 import com.xeno.mupa.data.favorites.FavoritesRepository
 import com.xeno.mupa.data.local.LocalLibraryRepository
 import com.xeno.mupa.data.lyrics.LyricsRepository
@@ -95,10 +96,19 @@ internal fun MupaPlayerViewModel.scheduleAudioDeviceRouteCheckImpl() {
     }
 }
 
-internal fun MupaPlayerViewModel.refreshSavedAudioProfilesListImpl(activeKey: String = activeDeviceProfileKey) {
-    val saved = MupaAudioDeviceProfileHelper.listSavedProfiles(appContext).map {
-        SavedAudioProfileOption(key = it.key, label = it.label, kind = it.kind)
+private fun savedAudioProfileOptions(context: Context): List<SavedAudioProfileOption> =
+    MupaAudioDeviceProfileHelper.listSavedProfiles(context).map { saved ->
+        SavedAudioProfileOption(
+            key = saved.key,
+            label = saved.label,
+            kind = saved.kind,
+            eq = MupaAudioDeviceProfileHelper.loadProfile(context, saved.key).preset,
+            effects = MupaAudioFxStore.load(context, saved.key).activeEffectCount,
+        )
     }
+
+internal fun MupaPlayerViewModel.refreshSavedAudioProfilesListImpl(activeKey: String = activeDeviceProfileKey) {
+    val saved = savedAudioProfileOptions(appContext)
     val activeSaved = MupaAudioDeviceProfileHelper.hasSavedProfile(appContext, activeKey)
     _uiState.update {
         it.copy(
@@ -117,9 +127,7 @@ internal fun MupaPlayerViewModel.loadAndApplyDeviceAudioProfileImpl(device: Mupa
     quietly {
         val loaded = MupaAudioDeviceProfileHelper.loadProfile(appContext, device.profileKey)
         val loadedFx = com.xeno.mupa.data.audio.MupaAudioFxStore.load(appContext, device.profileKey)
-        val savedList = MupaAudioDeviceProfileHelper.listSavedProfiles(appContext).map {
-            SavedAudioProfileOption(key = it.key, label = it.label, kind = it.kind)
-        }
+        val savedList = savedAudioProfileOptions(appContext)
         equalizerProcessor.setBandGains(loaded.gainsDb)
         equalizerProcessor.setSubBassPunchDb(loaded.subBassDb)
         equalizerProcessor.setVolumeBoostPercent(loaded.volumeBoostPercent)

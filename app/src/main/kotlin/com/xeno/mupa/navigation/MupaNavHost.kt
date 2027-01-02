@@ -29,6 +29,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.local.LocalImportRules
+import com.xeno.mupa.performance.FlagshipHyperEngine
 import com.xeno.mupa.ui.MupaAppViewModel
 import com.xeno.mupa.ui.player.MupaEqualizerOverlay
 import com.xeno.mupa.ui.player.MupaPlayerViewModel
@@ -41,6 +42,7 @@ import com.xeno.mupa.ui.screens.LibraryViewModel
 import com.xeno.mupa.ui.screens.SearchScreen
 import com.xeno.mupa.ui.screens.SearchViewModel
 import com.xeno.mupa.ui.screens.SettingsScreen
+import com.xeno.mupa.ui.screens.settings.eqPresetName
 import kotlinx.coroutines.flow.MutableStateFlow
 
 fun NavHostController.navigateToTopLevel(destination: MupaTopLevelDestination) {
@@ -427,11 +429,13 @@ fun MupaNavHost(
         }
         composable(MupaRoutes.SETTINGS) {
             val uiState by appViewModel.uiState.collectAsStateWithLifecycle()
+            val engine by FlagshipHyperEngine.status.collectAsStateWithLifecycle()
             val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
             val context = LocalContext.current
             SettingsScreen(
                 preferences = uiState.preferences,
-                hardwareProfile = uiState.hardwareProfile,
+                engine = engine,
+                engineActions = appViewModel.engineActions,
                 connectedFoldersCount = uiState.connectedFoldersCount,
                 audioCacheBytes = uiState.audioCacheBytes,
                 statusMessage = uiState.settingsStatusMessage,
@@ -461,7 +465,7 @@ fun MupaNavHost(
                 onPerformanceModeChange = appViewModel::setPerformanceMode,
                 onStripArtistNameChange = appViewModel::setStripArtistName,
                 onOpenEqualizer = { navController.navigate(MupaRoutes.EQUALIZER) },
-                eqPresetLabel = playerState.eqPreset.label,
+                eqPresetLabel = eqPresetName(playerState.eqPreset),
                 eqGainsDb = playerState.eqGainsDb,
                 eqSubBassDb = playerState.eqSubBassDb,
                 audioFxConfig = playerState.audioFxConfig,
@@ -485,14 +489,7 @@ fun MupaNavHost(
                 onListenBrainzScrobbleChange = appViewModel::setListenBrainzScrobbleEnabled,
                 onPlayerSwipeSensitivityChange = appViewModel::setPlayerSwipeSensitivity,
                 onSplashScreenEnabledChange = appViewModel::setSplashScreenEnabled,
-                onFlagshipHyperEngineChange = appViewModel::setFlagshipHyperEngineEnabled,
                 onDataSaverEnabledChange = appViewModel::setDataSaverEnabled,
-                onMupaEngineHiddenChange = appViewModel::setMupaEngineHidden,
-                onUnlockSecretFlagship = appViewModel::unlockSecretFlagshipWithCode,
-                onSecretFlagshipActiveChange = appViewModel::setSecretFlagshipActive,
-                onRemoveSecretFlagship = appViewModel::removeSecretFlagship,
-                onOverdriveFlagsChange = appViewModel::setOverdriveFlags,
-                onOptimizeHyperEngineNow = appViewModel::optimizeHyperEngineNow,
                 onClearAudioCache = appViewModel::clearAudioCache,
                 onImportLocalFolder = launchFolderImport,
                 onRescanLocalFolders = appViewModel::rescanLocalFolders,

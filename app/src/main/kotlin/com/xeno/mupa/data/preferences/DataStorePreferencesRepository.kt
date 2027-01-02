@@ -1,5 +1,6 @@
 package com.xeno.mupa.data.preferences
 
+import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -14,15 +15,16 @@ import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.HapticIntensity
-import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.MupaSearchRegionConfig
 import com.xeno.mupa.core.model.MupaThemePreset
 import com.xeno.mupa.core.model.SearchRegion
 import com.xeno.mupa.core.model.TopSheetStyle
 import com.xeno.mupa.core.model.UserPreferences
+import com.xeno.mupa.performance.FlagshipHyperEngine
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -30,6 +32,7 @@ import javax.inject.Singleton
 @Singleton
 class DataStorePreferencesRepository @Inject constructor(
     private val dataStore: DataStore<Preferences>,
+    @ApplicationContext private val context: Context,
 ) : PreferencesRepository {
 
     override val userPreferences: Flow<UserPreferences> = dataStore.data
@@ -40,7 +43,7 @@ class DataStorePreferencesRepository @Inject constructor(
                 throw exception
             }
         }
-        .map { prefs ->
+        .combine(FlagshipHyperEngine.status) { prefs, engine ->
             val glassStyleName = prefs[KEY_GLASS_STYLE] ?: GlassStyle.SOLID.name
             val glassStyle = GlassStyle.entries.firstOrNull { it.name == glassStyleName }
                 ?: GlassStyle.SOLID
@@ -82,14 +85,7 @@ class DataStorePreferencesRepository @Inject constructor(
                 } ?: HapticIntensity.MID,
                 playerSwipeSensitivity = (prefs[KEY_PLAYER_SWIPE_SENSITIVITY] ?: 1).coerceIn(0, 2),
                 splashScreenEnabled = prefs[KEY_SPLASH_SCREEN_ENABLED] ?: true,
-                flagshipHyperEngineEnabled = prefs[KEY_FLAGSHIP_HYPER_ENGINE] ?: MupaHyperEngineConfig.isEnabled,
-                dataSaverEnabled = prefs[KEY_DATA_SAVER] ?: MupaHyperEngineConfig.isDataSaverEnabled,
-                mupaEngineHiddenInSettings = prefs[KEY_MUPA_ENGINE_HIDDEN] ?: MupaHyperEngineConfig.isHiddenInSettings,
-                secretFlagshipUnlocked = prefs[KEY_SECRET_FLAGSHIP_UNLOCKED] ?: MupaHyperEngineConfig.secretFlagshipUnlocked,
-                secretFlagshipActive = prefs[KEY_SECRET_FLAGSHIP_ACTIVE] ?: MupaHyperEngineConfig.secretFlagshipActive,
-                overdriveAudioPrefetch = prefs[KEY_OD_AUDIO_PREFETCH] ?: MupaHyperEngineConfig.overdriveAudioPrefetch,
-                overdriveZeroCrossfade = prefs[KEY_OD_ZERO_CROSSFADE] ?: MupaHyperEngineConfig.overdriveZeroCrossfade,
-                overdriveSearchBoost = prefs[KEY_OD_SEARCH_BOOST] ?: MupaHyperEngineConfig.overdriveSearchBoost,
+                dataSaverEnabled = engine.isDataSaverChosen,
                 profileDisplayName = prefs[KEY_PROFILE_DISPLAY_NAME]?.takeIf { it.isNotBlank() } ?: "Pendengar Mupa",
                 profileAccentIndex = (prefs[KEY_PROFILE_ACCENT_INDEX] ?: 0).coerceIn(0, 4),
                 profileAvatarPath = prefs[KEY_PROFILE_AVATAR_PATH]?.takeIf { it.isNotBlank() },
@@ -252,51 +248,8 @@ class DataStorePreferencesRepository @Inject constructor(
         }
     }
 
-    override suspend fun setFlagshipHyperEngineEnabled(enabled: Boolean) {
-        dataStore.edit { prefs ->
-            prefs[KEY_FLAGSHIP_HYPER_ENGINE] = enabled
-        }
-    }
-
-    override suspend fun setDataSaverEnabled(enabled: Boolean) {
-        dataStore.edit { prefs ->
-            prefs[KEY_DATA_SAVER] = enabled
-        }
-    }
-
-    override suspend fun setMupaEngineHidden(hidden: Boolean) {
-        dataStore.edit { prefs ->
-            prefs[KEY_MUPA_ENGINE_HIDDEN] = hidden
-        }
-    }
-
-    override suspend fun setSecretFlagshipUnlocked(unlocked: Boolean, active: Boolean) {
-        dataStore.edit { prefs ->
-            prefs[KEY_SECRET_FLAGSHIP_UNLOCKED] = unlocked
-            prefs[KEY_SECRET_FLAGSHIP_ACTIVE] = active
-            if (unlocked && active) {
-                prefs[KEY_FLAGSHIP_HYPER_ENGINE] = true
-            }
-        }
-    }
-
-    override suspend fun setSecretFlagshipActive(active: Boolean) {
-        dataStore.edit { prefs ->
-            prefs[KEY_SECRET_FLAGSHIP_ACTIVE] = active
-        }
-    }
-
-    override suspend fun setOverdriveFlags(
-        audioPrefetch: Boolean,
-        zeroCrossfade: Boolean,
-        searchBoost: Boolean,
-    ) {
-        dataStore.edit { prefs ->
-            prefs[KEY_OD_AUDIO_PREFETCH] = audioPrefetch
-            prefs[KEY_OD_ZERO_CROSSFADE] = zeroCrossfade
-            prefs[KEY_OD_SEARCH_BOOST] = searchBoost
-        }
-    }
+    /** Hemat Kuota hanya tercatat di MupaEngine, supaya saklar dan pemutar tidak pernah berbeda. */
+    override suspend fun setDataSaverEnabled(enabled: Boolean) = FlagshipHyperEngine.setDataSaverEnabled(context, enabled)
 
     override suspend fun setProfileIdentity(displayName: String, accentIndex: Int) {
         val cleaned = displayName.trim().take(28).ifBlank { "Pendengar Mupa" }
@@ -355,14 +308,6 @@ class DataStorePreferencesRepository @Inject constructor(
         val KEY_HAPTIC_INTENSITY = stringPreferencesKey("haptic_intensity")
         val KEY_PLAYER_SWIPE_SENSITIVITY = intPreferencesKey("player_swipe_sensitivity")
         val KEY_SPLASH_SCREEN_ENABLED = booleanPreferencesKey("splash_screen_enabled")
-        val KEY_FLAGSHIP_HYPER_ENGINE = booleanPreferencesKey("flagship_hyper_engine_enabled")
-        val KEY_DATA_SAVER = booleanPreferencesKey("mupa_data_saver_enabled")
-        val KEY_MUPA_ENGINE_HIDDEN = booleanPreferencesKey("mupa_engine_hidden")
-        val KEY_SECRET_FLAGSHIP_UNLOCKED = booleanPreferencesKey("mupa_secret_flagship_unlocked")
-        val KEY_SECRET_FLAGSHIP_ACTIVE = booleanPreferencesKey("mupa_secret_flagship_active")
-        val KEY_OD_AUDIO_PREFETCH = booleanPreferencesKey("mupa_od_audio_prefetch")
-        val KEY_OD_ZERO_CROSSFADE = booleanPreferencesKey("mupa_od_zero_crossfade")
-        val KEY_OD_SEARCH_BOOST = booleanPreferencesKey("mupa_od_search_boost")
         val KEY_PROFILE_DISPLAY_NAME = stringPreferencesKey("profile_display_name")
         val KEY_PROFILE_ACCENT_INDEX = intPreferencesKey("profile_accent_index")
         val KEY_PROFILE_AVATAR_PATH = stringPreferencesKey("profile_avatar_path")

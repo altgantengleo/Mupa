@@ -1,158 +1,91 @@
 package com.xeno.mupa.ui.screens
 
-import android.net.Uri
-import android.os.Build
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.AddAPhoto
-import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.CloudSync
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Equalizer
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.Restore
-import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Vibration
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import kotlin.math.roundToInt
+import com.xeno.mupa.core.designsystem.component.MupaFoldingPage
+import com.xeno.mupa.core.designsystem.theme.LocalMupaStrings
+import com.xeno.mupa.core.model.MupaEngineStatus
+import com.xeno.mupa.core.model.MupaHyperEngineConfig
+import com.xeno.mupa.navigation.MupaPages
+import com.xeno.mupa.ui.screens.settings.EngineActions
+import com.xeno.mupa.ui.screens.settings.dataItems
+import com.xeno.mupa.ui.screens.settings.engineItems
+import com.xeno.mupa.ui.screens.settings.levelName
+import com.xeno.mupa.ui.undo.NotePill
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.xeno.mupa.data.pulse.MupaAdminBridge
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
-import coil3.request.crossfade
 import com.xeno.mupa.BuildConfig
-import java.io.File
-import com.xeno.mupa.core.designsystem.component.MupaAppleLargeTitle
-import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
 import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
-import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
-import com.xeno.mupa.core.designsystem.component.MupaBrandMark
-import com.xeno.mupa.core.designsystem.component.MupaFilterChip
 import com.xeno.mupa.core.designsystem.component.MupaFilterSheet
 import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
-import com.xeno.mupa.core.designsystem.component.MupaRankedTrackRow
-import com.xeno.mupa.core.designsystem.component.MupaSecondaryButton
-import com.xeno.mupa.core.designsystem.component.MupaSectionHeader
-import com.xeno.mupa.core.designsystem.component.MupaSegmentedTabs
-import com.xeno.mupa.core.designsystem.component.MupaSettingRow
-import com.xeno.mupa.core.designsystem.component.MupaStatTile
 import com.xeno.mupa.core.designsystem.component.MupaTextButton
-import com.xeno.mupa.core.designsystem.component.MupaWeeklyBarChart
-import com.xeno.mupa.core.designsystem.component.mupaPress3D
-import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
-import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.mupaText
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
-import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaSpacing
-import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
-import com.xeno.mupa.core.designsystem.theme.lookSpec
-import com.xeno.mupa.core.designsystem.theme.paletteSpec
-import com.xeno.mupa.core.model.Artist
-import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.FullPlayerStyle
 import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.HapticIntensity
 import com.xeno.mupa.core.model.MupaThemePreset
 import com.xeno.mupa.core.model.SearchRegion
 import com.xeno.mupa.core.model.TopSheetStyle
-import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.UserPreferences
-import com.xeno.mupa.data.stats.ListeningStatsSnapshot
-import com.xeno.mupa.performance.FlagshipHardwareProfile
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 
@@ -183,11 +116,16 @@ private fun SettingsCategory?.navigationDepth(): Int = when (this) {
     else -> 1
 }
 
+/** Halaman di belakangnya; menu utama tidak punya. */
+private fun SettingsCategory?.parent(): SettingsCategory? =
+    if (navigationDepth() == 2) SettingsCategory.AUDIO_LAB else null
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     preferences: UserPreferences,
-    hardwareProfile: FlagshipHardwareProfile = FlagshipHardwareProfile(),
+    engine: MupaEngineStatus = MupaHyperEngineConfig.status(),
+    engineActions: EngineActions = EngineActions(),
     connectedFoldersCount: Int,
     audioCacheBytes: Long,
     statusMessage: String?,
@@ -230,14 +168,7 @@ fun SettingsScreen(
     onListenBrainzScrobbleChange: (Boolean) -> Unit = {},
     onPlayerSwipeSensitivityChange: (Int) -> Unit = {},
     onSplashScreenEnabledChange: (Boolean) -> Unit = {},
-    onFlagshipHyperEngineChange: (Boolean) -> Unit = {},
     onDataSaverEnabledChange: (Boolean) -> Unit = {},
-    onMupaEngineHiddenChange: (Boolean) -> Unit = {},
-    onUnlockSecretFlagship: (String) -> Boolean = { false },
-    onSecretFlagshipActiveChange: (Boolean) -> Unit = {},
-    onRemoveSecretFlagship: () -> Unit = {},
-    onOverdriveFlagsChange: (Boolean, Boolean, Boolean) -> Unit = { _, _, _ -> },
-    onOptimizeHyperEngineNow: () -> Unit = {},
     onClearAudioCache: () -> Unit,
     onImportLocalFolder: () -> Unit,
     onRescanLocalFolders: () -> Unit,
@@ -353,13 +284,6 @@ fun SettingsScreen(
         onDismiss = { showSignalPathSheet = false },
     )
 
-    BackHandler(enabled = activeCategory != null) {
-        activeCategory = when (activeCategory) {
-            SettingsCategory.AUDIO_FX, SettingsCategory.PLAYBACK_TRANSITION -> SettingsCategory.AUDIO_LAB
-            else -> null
-        }
-    }
-
     fun onBoltLogoTapped() {
         val now = android.os.SystemClock.elapsedRealtime()
         val nextCount = if (now - lastBoltTapMs <= 2_200L) boltTapCount + 1 else 1
@@ -437,9 +361,8 @@ fun SettingsScreen(
                 MupaPrimaryButton(
                     text = mupaTr("Buka", "Unlock", "解锁"),
                     onClick = {
-                        if (onUnlockSecretFlagship(secretCodeInput)) {
+                        if (engineActions.unlock(secretCodeInput)) {
                             showSecretCodeDialog = false
-                            onMupaEngineHiddenChange(false)
                         } else {
                             secretCodeError = mupaText(
                                 "Kode salah. Periksa kembali kode aksesmu.",
@@ -463,112 +386,45 @@ fun SettingsScreen(
         GlassStyle.CRYSTAL -> "Frosted"
         GlassStyle.LIQUID_PLUS -> "Liquid Glass"
     }
-    val crossfadeLabel = if (preferences.crossfadeSeconds <= 0) "Mati" else "${preferences.crossfadeSeconds} dtk"
-    val visibleCategories = remember(preferences.mupaEngineHiddenInSettings) {
+    val crossfadeLabel = if (preferences.crossfadeSeconds <= 0) {
+        mupaTr("mati", "off", "关闭")
+    } else {
+        preferences.crossfadeSeconds.let { mupaTr("$it detik", "${it}s", "$it 秒") }
+    }
+    val engineName = levelName(engine.level)
+    val visibleCategories = remember(engine.isHidden) {
         buildList {
             add(SettingsCategory.APPEARANCE)
             add(SettingsCategory.AUDIO_LAB)
             add(SettingsCategory.HAPTIC)
             add(SettingsCategory.LIBRARY)
             add(SettingsCategory.DATA)
-            if (!preferences.mupaEngineHiddenInSettings) {
+            if (!engine.isHidden) {
                 add(SettingsCategory.ENGINE)
             }
             add(SettingsCategory.ABOUT)
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-    ) {
-        // Topbar adaptif iOS 26: tombol kaca bulat kembali + Large Title seragam
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = MupaSpacing.ScreenHorizontal, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            MupaGlassIconButton(
-                icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = if (activeCategory != null) {
-                    mupaTr("Kembali ke Pengaturan", "Back to Settings", "返回设置")
-                } else {
-                    mupaTr("Kembali ke Akun", "Back to Account", "返回我的")
-                },
-                onClick = {
-                    if (activeCategory != null) {
-                        activeCategory = when (activeCategory) {
-                            SettingsCategory.AUDIO_FX, SettingsCategory.PLAYBACK_TRANSITION -> SettingsCategory.AUDIO_LAB
-                            else -> null
-                        }
-                    } else {
-                        onBack()
-                    }
-                },
-                size = 40.dp,
-                iconSize = 20.dp,
-                modifier = Modifier.testTag("settings_back_button"),
-            )
-            val mupaStrings = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current
-            MupaAppleLargeTitle(
-                text = when (activeCategory) {
-                    null -> mupaStrings.settingsTitle
-                    SettingsCategory.APPEARANCE -> mupaStrings.settingsAppearance
-                    SettingsCategory.AUDIO_LAB -> mupaStrings.settingsAudioLab
-                    SettingsCategory.HAPTIC -> mupaStrings.settingsHaptic
-                    SettingsCategory.LIBRARY -> mupaStrings.settingsLibrary
-                    SettingsCategory.DATA -> mupaStrings.settingsData
-                    SettingsCategory.ENGINE -> mupaStrings.settingsEngine
-                    SettingsCategory.ABOUT -> mupaStrings.settingsAbout
-                    SettingsCategory.AUDIO_FX -> mupaStrings.settingsAudioFx
-                    SettingsCategory.PLAYBACK_TRANSITION -> mupaStrings.settingsTransition
-                },
-                modifier = Modifier.weight(1f),
-            )
-        }
+    val goBack = { if (activeCategory == null) onBack() else activeCategory = activeCategory.parent() }
 
-        AnimatedContent(
-            targetState = activeCategory,
-            transitionSpec = {
-                MupaMotion.hierarchicalContentTransform(
-                    forward = targetState.navigationDepth() >= initialState.navigationDepth(),
-                )
-            },
-            label = "settingsCategoryTransition",
-            modifier = Modifier.weight(1f),
+    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        MupaPages(
+            page = activeCategory,
+            parent = activeCategory.parent(),
+            depth = { it.navigationDepth() },
+            onBack = goBack,
+            key = { it?.name ?: "MENU" },
         ) { currentCategory ->
+            val list = rememberLazyListState()
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("settings_lazy_list"),
-                contentPadding = PaddingValues(
-                    start = MupaSpacing.ScreenHorizontal,
-                    end = MupaSpacing.ScreenHorizontal,
-                    top = 4.dp,
-                    bottom = 32.dp,
-                ),
+                state = list,
+                contentPadding = MupaFoldingPage.contentPadding(MupaSpacing.ScreenHorizontal),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                if (!statusMessage.isNullOrBlank()) {
-                    item(key = "settings_status") {
-                        Text(
-                            text = statusMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = themePrimary,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(MupaRadii.ArtworkSmall)
-                                .background(themePrimaryTint)
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                        )
-                    }
-                }
-
                 if (currentCategory == null) {
                     // Hub Pengaturan Soft Glass Apple-Clean: daftar baris terkelompok rapi tanpa kotak/border kaku
                     fun summaryFor(cat: SettingsCategory): String = when (cat) {
@@ -588,16 +444,12 @@ fun SettingsScreen(
                         } else {
                             "Spotify · ListenBrainz · ${preferences.searchRegion.displayName}"
                         }
-                        SettingsCategory.DATA -> if (preferences.dataSaverEnabled) {
+                        SettingsCategory.DATA -> if (engine.isDataSaverOn) {
                             mupaText("Hemat Kuota · Backup", "Data Saver · Backup", "省流模式 · 备份")
                         } else {
                             mupaText("Kuota, backup & cache", "Data, backup & cache", "流量、备份与缓存")
                         }
-                        SettingsCategory.ENGINE -> if (preferences.flagshipHyperEngineEnabled) {
-                            "${hardwareProfile.peakRefreshRateHz} Hz · ${mupaText("Aktif", "On", "开启")}"
-                        } else {
-                            mupaText("Performa perangkat", "Device performance", "设备性能")
-                        }
+                        SettingsCategory.ENGINE -> engineName
                         SettingsCategory.ABOUT -> mupaText(
                             "Mupa by KOVA · v${BuildConfig.VERSION_NAME} & Pembaruan",
                             "Mupa by KOVA · v${BuildConfig.VERSION_NAME} & Updates",
@@ -630,7 +482,6 @@ fun SettingsScreen(
                         items = categoryGroups,
                         key = { idx, _ -> "settings_hub_group_$idx" },
                     ) { _, (groupTitle, cats) ->
-                        val mupaStrings = com.xeno.mupa.core.designsystem.theme.LocalMupaStrings.current
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
                                 text = groupTitle,
@@ -644,19 +495,8 @@ fun SettingsScreen(
                             ) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     cats.forEachIndexed { idx, cat ->
-                                        val catTitle = when (cat) {
-                                            SettingsCategory.APPEARANCE -> mupaStrings.settingsAppearance
-                                            SettingsCategory.AUDIO_LAB -> mupaStrings.settingsAudioLab
-                                            SettingsCategory.HAPTIC -> mupaStrings.settingsHaptic
-                                            SettingsCategory.LIBRARY -> mupaStrings.settingsLibrary
-                                            SettingsCategory.DATA -> mupaStrings.settingsData
-                                            SettingsCategory.ENGINE -> mupaStrings.settingsEngine
-                                            SettingsCategory.ABOUT -> mupaStrings.settingsAbout
-                                            SettingsCategory.AUDIO_FX -> mupaStrings.settingsAudioFx
-                                            SettingsCategory.PLAYBACK_TRANSITION -> mupaStrings.settingsTransition
-                                        }
                                         SettingsCategoryRow(
-                                            title = catTitle,
+                                            title = settingsTitle(cat),
                                             subtitle = summaryFor(cat),
                                             icon = cat.icon,
                                             iconTint = tintFor(cat),
@@ -712,21 +552,22 @@ fun SettingsScreen(
                     }
                 }
 
-                // Sub-halaman: MupaEngine (terpisah seperti dulu)
-                if (currentCategory == SettingsCategory.ENGINE && !preferences.mupaEngineHiddenInSettings) {
-                    settingsEngineItems(
-                        preferences = preferences,
-                        hardwareProfile = hardwareProfile,
-                        themePrimary = themePrimary,
-                        themePrimaryTint = themePrimaryTint,
-                        onBoltLogoTapped = ::onBoltLogoTapped,
-                        onNavigateToHub = { activeCategory = null },
-                        onFlagshipHyperEngineChange = onFlagshipHyperEngineChange,
-                        onMupaEngineHiddenChange = onMupaEngineHiddenChange,
-                        onSecretFlagshipActiveChange = onSecretFlagshipActiveChange,
-                        onRemoveSecretFlagship = onRemoveSecretFlagship,
-                        onOverdriveFlagsChange = onOverdriveFlagsChange,
-                        onOptimizeHyperEngineNow = onOptimizeHyperEngineNow,
+                if (currentCategory == SettingsCategory.ENGINE) {
+                    engineItems(engine, engineActions, onEmblemTap = ::onBoltLogoTapped, onHidden = { activeCategory = null })
+                }
+
+                if (currentCategory == SettingsCategory.DATA) {
+                    dataItems(
+                        engine = engine,
+                        message = statusMessage,
+                        coverRepair = artworkRepairProgress,
+                        onDataSaverChange = onDataSaverEnabledChange,
+                        onExportBackup = onExportBackup,
+                        onImportBackup = onImportBackup,
+                        onClearSongs = onClearAudioCache,
+                        onClearPictures = onClearImageAndLyricsCache,
+                        onRepairCovers = onRepairMissingArtworks,
+                        extraLyrics = { MupaLyricsResourcesSection(themePrimary) },
                     )
                 }
 
@@ -768,7 +609,7 @@ fun SettingsScreen(
                 settingsLibraryDataAboutItems(
                     currentCategory = currentCategory,
                     preferences = preferences,
-                    hardwareProfile = hardwareProfile,
+                    engine = engine,
                     connectedFoldersCount = connectedFoldersCount,
                     themePrimary = themePrimary,
                     themePrimaryTint = themePrimaryTint,
@@ -780,20 +621,64 @@ fun SettingsScreen(
                     },
                     onStripArtistNameChange = onStripArtistNameChange,
                     onListenBrainzScrobbleChange = onListenBrainzScrobbleChange,
-                    onDataSaverEnabledChange = onDataSaverEnabledChange,
-                    onMupaEngineHiddenChange = onMupaEngineHiddenChange,
-                    onClearAudioCache = onClearAudioCache,
+                    onShowEngine = { engineActions.setHidden(false) },
                     onImportLocalFolder = onImportLocalFolder,
                     onRescanLocalFolders = onRescanLocalFolders,
-                    onExportBackup = onExportBackup,
-                    onImportBackup = onImportBackup,
-                    onClearImageAndLyricsCache = onClearImageAndLyricsCache,
-                    artworkRepairProgress = artworkRepairProgress,
-                    onRepairMissingArtworks = onRepairMissingArtworks,
                     onOpenAttribution = onOpenAttribution,
                 )
             }
+            with(MupaFoldingPage) { Edges(list) }
+            MupaFoldingPage.Header(MupaSpacing.ScreenHorizontal, navigation = { Spacer(Modifier.size(40.dp)) }) {
+                MupaFoldingPage.Title(settingsTitle(currentCategory), list)
+            }
         }
+
+        // Tombol kembali diam di tempatnya; hanya halaman dan judulnya yang berganti.
+        MupaFoldingPage.Header(MupaSpacing.ScreenHorizontal, navigation = {
+            MupaGlassIconButton(
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = when (activeCategory.navigationDepth()) {
+                    0 -> mupaTr("Kembali ke Akun", "Back to Account", "返回我的")
+                    1 -> mupaTr("Kembali ke Pengaturan", "Back to Settings", "返回设置")
+                    else -> mupaTr("Kembali ke Audio Lab", "Back to Audio Lab", "返回音频实验室")
+                },
+                onClick = goBack,
+                size = 40.dp,
+                iconSize = 20.dp,
+                modifier = Modifier.testTag("settings_back_button"),
+            )
+        })
+
+        AnimatedContent(
+            targetState = statusMessage?.takeIf { it.isNotBlank() },
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 20.dp),
+            transitionSpec = {
+                (slideInVertically(MupaMotion.spatialDefaultSpring()) { it / 2 } + fadeIn()) togetherWith
+                    (slideOutVertically { it / 3 } + fadeOut()) using SizeTransform(clip = false)
+            },
+            contentAlignment = Alignment.BottomCenter,
+            label = "settingsMessage",
+        ) { message ->
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+                if (message != null) NotePill(message, Modifier.testTag("settings_message"), maxLines = 3)
+            }
+        }
+    }
+}
+
+@Composable
+private fun settingsTitle(category: SettingsCategory?): String = with(LocalMupaStrings.current) {
+    when (category) {
+        null -> settingsTitle
+        SettingsCategory.APPEARANCE -> settingsAppearance
+        SettingsCategory.AUDIO_LAB -> settingsAudioLab
+        SettingsCategory.HAPTIC -> settingsHaptic
+        SettingsCategory.LIBRARY -> settingsLibrary
+        SettingsCategory.DATA -> settingsData
+        SettingsCategory.ENGINE -> settingsEngine
+        SettingsCategory.ABOUT -> settingsAbout
+        SettingsCategory.AUDIO_FX -> settingsAudioFx
+        SettingsCategory.PLAYBACK_TRANSITION -> settingsTransition
     }
 }
 

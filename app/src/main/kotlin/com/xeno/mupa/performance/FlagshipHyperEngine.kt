@@ -3,54 +3,19 @@ package com.xeno.mupa.performance
 import android.app.Activity
 import android.app.ActivityManager
 import android.content.Context
+import android.content.SharedPreferences
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.view.Display
-import androidx.compose.runtime.Immutable
+import androidx.core.content.edit
+import com.xeno.mupa.core.model.MupaEngineLevel
+import com.xeno.mupa.core.model.MupaEngineStatus
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.quietly
 import kotlin.math.roundToInt
-
-@Immutable
-data class FlagshipHardwareProfile(
-    val totalRamGb: Int = 4,
-    val cpuCores: Int = 4,
-    val peakRefreshRateHz: Int = 60,
-    val socLabel: String = "",
-    val isFlagshipDevice: Boolean = false,
-    val audioHeadPrefetchHits: Long = 0L,
-    val lastWarmupMs: Long = 0L,
-    val stallRescueCount: Long = 0L,
-    val unliModeUnlocked: Boolean = false,
-    val unliModeActive: Boolean = false,
-    val unliAudioCacheGb: Int = 5,
-    val autoDataSaverOnCellular: Boolean = false,
-    val isCurrentlyOnMeteredCellular: Boolean = false,
-) {
-    val summaryLine: String
-        get() = buildString {
-            append("$totalRamGb GB RAM · $peakRefreshRateHz Hz · $cpuCores Core")
-            if (socLabel.isNotBlank()) append(" · $socLabel")
-        }
-
-    /** Rekomendasi profil paling cocok otomatis berdasarkan spesifikasi nyata HP ini. */
-    val recommendedProfileTitle: String
-        get() = when {
-            totalRamGb >= 12 && peakRefreshRateHz >= 115 -> "Cocok: MupaEngine + Overdrive (FLAGSHIPMUPA)"
-            totalRamGb >= 8 || (totalRamGb >= 6 && peakRefreshRateHz >= 115) -> "Cocok: MupaEngine (Flagship Harian)"
-            else -> "Cocok: Profil Standar / Hemat Kuota"
-        }
-
-    val recommendedProfileReason: String
-        get() = when {
-            totalRamGb >= 12 && peakRefreshRateHz >= 115 ->
-                "RAM $totalRamGb GB & layar $peakRefreshRateHz Hz sanggup jalankan Overdrive penuh dengan mulus. Pakai Hemat Kuota saat data terbatas."
-            totalRamGb >= 8 || (totalRamGb >= 6 && peakRefreshRateHz >= 115) ->
-                "MupaEngine memberi Smart LTPO ${peakRefreshRateHz} Hz & prefetch kooperatif dengan suhu tetap adem. Overdrive opsional saat Wi-Fi."
-            else ->
-                "Hemat RAM & baterai lebih optimal di profil standar atau aktifkan Mode Hemat Kuota."
-        }
-}
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * **MupaEngine** — Mesin akselerasi data, jaringan, audio, & render khusus HP Flagship:
@@ -84,8 +49,17 @@ object FlagshipHyperEngine {
     @Volatile
     var onConfigChanged: () -> Unit = {}
 
-    fun initialize(context: Context): FlagshipHardwareProfile {
-        if (initialized) return currentProfile()
+    private val _status = MutableStateFlow(MupaHyperEngineConfig.status())
+
+    /** Ikut berubah saat setelannya diganti atau HP pindah jaringan. */
+    val status: StateFlow<MupaEngineStatus> = _status.asStateFlow()
+
+    fun refreshStatus() {
+        _status.value = MupaHyperEngineConfig.status()
+    }
+
+    fun initialize(context: Context) {
+        if (initialized) return
         val appCtx = context.applicationContext ?: context
         val am = runCatching { appCtx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager }.getOrNull()
         val memInfo = ActivityManager.MemoryInfo()
@@ -147,169 +121,93 @@ object FlagshipHyperEngine {
             MupaHyperEngineConfig.preferOfflineWhenStreaming = sp.getBoolean(KEY_PREFER_OFFLINE_WHEN_STREAMING, true)
         }
         initialized = true
-
-        return currentProfile()
+        refreshStatus()
     }
 
-    fun setEnabled(context: Context, enabled: Boolean) {
-        val appCtx = context.applicationContext ?: context
-        if (!initialized) initialize(appCtx)
-        MupaHyperEngineConfig.isEnabled = enabled
-        persist(appCtx) { putBoolean(KEY_ENABLED, enabled) }
+    /** Tingkat yang kodenya belum dibuka jatuh ke [MupaEngineLevel.FAST]. */
+    fun setLevel(context: Context, level: MupaEngineLevel) = update(context) {
+        val allowed = if (level in MupaHyperEngineConfig.availableLevels) level else MupaEngineLevel.FAST
+        MupaHyperEngineConfig.isEnabled = allowed != MupaEngineLevel.BASIC
+        MupaHyperEngineConfig.secretFlagshipActive = allowed == MupaEngineLevel.OVERDRIVE
+        MupaHyperEngineConfig.unliModeActive = allowed == MupaEngineLevel.UNLI
+        putBoolean(KEY_ENABLED, MupaHyperEngineConfig.isEnabled)
+        putBoolean(KEY_SECRET_ACTIVE, MupaHyperEngineConfig.secretFlagshipActive)
+        putBoolean(KEY_UNLI_ACTIVE, MupaHyperEngineConfig.unliModeActive)
     }
 
-    fun setDataSaverEnabled(context: Context, enabled: Boolean) {
-        val appCtx = context.applicationContext ?: context
-        if (!initialized) initialize(appCtx)
-        MupaHyperEngineConfig.isDataSaverEnabled = enabled
-        persist(appCtx) { putBoolean(KEY_DATA_SAVER, enabled) }
-    }
-
-    fun setHiddenInSettings(context: Context, hidden: Boolean) {
-        val appCtx = context.applicationContext ?: context
-        if (!initialized) initialize(appCtx)
-        MupaHyperEngineConfig.isHiddenInSettings = hidden
-        persistSync(appCtx) { putBoolean(KEY_HIDDEN, hidden) }
-    }
-
-    fun unlockSecretFlagship(context: Context) {
-        val appCtx = context.applicationContext ?: context
-        if (!initialized) initialize(appCtx)
-        MupaHyperEngineConfig.isEnabled = true
-        MupaHyperEngineConfig.secretFlagshipUnlocked = true
-        MupaHyperEngineConfig.secretFlagshipActive = true
-        persistSync(appCtx) {
-            putBoolean(KEY_ENABLED, true)
-            putBoolean(KEY_SECRET_UNLOCKED, true)
-            putBoolean(KEY_SECRET_ACTIVE, true)
+    /** Tingkat yang dibuka kode ini, atau null bila kodenya salah. */
+    fun unlock(context: Context, code: String): MupaEngineLevel? {
+        val level = when (code.trim().uppercase()) {
+            MupaHyperEngineConfig.SECRET_UNLOCK_CODE -> MupaEngineLevel.OVERDRIVE
+            MupaHyperEngineConfig.UNLI_UNLOCK_CODE -> MupaEngineLevel.UNLI
+            else -> return null
         }
+        update(context) {
+            if (level == MupaEngineLevel.UNLI) MupaHyperEngineConfig.unliModeUnlocked = true else MupaHyperEngineConfig.secretFlagshipUnlocked = true
+            putBoolean(if (level == MupaEngineLevel.UNLI) KEY_UNLI_UNLOCKED else KEY_SECRET_UNLOCKED, true)
+        }
+        setLevel(context, level)
+        return level
     }
 
-    fun removeSecretFlagship(context: Context) {
-        val appCtx = context.applicationContext ?: context
-        if (!initialized) initialize(appCtx)
-        MupaHyperEngineConfig.secretFlagshipUnlocked = false
-        MupaHyperEngineConfig.secretFlagshipActive = false
-        persistSync(appCtx) {
+    /** Overdrive dan UNLI hilang dari pilihan. MupaEngine yang sedang menyala tetap menyala di tingkat Kencang. */
+    fun removeCodes(context: Context) {
+        update(context) {
+            MupaHyperEngineConfig.secretFlagshipUnlocked = false
+            MupaHyperEngineConfig.unliModeUnlocked = false
             putBoolean(KEY_SECRET_UNLOCKED, false)
-            putBoolean(KEY_SECRET_ACTIVE, false)
-        }
-    }
-
-    fun setSecretFlagshipActive(context: Context, active: Boolean) {
-        val appCtx = context.applicationContext ?: context
-        if (!initialized) initialize(appCtx)
-        MupaHyperEngineConfig.secretFlagshipActive = active
-        persist(appCtx) { putBoolean(KEY_SECRET_ACTIVE, active) }
-    }
-
-    fun unlockUnliMode(context: Context) {
-        val appCtx = context.applicationContext ?: context
-        if (!initialized) initialize(appCtx)
-        MupaHyperEngineConfig.isEnabled = true
-        MupaHyperEngineConfig.unliModeUnlocked = true
-        MupaHyperEngineConfig.unliModeActive = true
-        persistSync(appCtx) {
-            putBoolean(KEY_ENABLED, true)
-            putBoolean(KEY_UNLI_UNLOCKED, true)
-            putBoolean(KEY_UNLI_ACTIVE, true)
-        }
-    }
-
-    fun setUnliModeActive(context: Context, active: Boolean) {
-        val appCtx = context.applicationContext ?: context
-        if (!initialized) initialize(appCtx)
-        MupaHyperEngineConfig.unliModeActive = active
-        persist(appCtx) { putBoolean(KEY_UNLI_ACTIVE, active) }
-    }
-
-    fun setUnliAudioCacheGb(context: Context, cacheGb: Int) {
-        val appCtx = context.applicationContext ?: context
-        if (!initialized) initialize(appCtx)
-        val clamped = cacheGb.coerceIn(1, 5)
-        MupaHyperEngineConfig.unliAudioCacheGb = clamped
-        persistSync(appCtx) { putInt(KEY_UNLI_CACHE_GB, clamped) }
-    }
-
-    fun removeUnliMode(context: Context) {
-        val appCtx = context.applicationContext ?: context
-        if (!initialized) initialize(appCtx)
-        MupaHyperEngineConfig.unliModeUnlocked = false
-        MupaHyperEngineConfig.unliModeActive = false
-        persistSync(appCtx) {
             putBoolean(KEY_UNLI_UNLOCKED, false)
-            putBoolean(KEY_UNLI_ACTIVE, false)
         }
+        setLevel(context, MupaHyperEngineConfig.level)
     }
 
-    fun setAutoDataSaverOnCellular(context: Context, enabled: Boolean) {
-        val appCtx = context.applicationContext ?: context
-        if (!initialized) initialize(appCtx)
+    fun setDataSaverEnabled(context: Context, enabled: Boolean) = update(context) {
+        MupaHyperEngineConfig.isDataSaverEnabled = enabled
+        putBoolean(KEY_DATA_SAVER, enabled)
+    }
+
+    fun setHiddenInSettings(context: Context, hidden: Boolean) = update(context) {
+        MupaHyperEngineConfig.isHiddenInSettings = hidden
+        putBoolean(KEY_HIDDEN, hidden)
+    }
+
+    fun setUnliAudioCacheGb(context: Context, cacheGb: Int) = update(context) {
+        MupaHyperEngineConfig.unliAudioCacheGb = cacheGb.coerceIn(1, 5)
+        putInt(KEY_UNLI_CACHE_GB, MupaHyperEngineConfig.unliAudioCacheGb)
+    }
+
+    fun setAutoDataSaverOnCellular(context: Context, enabled: Boolean) = update(context) {
         MupaHyperEngineConfig.autoDataSaverOnCellular = enabled
-        persist(appCtx) { putBoolean(KEY_AUTO_DATA_SAVER_CELLULAR, enabled) }
+        putBoolean(KEY_AUTO_DATA_SAVER_CELLULAR, enabled)
     }
 
-    fun setPreferOfflineWhenStreaming(context: Context, enabled: Boolean) {
-        val appCtx = context.applicationContext ?: context
-        if (!initialized) initialize(appCtx)
+    fun setPreferOfflineWhenStreaming(context: Context, enabled: Boolean) = update(context) {
         MupaHyperEngineConfig.preferOfflineWhenStreaming = enabled
-        persist(appCtx) { putBoolean(KEY_PREFER_OFFLINE_WHEN_STREAMING, enabled) }
+        putBoolean(KEY_PREFER_OFFLINE_WHEN_STREAMING, enabled)
     }
 
-    fun setKeepsPlayingWithoutInternet(context: Context, enabled: Boolean) {
-        val appCtx = context.applicationContext ?: context
-        if (!initialized) initialize(appCtx)
+    fun setKeepsPlayingWithoutInternet(context: Context, enabled: Boolean) = update(context) {
         MupaHyperEngineConfig.keepsPlayingWithoutInternet = enabled
-        persist(appCtx) { putBoolean(KEY_KEEPS_PLAYING_WITHOUT_INTERNET, enabled) }
+        putBoolean(KEY_KEEPS_PLAYING_WITHOUT_INTERNET, enabled)
     }
 
-    fun setOverdriveFlags(
-        context: Context,
-        audioPrefetch: Boolean = MupaHyperEngineConfig.overdriveAudioPrefetch,
-        zeroCrossfade: Boolean = MupaHyperEngineConfig.overdriveZeroCrossfade,
-        searchBoost: Boolean = MupaHyperEngineConfig.overdriveSearchBoost,
-    ) {
-        val appCtx = context.applicationContext ?: context
-        if (!initialized) initialize(appCtx)
+    fun setOverdriveFlags(context: Context, audioPrefetch: Boolean, zeroCrossfade: Boolean, searchBoost: Boolean) = update(context) {
         MupaHyperEngineConfig.overdriveAudioPrefetch = audioPrefetch
         MupaHyperEngineConfig.overdriveZeroCrossfade = zeroCrossfade
         MupaHyperEngineConfig.overdriveSearchBoost = searchBoost
-        persist(appCtx) {
-            putBoolean(KEY_OVERDRIVE_AUDIO, audioPrefetch)
-            putBoolean(KEY_OVERDRIVE_RENDER, zeroCrossfade)
-            putBoolean(KEY_OVERDRIVE_SEARCH, searchBoost)
-        }
+        putBoolean(KEY_OVERDRIVE_AUDIO, audioPrefetch)
+        putBoolean(KEY_OVERDRIVE_RENDER, zeroCrossfade)
+        putBoolean(KEY_OVERDRIVE_SEARCH, searchBoost)
     }
 
-    private fun persist(appCtx: Context, block: android.content.SharedPreferences.Editor.() -> Unit) {
-        quietly {
-            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().apply(block).apply()
-        }
+    /** Ubah konfigurasi dan simpan sekaligus. */
+    private fun update(context: Context, change: SharedPreferences.Editor.() -> Unit) {
+        val appCtx = context.applicationContext ?: context
+        if (!initialized) initialize(appCtx)
+        quietly { appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit(action = change) }
+        refreshStatus()
         onConfigChanged()
     }
-
-    private fun persistSync(appCtx: Context, block: android.content.SharedPreferences.Editor.() -> Unit) {
-        quietly {
-            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().apply(block).commit()
-        }
-        onConfigChanged()
-    }
-
-    fun currentProfile(): FlagshipHardwareProfile = FlagshipHardwareProfile(
-        totalRamGb = MupaHyperEngineConfig.totalRamGb,
-        cpuCores = MupaHyperEngineConfig.cpuCores,
-        peakRefreshRateHz = MupaHyperEngineConfig.peakRefreshRateHz,
-        socLabel = MupaHyperEngineConfig.socLabel,
-        isFlagshipDevice = MupaHyperEngineConfig.isHardwareFlagship,
-        audioHeadPrefetchHits = MupaHyperEngineConfig.audioHeadPrefetchHits,
-        lastWarmupMs = MupaHyperEngineConfig.lastWarmupMs,
-        stallRescueCount = MupaHyperEngineConfig.stallRescueCount,
-        unliModeUnlocked = MupaHyperEngineConfig.unliModeUnlocked,
-        unliModeActive = MupaHyperEngineConfig.unliModeActive,
-        unliAudioCacheGb = MupaHyperEngineConfig.unliAudioCacheGb,
-        autoDataSaverOnCellular = MupaHyperEngineConfig.autoDataSaverOnCellular,
-        isCurrentlyOnMeteredCellular = MupaHyperEngineConfig.isCurrentlyOnMeteredCellular,
-    )
 
     /**
      * v7.2.0 Smart LTPO Refresh Rate:

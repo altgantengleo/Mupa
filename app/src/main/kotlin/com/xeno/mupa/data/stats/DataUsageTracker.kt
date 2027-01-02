@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.TrafficStats
 import android.os.Process
 import androidx.compose.runtime.Immutable
+import com.xeno.mupa.core.designsystem.theme.MupaAppLanguageState
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.quietly
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,21 +14,15 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
-enum class DataUsageRange(val label: String) {
-    TODAY("Hari Ini"),
-    YESTERDAY("Kemarin"),
-    WEEK("1 Minggu"),
-    MONTH("1 Bulan"),
-}
+enum class DataUsageRange { TODAY, YESTERDAY, WEEK, MONTH }
 
 @Immutable
 data class DataUsageBar(
-    val label: String,
-    val detailLabel: String,
+    /** Awal jam atau hari yang diwakili batang ini. */
+    val startMs: Long,
     val normalBytes: Long,
     val saverBytes: Long,
     val isCurrent: Boolean = false,
@@ -70,6 +65,7 @@ private data class PersistedDataUsage(
 object MupaDataUsageTracker {
     private const val FILE_NAME = "mupa_data_usage.json"
     private const val MAX_DAYS_RETAINED = 31
+    const val SLOT_HOURS = 4
 
     /**
      * Mode Hemat Kuota Mupa memotong bitrate audio (Opus 64–80 kbps vs ~140–160 kbps), sampul 256px, & 0 prefetch
@@ -102,7 +98,7 @@ object MupaDataUsageTracker {
         val rawTotal = (rx.coerceAtLeast(0L) + tx.coerceAtLeast(0L))
         val cal = Calendar.getInstance()
         val dayKey = formatDayKey(cal)
-        val slotIdx = (cal.get(Calendar.HOUR_OF_DAY) / 4).coerceIn(0, 5)
+        val slotIdx = (cal.get(Calendar.HOUR_OF_DAY) / SLOT_HOURS).coerceIn(0, 5)
 
         synchronized(lock) {
             val current = loadLocked(context)
@@ -155,97 +151,56 @@ object MupaDataUsageTracker {
     fun getSnapshot(context: Context, range: DataUsageRange): DataUsageViewSnapshot {
         val current = synchronized(lock) { loadLocked(context) }
         val now = Calendar.getInstance()
-        val todayKey = formatDayKey(now)
-        val currentSlot = (now.get(Calendar.HOUR_OF_DAY) / 4).coerceIn(0, 5)
+        val currentSlot = (now.get(Calendar.HOUR_OF_DAY) / SLOT_HOURS).coerceIn(0, 5)
 
-        val bars: List<DataUsageBar> = when (range) {
-            DataUsageRange.TODAY -> {
-                val nSlots = current.slotBytesByDay[todayKey] ?: List(6) { 0L }
-                val sSlots = current.slotSaverBytesByDay[todayKey] ?: List(6) { 0L }
-                List(6) { i ->
-                    val startH = i * 4
-                    val endH = startH + 4
-                    DataUsageBar(
-                        label = String.format(Locale.US, "%02d", startH),
-                        detailLabel = String.format(Locale.US, "%02d:00–%02d:00", startH, endH),
-                        normalBytes = nSlots.getOrElse(i) { 0L },
-                        saverBytes = sSlots.getOrElse(i) { 0L },
-                        isCurrent = i == currentSlot,
-                    )
-                }
-            }
-            DataUsageRange.YESTERDAY -> {
-                val yCal = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
-                val yKey = formatDayKey(yCal)
-                val nSlots = current.slotBytesByDay[yKey] ?: List(6) { 0L }
-                val sSlots = current.slotSaverBytesByDay[yKey] ?: List(6) { 0L }
-                List(6) { i ->
-                    val startH = i * 4
-                    val endH = startH + 4
-                    DataUsageBar(
-                        label = String.format(Locale.US, "%02d", startH),
-                        detailLabel = String.format(Locale.US, "Kemarin %02d:00–%02d:00", startH, endH),
-                        normalBytes = nSlots.getOrElse(i) { 0L },
-                        saverBytes = sSlots.getOrElse(i) { 0L },
-                        isCurrent = false,
-                    )
-                }
-            }
-            DataUsageRange.WEEK -> {
-                val dayShortFmt = SimpleDateFormat("EEE", Locale.forLanguageTag("id-ID"))
-                val detailFmt = SimpleDateFormat("EEE, d MMM", Locale.forLanguageTag("id-ID"))
-                (6 downTo 0).map { back ->
-                    val c = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -back) }
-                    val key = formatDayKey(c)
-                    val shortLabel = dayShortFmt.format(c.time).replace(".", "").take(3)
-                    DataUsageBar(
-                        label = shortLabel,
-                        detailLabel = if (back == 0) "Hari ini" else detailFmt.format(c.time),
-                        normalBytes = current.dailyBytes[key] ?: 0L,
-                        saverBytes = current.dailySaverBytes[key] ?: 0L,
-                        isCurrent = back == 0,
-                    )
-                }
-            }
-            DataUsageRange.MONTH -> {
-                val dayNumFmt = SimpleDateFormat("d", Locale.US)
-                val detailFmt = SimpleDateFormat("d MMM", Locale.forLanguageTag("id-ID"))
-                (29 downTo 0).map { back ->
-                    val c = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -back) }
-                    val key = formatDayKey(c)
-                    val axisLabel = when {
-                        back == 0 -> "Hari ini"
-                        back == 14 -> detailFmt.format(c.time)
-                        back == 29 -> detailFmt.format(c.time)
-                        else -> dayNumFmt.format(c.time)
-                    }
-                    DataUsageBar(
-                        label = axisLabel,
-                        detailLabel = if (back == 0) "Hari ini" else detailFmt.format(c.time),
-                        normalBytes = current.dailyBytes[key] ?: 0L,
-                        saverBytes = current.dailySaverBytes[key] ?: 0L,
-                        isCurrent = back == 0,
-                    )
-                }
+        fun daysAgo(days: Int) = (now.clone() as Calendar).apply {
+            add(Calendar.DAY_OF_YEAR, -days)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+
+        fun hoursOf(day: Calendar, isToday: Boolean): List<DataUsageBar> {
+            val key = formatDayKey(day)
+            val normal = current.slotBytesByDay[key].orEmpty()
+            val saver = current.slotSaverBytesByDay[key].orEmpty()
+            return List(6) { i ->
+                DataUsageBar(
+                    startMs = (day.clone() as Calendar).apply { set(Calendar.HOUR_OF_DAY, i * SLOT_HOURS) }.timeInMillis,
+                    normalBytes = normal.getOrElse(i) { 0L },
+                    saverBytes = saver.getOrElse(i) { 0L },
+                    isCurrent = isToday && i == currentSlot,
+                )
             }
         }
 
-        val totalNormal = when (range) {
-            DataUsageRange.TODAY -> maxOf(current.dailyBytes[todayKey] ?: 0L, bars.sumOf { it.normalBytes })
-            DataUsageRange.YESTERDAY -> {
-                val yCal = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
-                maxOf(current.dailyBytes[formatDayKey(yCal)] ?: 0L, bars.sumOf { it.normalBytes })
-            }
-            else -> bars.sumOf { it.normalBytes }
+        fun lastDays(count: Int): List<DataUsageBar> = (count - 1 downTo 0).map { back ->
+            val day = daysAgo(back)
+            val key = formatDayKey(day)
+            DataUsageBar(
+                startMs = day.timeInMillis,
+                normalBytes = current.dailyBytes[key] ?: 0L,
+                saverBytes = current.dailySaverBytes[key] ?: 0L,
+                isCurrent = back == 0,
+            )
         }
-        val totalSaver = when (range) {
-            DataUsageRange.TODAY -> maxOf(current.dailySaverBytes[todayKey] ?: 0L, bars.sumOf { it.saverBytes })
-            DataUsageRange.YESTERDAY -> {
-                val yCal = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
-                maxOf(current.dailySaverBytes[formatDayKey(yCal)] ?: 0L, bars.sumOf { it.saverBytes })
-            }
-            else -> bars.sumOf { it.saverBytes }
+
+        val bars = when (range) {
+            DataUsageRange.TODAY -> hoursOf(daysAgo(0), isToday = true)
+            DataUsageRange.YESTERDAY -> hoursOf(daysAgo(1), isToday = false)
+            DataUsageRange.WEEK -> lastDays(7)
+            DataUsageRange.MONTH -> lastDays(30)
         }
+
+        // Catatan harian bisa lebih besar daripada jumlah per jam, yang cuma disimpan tiga hari.
+        val dayKey = when (range) {
+            DataUsageRange.TODAY -> formatDayKey(daysAgo(0))
+            DataUsageRange.YESTERDAY -> formatDayKey(daysAgo(1))
+            else -> null
+        }
+        val totalNormal = maxOf(dayKey?.let { current.dailyBytes[it] } ?: 0L, bars.sumOf { it.normalBytes })
+        val totalSaver = maxOf(dayKey?.let { current.dailySaverBytes[it] } ?: 0L, bars.sumOf { it.saverBytes })
         val peak = bars.maxOfOrNull { it.totalBytes } ?: 0L
         return DataUsageViewSnapshot(
             range = range,
@@ -259,10 +214,11 @@ object MupaDataUsageTracker {
 
     fun formatBytes(bytes: Long): String {
         val safe = bytes.coerceAtLeast(0L).toDouble()
+        val locale = Locale.forLanguageTag(MupaAppLanguageState.current.bcp47Tag)
         return when {
-            safe >= 1024.0 * 1024.0 * 1024.0 -> String.format(Locale.US, "%.2f GB", safe / (1024.0 * 1024.0 * 1024.0))
-            safe >= 1024.0 * 1024.0 -> String.format(Locale.US, "%.1f MB", safe / (1024.0 * 1024.0))
-            safe >= 1024.0 -> String.format(Locale.US, "%.0f KB", safe / 1024.0)
+            safe >= 1024.0 * 1024.0 * 1024.0 -> String.format(locale, "%.2f GB", safe / (1024.0 * 1024.0 * 1024.0))
+            safe >= 1024.0 * 1024.0 -> String.format(locale, "%.1f MB", safe / (1024.0 * 1024.0))
+            safe >= 1024.0 -> String.format(locale, "%.0f KB", safe / 1024.0)
             else -> "${bytes.coerceAtLeast(0L)} B"
         }
     }

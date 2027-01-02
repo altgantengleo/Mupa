@@ -47,6 +47,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.xeno.mupa.core.designsystem.theme.MupaTheme
+import com.xeno.mupa.core.model.MupaEngineLevel
 import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.pulse.MupaPulseReporter
 import com.xeno.mupa.data.stats.MupaDataUsageTracker
@@ -175,20 +176,14 @@ class MainActivity : ComponentActivity() {
             }
 
             val isThermalSaver by com.xeno.mupa.performance.MupaThermalGovernor.isThermalSaverActive.collectAsStateWithLifecycle()
-            LaunchedEffect(
-                uiState.preferences.flagshipHyperEngineEnabled,
-                uiState.preferences.isPerformanceMode,
-                uiState.preferences.secretFlagshipActive,
-                uiState.preferences.overdriveZeroCrossfade,
-                isThermalSaver,
-            ) {
+            val engine by FlagshipHyperEngine.status.collectAsStateWithLifecycle()
+            LaunchedEffect(engine.level, engine.overdriveCovers, uiState.preferences.isPerformanceMode, isThermalSaver) {
                 FlagshipHyperEngine.applyWindowRefreshRate(
                     activity = this@MainActivity,
-                    enabled = uiState.preferences.flagshipHyperEngineEnabled &&
+                    enabled = engine.level != MupaEngineLevel.BASIC &&
                         !uiState.preferences.isPerformanceMode &&
                         !isThermalSaver,
-                    forceLock120Hz = uiState.preferences.secretFlagshipActive &&
-                        uiState.preferences.overdriveZeroCrossfade,
+                    forceLock120Hz = engine.level >= MupaEngineLevel.OVERDRIVE && engine.overdriveCovers,
                 )
             }
 

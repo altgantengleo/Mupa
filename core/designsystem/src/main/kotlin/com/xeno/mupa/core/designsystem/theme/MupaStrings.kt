@@ -44,8 +44,6 @@ data class MupaStrings(
     val languageSubtitle: String,
     val deviceSavedProfile: String,
     val deviceDefaultProfile: String,
-    val copyAction: String,
-    val audioLabEqSubtitle: String,
     val audioLabFxTitle: String,
     val audioLabTransitionTitle: String,
     val audioLabSignalPathTitle: String,
@@ -80,13 +78,11 @@ data class MupaStrings(
             settingsTransition = "Transisi & Pemutaran",
             languageTitle = "Bahasa Aplikasi",
             languageSubtitle = "Instan tanpa restart · Plus Jakarta Sans tetap utama",
-            deviceSavedProfile = "Profil tersimpan khusus perangkat ini",
-            deviceDefaultProfile = "Default · Belum diatur untuk perangkat ini",
-            copyAction = "Salin",
-            audioLabEqSubtitle = "5-Band RBJ · AutoEQ TWS",
-            audioLabFxTitle = "Efek & Reverb",
+            deviceSavedProfile = "Profil khusus perangkat ini",
+            deviceDefaultProfile = "Belum diatur untuk perangkat ini",
+            audioLabFxTitle = "Efek",
             audioLabTransitionTitle = "Transisi & Pemutaran",
-            audioLabSignalPathTitle = "Signal Path",
+            audioLabSignalPathTitle = "Jalur suara",
         )
 
         val EN = MupaStrings(
@@ -118,13 +114,11 @@ data class MupaStrings(
             settingsTransition = "Transitions & Playback",
             languageTitle = "App Language",
             languageSubtitle = "Instant switch · Plus Jakarta Sans stays primary",
-            deviceSavedProfile = "Saved profile for this device",
-            deviceDefaultProfile = "Default · Not tuned for this device yet",
-            copyAction = "Copy",
-            audioLabEqSubtitle = "5-Band RBJ · AutoEQ TWS",
-            audioLabFxTitle = "Effects & Reverb",
+            deviceSavedProfile = "This device's own profile",
+            deviceDefaultProfile = "Not tuned for this device yet",
+            audioLabFxTitle = "Effects",
             audioLabTransitionTitle = "Transitions & Playback",
-            audioLabSignalPathTitle = "Signal Path",
+            audioLabSignalPathTitle = "Sound path",
         )
 
         val ZH_CN = MupaStrings(
@@ -156,13 +150,11 @@ data class MupaStrings(
             settingsTransition = "过渡与播放",
             languageTitle = "应用语言",
             languageSubtitle = "即时切换 · 拉丁字母保留 Plus Jakarta Sans",
-            deviceSavedProfile = "已保存当前设备专属配置",
-            deviceDefaultProfile = "默认 · 尚未为该设备单独调整",
-            copyAction = "复制",
-            audioLabEqSubtitle = "5段 RBJ · AutoEQ 耳机",
-            audioLabFxTitle = "音效与混响",
+            deviceSavedProfile = "此设备的专属配置",
+            deviceDefaultProfile = "尚未为此设备单独调整",
+            audioLabFxTitle = "音效",
             audioLabTransitionTitle = "过渡与播放",
-            audioLabSignalPathTitle = "信号路径",
+            audioLabSignalPathTitle = "声音路径",
         )
 
         fun forLanguage(language: MupaAppLanguage): MupaStrings = when (language) {

@@ -31,6 +31,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.xeno.mupa.core.designsystem.component.MupaLiquidSlidingPillBar
 import com.xeno.mupa.core.designsystem.component.MupaLiquidSpan
+import com.xeno.mupa.core.designsystem.component.MupaSegments
 import com.xeno.mupa.core.designsystem.theme.MupaTheme
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.LyricsLine
@@ -44,7 +45,6 @@ import com.xeno.mupa.ui.player.MupaInlineLyricsPanel
 import com.xeno.mupa.ui.player.MupaLyricsCardSheet
 import com.xeno.mupa.ui.player.MupaPlayerUiState
 import com.xeno.mupa.ui.rememberLanguageFade
-import com.xeno.mupa.ui.screens.settings.LabSegments
 import com.xeno.mupa.ui.screens.settings.LabSlider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -119,7 +119,7 @@ class SmoothSelectionTest {
                         onSelect = {},
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    LabSegments(listOf("100%", "125%", "150%", "175%", "200%"), boost, {})
+                    MupaSegments(listOf("100%", "125%", "150%", "175%", "200%"), boost, {})
                     LabSlider("Penguat volume", "${100 + boost * 25}%", boost.toFloat(), 0f..4f, {})
                 }
             }

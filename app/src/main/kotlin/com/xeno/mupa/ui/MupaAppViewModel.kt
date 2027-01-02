@@ -1,5 +1,8 @@
 package com.xeno.mupa.ui
 
+import com.xeno.mupa.core.designsystem.theme.mupaText
+import com.xeno.mupa.core.model.MupaEngineLevel
+import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.favorites.favoritesInLibrary
 import android.content.Context
@@ -34,7 +37,6 @@ import com.xeno.mupa.data.offline.OfflineDownloadRepository
 import com.xeno.mupa.data.playlists.UserPlaylistStore
 import com.xeno.mupa.data.stats.ListeningStatsRepository
 import com.xeno.mupa.data.stats.ListeningStatsSnapshot
-import com.xeno.mupa.performance.FlagshipHardwareProfile
 import com.xeno.mupa.performance.FlagshipHyperEngine
 import com.xeno.mupa.performance.NetworkConnectivityMonitor
 import com.xeno.mupa.playback.MupaCrossfadeConfig
@@ -42,6 +44,8 @@ import com.xeno.mupa.playback.eq.EqPreset
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
 import com.xeno.mupa.streaming.aggregator.ProviderPrewarmer
 import com.xeno.mupa.streaming.api.runSuspendCatching
+import com.xeno.mupa.ui.screens.settings.EngineActions
+import com.xeno.mupa.ui.screens.settings.EngineWarmUp
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -75,7 +79,6 @@ data class MupaAppUiState(
     val settingsStatusMessage: String? = null,
     val isEditingFavoriteArtists: Boolean = false,
     val listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot(),
-    val hardwareProfile: FlagshipHardwareProfile = FlagshipHyperEngine.currentProfile(),
     val isDeviceOffline: Boolean = false,
     val connectivityNotice: String? = null,
     val artworkRepairProgress: ArtworkRepairProgress? = null,
@@ -245,7 +248,6 @@ class MupaAppViewModel @Inject constructor(
                     current.copy(
                         isReady = true,
                         preferences = firstPrefs,
-                        hardwareProfile = FlagshipHyperEngine.currentProfile(),
                     )
                 }
             }
@@ -280,7 +282,6 @@ class MupaAppViewModel @Inject constructor(
                             isReady = true,
                             preferences = effectivePrefs,
                             connectedFoldersCount = folders.size,
-                            hardwareProfile = FlagshipHyperEngine.currentProfile(),
                         )
                     }
                 }
@@ -344,7 +345,6 @@ class MupaAppViewModel @Inject constructor(
                             totalTracksCount = newTracks.size,
                             favoriteTracksCount = newFavs.size,
                             audioCacheBytes = cacheBytes,
-                            hardwareProfile = FlagshipHyperEngine.currentProfile(),
                         )
                     }
                 }
@@ -538,10 +538,10 @@ class MupaAppViewModel @Inject constructor(
     fun connectListenBrainzToken(rawToken: String) {
         val cleaned = rawToken.trim()
         if (cleaned.isBlank()) {
-            postTransientSettingsStatus("Masukkan User Token ListenBrainz terlebih dahulu.")
+            postTransientSettingsStatus(mupaText("Isi dulu token ListenBrainz", "Enter your ListenBrainz token first", "请先输入 ListenBrainz 令牌"))
             return
         }
-        postTransientSettingsStatus("Memverifikasi token ListenBrainz…")
+        postTransientSettingsStatus(mupaText("Memeriksa token…", "Checking the token…", "正在验证令牌…"))
         viewModelScope.launch {
             listenBrainzClient.validateToken(cleaned)
                 .onSuccess { username ->
@@ -551,10 +551,16 @@ class MupaAppViewModel @Inject constructor(
                         username = username,
                         scrobbleEnabled = curScrobble,
                     )
-                    postTransientSettingsStatus("ListenBrainz terhubung sebagai @$username — Scrobble & Weekly Exploration aktif!")
+                    postTransientSettingsStatus(mupaText("ListenBrainz tersambung sebagai @$username", "ListenBrainz connected as @$username", "ListenBrainz 已连接：@$username"))
                 }
                 .onFailure { err ->
-                    postTransientSettingsStatus("Gagal verifikasi ListenBrainz: ${err.message ?: "token tidak valid"}")
+                    postTransientSettingsStatus(
+                        mupaText(
+                            "ListenBrainz belum tersambung: ${err.message ?: "token tidak cocok"}",
+                            "ListenBrainz not connected: ${err.message ?: "the token does not match"}",
+                            "ListenBrainz 未连接：${err.message ?: "令牌不匹配"}",
+                        ),
+                    )
                 }
         }
     }
@@ -562,7 +568,7 @@ class MupaAppViewModel @Inject constructor(
     fun disconnectListenBrainz() {
         viewModelScope.launch {
             preferencesRepository.setListenBrainzConfig(token = "", username = "", scrobbleEnabled = true)
-            postTransientSettingsStatus("Koneksi akun ListenBrainz diputuskan (mode publik tetap aktif).")
+            postTransientSettingsStatus(mupaText("ListenBrainz diputuskan", "ListenBrainz disconnected", "已断开 ListenBrainz"))
         }
     }
 
@@ -575,228 +581,52 @@ class MupaAppViewModel @Inject constructor(
                 scrobbleEnabled = enabled,
             )
             postTransientSettingsStatus(
-                if (enabled) "Scrobble otomatis ListenBrainz diaktifkan."
-                else "Scrobble otomatis ListenBrainz dijeda.",
+                if (enabled) {
+                    mupaText("Lagu yang diputar dicatat ke ListenBrainz", "Played songs are sent to ListenBrainz", "播放记录将同步到 ListenBrainz")
+                } else {
+                    mupaText("Pencatatan ke ListenBrainz dijeda", "Sending to ListenBrainz paused", "已暂停同步到 ListenBrainz")
+                },
             )
         }
     }
 
-    fun setFlagshipHyperEngineEnabled(enabled: Boolean) {
-        FlagshipHyperEngine.setEnabled(appContext, enabled)
-        if (!enabled) {
-            // Segera pangkas cache UI & SQLite agar mematikan MupaEngine langsung menurunkan pemakaian RAM
+    /** Semua tindakan di halaman MupaEngine. Hasilnya terlihat di [FlagshipHyperEngine.status]. */
+    val engineActions = EngineActions(
+        setLevel = ::setEngineLevel,
+        setOverdriveParts = { songs, covers, search -> FlagshipHyperEngine.setOverdriveFlags(appContext, songs, covers, search) },
+        setSongSpace = { FlagshipHyperEngine.setUnliAudioCacheGb(appContext, it) },
+        warmUp = ::warmUpConnections,
+        unlock = { FlagshipHyperEngine.unlock(appContext, it) != null },
+        setHidden = { FlagshipHyperEngine.setHiddenInSettings(appContext, it) },
+        removeCodes = { FlagshipHyperEngine.removeCodes(appContext) },
+    )
+
+    private fun setEngineLevel(level: MupaEngineLevel) {
+        FlagshipHyperEngine.setLevel(appContext, level)
+        if (level == MupaEngineLevel.BASIC) {
+            // Pangkas cache layar & SQLite sekarang juga, supaya pemakaian RAM langsung turun.
             com.xeno.mupa.MupaApplication.trimHiddenUiMemory(appContext, aggressive = true)
         }
-        val profile = FlagshipHyperEngine.currentProfile()
-        _uiState.update {
-            it.copy(
-                preferences = it.preferences.copy(flagshipHyperEngineEnabled = enabled),
-                hardwareProfile = profile,
-            )
-        }
-        postTransientSettingsStatus(
-            if (enabled) {
-                "MupaEngine aktif. Ukuran cache ikut penuh setelah app dibuka ulang."
-            } else {
-                "MupaEngine dimatikan — kembali ke profil standar."
-            },
-        )
-        viewModelScope.launch {
-            preferencesRepository.setFlagshipHyperEngineEnabled(enabled)
+    }
+
+    private suspend fun warmUpConnections(): EngineWarmUp = when {
+        !networkMonitor.checkCurrentlyOnline() -> EngineWarmUp.Offline
+        MupaHyperEngineConfig.effectiveDataSaverEnabled -> EngineWarmUp.HeldByDataSaver
+        else -> withContext(Dispatchers.IO) {
+            val startedAt = android.os.SystemClock.elapsedRealtime()
+            catalogAggregator.resetCircuitBreakers()
+            providerRegistry.resetCircuitBreakers()
+            providerRegistry.clearRateLimits()
+            ProviderPrewarmer.prewarm(okHttpClient)
+            EngineWarmUp.Ready((android.os.SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(1L))
         }
     }
 
     fun setDataSaverEnabled(enabled: Boolean) {
-        val previousSaverState = _uiState.value.preferences.dataSaverEnabled
-        FlagshipHyperEngine.setDataSaverEnabled(appContext, enabled)
-        _uiState.update {
-            it.copy(
-                preferences = it.preferences.copy(dataSaverEnabled = enabled),
-                hardwareProfile = FlagshipHyperEngine.currentProfile(),
-            )
-        }
+        val wasOn = MupaHyperEngineConfig.isDataSaverEnabled
+        viewModelScope.launch { preferencesRepository.setDataSaverEnabled(enabled) }
         viewModelScope.launch(Dispatchers.IO) {
-            com.xeno.mupa.data.stats.MupaDataUsageTracker.sampleNow(appContext, isDataSaverActive = previousSaverState)
-        }
-        viewModelScope.launch {
-            preferencesRepository.setDataSaverEnabled(enabled)
-        }
-    }
-
-    fun setMupaEngineHidden(hidden: Boolean) {
-        FlagshipHyperEngine.setHiddenInSettings(appContext, hidden)
-        _uiState.update {
-            it.copy(preferences = it.preferences.copy(mupaEngineHiddenInSettings = hidden))
-        }
-        viewModelScope.launch {
-            preferencesRepository.setMupaEngineHidden(hidden)
-        }
-    }
-
-    fun unlockSecretFlagshipWithCode(rawCode: String): Boolean {
-        val code = rawCode.trim()
-        if (code.equals(com.xeno.mupa.core.model.MupaHyperEngineConfig.UNLI_UNLOCK_CODE, ignoreCase = true)) {
-            FlagshipHyperEngine.unlockUnliMode(appContext)
-            val profile = FlagshipHyperEngine.currentProfile()
-            _uiState.update {
-                it.copy(
-                    preferences = it.preferences.copy(
-                        flagshipHyperEngineEnabled = true,
-                        mupaEngineHiddenInSettings = false,
-                    ),
-                    hardwareProfile = profile,
-                )
-            }
-            postTransientSettingsStatus("Kode UNLI diterima! Cache hingga ${profile.unliAudioCacheGb} GB & Jaringan Ultra-Agresif aktif.")
-            viewModelScope.launch {
-                preferencesRepository.setFlagshipHyperEngineEnabled(true)
-                preferencesRepository.setMupaEngineHidden(false)
-            }
-            return true
-        }
-        val valid = code.equals(com.xeno.mupa.core.model.MupaHyperEngineConfig.SECRET_UNLOCK_CODE, ignoreCase = true)
-        if (!valid) return false
-        FlagshipHyperEngine.unlockSecretFlagship(appContext)
-        val profile = FlagshipHyperEngine.currentProfile()
-        _uiState.update {
-            it.copy(
-                preferences = it.preferences.copy(
-                    flagshipHyperEngineEnabled = true,
-                    mupaEngineHiddenInSettings = false,
-                    secretFlagshipUnlocked = true,
-                    secretFlagshipActive = true,
-                ),
-                hardwareProfile = profile,
-            )
-        }
-        postTransientSettingsStatus("Kode FLAGSHIPMUPA diterima! Pengaturan Flagship Overdrive aktif.")
-        viewModelScope.launch {
-            preferencesRepository.setMupaEngineHidden(false)
-            preferencesRepository.setSecretFlagshipUnlocked(unlocked = true, active = true)
-        }
-        return true
-    }
-
-    fun setUnliModeActive(active: Boolean) {
-        FlagshipHyperEngine.setUnliModeActive(appContext, active)
-        val profile = FlagshipHyperEngine.currentProfile()
-        _uiState.update { it.copy(hardwareProfile = profile) }
-        postTransientSettingsStatus(
-            if (active) "Mode UNLI aktif · Cache ${profile.unliAudioCacheGb} GB & jaringan ultra-agresif!"
-            else "Mode UNLI dijeda.",
-        )
-    }
-
-    fun setUnliAudioCacheGb(cacheGb: Int) {
-        FlagshipHyperEngine.setUnliAudioCacheGb(appContext, cacheGb)
-        val profile = FlagshipHyperEngine.currentProfile()
-        _uiState.update { it.copy(hardwareProfile = profile) }
-        postTransientSettingsStatus("Batas cache audio UNLI diatur ke ${profile.unliAudioCacheGb} GB (berlaku penuh setelah buka ulang app).")
-    }
-
-    fun removeUnliMode() {
-        FlagshipHyperEngine.removeUnliMode(appContext)
-        _uiState.update { it.copy(hardwareProfile = FlagshipHyperEngine.currentProfile()) }
-        postTransientSettingsStatus("Mode UNLI dihapus.")
-    }
-
-    fun setAutoDataSaverOnCellular(enabled: Boolean) {
-        FlagshipHyperEngine.setAutoDataSaverOnCellular(appContext, enabled)
-        _uiState.update { it.copy(hardwareProfile = FlagshipHyperEngine.currentProfile()) }
-        postTransientSettingsStatus(
-            if (enabled) "Hemat Kuota otomatis aktif saat memakai data seluler 4G/5G."
-            else "Hemat Kuota otomatis di data seluler dimatikan.",
-        )
-    }
-
-    fun setSecretFlagshipActive(active: Boolean) {
-        FlagshipHyperEngine.setSecretFlagshipActive(appContext, active)
-        _uiState.update {
-            it.copy(
-                preferences = it.preferences.copy(secretFlagshipActive = active),
-                hardwareProfile = FlagshipHyperEngine.currentProfile(),
-            )
-        }
-        postTransientSettingsStatus(
-            if (active) {
-                "Flagship Overdrive aktif (3× prefetch di Wi-Fi). Cache 2 GB berlaku setelah app dibuka ulang."
-            } else {
-                "Flagship Overdrive dijeda (MupaEngine standar tetap berjalan)."
-            },
-        )
-        viewModelScope.launch {
-            preferencesRepository.setSecretFlagshipActive(active)
-        }
-    }
-
-    fun removeSecretFlagship() {
-        FlagshipHyperEngine.removeSecretFlagship(appContext)
-        _uiState.update {
-            it.copy(
-                preferences = it.preferences.copy(
-                    secretFlagshipUnlocked = false,
-                    secretFlagshipActive = false,
-                ),
-                hardwareProfile = FlagshipHyperEngine.currentProfile(),
-            )
-        }
-        postTransientSettingsStatus("Panel Flagship Overdrive berhasil dihapus.")
-        viewModelScope.launch {
-            preferencesRepository.setSecretFlagshipUnlocked(unlocked = false, active = false)
-        }
-    }
-
-    fun setOverdriveFlags(
-        audioPrefetch: Boolean,
-        zeroCrossfade: Boolean,
-        searchBoost: Boolean,
-    ) {
-        FlagshipHyperEngine.setOverdriveFlags(
-            context = appContext,
-            audioPrefetch = audioPrefetch,
-            zeroCrossfade = zeroCrossfade,
-            searchBoost = searchBoost,
-        )
-        _uiState.update {
-            it.copy(
-                preferences = it.preferences.copy(
-                    overdriveAudioPrefetch = audioPrefetch,
-                    overdriveZeroCrossfade = zeroCrossfade,
-                    overdriveSearchBoost = searchBoost,
-                ),
-                hardwareProfile = FlagshipHyperEngine.currentProfile(),
-            )
-        }
-        viewModelScope.launch {
-            preferencesRepository.setOverdriveFlags(audioPrefetch, zeroCrossfade, searchBoost)
-        }
-    }
-
-    fun optimizeHyperEngineNow() {
-        viewModelScope.launch {
-            if (!networkMonitor.checkCurrentlyOnline()) {
-                postTransientSettingsStatus("Sedang offline · Sambungkan internet untuk menghangatkan koneksi.")
-                return@launch
-            }
-            if (com.xeno.mupa.core.model.MupaHyperEngineConfig.effectiveDataSaverEnabled) {
-                postTransientSettingsStatus("Mode Hemat Kuota aktif · Prewarm jaringan dilewati agar hemat data.")
-                return@launch
-            }
-            _uiState.update { it.copy(settingsStatusMessage = "MupaEngine sedang mereset circuit breaker & menghangatkan jalur stream...") }
-            val elapsedMs = withContext(Dispatchers.IO) {
-                val t0 = android.os.SystemClock.elapsedRealtime()
-                catalogAggregator.resetCircuitBreakers()
-                providerRegistry.resetCircuitBreakers()
-                providerRegistry.clearRateLimits()
-                ProviderPrewarmer.prewarm(okHttpClient)
-                (android.os.SystemClock.elapsedRealtime() - t0).coerceAtLeast(1L)
-            }
-            com.xeno.mupa.core.model.MupaHyperEngineConfig.lastWarmupMs = elapsedMs
-            val profile = FlagshipHyperEngine.currentProfile()
-            _uiState.update { it.copy(hardwareProfile = profile) }
-            postTransientSettingsStatus(
-                "MupaEngine optimal · ${ProviderPrewarmer.hostCount} host hangat ${elapsedMs} ms · ${profile.peakRefreshRateHz} Hz.",
-            )
+            com.xeno.mupa.data.stats.MupaDataUsageTracker.sampleNow(appContext, isDataSaverActive = wasOn)
         }
     }
 
@@ -899,11 +729,14 @@ class MupaAppViewModel @Inject constructor(
     fun rescanLocalFolders() {
         viewModelScope.launch {
             val summary = localLibraryRepository.rescanFolders()
-            _uiState.update {
-                it.copy(
-                    settingsStatusMessage = "Pemindaian selesai: +${summary.importedCount} lagu baru.",
-                )
-            }
+            val count = summary.importedCount
+            postTransientSettingsStatus(
+                if (count == 0) {
+                    mupaText("Selesai, tidak ada lagu baru", "Done, no new songs", "扫描完成，没有新歌曲")
+                } else {
+                    mupaText("Selesai, $count lagu baru", "Done, $count new songs", "扫描完成，新增 $count 首")
+                },
+            )
         }
     }
 
@@ -920,12 +753,8 @@ class MupaAppViewModel @Inject constructor(
                 audioCache.clearAll()
             }
             val remaining = withContext(Dispatchers.IO) { computeAudioCacheBytes() }
-            _uiState.update {
-                it.copy(
-                    audioCacheBytes = remaining,
-                    settingsStatusMessage = "Cache audio berhasil dibersihkan.",
-                )
-            }
+            _uiState.update { it.copy(audioCacheBytes = remaining) }
+            postTransientSettingsStatus(mupaText("Lagu sementara dibersihkan", "Stored songs cleared", "已清理歌曲缓存"))
         }
     }
 
@@ -940,9 +769,7 @@ class MupaAppViewModel @Inject constructor(
                 UltraDynamicPaletteCache.clear()
                 runSuspendCatching { lyricsCacheDao.deleteAll() }
             }
-            _uiState.update {
-                it.copy(settingsStatusMessage = "Cache gambar, palet UD, dan lirik dibersihkan.")
-            }
+            postTransientSettingsStatus(mupaText("Sampul dan lirik dibersihkan", "Covers and lyrics cleared", "已清理封面与歌词"))
         }
     }
 
@@ -955,15 +782,31 @@ class MupaAppViewModel @Inject constructor(
             )
             val msg = when {
                 result.brokenTracksFound == 0 && result.pinnedOfflineCovers > 0 ->
-                    "Semua sampul sehat · ${result.pinnedOfflineCovers} sampul playlist offline disiapkan untuk mode offline."
+                    mupaText(
+                        "Semua sampul lengkap, ${result.pinnedOfflineCovers} disimpan untuk dipakai tanpa internet",
+                        "All covers are there, ${result.pinnedOfflineCovers} saved for offline use",
+                        "封面齐全，已保存 ${result.pinnedOfflineCovers} 张供离线使用",
+                    )
                 result.brokenTracksFound == 0 ->
-                    "Semua sampul lagu di playlist, favorit, & riwayat sudah lengkap."
+                    mupaText("Semua sampul sudah lengkap", "All covers are there", "封面已齐全")
                 result.uniqueTracksHealed > 0 ->
-                    "Sampul dipulihkan: ${result.uniqueTracksHealed}/${result.brokenTracksFound} lagu (${result.totalSlotsUpdated} entri diperbarui)."
+                    mupaText(
+                        "${result.uniqueTracksHealed} dari ${result.brokenTracksFound} sampul berhasil dipulihkan",
+                        "${result.uniqueTracksHealed} of ${result.brokenTracksFound} covers restored",
+                        "已恢复 ${result.uniqueTracksHealed} / ${result.brokenTracksFound} 张封面",
+                    )
                 !online ->
-                    "Ditemukan ${result.brokenTracksFound} sampul hilang. Sambungkan internet sebentar lalu ketuk lagi untuk memulihkan."
+                    mupaText(
+                        "${result.brokenTracksFound} sampul kosong. Sambungkan internet, lalu coba lagi.",
+                        "${result.brokenTracksFound} covers missing. Connect to the internet and try again.",
+                        "缺少 ${result.brokenTracksFound} 张封面，请联网后重试。",
+                    )
                 else ->
-                    "Pemindaian selesai (${result.brokenTracksFound} lagu tidak memiliki sampul sumber)."
+                    mupaText(
+                        "${result.brokenTracksFound} lagu memang tidak punya sampul",
+                        "${result.brokenTracksFound} songs have no cover anywhere",
+                        "${result.brokenTracksFound} 首歌曲没有封面",
+                    )
             }
             postTransientSettingsStatus(msg)
         }
@@ -1044,9 +887,17 @@ class MupaAppViewModel @Inject constructor(
             }
             postTransientSettingsStatus(
                 if (result.isSuccess) {
-                    "Cadangan tersimpan (${playlists.size} playlist, ${favoriteTracks.size} favorit & pengaturan)."
+                    mupaText(
+                        "Cadangan tersimpan: ${playlists.size} playlist, ${favoriteTracks.size} favorit, dan pengaturan",
+                        "Backup saved: ${playlists.size} playlists, ${favoriteTracks.size} favorites and settings",
+                        "备份已保存：${playlists.size} 个歌单、${favoriteTracks.size} 首收藏与设置",
+                    )
                 } else {
-                    "Gagal menyimpan berkas cadangan: ${result.exceptionOrNull()?.localizedMessage ?: "izin berkas ditolak"}."
+                    mupaText(
+                        "Cadangan belum tersimpan. Coba pilih folder lain.",
+                        "The backup was not saved. Try another folder.",
+                        "备份未保存，请选择其他文件夹。",
+                    )
                 },
             )
         }
@@ -1065,7 +916,7 @@ class MupaAppViewModel @Inject constructor(
                 }.getOrNull()
             }
             if (raw.isNullOrBlank()) {
-                postTransientSettingsStatus("Berkas cadangan kosong atau tidak dapat dibaca.")
+                postTransientSettingsStatus(mupaText("Berkasnya kosong atau tidak bisa dibaca", "The file is empty or cannot be read", "文件为空或无法读取"))
                 return@launch
             }
             MupaBackupCodec.importJson(raw).fold(
@@ -1084,11 +935,19 @@ class MupaAppViewModel @Inject constructor(
                         applyRestoredBackup(restored)
                         onRestoreEq(restored.eqPreset, restored.eqGainsDb)
                         postTransientSettingsStatus(
-                            "Pulih: ${restored.playlists.size} playlist, ${restored.favoriteTracks.size} favorit, ${restored.listeningEvents.size} riwayat putar.",
+                            mupaText(
+                                "Pulih: ${restored.playlists.size} playlist, ${restored.favoriteTracks.size} favorit, ${restored.listeningEvents.size} riwayat putar",
+                                "Restored: ${restored.playlists.size} playlists, ${restored.favoriteTracks.size} favorites, ${restored.listeningEvents.size} plays",
+                                "已恢复：${restored.playlists.size} 个歌单、${restored.favoriteTracks.size} 首收藏、${restored.listeningEvents.size} 条播放记录",
+                            ),
                         )
                     } else {
                         postTransientSettingsStatus(
-                            "Statistik dengar dipulihkan (${restored.listeningEvents.size} riwayat putar).",
+                            mupaText(
+                                "Riwayat dipulihkan: ${restored.listeningEvents.size} putaran",
+                                "History restored: ${restored.listeningEvents.size} plays",
+                                "已恢复播放记录：${restored.listeningEvents.size} 条",
+                            ),
                         )
                         viewModelScope.launch(Dispatchers.IO) {
                             if (artworkSelfHealer.hasBrokenArtworkQuickCheck()) {
@@ -1101,7 +960,7 @@ class MupaAppViewModel @Inject constructor(
                     }
                 },
                 onFailure = { err ->
-                    postTransientSettingsStatus(err.message ?: "Berkas cadangan tidak valid.")
+                    postTransientSettingsStatus(err.message ?: mupaText("Ini bukan berkas cadangan Mupa", "This is not a Mupa backup file", "这不是 Mupa 备份文件"))
                 },
             )
         }
@@ -1142,7 +1001,7 @@ class MupaAppViewModel @Inject constructor(
             preferencesRepository.setHapticIntensity(p.hapticIntensity)
             preferencesRepository.setPlayerSwipeSensitivity(p.playerSwipeSensitivity)
             preferencesRepository.setSplashScreenEnabled(p.splashScreenEnabled)
-            preferencesRepository.setDataSaverEnabled(p.dataSaverEnabled)
+            setDataSaverEnabled(p.dataSaverEnabled)
             preferencesRepository.setProfileIdentity(p.profileDisplayName, p.profileAccentIndex)
             preferencesRepository.setMascotEnabled(p.mascotEnabled)
             preferencesRepository.setAppIconStyle(p.appIconStyle)

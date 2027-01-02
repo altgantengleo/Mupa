@@ -341,7 +341,6 @@ class MupaPlaybackService : MediaLibraryService() {
                 if (stallAction is RecoveryAction.RetryTrack) {
                     stallRescueInFlight = true
                     stallSinceElapsedMs = now
-                    MupaHyperEngineConfig.recordStallRescue()
                     MupaStreamingDiagnostics.emitNetBench(
                         "STALL_RESCUE",
                         "trackId=$mediaId isBuffering=${state == Player.STATE_BUFFERING} stalledMs=$stalledMs",
@@ -737,7 +736,7 @@ class MupaPlaybackService : MediaLibraryService() {
             },
             warmStreamHead = { cacheKey, url, maxBytes, shouldYield ->
                 val headers = preloadResolvedHeadersByUrl.remove(url).orEmpty()
-                val bytes = audioCache.warmAudioHeadWithDataSource(
+                audioCache.warmAudioHeadWithDataSource(
                     cacheKey = cacheKey,
                     uri = Uri.parse(url),
                     dataSourceFactory = cacheFactory,
@@ -745,10 +744,6 @@ class MupaPlaybackService : MediaLibraryService() {
                     shouldYield = shouldYield,
                     headers = headers,
                 )
-                if (bytes > 0L) {
-                    MupaHyperEngineConfig.audioHeadPrefetchHits += 1L
-                }
-                bytes
             },
             buildCacheKey = { track, mime ->
                 audioCache.buildCacheKey(track.id, mime, currentStreamQualityTag())

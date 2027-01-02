@@ -51,7 +51,6 @@ data class ArtworkRepairProgress(
     val checkedCount: Int = 0,
     val healedCount: Int = 0,
     val totalBrokenCount: Int = 0,
-    val statusText: String? = null,
 )
 
 @Immutable
@@ -164,7 +163,6 @@ class MupaArtworkSelfHealer @Inject constructor(
                 checkedCount = 0,
                 healedCount = 0,
                 totalBrokenCount = totalBroken,
-                statusText = "Memindai $totalBroken sampul bermasalah...",
             )
 
             // 2. Bangun indeks sampul hidup lintas-repository (0ms, utamakan URL HTTPS portabel)
@@ -256,7 +254,6 @@ class MupaArtworkSelfHealer @Inject constructor(
                                     checkedCount = done,
                                     healedCount = resolvedById.size,
                                     totalBrokenCount = totalBroken,
-                                    statusText = "Memulihkan sampul ($done/$totalBroken)...",
                                 )
                             }
                         }

@@ -1,10 +1,12 @@
 package com.xeno.mupa.ui.player
 
+import com.xeno.mupa.core.designsystem.component.MupaSegments
 import com.xeno.mupa.ui.screens.settings.signedDb
 import com.xeno.mupa.ui.screens.settings.LabSlider
-import com.xeno.mupa.ui.screens.settings.LabSegments
 import com.xeno.mupa.ui.screens.settings.LabPanel
 import com.xeno.mupa.ui.screens.settings.EqGraph
+import com.xeno.mupa.ui.screens.settings.audioDeviceName
+import com.xeno.mupa.ui.screens.settings.eqPresetName
 import com.xeno.mupa.core.designsystem.component.MupaLiquidSlidingPillBar
 import androidx.compose.ui.layout.layout
 import androidx.compose.material3.Switch
@@ -136,21 +138,9 @@ fun MupaEqualizerOverlay(
 ) {
     val appearance = LocalMupaAppearance.current
     val bg = if (appearance.isOledMode) MupaPalette.OledBackground else MaterialTheme.colorScheme.background
-    val presetLabel = if (activePreset == EqPreset.CUSTOM) {
-        mupaTr(id = activePreset.label, en = "Custom", zh = "自定义")
-    } else {
-        activePreset.label
-    }
-    val profileLabel = if (activeAudioProfileLabel == "Speaker HP") {
-        mupaTr(id = "Speaker HP", en = "Phone Speaker", zh = "手机扬声器")
-    } else {
-        activeAudioProfileLabel
-    }
-    val outputRouteLabel = if (activeOutputRouteName == "Speaker HP") {
-        mupaTr(id = "Speaker HP", en = "Phone Speaker", zh = "手机扬声器")
-    } else {
-        activeOutputRouteName
-    }
+    val presetLabel = eqPresetName(activePreset)
+    val profileLabel = audioDeviceName(activeAudioProfileLabel)
+    val outputRouteLabel = audioDeviceName(activeOutputRouteName)
 
     Column(
         modifier = modifier
@@ -262,7 +252,7 @@ fun MupaEqualizerOverlay(
                 },
             )
             val steps = listOf(100, 125, 150, 175, 200)
-            LabSegments(steps.map { "$it%" }, steps.indexOf(volumeBoostPercent), { onVolumeBoostChange(steps[it]) })
+            MupaSegments(steps.map { "$it%" }, steps.indexOf(volumeBoostPercent), { onVolumeBoostChange(steps[it]) })
             if (volumeBoostPercent > 100) {
                 Text(
                     mupaTr(id = "Limiter menjaga agar suara tidak pecah", en = "A limiter keeps the sound from breaking up", zh = "限制器可防止破音"),
@@ -330,7 +320,7 @@ fun MupaEqualizerOverlay(
             }
 
             val presets = AudioSpeedPitchPreset.entries
-            LabSegments(
+            MupaSegments(
                 options = presets.map { it.label },
                 selectedIndex = presets.indexOfFirst {
                     kotlin.math.abs(draftSpeed - it.speed) < 0.02f && kotlin.math.abs(draftPitch - it.pitch) < 0.02f

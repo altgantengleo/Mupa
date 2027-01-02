@@ -99,26 +99,10 @@ internal fun MupaUndoHost(modifier: Modifier = Modifier) {
 
 @Composable
 internal fun UndoPill(message: String, onUndo: () -> Unit) {
-    val shape = RoundedCornerShape(26.dp)
-    Row(
-        modifier = Modifier
-            .widthIn(max = 440.dp)
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.onSurface)
-            .padding(start = 18.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Polite },
-        )
+    NotePill(message) {
         Box(
             modifier = Modifier
-                .clip(shape)
+                .clip(NotePillShape)
                 .clickable(role = Role.Button, onClick = onUndo)
                 .heightIn(min = 48.dp)
                 .padding(horizontal = 16.dp),
@@ -130,5 +114,34 @@ internal fun UndoPill(message: String, onUndo: () -> Unit) {
                 color = MaterialTheme.colorScheme.surface,
             )
         }
+    }
+}
+
+private val NotePillShape = RoundedCornerShape(26.dp)
+
+/** Pesan singkat yang melayang di atas isi, tanpa menggesernya. */
+@Composable
+internal fun NotePill(message: String, modifier: Modifier = Modifier, maxLines: Int = 1, action: (@Composable () -> Unit)? = null) {
+    Row(
+        modifier = modifier
+            .widthIn(max = 440.dp)
+            .clip(NotePillShape)
+            .background(MaterialTheme.colorScheme.onSurface)
+            .heightIn(min = 48.dp)
+            .padding(start = 18.dp, end = if (action == null) 18.dp else 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.surface.copy(alpha = if (action == null) 0.92f else 0.72f),
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .padding(vertical = if (maxLines > 1) 10.dp else 0.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        action?.invoke()
     }
 }

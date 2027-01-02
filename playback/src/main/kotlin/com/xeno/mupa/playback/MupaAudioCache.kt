@@ -40,6 +40,7 @@ class MupaAudioCache(
     )
 
     init {
+        openedLimitBytes = maxBytes
         // v3.9.0: bersihkan otomatis kunci cache lama (`mupa_stream_*`) atau sementara (`mupa_tmp_*`)
         // agar file audio tercemar dari fallback lama tidak pernah diputar permanen dari disk.
         Thread({
@@ -144,6 +145,11 @@ class MupaAudioCache(
     }
 
     companion object {
+        /** Batas ruang yang dipakai sejak aplikasi dibuka; 0 bila cache belum dibuka. */
+        @Volatile
+        var openedLimitBytes: Long = 0L
+            private set
+
         private const val TAG = "MupaAudioCache"
         // v4.1.0: Naik ke v3 agar cache audio lama sebelum perbaikan durasi hl="id" & strict artist guard otomatis bersih!
         private const val CACHE_KEY_PREFIX = "mupa_stream_v3_"

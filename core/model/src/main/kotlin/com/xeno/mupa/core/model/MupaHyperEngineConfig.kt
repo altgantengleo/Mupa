@@ -1,5 +1,31 @@
 package com.xeno.mupa.core.model
 
+/** Tingkat MupaEngine. Dua terakhir baru ada setelah kodenya dimasukkan. */
+enum class MupaEngineLevel { BASIC, FAST, OVERDRIVE, UNLI }
+
+/** Setelan MupaEngine dan yang benar-benar dipakai pemutar saat ini. */
+data class MupaEngineStatus(
+    val level: MupaEngineLevel,
+    val levels: List<MupaEngineLevel>,
+    val songsAhead: Int,
+    val bufferSeconds: Int,
+    val coverFadeMs: Int,
+    val searchLanes: Int,
+    val songSpaceBytes: Long,
+    val unliSpaceGb: Int,
+    val overdriveSongs: Boolean,
+    val overdriveCovers: Boolean,
+    val overdriveSearch: Boolean,
+    val isHidden: Boolean,
+    /** Sedang berlaku, entah dari saklarnya, dari Android, atau karena data seluler. */
+    val isDataSaverOn: Boolean,
+    val isDataSaverChosen: Boolean,
+    val savesDataOnCellular: Boolean,
+    val isMetered: Boolean,
+    val prefersSavedSongs: Boolean,
+    val keepsPlayingOffline: Boolean,
+)
+
 /**
  * Konfigurasi runtime lintas modul untuk **MupaEngine** (Mode Flagship Agresif),
  * **Overdrive Rahasia (`FLAGSHIPMUPA`)**, dan **Mode Hemat Kuota (Data Saver)**.
@@ -95,19 +121,6 @@ object MupaHyperEngineConfig {
     @Volatile
     var socLabel: String = ""
 
-    @Volatile
-    var audioHeadPrefetchHits: Long = 0L
-
-    @Volatile
-    var lastWarmupMs: Long = 0L
-
-    @Volatile
-    var stallRescueCount: Long = 0L
-
-    fun recordStallRescue() {
-        stallRescueCount += 1L
-    }
-
     // --- Pengaturan Flagship Tambahan (terbuka dengan ketuk Logo Petir 3x -> kode FLAGSHIPMUPA) ---
     @Volatile
     var secretFlagshipUnlocked: Boolean = false
@@ -126,6 +139,45 @@ object MupaHyperEngineConfig {
     /** Overdrive 3: Pencarian paralel 16 jalur & 128 koneksi OkHttp. */
     @Volatile
     var overdriveSearchBoost: Boolean = true
+
+    /** Tingkat yang dipilih, walaupun Hemat Kuota sedang menahan sebagian. */
+    val level: MupaEngineLevel
+        get() = when {
+            !isEnabled -> MupaEngineLevel.BASIC
+            unliModeUnlocked && unliModeActive -> MupaEngineLevel.UNLI
+            secretFlagshipUnlocked && secretFlagshipActive -> MupaEngineLevel.OVERDRIVE
+            else -> MupaEngineLevel.FAST
+        }
+
+    val availableLevels: List<MupaEngineLevel>
+        get() = MupaEngineLevel.entries.filter {
+            when (it) {
+                MupaEngineLevel.OVERDRIVE -> secretFlagshipUnlocked
+                MupaEngineLevel.UNLI -> unliModeUnlocked
+                else -> true
+            }
+        }
+
+    fun status() = MupaEngineStatus(
+        level = level,
+        levels = availableLevels,
+        songsAhead = queuePrefetchCount,
+        bufferSeconds = exoMaxBufferMs / 1000,
+        coverFadeMs = imageCrossfadeMs,
+        searchLanes = searchConcurrency,
+        songSpaceBytes = audioDiskCacheBytes,
+        unliSpaceGb = unliAudioCacheGb,
+        overdriveSongs = overdriveAudioPrefetch,
+        overdriveCovers = overdriveZeroCrossfade,
+        overdriveSearch = overdriveSearchBoost,
+        isHidden = isHiddenInSettings,
+        isDataSaverOn = effectiveDataSaverEnabled,
+        isDataSaverChosen = isDataSaverEnabled,
+        savesDataOnCellular = autoDataSaverOnCellular,
+        isMetered = isEffectivelyMetered,
+        prefersSavedSongs = preferOfflineWhenStreaming,
+        keepsPlayingOffline = keepsPlayingWithoutInternet,
+    )
 
     val isOverdriveAudioOn: Boolean
         get() = !effectiveDataSaverEnabled && isEnabled && (isUnliActive || (secretFlagshipUnlocked && secretFlagshipActive && overdriveAudioPrefetch))
@@ -190,15 +242,14 @@ object MupaHyperEngineConfig {
     val artworkMaxDecodePx: Int
         get() = if (effectiveDataSaverEnabled) 256 else 768
 
-    /** Batas cache audio di disk: hingga 5 GB (UNLI) / 2 GB (Overdrive) / 1.5 GB (MupaEngine) / 500 MB (Standar). */
+    /** Tidak ikut Hemat Kuota: ruang yang mengecil membuang lagu tersimpan, lalu harus diunduh lagi. */
     val audioDiskCacheBytes: Long
-        get() = when {
-            unliModeUnlocked && unliModeActive && isEnabled ->
-                unliAudioCacheGb.coerceIn(1, 5).toLong() * 1024L * 1024L * 1024L
-            isOverdriveAudioOn -> 2048L * 1024L * 1024L
-            isEnabled -> 1536L * 1024L * 1024L
-            else -> 500L * 1024L * 1024L
-        }
+        get() = when (level) {
+            MupaEngineLevel.UNLI -> unliAudioCacheGb.coerceIn(1, 5) * 1024L
+            MupaEngineLevel.OVERDRIVE if overdriveAudioPrefetch -> 2048L
+            MupaEngineLevel.BASIC -> 500L
+            else -> 1536L
+        } * 1024L * 1024L
 
     /** Batas cache artwork Coil di disk: 1 GB (UNLI) / 512 MB (Overdrive) / 384 MB (MupaEngine) / 64 MB (Standar). */
     val artworkDiskCacheBytes: Long

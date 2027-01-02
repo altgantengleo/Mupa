@@ -1,5 +1,6 @@
 package com.xeno.mupa.data.backup
 
+import com.xeno.mupa.core.designsystem.theme.mupaText
 import com.xeno.mupa.data.playlists.SmartPlaylist
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.FullPlayerStyle
@@ -200,16 +201,16 @@ object MupaBackupCodec {
     fun importJson(rawJson: String): Result<RestoredBackup> {
         val cleaned = rawJson.removePrefix("\uFEFF").trim()
         if (cleaned.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Berkas cadangan kosong."))
+            return Result.failure(IllegalArgumentException(mupaText("Berkas cadangan kosong.", "The backup file is empty.", "备份文件为空。")))
         }
         if (cleaned.length > MAX_BACKUP_BYTES || cleaned.toByteArray(Charsets.UTF_8).size > MAX_BACKUP_BYTES) {
-            return Result.failure(IllegalArgumentException("Ukuran berkas cadangan melebihi batas 8 MB."))
+            return Result.failure(IllegalArgumentException(mupaText("Ukuran berkas cadangan melebihi batas 8 MB.", "The backup file is larger than 8 MB.", "备份文件超过 8 MB。")))
         }
         val payload = runCatching { json.decodeFromString<MupaBackupPayload>(cleaned) }
-            .getOrElse { return Result.failure(IllegalArgumentException("Format JSON cadangan tidak valid.", it)) }
+            .getOrElse { return Result.failure(IllegalArgumentException(mupaText("Berkas cadangannya rusak.", "The backup file is damaged.", "备份文件已损坏。"), it)) }
 
         if (!payload.app.equals("mupa", ignoreCase = true) || payload.schemaVersion !in 1..4) {
-            return Result.failure(IllegalArgumentException("Berkas bukan cadangan Mupa yang didukung."))
+            return Result.failure(IllegalArgumentException(mupaText("Ini bukan berkas cadangan Mupa.", "This is not a Mupa backup file.", "这不是 Mupa 备份文件。")))
         }
 
         val glass = GlassStyle.entries.firstOrNull { it.name == payload.glassStyle } ?: GlassStyle.LIQUID_PLUS

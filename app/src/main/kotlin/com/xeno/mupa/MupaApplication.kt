@@ -173,9 +173,7 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                     innerTube?.warmVisitorData()
                     kotlinx.coroutines.delay(450L)
                     if ((netCoordinator?.isOnline?.value ?: true) && !MupaHyperEngineConfig.effectiveDataSaverEnabled) {
-                        val t0 = android.os.SystemClock.elapsedRealtime()
                         ProviderPrewarmer.prewarm(client)
-                        MupaHyperEngineConfig.lastWarmupMs = (android.os.SystemClock.elapsedRealtime() - t0).coerceAtLeast(1L)
                     }
                 }
             }
@@ -198,6 +196,7 @@ class MupaApplication : Application(), SingletonImageLoader.Factory {
                 MupaHyperEngineConfig.isOsDataSaverActive = snap.isOsDataSaverOn
                 MupaHyperEngineConfig.isCurrentlyOnMeteredCellular =
                     snap.transport == TransportKind.CELLULAR && snap.isMetered
+                FlagshipHyperEngine.refreshStatus()
                 applyConnectionLimits(client)
             }
         }

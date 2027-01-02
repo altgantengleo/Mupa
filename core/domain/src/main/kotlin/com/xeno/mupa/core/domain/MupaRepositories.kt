@@ -78,16 +78,7 @@ interface PreferencesRepository {
     suspend fun setHapticIntensity(intensity: HapticIntensity) = Unit
     suspend fun setPlayerSwipeSensitivity(level: Int) = Unit
     suspend fun setSplashScreenEnabled(enabled: Boolean) = Unit
-    suspend fun setFlagshipHyperEngineEnabled(enabled: Boolean) = Unit
     suspend fun setDataSaverEnabled(enabled: Boolean) = Unit
-    suspend fun setMupaEngineHidden(hidden: Boolean) = Unit
-    suspend fun setSecretFlagshipUnlocked(unlocked: Boolean, active: Boolean) = Unit
-    suspend fun setSecretFlagshipActive(active: Boolean) = Unit
-    suspend fun setOverdriveFlags(
-        audioPrefetch: Boolean,
-        zeroCrossfade: Boolean,
-        searchBoost: Boolean,
-    ) = Unit
     suspend fun setProfileIdentity(displayName: String, accentIndex: Int) = Unit
     suspend fun setProfileAvatarPath(path: String?) = Unit
     suspend fun setListenBrainzConfig(token: String, username: String, scrobbleEnabled: Boolean) = Unit

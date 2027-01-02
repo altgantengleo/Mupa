@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -29,15 +30,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
 import com.xeno.mupa.playback.MupaLiveSpectrum
+import kotlinx.coroutines.delay
 import kotlin.math.exp
 import kotlin.math.max
 
@@ -150,52 +150,62 @@ internal fun FxStageBox(
     }
 }
 
+/** Jam gambar yang bisa dipakai beberapa kanvas sekaligus; hanya kanvas yang membacanya yang digambar ulang. */
+@Stable
+internal class FxStageTicker {
+    private val clock = FxStageClock()
+    private val frame = mutableFloatStateOf(0f)
+    var isOnScreen by mutableStateOf(false)
+        private set
+    val onVisibility: (Boolean) -> Unit = { isOnScreen = it }
+
+    /** Panggil dari dalam tahap menggambar. */
+    fun read(): FxStageClock {
+        frame.floatValue
+        return clock
+    }
+
+    suspend fun run(pauseMs: Long) {
+        try {
+            while (true) {
+                withFrameNanos { now ->
+                    clock.advance(now)
+                    frame.floatValue = clock.timeSec
+                }
+                if (pauseMs > 0L) delay(pauseMs)
+            }
+        } finally {
+            clock.pause()
+        }
+    }
+}
+
 /**
- * Frame-clock bersama yang otomatis pause (0% CPU) saat efek OFF, kartu keluar viewport,
- * Mode Performa, Thermal Saver, atau Robolectric.
+ * Jam ini berhenti sendiri saat gambarnya tidak terlihat, di Mode Performa, saat HP panas, dan di Robolectric.
+ * [pauseMs] memberi jeda antargambar untuk hiasan kecil yang tidak perlu laju penuh.
  */
+@Composable
+internal fun rememberFxStageTicker(animate: Boolean, pauseMs: Long = 0L): FxStageTicker {
+    val ticker = remember { FxStageTicker() }
+    val shouldRun = animate && ticker.isOnScreen && !LocalMupaAppearance.current.isPerformanceMode &&
+        !LocalMupaThermalSaver.current && !isRobolectric
+    LaunchedEffect(shouldRun) {
+        if (shouldRun) ticker.run(pauseMs)
+    }
+    return ticker
+}
+
+private val isRobolectric = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+
+internal fun Modifier.trackOnScreen(ticker: FxStageTicker): Modifier =
+    onVisibilityChanged(minFractionVisible = 0f, callback = ticker.onVisibility)
+
 @Composable
 internal fun FxStageCanvas(
     animate: Boolean,
     modifier: Modifier = Modifier,
     onDraw: DrawScope.(clock: FxStageClock) -> Unit,
 ) {
-    val appearance = LocalMupaAppearance.current
-    val isThermalSaver = LocalMupaThermalSaver.current
-    val isRobolectric = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
-    val view = LocalView.current
-    var isOnScreen by remember { mutableStateOf(true) }
-    val shouldRun = animate && isOnScreen && !appearance.isPerformanceMode && !isThermalSaver && !isRobolectric
-
-    val clock = remember { FxStageClock() }
-    val frameTick = remember { mutableFloatStateOf(0f) }
-
-    LaunchedEffect(shouldRun) {
-        if (!shouldRun) {
-            clock.pause()
-            return@LaunchedEffect
-        }
-        while (true) {
-            withFrameNanos { nowNs ->
-                clock.advance(nowNs)
-                frameTick.floatValue = clock.timeSec
-            }
-        }
-    }
-
-    Canvas(
-        modifier = modifier
-            .fillMaxSize()
-            .onGloballyPositioned { coords ->
-                val bounds = coords.boundsInWindow()
-                val visible = bounds.bottom > 0f && bounds.top < view.height.coerceAtLeast(1) &&
-                    bounds.right > 0f && bounds.left < view.width.coerceAtLeast(1)
-                if (visible != isOnScreen) isOnScreen = visible
-            },
-    ) {
-        // Baca frameTick di draw-phase agar hanya Canvas yang repaint (0 rekomposisi kartu).
-        @Suppress("UNUSED_EXPRESSION")
-        frameTick.floatValue
-        onDraw(clock)
-    }
+    val ticker = rememberFxStageTicker(animate)
+    Canvas(modifier.fillMaxSize().trackOnScreen(ticker)) { onDraw(ticker.read()) }
 }

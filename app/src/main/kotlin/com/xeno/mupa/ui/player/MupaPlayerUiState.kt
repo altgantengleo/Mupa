@@ -56,6 +56,8 @@ data class SavedAudioProfileOption(
     val key: String,
     val label: String,
     val kind: String,
+    val eq: EqPreset = EqPreset.FLAT,
+    val effects: Int = 0,
 )
 
 @Immutable

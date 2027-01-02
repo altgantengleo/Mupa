@@ -1,8 +1,8 @@
 package com.xeno.mupa.ui.player
 
 import androidx.compose.runtime.remember
+import com.xeno.mupa.core.designsystem.component.MupaSegments
 import com.xeno.mupa.core.designsystem.component.rememberMupaSheetState
-import com.xeno.mupa.ui.screens.settings.LabSegments
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -119,7 +119,7 @@ fun MupaSleepTimerProSheet(
 
             val sleepHaptics = LocalMupaHaptics.current
             val minuteOptions = remember { listOf(10, 15, 30, 45, 60) }
-            LabSegments(
+            MupaSegments(
                 options = minuteOptions.map { "${it}m" },
                 selectedIndex = if (playerState.sleepTimerEndOfTrack || remaining == null) -1 else minuteOptions.indexOf(playerState.sleepTimerMinutes),
                 onSelect = { index ->
@@ -127,7 +127,7 @@ fun MupaSleepTimerProSheet(
                     onSelectMinutes(minuteOptions[index])
                 },
             )
-            LabSegments(
+            MupaSegments(
                 options = listOf(mupaTr(id = "Akhir Lagu Ini", en = "End of Track", zh = "本曲结束")),
                 selectedIndex = if (playerState.sleepTimerEndOfTrack) 0 else -1,
                 onSelect = {
