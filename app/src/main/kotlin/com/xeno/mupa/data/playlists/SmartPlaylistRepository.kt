@@ -4,12 +4,14 @@ import com.xeno.mupa.data.readOrKeepBroken
 import com.xeno.mupa.data.trySaveWhole
 import kotlinx.coroutines.flow.distinctUntilChanged
 import android.content.Context
+import com.xeno.mupa.core.designsystem.theme.mupaText
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.data.favorites.FavoritesRepository
 import com.xeno.mupa.data.genre.GenreStore
 import com.xeno.mupa.data.offline.OfflineDownloadRepository
 import com.xeno.mupa.data.stats.ListeningStatsRepository
+import com.xeno.mupa.ui.undo.MupaUndo
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -96,7 +98,14 @@ class SmartPlaylistRepository @Inject constructor(
         change { list -> if (list.any { it.id == saved.id }) list.map { if (it.id == saved.id) saved else it } else listOf(saved) + list }
     }
 
-    fun delete(id: String) = change { list -> list.filterNot { it.id == id } }
+    fun delete(id: String) {
+        val index = _custom.value.indexOfFirst { it.id == id }
+        val removed = _custom.value.getOrNull(index) ?: return
+        change { it - removed }
+        MupaUndo.offer(mupaText("Playlist ${removed.name} dihapus", "${removed.name} deleted", "已删除 ${removed.name}")) {
+            change { list -> list.putBack(index, removed) { it.id } }
+        }
+    }
 
     /** Yang ada di cadangan menimpa versi lama dengan ID sama; yang lain tetap. */
     fun restore(incoming: List<SmartPlaylist>) {

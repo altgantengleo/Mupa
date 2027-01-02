@@ -69,6 +69,37 @@ class UndoTest {
     }
 
     @Test
+    fun deletedPlaylist_returnsWithItsSongsAndPlace_andOnlyOnce() {
+        val store = UserPlaylistStore(ApplicationProvider.getApplicationContext())
+        val ids = listOf("Satu", "Dua", "Tiga").map { store.createPlaylistWithTracks(it, AudioSourceType.STREAMING, songs)!!.id }.reversed()
+        fun shown() = store.playlists.value.filter { it.id in ids }
+
+        store.deletePlaylist(ids[1])
+        assertEquals(listOf(ids[0], ids[2]), shown().map { it.id })
+        val offer = MupaUndo.offer.value!!
+        MupaUndo.undo(offer)
+        MupaUndo.undo(offer)
+        assertEquals(ids, shown().map { it.id })
+        assertEquals(songs, shown()[1].tracks)
+
+        store.deletePlaylist("tidak-ada")
+        assertNull(MupaUndo.offer.value)
+    }
+
+    @Test
+    fun removedCollection_returnsToItsOldPlace() {
+        val store = UserPlaylistStore(ApplicationProvider.getApplicationContext())
+        val ids = listOf("alb_1", "alb_2", "alb_3")
+        ids.reversed().forEach { store.toggleSaveCollection(it, "Album $it", "Tulus", null, "Album", "2022", songs) }
+        fun shown() = store.savedCollections.value.map { it.id }.filter { it in ids }
+
+        store.removeSavedCollection("alb_2")
+        assertEquals(listOf("alb_1", "alb_3"), shown())
+        undo()
+        assertEquals(ids, shown())
+    }
+
+    @Test
     fun queueSong_returnsWithoutChangingWhatIsPlaying() {
         val without = songs.filterNot { it.id == "b" }
         val removed = RemovedQueueItem(songs[1], 1, 1, wasManual = false, wasSmartPick = false, without.mapTo(HashSet()) { it.id })

@@ -91,6 +91,10 @@ data class MupaSavedCollection(
     val isPublicPlaylist: Boolean get() = collectionType.equals("Playlist", ignoreCase = true)
 }
 
+/** Kembalikan yang baru dihapus ke tempat lamanya, kecuali sudah ada lagi. */
+internal inline fun <T> List<T>.putBack(index: Int, removed: T, id: (T) -> String): List<T> =
+    if (any { id(it) == id(removed) }) this else toMutableList().apply { add(index.coerceAtMost(size), removed) }
+
 /**
  * Penyimpanan Playlist Pengguna lengkap dengan daftar lagu per playlist (Awan & Lokal).
  * Disimpan atomik di JSON (`mupa_user_playlists.json`) & reaktif via StateFlow.
@@ -147,10 +151,21 @@ class UserPlaylistStore @Inject constructor(
     }
 
     fun deletePlaylist(playlistId: String) {
+        val index: Int
+        val removed: MupaUserPlaylist
         synchronized(lock) {
-            val updated = _playlists.value.filterNot { it.id == playlistId }
+            index = _playlists.value.indexOfFirst { it.id == playlistId }
+            removed = _playlists.value.getOrNull(index) ?: return
+            val updated = _playlists.value - removed
             _playlists.value = updated
             persistLocked(updated)
+        }
+        MupaUndo.offer(mupaText("Playlist ${removed.name} dihapus", "${removed.name} deleted", "已删除 ${removed.name}")) {
+            synchronized(lock) {
+                val updated = _playlists.value.putBack(index, removed) { it.id }
+                _playlists.value = updated
+                persistLocked(updated)
+            }
         }
     }
 
@@ -179,10 +194,7 @@ class UserPlaylistStore @Inject constructor(
         MupaUndo.offer(
             mupaText("Dihapus dari ${playlist.name}", "Removed from ${playlist.name}", "已从 ${playlist.name} 中移除"),
         ) {
-            updateTracks(playlistId) { tracks ->
-                if (tracks.any { it.id == trackId }) tracks
-                else tracks.toMutableList().apply { add(index.coerceAtMost(size), removed) }
-            }
+            updateTracks(playlistId) { tracks -> tracks.putBack(index, removed) { it.id } }
         }
     }
 
@@ -341,10 +353,23 @@ class UserPlaylistStore @Inject constructor(
     }
 
     fun removeSavedCollection(collectionId: String) {
+        val index: Int
+        val removed: MupaSavedCollection
         synchronized(lock) {
-            val updated = _savedCollections.value.filterNot { it.id == collectionId }
+            index = _savedCollections.value.indexOfFirst { it.id == collectionId }
+            removed = _savedCollections.value.getOrNull(index) ?: return
+            val updated = _savedCollections.value - removed
             _savedCollections.value = updated
             persistCollectionsLocked(updated)
+        }
+        MupaUndo.offer(
+            mupaText("${removed.title} dihapus dari Pustaka", "${removed.title} removed from your Library", "已从音乐库移除 ${removed.title}"),
+        ) {
+            synchronized(lock) {
+                val updated = _savedCollections.value.putBack(index, removed) { it.id }
+                _savedCollections.value = updated
+                persistCollectionsLocked(updated)
+            }
         }
     }
 
