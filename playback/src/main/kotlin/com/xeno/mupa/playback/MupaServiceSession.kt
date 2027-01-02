@@ -92,15 +92,15 @@ internal fun MupaPlaybackService.buildSessionActivityPendingIntent(): PendingInt
 internal fun MupaPlaybackService.buildCustomLayoutButtons(): List<CommandButton> {
     val isFav = MupaMediaSessionBridge.isCurrentFavorite
     val isShuf = MupaMediaSessionBridge.isShuffleEnabled
-    val favoriteBtn = CommandButton.Builder()
+    val favoriteBtn = CommandButton.Builder(if (isFav) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
         .setDisplayName(if (isFav) "Hapus Favorit" else "Favorit")
-        .setIconResId(if (isFav) serviceConfig.favoriteOnIconRes else serviceConfig.favoriteOffIconRes)
+        .setCustomIconResId(if (isFav) serviceConfig.favoriteOnIconRes else serviceConfig.favoriteOffIconRes)
         .setSessionCommand(COMMAND_TOGGLE_FAVORITE)
         .setEnabled(true)
         .build()
-    val shuffleBtn = CommandButton.Builder()
+    val shuffleBtn = CommandButton.Builder(if (isShuf) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
         .setDisplayName(if (isShuf) "Matikan Acak" else "Acak")
-        .setIconResId(if (isShuf) serviceConfig.shuffleOnIconRes else serviceConfig.shuffleOffIconRes)
+        .setCustomIconResId(if (isShuf) serviceConfig.shuffleOnIconRes else serviceConfig.shuffleOffIconRes)
         .setSessionCommand(COMMAND_TOGGLE_SHUFFLE)
         .setEnabled(true)
         .build()

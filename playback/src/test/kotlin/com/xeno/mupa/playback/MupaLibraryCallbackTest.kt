@@ -50,7 +50,7 @@ class MupaLibraryCallbackTest {
     private lateinit var player: ExoPlayer
     private lateinit var session: MediaSession
     private val controller = MediaSession.ControllerInfo.createTestOnlyControllerInfo(
-        "com.example.car", 1, 1, MediaLibraryInfo.VERSION_INT, 4, false, android.os.Bundle.EMPTY,
+        "com.example.car", 1, 1, MediaLibraryInfo.VERSION_INT, 4, false, android.os.Bundle.EMPTY, true,
     )
 
     @Before

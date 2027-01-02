@@ -120,6 +120,15 @@
             </intent-filter>
         </service>
 
+        <!-- Kartu "putar lagi" di panel media dan tombol headset saat Mupa sudah tertutup. -->
+        <receiver
+            android:name="androidx.media3.session.MediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".widget.MupaWidgetActionReceiver"
             android:exported="false" />
