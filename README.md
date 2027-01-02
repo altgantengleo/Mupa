@@ -13,7 +13,13 @@
 
 ---
 
-## Fitur Utama (v8.7.0)
+## Fitur Utama (v9.0.0)
+
+### Audio Lab Hidup & Lebih Rapi (V8.8 → V9.0)
+- **Audio Lab Hidup:** tiap suasana punya gambar yang bergerak sendiri.
+- **Playlist Pintar:** terisi sendiri menurut kebiasaan dengar atau syarat buatanmu.
+- **Urungkan:** lagu, playlist, dan koleksi yang terhapus bisa dikembalikan.
+- **Tanpa lagu dobel:** lagu yang sama dari Spotify dan YouTube menjadi satu di Favorit dan playlist.
 
 ### Mix, Kenangan & Offline (V8.5 → V8.7)
 - **Mix Kita:** dua HP saling memindai kode QR dan mendapat mix yang sama, tanpa akun dan tanpa server.
@@ -58,7 +64,7 @@
 
 ### Android (Android 8.0+ / API 26+)
 1. Buka halaman [**GitHub Releases**](https://github.com/altgantengleo/Mupa/releases).
-2. Unduh **`Mupa-arm64-v8.7.0.apk`** (disarankan untuk hampir semua HP Android modern 64-bit) atau **`Mupa-universal-v8.7.0.apk`**.
+2. Unduh **`Mupa-arm64-v9.0.0.apk`** (disarankan untuk hampir semua HP Android modern 64-bit) atau **`Mupa-universal-v9.0.0.apk`**.
 3. Pasang APK. Selanjutnya, Mupa dapat memperbarui dirinya langsung dari **Pengaturan → Tentang → Pembaruan GitHub**.
 
 ---

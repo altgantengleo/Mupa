@@ -3,7 +3,7 @@
 Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi yang belum ada di
 [GitHub Releases](https://github.com/altgantengleo/Mupa/releases) ditandai "belum dirilis".
 
-## 9.0.0 (belum dirilis)
+## 9.0.0 (2027-01-02)
 
 ### Baru
 - Audio Lab hidup: tiap suasana punya gambar yang bergerak sendiri. Bintang dan bulan di Night, titik yang mengitari kepala di 8D, batang yang naik turun di Warm.
@@ -31,7 +31,7 @@ Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi ya
 - `scripts/check_release_apk.py` menjalankan setiap kelas APK rilis lewat pemeriksa kode Android, juga di CI.
 - Tes pemutar memakai sambungan `MediaController` sungguhan, supaya izin tombol yang hilang langsung ketahuan.
 
-## 8.9.0 (belum dirilis)
+## 8.9.0 (terbit bersama 9.0.0)
 
 ### Diperbaiki
 - Lagu tetap ketemu di sinyal lambat. Sebelumnya pencarian dibatalkan sesaat sebelum selesai lalu diulang dari nol, sehingga lagu terus memuat.
@@ -47,7 +47,7 @@ Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi ya
 - Enam file terbesar dipecah menurut tugasnya: layar Cari, Beranda, dan Akun, pencari lagu (`InnerTubeCatalog`, `NewPipeFallback`), `MupaPlayerViewModel`, dan `MupaPlaybackService`. Kode hanya dipindah.
 - Galat lint dibereskan; kode dan gambar yang tidak terpakai dihapus.
 
-## 8.8.0 (belum dirilis)
+## 8.8.0 (terbit bersama 9.0.0)
 
 ### Baru
 - Playlist Pintar: Sering Diputar 30 Hari, Lama Tak Didengar, Baru Difavoritkan, dan Belum Diunduh terisi sendiri. Bisa juga buat sendiri dengan 1-3 syarat: genre, artis, jumlah putar, terakhir diputar, atau status unduhan.
