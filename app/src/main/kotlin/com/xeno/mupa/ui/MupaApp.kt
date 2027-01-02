@@ -72,6 +72,8 @@ import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.PlayerChromeInsets
 import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.TopSheetStyle
+import com.xeno.mupa.navigation.LocalIsPlayerOpen
+import com.xeno.mupa.navigation.LocalTopStripCover
 import com.xeno.mupa.navigation.MupaFloatingBottomBar
 import com.xeno.mupa.navigation.MupaNavHost
 import com.xeno.mupa.navigation.MupaTopLevelDestination
@@ -194,6 +196,9 @@ fun MupaApp(
     ).screenPaddingValues()
     val backdropState = rememberMupaBackdropState()
     val homeTopBlurAlpha = remember { mutableFloatStateOf(0f) }
+    val topStripCover = remember { mutableStateOf<(() -> Float)?>(null) }
+    val isCinemaOpen by rememberUpdatedState(playerState.isCinemaMode)
+    val isPlayerOpen = remember(playerSheetState) { { isCinemaOpen || playerSheetState.isExpanded } }
     val isThermalSaver by com.xeno.mupa.performance.MupaThermalGovernor.isThermalSaverActive.collectAsStateWithLifecycle()
     val isAppForeground by com.xeno.mupa.performance.MupaAppLifecycle.isForeground.collectAsStateWithLifecycle()
     val bgColor = MaterialTheme.colorScheme.background
@@ -213,6 +218,8 @@ fun MupaApp(
         LocalMupaBackdropState provides backdropState,
         LocalMupaThermalSaver provides isThermalSaver,
         LocalMupaHomeTopBlurAlpha provides homeTopBlurAlpha,
+        LocalTopStripCover provides topStripCover,
+        LocalIsPlayerOpen provides isPlayerOpen,
         LocalMupaHaptics provides mupaHaptics,
         com.xeno.mupa.core.designsystem.theme.LocalMupaStrings provides mupaStrings,
         com.xeno.mupa.core.designsystem.theme.LocalMupaLanguage provides languageFade.shown,
@@ -277,14 +284,13 @@ fun MupaApp(
                     )
                 }
 
-                val isCinemaOpen by rememberUpdatedState(playerState.isCinemaMode)
                 MupaNavHost(
                     navController = navController,
                     appViewModel = appViewModel,
                     playerViewModel = playerViewModel,
                     contentPadding = screenContentPadding,
                     scrollToTop = scrollToTop,
-                    isPlayerOpen = { isCinemaOpen || playerSheetState.isExpanded },
+                    isPlayerOpen = isPlayerOpen,
                     shortcut = shortcut,
                     onShortcutOpened = onShortcutOpened,
                     externalArtistToOpen = pendingPlayerArtistToOpen,
@@ -422,7 +428,7 @@ fun MupaApp(
             val isHomeRoute = currentRoute == MupaTopLevelDestination.HOME.route
             val showTopStatusBlur by remember(isHomeRoute) {
                 derivedStateOf {
-                    val raw = if (isHomeRoute) homeTopBlurAlpha.floatValue else 1f
+                    val raw = if (isHomeRoute) homeTopBlurAlpha.floatValue else 1f - (topStripCover.value?.invoke() ?: 0f)
                     raw > 0.01f && playerSheetState.progress < 0.70f
                 }
             }
@@ -438,7 +444,7 @@ fun MupaApp(
                         .height(topStripHeight)
                         .testTag("mupa_top_status_scrim")
                         .graphicsLayer {
-                            val raw = if (isHomeRoute) homeTopBlurAlpha.floatValue else 1f
+                            val raw = if (isHomeRoute) homeTopBlurAlpha.floatValue else 1f - (topStripCover.value?.invoke() ?: 0f)
                             val p = playerSheetState.progress
                             alpha = raw.coerceIn(0f, 1f) * (1f - p * 1.5f).coerceIn(0f, 1f)
                         },

@@ -44,6 +44,7 @@ import com.xeno.mupa.core.model.SearchRegion
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
 import com.xeno.mupa.data.offline.OfflineDownloadRepository
+import com.xeno.mupa.navigation.LocalIsPlayerOpen
 import com.xeno.mupa.streaming.aggregator.CatalogRelease
 import com.xeno.mupa.streaming.aggregator.SearchSmartFilter
 import com.xeno.mupa.ui.components.MupaAddToPlaylistSheet
@@ -185,7 +186,8 @@ fun SearchScreen(
         else -> SearchViewLayer.RESULTS
     }
 
-    BackHandler(enabled = activeLayer != SearchViewLayer.RESULTS) {
+    val isPlayerOpen = LocalIsPlayerOpen.current
+    BackHandler(enabled = activeLayer != SearchViewLayer.RESULTS && !isPlayerOpen()) {
         onCloseDetail()
     }
 
