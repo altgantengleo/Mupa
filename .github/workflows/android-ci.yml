@@ -54,6 +54,7 @@ jobs:
       - name: Run All Unit Tests
         run: |
           ./gradlew \
+            :core:model:test \
             :streaming:api:test \
             :streaming:innertube:test \
             :streaming:jiosaavn:test \
