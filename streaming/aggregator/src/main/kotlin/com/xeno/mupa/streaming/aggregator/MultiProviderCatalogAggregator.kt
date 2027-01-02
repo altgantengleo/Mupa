@@ -4,7 +4,10 @@ import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.MupaTasteClassifier
 import com.xeno.mupa.core.model.MupaTasteSignalHolder
 import com.xeno.mupa.core.model.SmartQueueFilter
+import com.xeno.mupa.core.model.SongIndex
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.distinctSongs
+import com.xeno.mupa.core.model.groupSongs
 import com.xeno.mupa.streaming.aggregator.providers.DeezerCatalogProvider
 import com.xeno.mupa.streaming.aggregator.providers.ItunesCatalogProvider
 import com.xeno.mupa.streaming.api.CatalogProvider
@@ -55,24 +58,11 @@ class MultiProviderCatalogAggregator(
     private val releaseTracksCache = SwrCache<String, List<Track>>(ttlMs = 15 * 60_000L)
     private val playlistTracksCache = SwrCache<String, List<Track>>(ttlMs = 15 * 60_000L)
 
-    /** Sinyal konsensus & posisi teratas lintas provider resmi per kunci lagu agar lagu populer selalu di puncak. */
-    private data class TrackConsensusSignal(
-        val officialProviders: MutableSet<String> = LinkedHashSet(),
-        var bestOfficialPos: Int = Int.MAX_VALUE,
-    )
+    /** Berapa katalog resmi yang menemukan lagu ini, dan di urutan berapa: "wilayah|kueri|ID" -> (jumlah, posisi). */
+    private val consensusByQueryTrack = ConcurrentHashMap<String, Pair<Int, Int>>()
 
-    private val consensusByQueryTrack = ConcurrentHashMap<String, Pair<Int, Int>>() // "normQuery|trackKey" -> (providerCount, bestPos)
-
-    private fun recordConsensus(normQuery: String, trackKey: String, signal: TrackConsensusSignal) {
-        if (consensusByQueryTrack.size > 6_000) consensusByQueryTrack.clear()
-        val regionCode = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion.code
-        consensusByQueryTrack["$regionCode|$normQuery|$trackKey"] = signal.officialProviders.size to signal.bestOfficialPos
-    }
-
-    private fun getConsensus(normQuery: String, trackKey: String): Pair<Int, Int>? {
-        val regionCode = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion.code
-        return consensusByQueryTrack["$regionCode|$normQuery|$trackKey"]
-    }
+    private fun consensusKey(normQuery: String, trackId: String) =
+        "${com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion.code}|$normQuery|$trackId"
 
     fun searchTracksProgressive(
         query: String,
@@ -93,8 +83,7 @@ class MultiProviderCatalogAggregator(
             if (!cached.isStale) return@channelFlow
         }
 
-        val merged = LinkedHashMap<String, Track>()
-        val signals = HashMap<String, TrackConsensusSignal>()
+        val found = SearchRows()
         val lock = Any()
         val timeoutMs = if (maxMode) 9_000L else perProviderTimeoutMs
 
@@ -119,7 +108,8 @@ class MultiProviderCatalogAggregator(
                         circuitBreaker.recordSuccess(provider.providerId)
                         if (list.isNotEmpty()) {
                             val snapshot = synchronized(lock) {
-                                mergeTracks(merged, list, normQuery, limit, provider.providerId, signals)
+                                found.add(list, provider.providerId)
+                                rank(found, normQuery, limit)
                             }
                             if (!recordedFirst) {
                                 recordedFirst = true
@@ -153,7 +143,8 @@ class MultiProviderCatalogAggregator(
                         }.orEmpty()
                         if (rescued.isNotEmpty()) {
                             val snap = synchronized(lock) {
-                                mergeTracks(merged, rescued, normQuery, limit, DeezerCatalogProvider.PROVIDER_ID, signals)
+                                found.add(rescued, DeezerCatalogProvider.PROVIDER_ID)
+                                rank(found, normQuery, limit)
                             }
                             send(snap)
                         }
@@ -163,7 +154,7 @@ class MultiProviderCatalogAggregator(
         }
 
         // Mode Max Search: jika gabungan masih < limit/2 dan query multi-kata/pendek, tambahkan pencarian varian cerdas
-        val currentSize = synchronized(lock) { merged.size }
+        val currentSize = synchronized(lock) { found.rows().size }
         if (maxMode && currentSize < (limit * 2 / 3)) {
             val deezer = orderedProviders.filterIsInstance<DeezerCatalogProvider>().firstOrNull()
             val extraVariants = buildList {
@@ -185,7 +176,8 @@ class MultiProviderCatalogAggregator(
                             }.orEmpty()
                             if (extra.isNotEmpty()) {
                                 val snap = synchronized(lock) {
-                                    mergeTracks(merged, extra, normQuery, limit, providerId = null, signals = signals)
+                                    found.add(extra, catalog = null)
+                                    rank(found, normQuery, limit)
                                 }
                                 send(snap)
                             }
@@ -196,7 +188,7 @@ class MultiProviderCatalogAggregator(
         }
 
         // WAJIB urutkan finalSnapshot berdasarkan relevansi + popularitas sebelum disimpan ke cache SWR!
-        val finalSnapshot = synchronized(lock) { sortTracksByRelevance(merged.values, normQuery, limit, signals) }
+        val finalSnapshot = synchronized(lock) { rank(found, normQuery, limit) }
         if (finalSnapshot.isNotEmpty()) {
             trackSearchCache.put(cacheKey, finalSnapshot)
             send(finalSnapshot)
@@ -338,9 +330,9 @@ class MultiProviderCatalogAggregator(
                     itunes?.getOfficialArtistSongs(artistId, artistName, limit = limit)?.getOrDefault(emptyList())
                 }.orEmpty()
             }
-            val merged = LinkedHashMap<String, Track>()
-            val combined = (dzJob.await() + itJob.await()).filter { isAuthenticArtistTrack(it, artistName) }
-            mergeTracks(merged, combined, SmartQueueFilter.normalizeArtist(artistName), limit)
+            val found = SearchRows()
+            found.add((dzJob.await() + itJob.await()).filter { isAuthenticArtistTrack(it, artistName) }, catalog = null)
+            rank(found, SmartQueueFilter.normalizeArtist(artistName), limit)
         }
 
     suspend fun getRelatedArtistsForSeeds(seeds: List<Artist>, limit: Int = 12): List<Artist> = coroutineScope {
@@ -544,7 +536,7 @@ class MultiProviderCatalogAggregator(
                     val isLyricSentence = normQuery.split(Regex("""\s+""")).count { it.length >= 2 } >= 4
                     isLyricSentence && isYtmDirect && tracks.indexOf(t) in 0..3
                 }
-                val baseList = if (clean.size >= 4) {
+                if (clean.size >= 4) {
                     clean
                 } else {
                     tracks.filter { t ->
@@ -554,39 +546,6 @@ class MultiProviderCatalogAggregator(
                         queryWantsAlt || isPhonkTrack || UNOFFICIAL_BOOTLEG_KEYWORDS.none { lt.contains(it) || la.contains(it) }
                     }.ifEmpty { tracks }
                 }
-                // Deduplikasi pintar: gabungkan duplikat identik, NAMUN pertahankan varian EP resmi Phonk/Slowed/Ultra Slowed/Sped Up!
-                val deduped = LinkedHashMap<String, Track>(baseList.size)
-                for (t in baseList) {
-                    val lt = t.title.lowercase()
-                    val variantTag = when {
-                        lt.contains("ultra slowed") -> "#ultraslowed"
-                        lt.contains("super slowed") -> "#superslowed"
-                        lt.contains("slowed") -> "#slowed"
-                        lt.contains("sped up") -> "#spedup"
-                        lt.contains("hardtekk") -> "#hardtekk"
-                        lt.contains("movie ver") -> "#moviever"
-                        else -> ""
-                    }
-                    val coreTitle = lt
-                        .replace(Regex("""\s*[\(\[][^\)\]]*[\)\]]"""), "")
-                        .replace(Regex("""\s*-\s*(?:remastered|single version|album version|radio edit|official|ultra\s+slowed|super\s+slowed|slowed|sped\s+up).*$"""), "")
-                        .replace(Regex("""[^\p{L}\p{N}]+"""), "")
-                    val coreArtist = SmartQueueFilter.normalizeArtist(t.artistName).replace(" ", "")
-                    val dedupeKey = if (coreTitle.isNotEmpty() && coreArtist.isNotEmpty()) "$coreTitle$variantTag|$coreArtist" else t.id
-                    val prev = deduped[dedupeKey]
-                    if (prev == null) {
-                        deduped[dedupeKey] = t
-                    } else {
-                        val prevIsYt = com.xeno.mupa.streaming.api.VerifiedStreamIdStore.isYouTubeVideoId(prev.id)
-                        val curIsStudio = t.id.startsWith("dz_") || t.id.startsWith("it_") || t.id.startsWith("sp_")
-                        val prevIsLongerMv = prevIsYt && curIsStudio &&
-                            t.durationMs >= 60_000L && prev.durationMs > t.durationMs + 7_000L
-                        if (prevIsLongerMv || (prev.artworkUrl.isNullOrBlank() && !t.artworkUrl.isNullOrBlank())) {
-                            deduped[dedupeKey] = t
-                        }
-                    }
-                }
-                deduped.values.toList()
             }
         }
         return filtered.take(limit)
@@ -635,22 +594,11 @@ class MultiProviderCatalogAggregator(
                 SmartQueueFilter.normalizeTitle(baseBest.title) == SmartQueueFilter.normalizeTitle(trimmed)
             val preferLyricPinned = lyricMatchedTracks.isNotEmpty() && !baseBestExact && baseBestTextScore < 185
             val filteredTracks = if (lyricMatchedTracks.isNotEmpty()) {
-                val orderedSource = orderWithLyricMatches(trimmed, baseFiltered, lyricMatchedTracks, preferLyricPinned)
-                val seen = HashSet<String>()
-                val merged = ArrayList<Track>(trackLimit)
-                for (t in orderedSource) {
-                    val key = SmartQueueFilter.canonicalTrackKey(t, preserveOfficialVariants = true)
-                    if (seen.add(key) && merged.size < trackLimit) merged += t
-                }
-                merged
+                val shown = SongIndex(baseFiltered)
+                val lyricMatches = lyricMatchedTracks.map { shown.find(it) ?: it }
+                orderWithLyricMatches(trimmed, baseFiltered, lyricMatches, preferLyricPinned).distinctBy { it.id }.take(trackLimit)
             } else {
-                val seen = HashSet<String>()
-                val deduped = ArrayList<Track>(baseFiltered.size)
-                for (t in baseFiltered) {
-                    val key = SmartQueueFilter.canonicalTrackKey(t, preserveOfficialVariants = true)
-                    if (seen.add(key)) deduped += t
-                }
-                deduped
+                baseFiltered
             }
             val rankedArtists = latestArtists.sortedWith(
                 compareByDescending<Artist> { artistMatchScore(it.name, normQ) + artistPopularityBonus(it) }
@@ -663,9 +611,7 @@ class MultiProviderCatalogAggregator(
             val bestTrack = filteredTracks.firstOrNull()
             val bestTrackScore = bestTrack?.let { relevanceScore(it, trimmed.lowercase()) } ?: 0
             val bestTrackRank = bestTrack?.let { DeezerCatalogProvider.getTrackPopularityRank(it) } ?: 0
-            val bestTrackExactTitle = bestTrack != null &&
-                bestTrack.title.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").replace(Regex("""\s+"""), " ").trim() ==
-                trimmed.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+            val bestTrackExactTitle = bestTrack != null && wordsOnly(bestTrack.title) == wordsOnly(trimmed)
 
             // Smart Top Result ala Spotify:
             // - Jika potongan lirik cocok kuat (mis. nyanyi/tulis lirik) -> kunci lagu hasil lirik sebagai Top Result!
@@ -689,7 +635,7 @@ class MultiProviderCatalogAggregator(
 
             // Deteksi koreksi ejaan otomatis ala Spotify (mis. "blue yungkai" -> "blue yung kai", "justin biber" -> "Justin Bieber")
             val corrected: String? = run {
-                val cleanTrim = trimmed.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+                val cleanTrim = wordsOnly(trimmed)
                 val compactTrim = cleanTrim.replace(" ", "")
                 when {
                     topArtist != null -> {
@@ -700,7 +646,7 @@ class MultiProviderCatalogAggregator(
                     }
                     topTrack != null -> {
                         val cleanT = topTrack.title.substringBefore(" (").substringBefore(" [").trim()
-                        val normT = cleanT.lowercase().replace(Regex("""[^a-z0-9\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+                        val normT = wordsOnly(cleanT)
                         val normTA = "$normT ${SmartQueueFilter.normalizeArtist(topTrack.artistName)}".trim()
                         when {
                             normT != cleanTrim && normT.isNotBlank() &&
@@ -977,11 +923,8 @@ class MultiProviderCatalogAggregator(
                     }
 
                     if (resolvedList.isNotEmpty()) {
-                        val dedupedLyricTracks = resolvedList
-                            .distinctBy { SmartQueueFilter.canonicalTrackKey(it, preserveOfficialVariants = true) }
-                            .take(6)
                         val snap = synchronized(lock) {
-                            lyricMatchedTracks = dedupedLyricTracks
+                            lyricMatchedTracks = resolvedList.distinctSongs().take(6)
                             buildSnapshot()
                         }
                         send(snap)
@@ -1084,13 +1027,7 @@ class MultiProviderCatalogAggregator(
             officialSongs + extra
         }
 
-        val mergedMap = LinkedHashMap<String, Track>()
-        for (track in finalCandidateSongs) {
-            val key = SmartQueueFilter.normalizedTrackKey(track)
-            val existing = mergedMap[key]
-            mergedMap[key] = if (existing == null) track else pickRicherTrack(existing, track)
-        }
-        val topTracks = mergedMap.values
+        val topTracks = finalCandidateSongs.groupSongs().map { it.mergedSong() }
             .sortedWith(
                 compareByDescending<Track> {
                     val a = SmartQueueFilter.normalizeArtist(it.artistName)
@@ -1467,57 +1404,24 @@ class MultiProviderCatalogAggregator(
         }
     }
 
-    private fun mergeTracks(
-        target: LinkedHashMap<String, Track>,
-        incoming: List<Track>,
-        normQuery: String,
-        limit: Int,
-        providerId: String? = null,
-        signals: MutableMap<String, TrackConsensusSignal>? = null,
-    ): List<Track> {
-        val isOfficialProvider = providerId != null && providerId != "audius"
-        incoming.forEachIndexed { idx, track ->
-            val key = SmartQueueFilter.canonicalTrackKey(track, preserveOfficialVariants = true)
-            if (signals != null && isOfficialProvider) {
-                val sig = signals.getOrPut(key) { TrackConsensusSignal() }
-                sig.officialProviders.add(providerId!!)
-                if (idx < sig.bestOfficialPos) sig.bestOfficialPos = idx
-                recordConsensus(normQuery, key, sig)
-            }
-            val existing = target[key]
-            if (existing == null) {
-                target[key] = track
-            } else {
-                // v4.1.0 ID-Preservation: bila salah satu entri adalah videoId YouTube 11-char dan pasangannya
-                // berasal dari Deezer/iTunes/Audius, simpan mapping terverifikasi ke VerifiedStreamIdStore
-                // agar tap Play berlangsung 0ms re-search & 0% salah lagu!
-                val exIsYt = com.xeno.mupa.streaming.api.VerifiedStreamIdStore.isYouTubeVideoId(existing.id)
-                val trIsYt = com.xeno.mupa.streaming.api.VerifiedStreamIdStore.isYouTubeVideoId(track.id)
-                if (exIsYt && !trIsYt) {
-                    CrossProviderTrackMatcher.cacheVerifiedMapping(track.id, existing.id)
-                } else if (trIsYt && !exIsYt) {
-                    CrossProviderTrackMatcher.cacheVerifiedMapping(existing.id, track.id)
-                }
-                // Utamakan entri resmi ber-artwork HD, durasi valid, dan ID stream langsung
-                target[key] = pickRicherTrack(existing, track)
-            }
+    /** Skornya dihitung sekali per lagu, bukan setiap kali dua lagu dibandingkan. */
+    private fun rank(found: SearchRows, normQuery: String, limit: Int): List<Track> {
+        val rows = found.rows()
+        if (consensusByQueryTrack.size > 6_000) consensusByQueryTrack.clear()
+        for (row in rows) {
+            consensusByQueryTrack[consensusKey(normQuery, row.track.id)] = row.catalogs to row.bestPosition
+            row.rememberStreams()
         }
-        return sortTracksByRelevance(target.values, normQuery, limit, signals)
+        val scores = rows.associate { it.track.id to relevanceScore(it.track, normQuery) }
+        return rows.map { it.track }
+            .sortedWith(
+                compareByDescending<Track> { scores.getValue(it.id) }
+                    .thenByDescending { DeezerCatalogProvider.getTrackPopularityRank(it) }
+                    .thenByDescending { !it.artworkUrl.isNullOrBlank() }
+                    .thenByDescending { it.durationMs > 0L },
+            )
+            .take(limit)
     }
-
-    private fun sortTracksByRelevance(
-        values: Collection<Track>,
-        normQuery: String,
-        limit: Int,
-        signals: Map<String, TrackConsensusSignal>? = null,
-    ): List<Track> = values
-        .sortedWith(
-            compareByDescending<Track> { relevanceScore(it, normQuery, signals) }
-                .thenByDescending { DeezerCatalogProvider.getTrackPopularityRank(it) }
-                .thenByDescending { !it.artworkUrl.isNullOrBlank() }
-                .thenByDescending { it.durationMs > 0L },
-        )
-        .take(limit)
 
     /**
      * v4.1.0 Niche-First & Unicode-Safe Text Relevance:
@@ -1535,20 +1439,12 @@ class MultiProviderCatalogAggregator(
      *   sehingga lagu viral yang hanya cocok 1 kata TIDAK PERNAH menyalip lagu random/indie yang cocok 100%!
      */
     internal fun relevanceScoreForTest(track: Track, normQuery: String): Int =
-        relevanceScore(track, normQuery, null)
+        relevanceScore(track, normQuery)
 
-    private fun relevanceScore(
-        track: Track,
-        normQuery: String,
-        signals: Map<String, TrackConsensusSignal>? = null,
-    ): Int {
+    private fun relevanceScore(track: Track, normQuery: String): Int {
         val metrics = computeTextMatchMetrics(track, normQuery)
         val textScore = metrics.textScore
-        val key = SmartQueueFilter.canonicalTrackKey(track, preserveOfficialVariants = true)
-        val signalPair = signals?.get(key)?.let { it.officialProviders.size to it.bestOfficialPos }
-            ?: getConsensus(normQuery, key)
-        val providerCount = signalPair?.first ?: 0
-        val bestPos = signalPair?.second ?: Int.MAX_VALUE
+        val (providerCount, bestPos) = consensusByQueryTrack[consensusKey(normQuery, track.id)] ?: (0 to Int.MAX_VALUE)
 
         // v6.3.6 Cross-Script YTM Trust Bonus:
         // Jika pengguna mencari lagu Jepang/Korea/Mandarin memakai Romaji/Latin (mis. "amu to imu no uta"),

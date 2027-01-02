@@ -10,7 +10,7 @@ internal val ALT_QUERY_HINTS = listOf(
     "phonk", "montagem", "krushfunk", "hardtekk", "hardstyle", "automotivo",
     "funk", "slowed", "sped", "speed", "remix", "dj",
     "reverb", "nightcore", "bass", "live", "cover", "acoustic",
-    "karaoke", "instrumental", "edit", "mashup", "koplo",
+    "karaoke", "カラオケ", "노래방", "instrumental", "edit", "mashup", "koplo",
     "parody", "lofi", "lo-fi", "piano", "guitar", "version", "movie ver",
 )
 internal val UNOFFICIAL_BOOTLEG_KEYWORDS = listOf(
@@ -20,6 +20,7 @@ internal val UNOFFICIAL_BOOTLEG_KEYWORDS = listOf(
     "spinning cat", "parody", "music box", "8-bit", "8bit",
     "kalimba", "piano version", "guitar version", "lofi version",
     "chipmunk", "tiktok version", "sped up", "slowed down",
+    "カラオケ", "原曲歌手", "オルゴール", "노래방",
 )
 
 internal fun artistMatchScore(artistName: String, normQuery: String): Int {
@@ -37,6 +38,11 @@ internal fun artistMatchScore(artistName: String, normQuery: String): Int {
         else -> 0
     }
 }
+
+private val notWordRegex = Regex("""[^\p{L}\p{N}]+""")
+
+/** Huruf dan angka saja, dalam aksara apa pun. */
+internal fun wordsOnly(text: String): String = text.lowercase().replace(notWordRegex, " ").trim()
 
 /** Jarak Levenshtein terbatas (cepat O(n*k)) untuk toleransi salah ketik ala Smart Search Spotify. */
 internal fun editDistanceBounded(a: String, b: String, maxDist: Int = 2): Int {
@@ -125,25 +131,6 @@ internal fun mergeReleases(
                 .thenByDescending { !it.artworkUrl.isNullOrBlank() },
         )
         .take(limit)
-}
-
-internal fun pickRicherTrack(a: Track, b: Track): Track {
-    val aIsOfficial = !a.id.startsWith("au_")
-    val bIsOfficial = !b.id.startsWith("au_")
-    val aIsDirect = aIsOfficial && !a.id.startsWith("dz_") && !a.id.startsWith("it_")
-    val bIsDirect = bIsOfficial && !b.id.startsWith("dz_") && !b.id.startsWith("it_")
-    val base = when {
-        bIsOfficial && !aIsOfficial -> b
-        aIsOfficial && !bIsOfficial -> a
-        bIsDirect && !aIsDirect -> b
-        else -> a
-    }
-    val other = if (base === a) b else a
-    return base.copy(
-        artworkUrl = base.artworkUrl?.takeIf { it.isNotBlank() } ?: other.artworkUrl,
-        albumTitle = base.albumTitle?.takeIf { it.isNotBlank() } ?: other.albumTitle,
-        durationMs = if (base.durationMs > 0L) base.durationMs else other.durationMs,
-    )
 }
 
 internal data class TextMatchMetrics(
