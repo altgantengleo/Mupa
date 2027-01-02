@@ -1,5 +1,6 @@
 package com.xeno.mupa.data.playlists
 
+import com.xeno.mupa.core.model.storedAlbumTitle
 import com.xeno.mupa.data.readOrKeepBroken
 import com.xeno.mupa.data.trySaveWhole
 import com.xeno.mupa.ui.undo.MupaUndo
@@ -562,7 +563,7 @@ class UserPlaylistStore @Inject constructor(
                             id = t.id,
                             title = t.title,
                             artistName = t.artistName,
-                            albumTitle = t.albumTitle,
+                            albumTitle = t.albumTitle.storedAlbumTitle(),
                             durationMs = t.durationMs,
                             artworkUrl = t.artworkUrl,
                             sourceType = runCatching { AudioSourceType.valueOf(t.sourceType) }
@@ -610,7 +611,7 @@ class UserPlaylistStore @Inject constructor(
             val mapped = records.map { rec ->
                 MupaSavedCollection(
                     id = rec.id,
-                    title = rec.title,
+                    title = rec.title.storedAlbumTitle() ?: rec.tracks.firstOrNull()?.title ?: rec.subtitle,
                     subtitle = rec.subtitle,
                     artworkUrl = rec.artworkUrl,
                     collectionType = rec.collectionType,
@@ -622,7 +623,7 @@ class UserPlaylistStore @Inject constructor(
                             id = t.id,
                             title = t.title,
                             artistName = t.artistName,
-                            albumTitle = t.albumTitle,
+                            albumTitle = t.albumTitle.storedAlbumTitle(),
                             durationMs = t.durationMs,
                             artworkUrl = t.artworkUrl,
                             sourceType = runCatching { AudioSourceType.valueOf(t.sourceType) }

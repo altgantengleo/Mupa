@@ -333,16 +333,16 @@ object InnerTubeParser {
         val title = renderer["title"]?.let { extractRunsText(it) }?.takeIf { it.isNotBlank() }
             ?: return null
 
-        val bylineRuns = (renderer["longBylineText"] ?: renderer["shortBylineText"])
-            ?.let { extractRunsList(it) }.orEmpty()
-            .filter { it != " • " && it != "•" && it.isNotBlank() }
+        val byline = (renderer["longBylineText"] ?: renderer["shortBylineText"])?.let { extractRunsList(it) }.orEmpty()
+        val bylineRuns = byline.filter { it.trim() != "•" && it.isNotBlank() }
         if (isPodcastEpisode(bylineRuns)) return null
 
         val artist = bylineRuns.firstOrNull {
             !isDurationToken(it) && !isNonArtistLabelToken(it)
         } ?: "Artis Tidak Diketahui"
 
-        val album = bylineRuns.getOrNull(1)?.takeIf {
+        // "Artis A & Artis B • Album • 2024": artisnya bisa beberapa potong, albumnya selalu sesudah titik pertama.
+        val album = byline.dropWhile { it.trim() != "•" }.drop(1).takeWhile { it.trim() != "•" }.joinToString("").trim().takeIf {
             !isDurationToken(it) &&
                 !it.matches(Regex("""^\d{4}$""")) &&
                 !isNonArtistLabelToken(it)

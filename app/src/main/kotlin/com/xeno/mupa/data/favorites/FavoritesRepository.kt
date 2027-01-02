@@ -1,5 +1,6 @@
 package com.xeno.mupa.data.favorites
 
+import com.xeno.mupa.core.model.storedAlbumTitle
 import com.xeno.mupa.data.readOrKeepBroken
 import com.xeno.mupa.data.trySaveWhole
 import com.xeno.mupa.ui.undo.MupaUndo
@@ -230,7 +231,7 @@ class FavoritesRepository internal constructor(
                     id = rec.id,
                     title = rec.title,
                     artistName = rec.artistName,
-                    albumTitle = rec.albumTitle,
+                    albumTitle = rec.albumTitle.storedAlbumTitle(),
                     durationMs = rec.durationMs,
                     artworkUrl = rec.artworkUrl,
                     sourceType = runCatching { AudioSourceType.valueOf(rec.sourceType) }.getOrDefault(AudioSourceType.STREAMING),

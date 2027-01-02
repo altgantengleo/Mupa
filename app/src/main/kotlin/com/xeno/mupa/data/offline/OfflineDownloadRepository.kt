@@ -7,6 +7,7 @@ import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.SongIndex
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.quietly
+import com.xeno.mupa.core.model.storedAlbumTitle
 import com.xeno.mupa.data.readOrKeepBroken
 import com.xeno.mupa.data.trySaveWhole
 import com.xeno.mupa.streaming.api.MupaHttpLanes
@@ -885,7 +886,7 @@ class OfflineDownloadRepository @Inject constructor(
                 id = rec.id,
                 title = rec.title,
                 artistName = rec.artistName,
-                albumTitle = rec.albumTitle,
+                albumTitle = rec.albumTitle.storedAlbumTitle(),
                 durationMs = rec.durationMs,
                 artworkUrl = rec.localCoverPath?.takeIf { File(it).exists() } ?: rec.remoteArtworkUrl,
                 sourceType = AudioSourceType.STREAMING,

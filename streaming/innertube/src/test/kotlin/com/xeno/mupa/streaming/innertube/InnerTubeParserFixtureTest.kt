@@ -143,6 +143,24 @@ class InnerTubeParserFixtureTest {
     }
 
     @Test
+    fun radioAlbumName_isReadAfterTheDot_evenWithSeveralArtists() {
+        fun item(id: String, vararg runs: String) =
+            """{"playlistPanelVideoRenderer":{"videoId":"$id","title":{"runs":[{"text":"Lagu"}]},"lengthText":{"runs":[{"text":"2:08"}]},
+               "longBylineText":{"runs":[${runs.joinToString(",") { """{"text":"$it"}""" }}]}}}"""
+        val rows = listOf(
+            item("aaaaaaaaaa1", "elude", " & ", "Tonyrz", " • ", "ABNORMAL", " • ", "2024"),
+            item("aaaaaaaaaa2", "Sia", " • ", "This Is Acting", " • ", "2016"),
+            item("aaaaaaaaaa3", "elude", " & ", "Tonyrz"),
+            item("aaaaaaaaaa4", "Sia", " • ", "12M views", " • ", "1M likes"),
+            item("aaaaaaaaaa5", "elude", ", ", "Tonyrz", " & ", "DJ V12", " • ", "2024"),
+        )
+        val json = """{"continuationContents":{"playlistPanelContinuation":{"contents":[${rows.joinToString(",")}]}}}"""
+        val tracks = InnerTubeParser.parseNextResponse(json).getOrThrow().tracks
+        assertEquals(listOf("ABNORMAL", "This Is Acting", null, null, null), tracks.map { it.albumTitle })
+        assertEquals(listOf("elude", "Sia", "elude", "Sia", "elude"), tracks.map { it.artistName })
+    }
+
+    @Test
     fun handlesMalformedJsonWithParseErrorInsteadOfCrash() {
         val result = InnerTubeParser.parseSearchTracks("{broken-json")
         assertTrue(result.isFailure)
