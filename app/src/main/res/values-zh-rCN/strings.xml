@@ -2,12 +2,6 @@
 <resources>
     <string name="app_name">Mupa</string>
 
-    <!-- Bottom Navigation Tabs -->
-    <string name="nav_home">首页</string>
-    <string name="nav_search">搜索</string>
-    <string name="nav_library">音乐库</string>
-    <string name="nav_account">我的</string>
-
     <!-- Home Screen Widgets -->
     <string name="widget_label_2x2">Mupa 迷你 (2×2)</string>
     <string name="widget_desc_2x2">精简封面卡片，含播放与下一首按钮。</string>
