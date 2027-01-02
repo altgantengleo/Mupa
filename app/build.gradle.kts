@@ -44,8 +44,8 @@ android {
         applicationId = "com.xeno.mupa"
         minSdk = 26
         targetSdk = 35
-        versionCode = 148
-        versionName = "8.7.0"
+        versionCode = 163
+        versionName = "9.0.0"
         buildConfigField("String", "MUPA_PULSE_BASE_URL", "\"$mupaPulseBaseUrl\"")
         buildConfigField("String", "LASTFM_API_KEY", "\"${lastFmValue("MUPA_LASTFM_API_KEY", "mupa.lastfm.key")}\"")
         buildConfigField("String", "LASTFM_API_SECRET", "\"${lastFmValue("MUPA_LASTFM_API_SECRET", "mupa.lastfm.secret")}\"")
