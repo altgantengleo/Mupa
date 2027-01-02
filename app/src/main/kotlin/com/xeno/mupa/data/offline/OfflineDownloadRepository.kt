@@ -856,6 +856,16 @@ class OfflineDownloadRepository @Inject constructor(
         }
     }
 
+    /** Betulkan panjang lagu yang tercatat, menurut ID. Audionya tidak disentuh. */
+    fun setLengths(lengths: Map<String, Long>) {
+        synchronized(lock) {
+            val wrong = recordsById.values.filter { lengths.getOrDefault(it.id, it.durationMs) != it.durationMs }
+            if (wrong.isEmpty()) return
+            wrong.forEach { recordsById[it.id] = it.copy(durationMs = lengths.getValue(it.id)) }
+            publishAndPersistLocked()
+        }
+    }
+
     private fun publishAndPersistLocked() {
         publishStateLocked()
         ioScope.launch {

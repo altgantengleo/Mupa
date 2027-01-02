@@ -113,6 +113,7 @@ class MupaAppViewModel @Inject constructor(
     private val audioCache: com.xeno.mupa.playback.MupaAudioCache,
     private val offlineDownloadRepository: OfflineDownloadRepository,
     private val artworkSelfHealer: MupaArtworkSelfHealer,
+    private val savedSongsTidy: com.xeno.mupa.data.SavedSongsTidy,
 ) : ViewModel() {
 
     val mobileDownloadRequest = offlineDownloadRepository.mobileDownloadRequest
@@ -222,6 +223,7 @@ class MupaAppViewModel @Inject constructor(
         // pulihkan otomatis bila ada path lokal /mupa_offline_covers/ mati dari cadangan lama.
         viewModelScope.launch(Dispatchers.IO) {
             delay(1_800L)
+            savedSongsTidy.runOnce()
             if (artworkSelfHealer.hasBrokenArtworkQuickCheck()) {
                 artworkSelfHealer.healAllMissingArtwork(
                     allowNetworkLookup = networkMonitor.checkCurrentlyOnline(),
@@ -1164,6 +1166,7 @@ class MupaAppViewModel @Inject constructor(
             }
             // v7.0.0: Otomatis pulihkan sampul mati/hilang pada playlist offline & favorit hasil restore
             viewModelScope.launch(Dispatchers.IO) {
+                savedSongsTidy.tidy() // cadangan dari versi lama bisa membawa lagu dobel lagi
                 if (artworkSelfHealer.hasBrokenArtworkQuickCheck()) {
                     artworkSelfHealer.healAllMissingArtwork(
                         allowNetworkLookup = networkMonitor.checkCurrentlyOnline(),

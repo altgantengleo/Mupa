@@ -89,6 +89,7 @@ class MupaPlayerViewModel @Inject constructor(
     private val sponsorBlockRepository: com.xeno.mupa.data.playback.MupaSponsorBlockRepository,
     private val animatedArtworkRepository: com.xeno.mupa.data.artwork.AppleMusicAnimatedArtworkRepository,
     internal val brainEngine: com.xeno.mupa.data.brain.MupaBrainEngine,
+    private val savedSongsTidy: com.xeno.mupa.data.SavedSongsTidy,
 ) : ViewModel() {
 
     internal val _uiState = MutableStateFlow(MupaPlayerUiState())
@@ -142,6 +143,17 @@ class MupaPlayerViewModel @Inject constructor(
     private val skippedSponsorUuids = java.util.Collections.synchronizedSet(HashSet<String>())
     private var lastSponsorSkipElapsedMs: Long = 0L
     private var sponsorBannerClearJob: Job? = null
+
+    /** Panjang yang belum tercatat diambil dari audio yang sedang diputar, untuk antrean ini dan daftar yang tersimpan. */
+    private fun rememberLength(playingId: String?, realMs: Long) {
+        val track = _uiState.value.currentTrack ?: return
+        if (track.id != playingId || track.durationMs > 0L) return
+        fun Track.withLength() = if (id == playingId) copy(durationMs = realMs) else this
+        _uiState.update { state ->
+            state.copy(currentTrack = state.currentTrack?.withLength(), queue = state.queue.map { it.withLength() })
+        }
+        viewModelScope.launch(Dispatchers.IO) { savedSongsTidy.rememberLength(track.id, realMs) }
+    }
 
     internal fun Track.withFavoriteStatus(): Track {
         val fav = favoritesRepository.isTrackFavorited(this)
@@ -301,6 +313,9 @@ class MupaPlayerViewModel @Inject constructor(
                     durationMs = realDuration ?: state.durationMs,
                     errorMessage = if (playbackState == Player.STATE_READY) null else state.errorMessage,
                 )
+            }
+            if (playbackState == Player.STATE_READY && realDuration != null) {
+                rememberLength(ctrl.currentMediaItem?.mediaId, realDuration)
             }
         }
 

@@ -191,6 +191,15 @@ class FavoritesRepository internal constructor(
     private fun Track.asFavorite(now: Long): Track =
         copy(isFavorite = true, dateAddedEpochMs = dateAddedEpochMs.takeIf { it > 0L } ?: now)
 
+    /** Ubah seluruh daftar sekaligus, lalu tunggu sampai tersimpan. */
+    suspend fun rewrite(change: (List<Track>) -> List<Track>) {
+        synchronized(lock) {
+            val updated = change(_favorites.value)
+            if (updated != _favorites.value) saveLocked(updated)
+        }
+        ioScope.launch {}.join()
+    }
+
     /** v7.0.0 Artwork Self-Healing: perbaiki artworkUrl kosong/mati pada daftar Favorit secara atomik. */
     fun updateTrackArtworks(resolvedById: Map<String, String>): Int {
         if (resolvedById.isEmpty()) return 0

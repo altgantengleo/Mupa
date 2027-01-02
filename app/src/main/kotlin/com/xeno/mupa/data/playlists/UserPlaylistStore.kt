@@ -194,6 +194,18 @@ class UserPlaylistStore @Inject constructor(
         }
     }
 
+    /** Ubah isi setiap playlist sekaligus, lalu tunggu sampai tersimpan. */
+    suspend fun rewriteTracks(change: (List<Track>) -> List<Track>) {
+        synchronized(lock) {
+            val updated = _playlists.value.map { it.copy(tracks = change(it.tracks)) }
+            if (updated != _playlists.value) {
+                _playlists.value = updated
+                persistLocked(updated)
+            }
+        }
+        ioScope.launch {}.join()
+    }
+
     /** Mupa v3.7.0: Ubah nama playlist pengguna. */
     fun renamePlaylist(playlistId: String, newName: String) {
         val trimmed = newName.trim()
