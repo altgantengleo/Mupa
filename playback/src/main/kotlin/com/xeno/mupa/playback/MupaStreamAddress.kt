@@ -2,6 +2,7 @@
 
 package com.xeno.mupa.playback
 import android.net.Uri
+import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.ContentMetadata
@@ -142,6 +143,7 @@ internal fun MupaPlaybackService.resolveDataSpec(dataSpec: DataSpec): DataSpec {
             ContentMetadata.getContentLength(audioCache.simpleCache.getContentMetadata(cacheKey))
         }.getOrDefault(C.LENGTH_UNSET.toLong())
         if (cachedLength > 0L && cachedLength != resolvedLength) {
+            Log.w("MupaNet", "play $trackId other file at ${dataSpec.position}: saved=$cachedLength now=$resolvedLength via ${outcome.providerId}")
             quietly { audioCache.simpleCache.removeResource(cacheKey) }
         }
         specBuilder.setCustomData(ResolvedContentLength(resolvedLength))
