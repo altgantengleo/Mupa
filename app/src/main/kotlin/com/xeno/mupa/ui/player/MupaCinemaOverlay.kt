@@ -1,7 +1,6 @@
 package com.xeno.mupa.ui.player
 
 import android.graphics.Bitmap
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -372,17 +371,9 @@ fun MupaCinemaOverlay(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    val liveProgress by LocalPlaybackProgressFlow.current.collectAsStateWithLifecycle()
-                    val effectiveDurMs = liveProgress.durationMs.takeIf { it > 0L } ?: playerState.durationMs
-                    val effectivePosMs = if (liveProgress.durationMs > 0L) liveProgress.positionMs else playerState.positionMs
-                    val effectiveProg = if (liveProgress.durationMs > 0L) liveProgress.progressFraction else playerState.progressFraction
-                    val effectiveBuf = if (liveProgress.durationMs > 0L) liveProgress.bufferedFraction else playerState.bufferedFraction
-                    MupaCustomSeekbar(
-                        progress = effectiveProg,
-                        bufferedFraction = effectiveBuf,
+                    MupaLiveSeekbar(
+                        playerState = playerState,
                         showBuffer = track.sourceType == AudioSourceType.STREAMING,
-                        positionMs = effectivePosMs,
-                        durationMs = effectiveDurMs,
                         onSeekTo = {
                             lastTouchMs = System.currentTimeMillis()
                             onSeekTo(it)

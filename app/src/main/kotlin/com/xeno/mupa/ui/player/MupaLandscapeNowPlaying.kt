@@ -1,7 +1,6 @@
 package com.xeno.mupa.ui.player
 
 import androidx.activity.compose.BackHandler
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
@@ -584,17 +583,9 @@ internal fun MupaLandscapeNowPlayingContent(
             }
 
             // Seekbar
-            val liveProgress by LocalPlaybackProgressFlow.current.collectAsStateWithLifecycle()
-            val effectiveDurMs = liveProgress.durationMs.takeIf { it > 0L } ?: playerState.durationMs
-            val effectivePosMs = if (liveProgress.durationMs > 0L) liveProgress.positionMs else playerState.positionMs
-            val effectiveProg = if (liveProgress.durationMs > 0L) liveProgress.progressFraction else playerState.progressFraction
-            val effectiveBuf = if (liveProgress.durationMs > 0L) liveProgress.bufferedFraction else playerState.bufferedFraction
-            MupaCustomSeekbar(
-                progress = effectiveProg,
-                bufferedFraction = effectiveBuf,
+            MupaLiveSeekbar(
+                playerState = playerState,
                 showBuffer = track.sourceType == AudioSourceType.STREAMING,
-                positionMs = effectivePosMs,
-                durationMs = effectiveDurMs,
                 onSeekTo = onSeekTo,
             )
 

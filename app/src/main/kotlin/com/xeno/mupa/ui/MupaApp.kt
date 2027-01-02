@@ -1,10 +1,10 @@
 package com.xeno.mupa.ui
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.ui.draw.clip
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
@@ -14,7 +14,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -42,10 +41,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -56,7 +57,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import android.os.Build
 import com.xeno.mupa.core.designsystem.component.MupaProgressiveTopStatusBar
 import com.xeno.mupa.core.designsystem.component.UltraDynamicBackground
 import com.xeno.mupa.core.designsystem.component.mupaBackdropSource
@@ -72,10 +72,10 @@ import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.PlayerChromeInsets
 import com.xeno.mupa.core.model.GlassStyle
 import com.xeno.mupa.core.model.TopSheetStyle
-import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.navigation.MupaFloatingBottomBar
 import com.xeno.mupa.navigation.MupaNavHost
 import com.xeno.mupa.navigation.MupaTopLevelDestination
+import com.xeno.mupa.navigation.TabScrollSignals
 import com.xeno.mupa.navigation.navigateToTopLevel
 import com.xeno.mupa.ui.components.MupaSplashOverlay
 import com.xeno.mupa.ui.onboarding.ArtistOnboardingScreen
@@ -84,118 +84,19 @@ import com.xeno.mupa.ui.player.MupaPlayerMorphMath
 import com.xeno.mupa.ui.player.MupaPlayerOverlayHost
 import com.xeno.mupa.ui.player.MupaPlayerSheetState
 import com.xeno.mupa.ui.player.MupaPlayerUiState
-import com.xeno.mupa.ui.player.PlayerOverlayPane
+import com.xeno.mupa.ui.player.MupaPlayerViewModel
 import com.xeno.mupa.ui.player.rememberMupaPlayerSheetState
 
 @Composable
 fun MupaApp(
     uiState: MupaAppUiState,
     playerState: MupaPlayerUiState,
+    appViewModel: MupaAppViewModel,
+    playerViewModel: MupaPlayerViewModel,
     openNowPlayingSignal: Int = 0,
     shortcut: com.xeno.mupa.MupaShortcut? = null,
     onShortcutOpened: () -> Unit = {},
     onExitApp: () -> Unit,
-    onPlayTracks: (List<Track>, Int) -> Unit,
-    onPlayFromSearch: (Track) -> Unit = { onPlayTracks(listOf(it), 0) },
-    onStartSimilarRadio: (Track) -> Unit = onPlayFromSearch,
-    onPlayShuffled: (List<Track>, com.xeno.mupa.core.model.QueueSource) -> Unit = { tracks, _ -> onPlayTracks(tracks, 0) },
-    onActiveSourceChange: (com.xeno.mupa.core.model.AudioSourceType) -> Unit = {},
-    onImportLocalFiles: (List<android.net.Uri>) -> Unit = {},
-    onImportLocalFolder: (android.net.Uri) -> Unit = {},
-    onGlassStyleChange: (GlassStyle) -> Unit,
-    onCrystalGlassTuningChange: (Float, Float, Float, Boolean) -> Unit = { _, _, _, _ -> },
-    onThemePresetChange: (com.xeno.mupa.core.model.MupaThemePreset) -> Unit = {},
-    onMascotEnabledChange: (Boolean) -> Unit = {},
-    onAppIconStyleChange: (com.xeno.mupa.core.model.MupaAppIconStyle) -> Unit = {},
-    onFullPlayerStyleChange: (com.xeno.mupa.core.model.FullPlayerStyle) -> Unit = {},
-    onTopSheetStyleChange: (TopSheetStyle) -> Unit = {},
-    onSearchRegionChange: (com.xeno.mupa.core.model.SearchRegion) -> Unit = {},
-    onAppLanguageChange: (com.xeno.mupa.core.model.MupaAppLanguage) -> Unit = {},
-    onOledModeChange: (Boolean) -> Unit,
-    onAuroraEnabledChange: (Boolean) -> Unit,
-    onPerformanceModeChange: (Boolean) -> Unit,
-    onStripArtistNameChange: (Boolean) -> Unit,
-    onCrossfadeSecondsChange: (Int) -> Unit = {},
-    onSuperCrossfadeEnabledChange: (Boolean) -> Unit = {},
-    onHapticEnabledChange: (Boolean) -> Unit = {},
-    onHapticIntensityChange: (com.xeno.mupa.core.model.HapticIntensity) -> Unit = {},
-    onConnectListenBrainzToken: (String) -> Unit = {},
-    onDisconnectListenBrainz: () -> Unit = {},
-    onListenBrainzScrobbleChange: (Boolean) -> Unit = {},
-    onPlayerSwipeSensitivityChange: (Int) -> Unit = {},
-    onSplashScreenEnabledChange: (Boolean) -> Unit = {},
-    onFlagshipHyperEngineChange: (Boolean) -> Unit = {},
-    onDataSaverEnabledChange: (Boolean) -> Unit = {},
-    onMupaEngineHiddenChange: (Boolean) -> Unit = {},
-    onUnlockSecretFlagship: (String) -> Boolean = { false },
-    onSecretFlagshipActiveChange: (Boolean) -> Unit = {},
-    onRemoveSecretFlagship: () -> Unit = {},
-    onOverdriveFlagsChange: (Boolean, Boolean, Boolean) -> Unit = { _, _, _ -> },
-    onOptimizeHyperEngineNow: () -> Unit = {},
-    onUpdateProfileIdentity: (String, Int) -> Unit = { _, _ -> },
-    onPickProfileAvatarUri: (android.net.Uri) -> Unit = {},
-    onClearProfileAvatar: () -> Unit = {},
-    onToggleFollowArtist: (com.xeno.mupa.core.model.Artist) -> Unit = {},
-    onPlayNext: (Track) -> Unit = {},
-    onAddToQueue: (Track) -> Unit = {},
-    onOpenEditFavoriteArtists: () -> Unit,
-    onCloseEditFavoriteArtists: () -> Unit,
-    onTogglePlayPause: () -> Unit,
-    onResumePlayback: () -> Unit,
-    onSeekTo: (Long) -> Unit,
-    onSkipNext: () -> Unit,
-    onSkipPrevious: () -> Unit,
-    onSwipeSkipPrevious: () -> Unit = onSkipPrevious,
-    onToggleShuffle: () -> Unit,
-    onCycleRepeat: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onToggleDownloadCurrent: () -> Unit = {},
-    onOpenOverlay: (PlayerOverlayPane) -> Unit,
-    onCloseOverlay: () -> Unit,
-    onOpenCinema: () -> Unit = {},
-    onCloseCinema: () -> Unit = {},
-    onRetryLyrics: () -> Unit = {},
-    onSelectLyricsProvider: (String) -> Unit = {},
-    onImportLyricsUri: (android.net.Uri) -> Unit = {},
-    positionProvider: () -> Long = { playerState.positionMs },
-    onAdjustLyricsOffset: (Long) -> Unit,
-    onResetLyricsOffset: () -> Unit,
-    onAutoSyncLyricsOffset: () -> Unit = {},
-    onCycleSleepTimer: () -> Unit,
-    onSetSleepTimerMinutes: (Int?) -> Unit = {},
-    onSetSleepTimerEndOfTrack: () -> Unit = {},
-    onAdjustSleepTimer: (Int) -> Unit = {},
-    onToggleSleepTimerPaused: () -> Unit = {},
-    onCyclePlaybackSpeed: () -> Unit = {},
-    onSetPlaybackSpeed: (Float) -> Unit = {},
-    onSetPlaybackPitch: (Float) -> Unit = {},
-    onApplySpeedAndPitch: (Float, Float) -> Unit = { _, _ -> },
-    onSubBassPunchChange: (Float) -> Unit = {},
-    onVolumeBoostChange: (Int) -> Unit = {},
-    onSelectEqPreset: (com.xeno.mupa.playback.eq.EqPreset) -> Unit,
-    onEqBandChange: (Int, Float) -> Unit,
-    onResetEq: () -> Unit,
-    onUpdateAudioFxConfig: (com.xeno.mupa.playback.fx.MupaAudioFxConfig) -> Unit = {},
-    onApplyFxScenePreset: (com.xeno.mupa.playback.fx.MupaFxScenePreset) -> Unit = {},
-    onResetAudioFx: () -> Unit = {},
-    onCopyAudioProfileFrom: (String) -> Unit = {},
-    onResetAndDeleteActiveAudioProfile: () -> Unit = {},
-    onTogglePerSongTuning: () -> Unit = {},
-    onAutoEqQueryChange: (String) -> Unit = {},
-    onApplyAutoEqEntry: (com.xeno.mupa.data.audio.AutoEqHeadphoneEntry) -> Unit = {},
-    onSelectQueueIndex: (Int) -> Unit,
-    onMoveQueueItem: (Int, Int) -> Unit,
-    onRemoveQueueItem: (Int) -> Unit,
-    onClearUpcomingQueue: () -> Unit = {},
-    onOptimizeQueueByBpm: () -> Unit = {},
-    onToggleSmartPicker: () -> Unit = {},
-    onClearManualQueue: () -> Unit = {},
-    onRescanLocalFolders: () -> Unit = {},
-    onClearAudioCache: () -> Unit = {},
-    onClearImageAndLyricsCache: () -> Unit = {},
-    onExportBackupUri: (android.net.Uri) -> Unit = {},
-    onImportBackupUri: (android.net.Uri) -> Unit = {},
-    onRepairMissingArtworks: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showSplashIntro by rememberSaveable { mutableStateOf(true) }
@@ -248,10 +149,7 @@ fun MupaApp(
         lastTopLevelDestination = currentDestination
     }
     val showBottomBar = currentDestination != null
-    var homeScrollToTopSignal by remember { mutableIntStateOf(0) }
-    var searchScrollToTopSignal by remember { mutableIntStateOf(0) }
-    var libraryScrollToTopSignal by remember { mutableIntStateOf(0) }
-    var accountScrollToTopSignal by remember { mutableIntStateOf(0) }
+    val scrollToTop = remember { TabScrollSignals() }
     var lastNavReselectElapsedMs by remember { mutableLongStateOf(0L) }
     var pendingPlayerArtistToOpen by remember { mutableStateOf<com.xeno.mupa.core.model.Artist?>(null) }
 
@@ -379,112 +277,16 @@ fun MupaApp(
                     )
                 }
 
+                val isCinemaOpen by rememberUpdatedState(playerState.isCinemaMode)
                 MupaNavHost(
                     navController = navController,
-                    uiState = uiState,
-                    isPlayerOpen = { playerState.isCinemaMode || playerSheetState.isExpanded },
-                    currentPlayingTrackId = playerState.currentTrack?.id,
+                    appViewModel = appViewModel,
+                    playerViewModel = playerViewModel,
                     contentPadding = screenContentPadding,
-                    onPlayTracks = onPlayTracks,
-                    onPlayFromSearch = onPlayFromSearch,
-                    onPlayShuffled = onPlayShuffled,
-                    onActiveSourceChange = onActiveSourceChange,
-                    onImportLocalFiles = onImportLocalFiles,
-                    onImportLocalFolder = onImportLocalFolder,
-                    onGlassStyleChange = onGlassStyleChange,
-                    onCrystalGlassTuningChange = onCrystalGlassTuningChange,
-                    onThemePresetChange = onThemePresetChange,
-                    onMascotEnabledChange = onMascotEnabledChange,
-                    onAppIconStyleChange = onAppIconStyleChange,
-                    onFullPlayerStyleChange = onFullPlayerStyleChange,
-                    onTopSheetStyleChange = onTopSheetStyleChange,
-                    onSearchRegionChange = onSearchRegionChange,
-                    onAppLanguageChange = onAppLanguageChange,
-                    onOledModeChange = onOledModeChange,
-                    onAuroraEnabledChange = onAuroraEnabledChange,
-                    onPerformanceModeChange = onPerformanceModeChange,
-                    onStripArtistNameChange = onStripArtistNameChange,
-                    onCrossfadeSecondsChange = onCrossfadeSecondsChange,
-                    onSuperCrossfadeEnabledChange = onSuperCrossfadeEnabledChange,
-                    onHapticEnabledChange = onHapticEnabledChange,
-                    onHapticIntensityChange = onHapticIntensityChange,
-                    onConnectListenBrainzToken = onConnectListenBrainzToken,
-                    onDisconnectListenBrainz = onDisconnectListenBrainz,
-                    onListenBrainzScrobbleChange = onListenBrainzScrobbleChange,
-                    onPlayerSwipeSensitivityChange = onPlayerSwipeSensitivityChange,
-                    onSplashScreenEnabledChange = onSplashScreenEnabledChange,
-                    onFlagshipHyperEngineChange = onFlagshipHyperEngineChange,
-                    onDataSaverEnabledChange = onDataSaverEnabledChange,
-                    onMupaEngineHiddenChange = onMupaEngineHiddenChange,
-                    onUnlockSecretFlagship = onUnlockSecretFlagship,
-                    onSecretFlagshipActiveChange = onSecretFlagshipActiveChange,
-                    onRemoveSecretFlagship = onRemoveSecretFlagship,
-                    onOverdriveFlagsChange = onOverdriveFlagsChange,
-                    onOptimizeHyperEngineNow = onOptimizeHyperEngineNow,
-                    homeScrollToTopSignal = homeScrollToTopSignal,
-                    searchScrollToTopSignal = searchScrollToTopSignal,
-                    libraryScrollToTopSignal = libraryScrollToTopSignal,
-                    accountScrollToTopSignal = accountScrollToTopSignal,
-                    onUpdateProfileIdentity = onUpdateProfileIdentity,
-                    onPickProfileAvatarUri = onPickProfileAvatarUri,
-                    onClearProfileAvatar = onClearProfileAvatar,
-                    onToggleFollowArtist = onToggleFollowArtist,
-                    onPlayNext = onPlayNext,
-                    onAddToQueue = onAddToQueue,
-                    onEditFavoriteArtists = onOpenEditFavoriteArtists,
-                    isPlaying = playerState.showsPause,
-                    isLoadingTrack = playerState.showsBuffering && playerState.showsPause,
-                    onTogglePlayPause = onTogglePlayPause,
-                    onResumePlayback = onResumePlayback,
+                    scrollToTop = scrollToTop,
+                    isPlayerOpen = { isCinemaOpen || playerSheetState.isExpanded },
                     shortcut = shortcut,
                     onShortcutOpened = onShortcutOpened,
-                    continueTrack = playerState.currentTrack,
-                    continueQueue = playerState.queue,
-                    continueIndex = playerState.currentIndex,
-                    onSkipNext = onSkipNext,
-                    // Geser hero ke kanan berarti lagu sebelumnya, bukan mengulang lagu ini seperti tombolnya.
-                    onSkipPrevious = onSwipeSkipPrevious,
-                    eqPreset = playerState.eqPreset,
-                    eqGainsDb = playerState.eqGainsDb,
-                    eqSubBassDb = playerState.eqSubBassDb,
-                    onSubBassPunchChange = onSubBassPunchChange,
-                    volumeBoostPercent = playerState.volumeBoostPercent,
-                    onVolumeBoostChange = onVolumeBoostChange,
-                    onSelectEqPreset = onSelectEqPreset,
-                    onEqBandChange = onEqBandChange,
-                    onResetEq = onResetEq,
-                    audioFxConfig = playerState.audioFxConfig,
-                    activeAudioProfileKey = playerState.activeAudioProfileKey,
-                    activeAudioProfileLabel = playerState.activeAudioProfileLabel,
-                    activeAudioProfileKind = playerState.activeAudioProfileKind,
-                    isActiveAudioProfileSaved = playerState.isActiveAudioProfileSaved,
-                    savedAudioProfiles = playerState.savedAudioProfiles,
-                    activeOutputRouteName = playerState.activeOutputRouteName,
-                    activeOutputCodecLabel = playerState.activeOutputCodecLabel,
-                    playbackSpeed = playerState.playbackSpeed,
-                    playbackPitch = playerState.playbackPitch,
-                    onSetPlaybackSpeed = onSetPlaybackSpeed,
-                    onSetPlaybackPitch = onSetPlaybackPitch,
-                    onApplySpeedAndPitch = onApplySpeedAndPitch,
-                    isPerSongTuningEnabled = playerState.isPerSongTuningEnabled,
-                    onTogglePerSongTuning = onTogglePerSongTuning,
-                    autoEqQuery = playerState.autoEqQuery,
-                    autoEqResults = playerState.autoEqResults,
-                    isSearchingAutoEq = playerState.isSearchingAutoEq,
-                    activeAutoEqName = playerState.activeAutoEqName,
-                    onAutoEqQueryChange = onAutoEqQueryChange,
-                    onApplyAutoEqEntry = onApplyAutoEqEntry,
-                    onUpdateAudioFxConfig = onUpdateAudioFxConfig,
-                    onApplyFxScenePreset = onApplyFxScenePreset,
-                    onResetAudioFx = onResetAudioFx,
-                    onCopyAudioProfileFrom = onCopyAudioProfileFrom,
-                    onResetAndDeleteActiveAudioProfile = onResetAndDeleteActiveAudioProfile,
-                    onRescanLocalFolders = onRescanLocalFolders,
-                    onClearAudioCache = onClearAudioCache,
-                    onClearImageAndLyricsCache = onClearImageAndLyricsCache,
-                    onExportBackupUri = onExportBackupUri,
-                    onImportBackupUri = onImportBackupUri,
-                    onRepairMissingArtworks = onRepairMissingArtworks,
                     externalArtistToOpen = pendingPlayerArtistToOpen,
                     onExternalArtistConsumed = { pendingPlayerArtistToOpen = null },
                     modifier = Modifier
@@ -608,7 +410,7 @@ fun MupaApp(
                                     color = MaterialTheme.colorScheme.primary,
                                     shape = com.xeno.mupa.core.designsystem.theme.MupaRadii.Pill,
                                 )
-                                .clickable { onActiveSourceChange(com.xeno.mupa.core.model.AudioSourceType.LOCAL) }
+                                .clickable { appViewModel.setActiveSource(com.xeno.mupa.core.model.AudioSourceType.LOCAL) }
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
@@ -699,66 +501,64 @@ fun MupaApp(
                         sheetState = playerSheetState,
                         stripArtistName = uiState.preferences.stripArtistName,
                         bottomBarClearance = navBarBottom + 64.dp + 12.dp + 8.dp,
-                        positionProvider = positionProvider,
-                        onTogglePlayPause = onTogglePlayPause,
-                        onSeekTo = onSeekTo,
-                        onSkipNext = onSkipNext,
-                        onSkipPrevious = onSkipPrevious,
-                        onSwipeSkipPrevious = onSwipeSkipPrevious,
-                        onToggleShuffle = onToggleShuffle,
-                        onCycleRepeat = onCycleRepeat,
-                        onToggleFavorite = onToggleFavorite,
-                        onToggleDownloadCurrent = onToggleDownloadCurrent,
-                        onOpenOverlay = onOpenOverlay,
-                        onCloseOverlay = onCloseOverlay,
-                        onOpenCinema = onOpenCinema,
-                        onCloseCinema = onCloseCinema,
-                        onRetryLyrics = onRetryLyrics,
-                        onSelectLyricsProvider = onSelectLyricsProvider,
-                        onImportLyricsUri = onImportLyricsUri,
-                        onAdjustLyricsOffset = onAdjustLyricsOffset,
-                        onResetLyricsOffset = onResetLyricsOffset,
-                        onAutoSyncLyricsOffset = onAutoSyncLyricsOffset,
-                        onCycleSleepTimer = onCycleSleepTimer,
-                        onSetSleepTimerMinutes = onSetSleepTimerMinutes,
-                        onSetSleepTimerEndOfTrack = onSetSleepTimerEndOfTrack,
-                        onAdjustSleepTimer = onAdjustSleepTimer,
-                        onToggleSleepTimerPaused = onToggleSleepTimerPaused,
-                        onCyclePlaybackSpeed = onCyclePlaybackSpeed,
-                        onSetPlaybackSpeed = onSetPlaybackSpeed,
-                        onSetPlaybackPitch = onSetPlaybackPitch,
-                        onApplySpeedAndPitch = onApplySpeedAndPitch,
-                        onSubBassPunchChange = onSubBassPunchChange,
-                        onVolumeBoostChange = onVolumeBoostChange,
-                        onSelectEqPreset = onSelectEqPreset,
-                        onEqBandChange = onEqBandChange,
-                        onResetEq = onResetEq,
-                        onTogglePerSongTuning = onTogglePerSongTuning,
-                        onAutoEqQueryChange = onAutoEqQueryChange,
-                        onApplyAutoEqEntry = onApplyAutoEqEntry,
-                        onSelectQueueIndex = onSelectQueueIndex,
-                        onMoveQueueItem = onMoveQueueItem,
-                        onRemoveQueueItem = onRemoveQueueItem,
-                        onClearUpcomingQueue = onClearUpcomingQueue,
-                        onOptimizeQueueByBpm = onOptimizeQueueByBpm,
-                        onToggleSmartPicker = onToggleSmartPicker,
-                        onClearManualQueue = onClearManualQueue,
+                        positionProvider = playerViewModel::currentPlaybackPositionMs,
+                        onTogglePlayPause = playerViewModel::togglePlayPause,
+                        onSeekTo = playerViewModel::seekTo,
+                        onSkipNext = playerViewModel::skipNext,
+                        onSkipPrevious = { playerViewModel.skipPrevious(allowRestart = true) },
+                        onSwipeSkipPrevious = { playerViewModel.skipPrevious(allowRestart = false) },
+                        onToggleShuffle = playerViewModel::toggleShuffle,
+                        onCycleRepeat = playerViewModel::cycleRepeatMode,
+                        onToggleFavorite = playerViewModel::toggleFavoriteCurrent,
+                        onToggleDownloadCurrent = playerViewModel::toggleDownloadCurrentTrack,
+                        onOpenOverlay = playerViewModel::openOverlay,
+                        onCloseOverlay = playerViewModel::closeOverlay,
+                        onOpenCinema = playerViewModel::openCinemaMode,
+                        onCloseCinema = playerViewModel::closeCinemaMode,
+                        onRetryLyrics = { playerViewModel.fetchLyricsForCurrentTrack(forceRefresh = true) },
+                        onSelectLyricsProvider = playerViewModel::selectLyricsProvider,
+                        onImportLyricsUri = playerViewModel::importLyricsFromUri,
+                        onAdjustLyricsOffset = playerViewModel::adjustLyricsOffset,
+                        onResetLyricsOffset = playerViewModel::resetLyricsOffset,
+                        onAutoSyncLyricsOffset = playerViewModel::autoSyncLyricsOffset,
+                        onCycleSleepTimer = playerViewModel::cycleSleepTimer,
+                        onSetSleepTimerMinutes = playerViewModel::setSleepTimerMinutes,
+                        onSetSleepTimerEndOfTrack = playerViewModel::setSleepTimerEndOfTrack,
+                        onAdjustSleepTimer = playerViewModel::adjustSleepTimer,
+                        onToggleSleepTimerPaused = playerViewModel::toggleSleepTimerPaused,
+                        onCyclePlaybackSpeed = playerViewModel::cyclePlaybackSpeed,
+                        onSetPlaybackSpeed = playerViewModel::setPlaybackSpeed,
+                        onSetPlaybackPitch = playerViewModel::setPlaybackPitch,
+                        onApplySpeedAndPitch = playerViewModel::applySpeedAndPitch,
+                        onSubBassPunchChange = playerViewModel::setSubBassPunchDb,
+                        onVolumeBoostChange = playerViewModel::setVolumeBoostPercent,
+                        onSelectEqPreset = playerViewModel::selectEqPreset,
+                        onEqBandChange = playerViewModel::updateEqBand,
+                        onResetEq = playerViewModel::resetEq,
+                        onTogglePerSongTuning = playerViewModel::togglePerSongTuning,
+                        onAutoEqQueryChange = playerViewModel::onAutoEqQueryChange,
+                        onApplyAutoEqEntry = playerViewModel::applyAutoEqEntry,
+                        onSelectQueueIndex = playerViewModel::selectQueueIndex,
+                        onMoveQueueItem = playerViewModel::moveQueueItem,
+                        onRemoveQueueItem = playerViewModel::removeQueueItem,
+                        onClearUpcomingQueue = playerViewModel::clearUpcomingQueue,
+                        onOptimizeQueueByBpm = playerViewModel::optimizeQueueByBpm,
+                        onToggleSmartPicker = playerViewModel::toggleSmartPicker,
+                        onClearManualQueue = playerViewModel::clearManualQueue,
                         onOpenArtist = { artist ->
                             pendingPlayerArtistToOpen = artist
                             navController.navigateToTopLevel(MupaTopLevelDestination.SEARCH)
                         },
                         listeningStats = uiState.listeningStats,
-                        onStartSimilarRadio = { seedTrack ->
-                            onStartSimilarRadio(seedTrack)
-                        },
+                        onStartSimilarRadio = playerViewModel::startSimilarRadioFromCurrent,
                         swipeSensitivity = uiState.preferences.playerSwipeSensitivity,
                         fullPlayerStyle = uiState.preferences.fullPlayerStyle,
-                        onSelectFullPlayerStyle = onFullPlayerStyleChange,
+                        onSelectFullPlayerStyle = appViewModel::setFullPlayerStyle,
                         onToggleFullPlayerStyle = {
                             val entries = com.xeno.mupa.core.model.FullPlayerStyle.entries
                             val idx = entries.indexOf(uiState.preferences.fullPlayerStyle).coerceAtLeast(0)
                             val next = entries[(idx + 1) % entries.size]
-                            onFullPlayerStyleChange(next)
+                            appViewModel.setFullPlayerStyle(next)
                         },
                     )
 
@@ -774,12 +574,7 @@ fun MupaApp(
                             val now = android.os.SystemClock.elapsedRealtime()
                             if (now - lastNavReselectElapsedMs >= 420L) {
                                 lastNavReselectElapsedMs = now
-                                when (destination) {
-                                    MupaTopLevelDestination.HOME -> homeScrollToTopSignal += 1
-                                    MupaTopLevelDestination.SEARCH -> searchScrollToTopSignal += 1
-                                    MupaTopLevelDestination.LIBRARY -> libraryScrollToTopSignal += 1
-                                    MupaTopLevelDestination.ACCOUNT -> accountScrollToTopSignal += 1
-                                }
+                                scrollToTop.send(destination)
                             }
                         },
                         modifier = Modifier
@@ -825,10 +620,10 @@ fun MupaApp(
                     onRetry = onboardingVm::retry,
                     onSubmit = {
                         onboardingVm.submitSelection(isEditMode = true) {
-                            onCloseEditFavoriteArtists()
+                            appViewModel.closeEditFavoriteArtists()
                         }
                     },
-                    onNavigateBackOrExit = onCloseEditFavoriteArtists,
+                    onNavigateBackOrExit = appViewModel::closeEditFavoriteArtists,
                     modifier = Modifier.fillMaxSize(),
                 )
             }

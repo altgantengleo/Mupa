@@ -418,7 +418,6 @@ class R5ScreenshotMatrixTest {
                         onOpenCinema = {},
                         onAdjustLyricsOffset = {},
                         onResetLyricsOffset = {},
-                        onCycleSleepTimer = {},
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

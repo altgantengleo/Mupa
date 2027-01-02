@@ -875,7 +875,6 @@ fun MupaPlayerOverlayHost(
                         onAdjustLyricsOffset = onAdjustLyricsOffset,
                         onResetLyricsOffset = onResetLyricsOffset,
                         onAutoSyncLyricsOffset = onAutoSyncLyricsOffset,
-                        onCycleSleepTimer = onCycleSleepTimer,
                         onCyclePlaybackSpeed = onCyclePlaybackSpeed,
                         onOpenArtist = { artist ->
                             sheetState.collapse()
@@ -884,11 +883,6 @@ fun MupaPlayerOverlayHost(
                         trackTransitionDir = trackTransitionDir,
                         fullPlayerStyle = activeFullPlayerStyle,
                         onToggleFullPlayerStyle = onToggleFullPlayerStyle,
-                        onLongPressCover = {
-                            coverScope.launch { fullCoverDragAnim.snapTo(0f) }
-                            haptics.confirm()
-                            styleSelectorState.open(activeFullPlayerStyle)
-                        },
                         bleedSwipeModifier = if (sheetState.isExpanded && !styleSelectorState.isVisible && (!showInlineLyrics || isLandscapeLayout)) {
                             fullCoverGestureModifier
                         } else {

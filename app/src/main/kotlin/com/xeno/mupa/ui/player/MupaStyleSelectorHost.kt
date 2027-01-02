@@ -212,7 +212,6 @@ internal fun MupaStyleSelectorPreviewHost(
                     onOpenCinema = {},
                     onAdjustLyricsOffset = {},
                     onResetLyricsOffset = {},
-                    onCycleSleepTimer = {},
                     fullPlayerStyle = previewStyle,
                     modifier = Modifier.fillMaxSize(),
                 )

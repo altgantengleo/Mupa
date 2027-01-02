@@ -1,7 +1,5 @@
 package com.xeno.mupa
 
-import com.xeno.mupa.core.model.quietly
-import com.xeno.mupa.ui.undo.MupaUndoHost
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
@@ -22,9 +20,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,11 +40,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -50,6 +47,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.xeno.mupa.core.designsystem.theme.MupaTheme
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.pulse.MupaPulseReporter
 import com.xeno.mupa.data.stats.MupaDataUsageTracker
 import com.xeno.mupa.data.update.GitHubReleaseInfo
@@ -63,6 +61,7 @@ import com.xeno.mupa.ui.MupaApp
 import com.xeno.mupa.ui.MupaAppViewModel
 import com.xeno.mupa.ui.player.MupaPlayerViewModel
 import com.xeno.mupa.ui.screens.MobileDownloadDialog
+import com.xeno.mupa.ui.undo.MupaUndoHost
 import com.xeno.mupa.ui.update.MupaUpdatePromptSheet
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.delay
@@ -261,9 +260,6 @@ class MainActivity : ComponentActivity() {
                     },
                 )
             }
-            val onRetryLyricsStable = remember(playerViewModel) {
-                { playerViewModel.fetchLyricsForCurrentTrack(forceRefresh = true) }
-            }
 
             androidx.compose.runtime.CompositionLocalProvider(
                 com.xeno.mupa.ui.player.LocalPlaybackProgressFlow provides playerViewModel.playbackProgress,
@@ -324,133 +320,12 @@ class MainActivity : ComponentActivity() {
                 MupaApp(
                     uiState = uiState,
                     playerState = playerState,
+                    appViewModel = appViewModel,
+                    playerViewModel = playerViewModel,
                     openNowPlayingSignal = openNowPlayingSignal.intValue,
                     shortcut = shortcut.value,
                     onShortcutOpened = { shortcut.value = null },
                     onExitApp = { finish() },
-                    onPlayTracks = playerViewModel::playQueue,
-                    onPlayFromSearch = playerViewModel::playFromSearch,
-                    onStartSimilarRadio = playerViewModel::startSimilarRadioFromCurrent,
-                    onPlayShuffled = playerViewModel::playShuffled,
-                    onActiveSourceChange = appViewModel::setActiveSource,
-                    onImportLocalFiles = appViewModel::importLocalFiles,
-                    onImportLocalFolder = appViewModel::importLocalFolder,
-                    onGlassStyleChange = appViewModel::setGlassStyle,
-                    onCrystalGlassTuningChange = appViewModel::setCrystalGlassTuning,
-                    onThemePresetChange = appViewModel::setThemePreset,
-                    onMascotEnabledChange = appViewModel::setMascotEnabled,
-                    onAppIconStyleChange = { style ->
-                        appViewModel.setAppIconStyle(style)
-                        com.xeno.mupa.ui.theme.MupaAppIconSwitcher.applyIcon(applicationContext, style)
-                    },
-                    onFullPlayerStyleChange = appViewModel::setFullPlayerStyle,
-                    onTopSheetStyleChange = appViewModel::setTopSheetStyle,
-                    onSearchRegionChange = appViewModel::setSearchRegion,
-                    onAppLanguageChange = { lang ->
-                        appViewModel.setAppLanguage(lang)
-                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                            quietly {
-                                val lm = applicationContext.getSystemService(android.app.LocaleManager::class.java)
-                                lm?.applicationLocales = android.os.LocaleList.forLanguageTags(lang.bcp47Tag)
-                            }
-                        }
-                    },
-                    onOledModeChange = appViewModel::setOledMode,
-                    onAuroraEnabledChange = appViewModel::setAuroraEnabled,
-                    onPerformanceModeChange = appViewModel::setPerformanceMode,
-                    onStripArtistNameChange = appViewModel::setStripArtistName,
-                    onCrossfadeSecondsChange = appViewModel::setCrossfadeSeconds,
-                    onSuperCrossfadeEnabledChange = appViewModel::setSuperCrossfadeEnabled,
-                    onHapticEnabledChange = appViewModel::setHapticEnabled,
-                    onHapticIntensityChange = appViewModel::setHapticIntensity,
-                    onConnectListenBrainzToken = appViewModel::connectListenBrainzToken,
-                    onDisconnectListenBrainz = appViewModel::disconnectListenBrainz,
-                    onListenBrainzScrobbleChange = appViewModel::setListenBrainzScrobbleEnabled,
-                    onPlayerSwipeSensitivityChange = appViewModel::setPlayerSwipeSensitivity,
-                    onSplashScreenEnabledChange = appViewModel::setSplashScreenEnabled,
-                    onFlagshipHyperEngineChange = appViewModel::setFlagshipHyperEngineEnabled,
-                    onDataSaverEnabledChange = appViewModel::setDataSaverEnabled,
-                    onMupaEngineHiddenChange = appViewModel::setMupaEngineHidden,
-                    onUnlockSecretFlagship = appViewModel::unlockSecretFlagshipWithCode,
-                    onSecretFlagshipActiveChange = appViewModel::setSecretFlagshipActive,
-                    onRemoveSecretFlagship = appViewModel::removeSecretFlagship,
-                    onOverdriveFlagsChange = appViewModel::setOverdriveFlags,
-                    onOptimizeHyperEngineNow = appViewModel::optimizeHyperEngineNow,
-                    onUpdateProfileIdentity = appViewModel::setProfileIdentity,
-                    onPickProfileAvatarUri = appViewModel::setProfileAvatarUri,
-                    onClearProfileAvatar = appViewModel::clearProfileAvatar,
-                    onToggleFollowArtist = appViewModel::toggleFollowArtist,
-                    onPlayNext = playerViewModel::playNext,
-                    onAddToQueue = playerViewModel::addToQueue,
-                    onOpenEditFavoriteArtists = appViewModel::openEditFavoriteArtists,
-                    onCloseEditFavoriteArtists = appViewModel::closeEditFavoriteArtists,
-                    onTogglePlayPause = playerViewModel::togglePlayPause,
-                    onResumePlayback = playerViewModel::resumePlayback,
-                    onSeekTo = playerViewModel::seekTo,
-                    onSkipNext = playerViewModel::skipNext,
-                    onSkipPrevious = { playerViewModel.skipPrevious(allowRestart = true) },
-                    onSwipeSkipPrevious = { playerViewModel.skipPrevious(allowRestart = false) },
-                    onToggleShuffle = playerViewModel::toggleShuffle,
-                    onCycleRepeat = playerViewModel::cycleRepeatMode,
-                    onToggleFavorite = playerViewModel::toggleFavoriteCurrent,
-                    onToggleDownloadCurrent = playerViewModel::toggleDownloadCurrentTrack,
-                    onOpenOverlay = playerViewModel::openOverlay,
-                    onCloseOverlay = playerViewModel::closeOverlay,
-                    onOpenCinema = playerViewModel::openCinemaMode,
-                    onCloseCinema = playerViewModel::closeCinemaMode,
-                    onRetryLyrics = onRetryLyricsStable,
-                    onSelectLyricsProvider = playerViewModel::selectLyricsProvider,
-                    onImportLyricsUri = playerViewModel::importLyricsFromUri,
-                    positionProvider = playerViewModel::currentPlaybackPositionMs,
-                    onAdjustLyricsOffset = playerViewModel::adjustLyricsOffset,
-                    onResetLyricsOffset = playerViewModel::resetLyricsOffset,
-                    onAutoSyncLyricsOffset = playerViewModel::autoSyncLyricsOffset,
-                    onCycleSleepTimer = playerViewModel::cycleSleepTimer,
-                    onSetSleepTimerMinutes = playerViewModel::setSleepTimerMinutes,
-                    onSetSleepTimerEndOfTrack = playerViewModel::setSleepTimerEndOfTrack,
-                    onAdjustSleepTimer = playerViewModel::adjustSleepTimer,
-                    onToggleSleepTimerPaused = playerViewModel::toggleSleepTimerPaused,
-                    onCyclePlaybackSpeed = playerViewModel::cyclePlaybackSpeed,
-                    onSetPlaybackSpeed = playerViewModel::setPlaybackSpeed,
-                    onSetPlaybackPitch = playerViewModel::setPlaybackPitch,
-                    onApplySpeedAndPitch = playerViewModel::applySpeedAndPitch,
-                    onSubBassPunchChange = playerViewModel::setSubBassPunchDb,
-                    onVolumeBoostChange = playerViewModel::setVolumeBoostPercent,
-                    onSelectEqPreset = playerViewModel::selectEqPreset,
-                    onEqBandChange = playerViewModel::updateEqBand,
-                    onResetEq = playerViewModel::resetEq,
-                    onUpdateAudioFxConfig = playerViewModel::updateAudioFxConfig,
-                    onApplyFxScenePreset = playerViewModel::applyFxScenePreset,
-                    onResetAudioFx = playerViewModel::resetAudioFx,
-                    onCopyAudioProfileFrom = playerViewModel::copyAudioProfileFrom,
-                    onResetAndDeleteActiveAudioProfile = playerViewModel::resetAndDeleteActiveAudioProfile,
-                    onTogglePerSongTuning = playerViewModel::togglePerSongTuning,
-                    onAutoEqQueryChange = playerViewModel::onAutoEqQueryChange,
-                    onApplyAutoEqEntry = playerViewModel::applyAutoEqEntry,
-                    onSelectQueueIndex = playerViewModel::selectQueueIndex,
-                    onMoveQueueItem = playerViewModel::moveQueueItem,
-                    onRemoveQueueItem = playerViewModel::removeQueueItem,
-                    onClearUpcomingQueue = playerViewModel::clearUpcomingQueue,
-                    onOptimizeQueueByBpm = playerViewModel::optimizeQueueByBpm,
-                    onToggleSmartPicker = playerViewModel::toggleSmartPicker,
-                    onClearManualQueue = playerViewModel::clearManualQueue,
-                    onRescanLocalFolders = appViewModel::rescanLocalFolders,
-                    onClearAudioCache = appViewModel::clearAudioCache,
-                    onClearImageAndLyricsCache = appViewModel::clearImageAndLyricsCache,
-                    onExportBackupUri = { uri ->
-                        appViewModel.exportBackupToUri(
-                            uri = uri,
-                            eqPreset = playerState.eqPreset,
-                            eqGainsDb = playerState.eqGainsDb,
-                        )
-                    },
-                    onImportBackupUri = { uri ->
-                        appViewModel.importBackupFromUri(uri) { preset, gains ->
-                            playerViewModel.selectEqPreset(preset)
-                            gains.forEachIndexed { idx, gain -> playerViewModel.updateEqBand(idx, gain) }
-                        }
-                    },
-                    onRepairMissingArtworks = appViewModel::repairMissingArtworks,
                 )
 
                 MupaUndoHost(Modifier.align(Alignment.BottomCenter))

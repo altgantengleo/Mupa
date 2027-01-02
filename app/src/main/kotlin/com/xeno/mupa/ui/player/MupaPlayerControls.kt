@@ -307,6 +307,28 @@ internal fun NowPlayingActionButton(
 }
 
 /**
+ * [MupaCustomSeekbar] yang mengikuti detak lagu. Detaknya dibaca di sini, bukan di layar pemakainya,
+ * supaya empat kali sedetik hanya bilah ini yang digambar ulang.
+ */
+@Composable
+internal fun MupaLiveSeekbar(
+    playerState: MupaPlayerUiState,
+    showBuffer: Boolean,
+    onSeekTo: (Long) -> Unit,
+) {
+    val live by LocalPlaybackProgressFlow.current.collectAsStateWithLifecycle()
+    val isLive = live.durationMs > 0L
+    MupaCustomSeekbar(
+        progress = if (isLive) live.progressFraction else playerState.progressFraction,
+        bufferedFraction = if (isLive) live.bufferedFraction else playerState.bufferedFraction,
+        showBuffer = showBuffer,
+        positionMs = if (isLive) live.positionMs else playerState.positionMs,
+        durationMs = if (isLive) live.durationMs else playerState.durationMs,
+        onSeekTo = onSeekTo,
+    )
+}
+
+/**
  * Seekbar custom Mupa Calm:
  * - Track 4dp (idle) -> 6dp (saat drag); thumb 12dp muncul halus saat drag.
  * - Segmen buffer samar HANYA untuk Streaming; disembunyikan untuk Lokal.
