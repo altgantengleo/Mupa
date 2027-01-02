@@ -1,5 +1,6 @@
 package com.xeno.mupa.ui.player
 
+import com.xeno.mupa.core.designsystem.component.MupaSearchField
 import com.xeno.mupa.core.designsystem.component.MupaSegments
 import com.xeno.mupa.ui.screens.settings.signedDb
 import com.xeno.mupa.ui.screens.settings.LabSlider
@@ -36,7 +37,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -436,32 +436,10 @@ fun MupaEqualizerOverlay(
                     )
                 }
             }
-            OutlinedTextField(
-                value = autoEqQuery,
-                onValueChange = onAutoEqQueryChange,
-                placeholder = {
-                    Text(
-                        mupaTr(
-                            id = "Contoh: WH-1000XM5",
-                            en = "Example: WH-1000XM5",
-                            zh = "例如：WH-1000XM5",
-                        ),
-                    )
-                },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (autoEqQuery.isNotEmpty()) {
-                        IconButton(onClick = { onAutoEqQueryChange("") }) {
-                            Icon(
-                                Icons.Rounded.Close,
-                                contentDescription = mupaTr(id = "Hapus", en = "Clear", zh = "清除"),
-                            )
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = MupaRadii.Pill,
-                modifier = Modifier.fillMaxWidth(),
+            MupaSearchField(
+                query = autoEqQuery,
+                onQueryChange = onAutoEqQueryChange,
+                placeholder = mupaTr(id = "Contoh: WH-1000XM5", en = "Example: WH-1000XM5", zh = "例如：WH-1000XM5"),
             )
             if (isSearchingAutoEq) {
                 LinearProgressIndicator(

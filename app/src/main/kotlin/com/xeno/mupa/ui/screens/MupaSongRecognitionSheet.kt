@@ -1,108 +1,52 @@
 package com.xeno.mupa.ui.screens
 
-import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextAlign
-import androidx.core.content.ContextCompat
 import androidx.compose.runtime.rememberCoroutineScope
+import com.xeno.mupa.core.designsystem.component.MupaSegments
 import com.xeno.mupa.core.designsystem.component.rememberMupaSheetState
 import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.recognition.MupaSongRecognizer
 import com.xeno.mupa.data.recognition.RecognizedSongMatch
 import com.xeno.mupa.data.recognition.SongRecognitionPhase
 import com.xeno.mupa.streaming.api.runSuspendCatching
-import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.Dispatchers
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
-import java.io.File
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DownloadForOffline
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Nightlight
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -110,78 +54,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
-import coil3.request.crossfade
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
-import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
-import com.xeno.mupa.core.designsystem.component.MupaChipRow
-import com.xeno.mupa.core.designsystem.component.MupaEmptyState
-import com.xeno.mupa.core.designsystem.component.MupaErrorState
-import com.xeno.mupa.core.designsystem.component.MupaFilterChip
-import com.xeno.mupa.core.designsystem.component.MupaFilterSheet
-import com.xeno.mupa.core.designsystem.component.MupaGenreCard
-import com.xeno.mupa.core.designsystem.component.MupaKineticSavePillButton
 import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
-import com.xeno.mupa.core.designsystem.component.MupaRankedTrackRow
 import com.xeno.mupa.core.designsystem.component.MupaSecondaryButton
-import com.xeno.mupa.core.designsystem.component.MupaSectionHeader
-import com.xeno.mupa.core.designsystem.component.MupaSegmentedTabs
-import com.xeno.mupa.core.designsystem.component.MupaSourceSwitch
-import com.xeno.mupa.core.designsystem.component.MupaTextButton
-import com.xeno.mupa.core.designsystem.component.MupaTrackContextSheet
-import com.xeno.mupa.core.designsystem.component.MupaTrackRow
-import com.xeno.mupa.core.designsystem.component.MupaTrackRowSkeleton
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
-import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
-import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
-import com.xeno.mupa.core.designsystem.theme.MupaSpacing
 import com.xeno.mupa.core.designsystem.theme.mupaText
 import com.xeno.mupa.core.designsystem.theme.mupaTr
-import com.xeno.mupa.core.domain.MusicSource
-import com.xeno.mupa.core.domain.PreferencesRepository
-import com.xeno.mupa.core.model.Artist
-import com.xeno.mupa.core.model.AudioSourceType
-import com.xeno.mupa.core.model.MupaSearchRegionConfig
-import com.xeno.mupa.core.model.QueueSource
-import com.xeno.mupa.core.model.SearchRegion
-import com.xeno.mupa.core.model.Track
-import com.xeno.mupa.core.model.TrackDisplayRules
-import com.xeno.mupa.data.favorites.FavoritesRepository
-import com.xeno.mupa.data.offline.OfflineDownloadRepository
-import com.xeno.mupa.data.playlists.MupaUserPlaylist
-import com.xeno.mupa.data.playlists.UserPlaylistStore
-import com.xeno.mupa.data.stats.ListeningStatsRepository
-import com.xeno.mupa.streaming.aggregator.CatalogRelease
-import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
-import com.xeno.mupa.streaming.aggregator.SearchSmartFilter
-import com.xeno.mupa.streaming.api.RemotePublicPlaylistItem
-import com.xeno.mupa.ui.components.MupaAddToPlaylistSheet
-import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -480,8 +366,8 @@ internal fun MupaSongRecognitionSheet(
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
-            MupaSegmentedTabs(
-                items = listOf(
+            MupaSegments(
+                options = listOf(
                     mupaTr(id = "Dengarkan Musik", en = "Listen to Music", zh = "聆听音乐"),
                     mupaTr(id = "Nyanyi / Lirik", en = "Sing / Lyrics", zh = "哼唱 / 歌词"),
                 ),
@@ -492,7 +378,6 @@ internal fun MupaSongRecognitionSheet(
                         attemptNonce++
                     }
                 },
-                minimal = true,
             )
 
             if (activeMode == 0) {

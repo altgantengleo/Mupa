@@ -23,7 +23,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,8 +38,10 @@ import androidx.compose.ui.unit.dp
 import com.xeno.mupa.core.designsystem.component.MupaCollageCover
 import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
 import com.xeno.mupa.core.designsystem.component.MupaTextButton
+import com.xeno.mupa.core.designsystem.component.MupaTextField
 import com.xeno.mupa.core.designsystem.component.rememberMupaSheetState
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.SameSong
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.data.playlists.MupaUserPlaylist
@@ -111,11 +112,11 @@ fun MupaAddToPlaylistSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedTextField(
+                    MupaTextField(
                         value = newName,
-                        onValueChange = { if (it.length <= 40) newName = it },
-                        placeholder = { Text(com.xeno.mupa.core.designsystem.theme.mupaTr("Nama playlist baru...", "New playlist name...", "新歌单名称...")) },
-                        singleLine = true,
+                        onValueChange = { newName = it },
+                        placeholder = mupaTr("Nama playlist", "Playlist name", "歌单名称"),
+                        maxLength = 40,
                         modifier = Modifier.weight(1f),
                     )
                     MupaPrimaryButton(

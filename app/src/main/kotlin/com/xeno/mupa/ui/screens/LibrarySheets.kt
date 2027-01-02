@@ -1,84 +1,37 @@
 package com.xeno.mupa.ui.screens
 
-import android.net.Uri
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CloudSync
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.DownloadForOffline
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.FileUpload
-import androidx.compose.material.icons.rounded.FlightTakeoff
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextAlign
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.xeno.mupa.core.designsystem.component.MupaSearchField
+import com.xeno.mupa.core.designsystem.component.MupaSegments
+import com.xeno.mupa.core.designsystem.component.MupaTextField
 import com.xeno.mupa.core.designsystem.component.rememberMupaSheetState
 import com.xeno.mupa.core.model.Artist
-import com.xeno.mupa.core.model.QueueSource
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -89,10 +42,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -100,65 +51,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
-import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
-import com.xeno.mupa.core.designsystem.component.MupaChipRow
 import com.xeno.mupa.core.designsystem.component.MupaCollageCover
-import com.xeno.mupa.core.designsystem.component.MupaEmptyState
-import com.xeno.mupa.core.designsystem.component.MupaErrorState
 import com.xeno.mupa.core.designsystem.component.MupaFilterChip
-import com.xeno.mupa.core.designsystem.component.MupaFilterSheet
 import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
 import com.xeno.mupa.core.designsystem.component.MupaSecondaryButton
-import com.xeno.mupa.core.designsystem.component.MupaSectionHeader
-import com.xeno.mupa.core.designsystem.component.MupaSegmentedTabs
-import com.xeno.mupa.core.designsystem.component.MupaSourceSwitch
 import com.xeno.mupa.core.designsystem.component.MupaTextButton
-import com.xeno.mupa.core.designsystem.component.MupaTrackContextSheet
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
-import com.xeno.mupa.core.designsystem.component.MupaTrackRowSkeleton
-import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
-import com.xeno.mupa.core.designsystem.theme.MupaSpacing
-import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
 import com.xeno.mupa.core.designsystem.theme.mupaTr
-import com.xeno.mupa.core.domain.ArtistRepository
-import com.xeno.mupa.core.domain.MusicSource
-import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
-import com.xeno.mupa.data.favorites.FavoritesRepository
-import com.xeno.mupa.data.local.LocalImportProgress
-import com.xeno.mupa.data.local.LocalLibraryRepository
-import com.xeno.mupa.data.local.db.LocalFolderEntity
-import com.xeno.mupa.data.local.db.UserPlaylistEntity
-import com.xeno.mupa.data.offline.ActiveDownloadItem
-import com.xeno.mupa.data.offline.OfflineDownloadRepository
-import com.xeno.mupa.data.playlists.MupaSavedCollection
 import com.xeno.mupa.data.playlists.MupaUserPlaylist
-import com.xeno.mupa.data.playlists.UserPlaylistStore
-import com.xeno.mupa.data.stats.ListeningStatsRepository
-import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
-import com.xeno.mupa.ui.components.MupaAddToPlaylistSheet
-import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -234,53 +144,14 @@ internal fun LibraryAddSongsToPlaylistSheet(
                 )
             }
 
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchQueryChange,
-                placeholder = {
-                    Text(
-                        if (isStreamingMode) {
-                            mupaTr(
-                                id = "Cari lagu, artis, phonk, anime...",
-                                en = "Search songs, artists, phonk, anime...",
-                                zh = "搜索歌曲、艺人、phonk、动漫...",
-                            )
-                        } else {
-                            mupaTr(
-                                id = "Cari lagu lokal...",
-                                en = "Search local songs...",
-                                zh = "搜索本地歌曲...",
-                            )
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            MupaSearchField(
+                query = searchQuery,
+                onQueryChange = onSearchQueryChange,
+                placeholder = if (isStreamingMode) {
+                    mupaTr(id = "Cari lagu atau artis", en = "Search songs or artists", zh = "搜索歌曲或艺人")
+                } else {
+                    mupaTr(id = "Cari lagu di HP", en = "Search songs on this phone", zh = "搜索手机中的歌曲")
                 },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                trailingIcon = {
-                    if (hasQuery) {
-                        IconButton(onClick = { onSearchQueryChange("") }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = mupaTr(
-                                    id = "Hapus pencarian",
-                                    en = "Clear search",
-                                    zh = "清除搜索",
-                                ),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = MupaRadii.Pill,
-                modifier = Modifier.fillMaxWidth(),
             )
 
             if (isSearching) {
@@ -631,38 +502,10 @@ internal fun LibraryMultiDownloadSheet(
                 0 -> {
                     val chosenArtist = uiState.batchSelectedArtist
                     if (chosenArtist == null) {
-                        OutlinedTextField(
-                            value = uiState.batchArtistQuery,
-                            onValueChange = onQueryChange,
-                            placeholder = {
-                                Text(
-                                    mupaTr(
-                                        id = "Cari artis (mis. yung kai, Hindia, Billie Eilish)...",
-                                        en = "Search artists (e.g. yung kai, Hindia, Billie Eilish)...",
-                                        zh = "搜索艺人（例如 yung kai、Hindia、Billie Eilish）...",
-                                    ),
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            },
-                            trailingIcon = if (uiState.batchArtistQuery.isNotEmpty()) {
-                                {
-                                    IconButton(onClick = { onQueryChange("") }) {
-                                        Icon(
-                                            Icons.Rounded.Close,
-                                            contentDescription = mupaTr(id = "Bersihkan", en = "Clear", zh = "清除"),
-                                        )
-                                    }
-                                }
-                            } else null,
-                            singleLine = true,
-                            shape = MupaRadii.Pill,
-                            modifier = Modifier.fillMaxWidth(),
+                        MupaSearchField(
+                            query = uiState.batchArtistQuery,
+                            onQueryChange = onQueryChange,
+                            placeholder = mupaTr(id = "Cari artis", en = "Search artists", zh = "搜索艺人"),
                         )
 
                         Text(
@@ -1172,25 +1015,14 @@ internal fun OfflinePlaylistBuilderSheet(
                 )
             }
 
-            OutlinedTextField(
+            MupaTextField(
                 value = playlistName,
                 onValueChange = { playlistName = it },
-                singleLine = true,
-                placeholder = {
-                    Text(
-                        mupaTr(
-                            id = "Nama playlist (mis. Perjalanan, Santai Offline)",
-                            en = "Playlist name (e.g. Road Trip, Offline Chill)",
-                            zh = "歌单名称（例如 通勤、离线放松）",
-                        ),
-                    )
-                },
-                modifier = Modifier.fillMaxWidth(),
-                shape = MupaRadii.ArtworkMedium,
+                placeholder = mupaTr(id = "Nama playlist", en = "Playlist name", zh = "歌单名称"),
             )
 
-            MupaSegmentedTabs(
-                items = listOf(
+            MupaSegments(
+                options = listOf(
                     mupaTr(
                         id = "Semua (${allOfflinePool.size})",
                         en = "All (${allOfflinePool.size})",
@@ -1216,29 +1048,11 @@ internal fun OfflinePlaylistBuilderSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    singleLine = true,
-                    placeholder = {
-                        Text(
-                            mupaTr(
-                                id = "Cari judul, artis, atau album...",
-                                en = "Search title, artist, or album...",
-                                zh = "搜索歌名、艺人或专辑...",
-                            ),
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
+                MupaSearchField(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = mupaTr(id = "Cari judul, artis, atau album", en = "Search title, artist or album", zh = "搜索歌名、艺人或专辑"),
                     modifier = Modifier.weight(1f),
-                    shape = MupaRadii.Pill,
                 )
                 if (filteredPool.isNotEmpty()) {
                     val allVisibleSelected = filteredPool.all { it.id in selectedIds }

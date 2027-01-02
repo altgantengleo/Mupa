@@ -51,7 +51,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -75,7 +74,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
-import com.xeno.mupa.core.designsystem.component.MupaSegmentedTabs
+import com.xeno.mupa.core.designsystem.component.MupaSegments
+import com.xeno.mupa.core.designsystem.component.MupaTextField
 import com.xeno.mupa.core.designsystem.component.mupaThemeCardSurface
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
@@ -178,8 +178,8 @@ fun MupaSpotifyConnectDialog(
 
                     when (val current = state) {
                         SpotifyConnectUiState.Idle -> {
-                            MupaSegmentedTabs(
-                                items = listOf(
+                            MupaSegments(
+                                options = listOf(
                                     mupaTr(id = "Akun Spotify", en = "Spotify Account", zh = "Spotify 账号"),
                                     mupaTr(id = "Link Publik", en = "Public Link", zh = "公开链接"),
                                 ),
@@ -402,13 +402,10 @@ fun MupaSpotifyConnectDialog(
                                         }
                                     }
 
-                                    OutlinedTextField(
+                                    MupaTextField(
                                         value = linkDraft,
                                         onValueChange = { linkDraft = it },
-                                        label = { Text(mupaTr(id = "Tautan Spotify", en = "Spotify Link", zh = "Spotify 链接")) },
-                                        placeholder = { Text("https://open.spotify.com/playlist/...") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
+                                        placeholder = "https://open.spotify.com/playlist/…",
                                     )
 
                                     Button(
@@ -631,8 +628,8 @@ fun MupaSpotifyConnectDialog(
                                         style = MaterialTheme.typography.labelLarge,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
-                                    MupaSegmentedTabs(
-                                        items = listOf(
+                                    MupaSegments(
+                                        options = listOf(
                                             mupaTr(id = "Favorit Mupa", en = "Mupa Favorites", zh = "Mupa 收藏"),
                                             mupaTr(id = "Playlist Terpisah", en = "Separate Playlist", zh = "独立歌单"),
                                         ),

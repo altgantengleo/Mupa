@@ -22,7 +22,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -42,6 +41,7 @@ import coil3.request.crossfade
 import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
 import com.xeno.mupa.core.designsystem.component.MupaSecondaryButton
 import com.xeno.mupa.core.designsystem.component.MupaTextButton
+import com.xeno.mupa.core.designsystem.component.MupaTextField
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.component.mupaTactilePress
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
@@ -125,13 +125,19 @@ internal fun EditProfileDialog(
                     }
                 }
 
-                OutlinedTextField(
-                    value = draftName,
-                    onValueChange = { if (it.length <= 28) onNameChange(it) },
-                    label = { Text(mupaTr(id = "Nama tampilan", en = "Display name", zh = "显示名称")) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = mupaTr(id = "Nama tampilan", en = "Display name", zh = "显示名称"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    MupaTextField(
+                        value = draftName,
+                        onValueChange = onNameChange,
+                        placeholder = mupaTr(id = "Namamu", en = "Your name", zh = "你的名字"),
+                        maxLength = 28,
+                    )
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = mupaTr(id = "Warna aksen profil", en = "Profile accent color", zh = "资料强调色"),

@@ -2,7 +2,6 @@ package com.xeno.mupa.core.designsystem.component
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -20,22 +19,15 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
-import androidx.compose.ui.unit.IntOffset
-import kotlin.math.roundToInt
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Cloud
@@ -65,166 +57,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
-
-@Composable
-fun MupaSegmentedTabs(
-    items: List<String>,
-    selectedIndex: Int,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-    minimal: Boolean = false,
-) {
-    val density = LocalDensity.current
-    val haptics = LocalMupaHaptics.current
-    val safeSelected = selectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
-    val tabBounds = remember(items.size) { mutableStateMapOf<Int, Pair<Float, Float>>() }
-    val indicator = remember { MupaLiquidSpan(0f, 0f) }
-    val liquid = mupaAllowsLiquidMotion()
-    var hasInitializedIndicator by remember(items.size) { mutableStateOf(false) }
-
-    val targetBounds = tabBounds[safeSelected]
-    LaunchedEffect(safeSelected, targetBounds) {
-        val bounds = targetBounds ?: return@LaunchedEffect
-        val first = !hasInitializedIndicator
-        hasInitializedIndicator = true
-        indicator.moveTo(bounds.first, bounds.first + bounds.second, animate = liquid && !first)
-    }
-
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val appearance = com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance.current
-    val isLiquidFeel = !appearance.isOledMode &&
-        (appearance.glassStyle == com.xeno.mupa.core.model.GlassStyle.LIQUID_PLUS ||
-            appearance.themePreset == com.xeno.mupa.core.model.MupaThemePreset.LIQUID)
-
-    val containerModifier = if (minimal) {
-        // Gaya strip filter tenang tanpa kotak/bingkai berat (ideal untuk Beranda, Pustaka & Pencarian)
-        modifier.padding(vertical = 2.dp)
-    } else {
-        modifier
-            .mupaThemeCardSurface(shape = MupaRadii.Pill)
-            .padding(4.dp)
-    }
-
-    Box(modifier = containerModifier) {
-        // Kapsul indikator geser fluid (mengukur posisi & lebar tiap tab, meluncur halus tanpa overshoot)
-        if (hasInitializedIndicator && indicator.length > 0f) {
-            val pillWidthDp = with(density) { indicator.length.toDp() }
-            val pillHeight = if (minimal) 36.dp else 38.dp
-            Box(
-                modifier = Modifier
-                    .offset { IntOffset(x = indicator.start.roundToInt(), y = 0) }
-                    .width(pillWidthDp)
-                    .height(pillHeight)
-                    .clip(MupaRadii.Pill)
-                    .then(
-                        when {
-                            minimal && isLiquidFeel -> Modifier
-                                .background(
-                                    Brush.verticalGradient(
-                                        colorStops = arrayOf(
-                                            0.0f to Color.White.copy(alpha = 0.14f),
-                                            0.45f to primaryColor.copy(alpha = 0.14f),
-                                            1.0f to Color.White.copy(alpha = 0.08f),
-                                        ),
-                                    ),
-                                )
-                                .border(
-                                    width = 0.9.dp,
-                                    brush = Brush.linearGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = 0.60f),
-                                            Color.White.copy(alpha = 0.10f),
-                                            Color.White.copy(alpha = 0.36f),
-                                        ),
-                                    ),
-                                    shape = MupaRadii.Pill,
-                                )
-                            minimal -> Modifier
-                                .background(primaryColor.copy(alpha = 0.16f))
-                                .border(1.dp, primaryColor.copy(alpha = 0.36f), MupaRadii.Pill)
-                            isLiquidFeel -> Modifier
-                                .background(
-                                    Brush.verticalGradient(
-                                        colorStops = arrayOf(
-                                            0.0f to primaryColor.copy(alpha = 0.96f),
-                                            0.55f to primaryColor.copy(alpha = 0.88f),
-                                            1.0f to primaryColor.copy(alpha = 0.95f),
-                                        ),
-                                    ),
-                                )
-                                .border(
-                                    width = 0.8.dp,
-                                    brush = Brush.verticalGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = 0.65f),
-                                            Color.White.copy(alpha = 0.12f),
-                                        ),
-                                    ),
-                                    shape = MupaRadii.Pill,
-                                )
-                            else -> Modifier.background(primaryColor)
-                        },
-                    ),
-            )
-        }
-
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(if (minimal) 6.dp else 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            items.forEachIndexed { index, label ->
-                val isSelected = index == safeSelected
-                val targetFg = when {
-                    minimal && isSelected -> if (isLiquidFeel) Color.White else primaryColor
-                    minimal -> MaterialTheme.colorScheme.onSurfaceVariant
-                    isSelected -> MupaPalette.LogoCharcoal
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                }
-                val fg by animateColorAsState(
-                    targetValue = targetFg,
-                    animationSpec = MupaMotion.standardTween(190),
-                    label = "segFg_$index",
-                )
-                Box(
-                    modifier = Modifier
-                        .heightIn(min = if (minimal) 36.dp else 38.dp)
-                        .onGloballyPositioned { coords ->
-                            val x = coords.positionInParent().x
-                            val w = coords.size.width.toFloat()
-                            val prev = tabBounds[index]
-                            if (prev == null || prev.first != x || prev.second != w) {
-                                tabBounds[index] = x to w
-                            }
-                        }
-                        .clip(MupaRadii.Pill)
-                        .semantics { selected = isSelected }
-                        .clickable(role = Role.Tab) {
-                            if (index != safeSelected) {
-                                haptics.tick()
-                            }
-                            onSelect(index)
-                        }
-                        .padding(horizontal = if (minimal) 14.dp else 12.dp, vertical = 7.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        ),
-                        color = fg,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
-    }
-}
 
 /**
  * Kontrol sumber tunggal (Streaming | Lokal) untuk Beranda, Cari, dan Pustaka (perbaikan N5).
