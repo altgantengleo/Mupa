@@ -322,18 +322,7 @@ class QueuePersistenceStore(
         recentTrackIds: List<String> = emptyList(),
     ) {
         val snapshot = PersistedQueueSnapshot(
-            items = tracks.map { track ->
-                PersistedQueueItem(
-                    id = track.id,
-                    title = track.title,
-                    artistName = track.artistName,
-                    albumTitle = track.albumTitle,
-                    durationMs = track.durationMs,
-                    artworkUrl = track.artworkUrl,
-                    sourceType = track.sourceType.name,
-                    mediaUri = mediaUrisByTrackId[track.id],
-                )
-            },
+            items = tracks.map { it.toPersisted(mediaUrisByTrackId[it.id]) },
             currentIndex = currentIndex.coerceIn(0, (tracks.size - 1).coerceAtLeast(0)),
             positionMs = positionMs.coerceAtLeast(0L),
             savedAtEpochMs = System.currentTimeMillis(),
@@ -347,6 +336,38 @@ class QueuePersistenceStore(
             originalOrderIds = originalOrderIds,
             recentTrackIds = recentTrackIds.takeLast(20),
         )
+        write(snapshot)
+    }
+
+    /** Memperbarui lagu dan detik terakhir saja; sumber, acak, dan ulang tetap seperti yang disimpan layar aplikasi. */
+    fun savePlace(queue: List<Track>, currentIndex: Int, positionMs: Long) = synchronized(ioLock) {
+        if (queue.isEmpty()) return@synchronized
+        val saved = load() ?: PersistedQueueSnapshot()
+        val known = saved.items.associateBy { it.id }
+        // Antrean dari tempat lain (misalnya mobil) bukan lanjutan radio atau playlist yang tersimpan.
+        val base = if (queue.all { it.id in known }) saved else PersistedQueueSnapshot(repeatMode = saved.repeatMode)
+        write(
+            base.copy(
+                items = queue.map { known[it.id] ?: it.toPersisted() },
+                currentIndex = currentIndex.coerceIn(queue.indices),
+                positionMs = positionMs.coerceAtLeast(0L),
+                savedAtEpochMs = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    private fun Track.toPersisted(mediaUri: String? = null) = PersistedQueueItem(
+        id = id,
+        title = title,
+        artistName = artistName,
+        albumTitle = albumTitle,
+        durationMs = durationMs,
+        artworkUrl = artworkUrl,
+        sourceType = sourceType.name,
+        mediaUri = mediaUri,
+    )
+
+    private fun write(snapshot: PersistedQueueSnapshot) {
         val encoded = runCatching { json.encodeToString(snapshot) }.getOrNull() ?: return
         synchronized(ioLock) {
             quietly {

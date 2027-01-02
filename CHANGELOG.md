@@ -24,6 +24,7 @@ Hanya perubahan yang terasa oleh pengguna atau penting bagi pengembang. Versi ya
 - Blur di bilah bawah dan mini player tidak lagi hilang setelah Mupa dibuka ulang.
 - Nama album dari radio tidak lagi berisi "&" atau ",".
 - Lagu yang dimulai tanpa internet mendapat sampulnya di notifikasi begitu internet kembali.
+- Putar lewat tombol headset tanpa membuka Mupa: lagu dan detik terakhir selalu diingat, dan EQ, efek, serta kecepatannya sama seperti di aplikasi.
 
 ### Pengembang
 - Gradle 9.9, AGP 9.5, Kotlin 2.5, Compose 1.13, Navigation 2.10, Coil 3.7, dan Media3 1.11.

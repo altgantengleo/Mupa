@@ -101,6 +101,15 @@ class MupaPlaybackService : MediaLibraryService() {
     internal val mainHandler = Handler(Looper.getMainLooper())
     internal val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** Satu per satu, supaya posisi lama tidak menimpa yang baru. */
+    internal val placeDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val placeTicker = object : Runnable {
+        override fun run() {
+            savePlaceWithoutScreen()
+            mainHandler.postDelayed(this, PLACE_SAVE_INTERVAL_MS)
+        }
+    }
+
     // V8.2 Single Recovery Policy & Coordinated Stall Watchdog
     internal val recoveryPolicy = MupaPlaybackRecoveryPolicy()
     internal var recoveryMediaIndex: Int = C.INDEX_UNSET
@@ -381,6 +390,11 @@ class MupaPlaybackService : MediaLibraryService() {
     }
 
     private val serviceRecoveryListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            mainHandler.removeCallbacks(placeTicker)
+            if (isPlaying) mainHandler.postDelayed(placeTicker, PLACE_SAVE_INTERVAL_MS) else savePlaceWithoutScreen()
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             val active = mediaLibrarySession?.player ?: player ?: return
             val currentMediaId = active.currentMediaItem?.mediaId.orEmpty()
@@ -521,6 +535,7 @@ class MupaPlaybackService : MediaLibraryService() {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             refreshFavoriteWithoutScreen(mediaItem)
+            savePlaceWithoutScreen()
             val active = mediaLibrarySession?.player ?: player
             (active as? ExoPlayer)?.let { updateAdaptiveWakeMode(it) }
             updateGlobalPlaybackActive(active)
@@ -839,13 +854,8 @@ class MupaPlaybackService : MediaLibraryService() {
                 }
             },
         )
-        // Muat Kecepatan & Nada Studio persisten sejak milidetik ke-0 agar dek awal & standby selalu sinkron
-        quietly {
-            val audioPrefs = getSharedPreferences("mupa_audio_prefs", Context.MODE_PRIVATE)
-            val savedSpeed = audioPrefs.getFloat("playback_speed", 1.0f).coerceIn(0.50f, 2.0f)
-            val savedPitch = audioPrefs.getFloat("playback_pitch", 1.0f).coerceIn(0.75f, 1.25f)
-            MupaCrossfadeConfig.setUserPlaybackParameters(savedSpeed, savedPitch)
-        }
+        // Layar aplikasi memuat suaranya sendiri, termasuk setelan per lagu.
+        if (MupaMediaSessionBridge.onPlayPauseCommand == null) quietly { mediaCatalog.get().applySavedSound() }
 
         val baseNotificationProvider = DefaultMediaNotificationProvider.Builder(this)
             .setChannelId(NOTIFICATION_CHANNEL_ID)
@@ -1278,6 +1288,7 @@ class MupaPlaybackService : MediaLibraryService() {
         const val ACTION_WIDGET_REPEAT = "com.xeno.mupa.action.WIDGET_REPEAT"
         internal const val SESSION_ACTIVITY_REQUEST_CODE = 1001
         private const val STALL_POLL_INTERVAL_MS = 1_500L
+        private const val PLACE_SAVE_INTERVAL_MS = 10_000L
         private const val PHONE_NOTICE_MS = 12_000L
         private const val SKIP_NOTICE_MS = 8_000L
 

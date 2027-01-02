@@ -38,6 +38,7 @@ class MupaLibraryCallbackTest {
     private val catalog = object : MupaMediaCatalog {
         override suspend fun sections() = listOf(Folder("favorites", "Favorit"))
         override fun prepareOfflineSongs() = Unit
+        override fun applySavedSound() = Unit
         override suspend fun contents(folderId: String) = if (folderId == "favorites") Contents(tracks = songs) else null
         override suspend fun search(query: String) = songs.filter { it.title.endsWith(query) }
         override suspend fun somethingToPlay() = songs.reversed()

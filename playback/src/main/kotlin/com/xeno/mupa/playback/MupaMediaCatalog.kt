@@ -13,6 +13,9 @@ interface MupaMediaCatalog {
     /** Menyiapkan alamat lagu unduhan sebelum antrean diputar tanpa layar aplikasi. */
     fun prepareOfflineSongs()
 
+    /** Memuat EQ, efek, dan kecepatan perangkat audio yang sedang dipakai. */
+    fun applySavedSound()
+
     /** Isi satu folder, atau null bila folder itu tidak ada. */
     suspend fun contents(folderId: String): Contents?
 

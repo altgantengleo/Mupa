@@ -1,5 +1,6 @@
 package com.xeno.mupa.data.car
 
+import android.content.Context
 import android.net.Uri
 import com.xeno.mupa.core.designsystem.theme.MupaAppLanguageState
 import com.xeno.mupa.core.designsystem.theme.mupaText
@@ -15,8 +16,13 @@ import com.xeno.mupa.data.playlists.UserPlaylistStore
 import com.xeno.mupa.playback.MupaMediaCatalog
 import com.xeno.mupa.playback.MupaMediaCatalog.Contents
 import com.xeno.mupa.playback.MupaMediaCatalog.Folder
+import com.xeno.mupa.playback.eq.FiveBandEqualizerProcessor
+import com.xeno.mupa.playback.fx.MupaAudioFxChainProcessor
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
+import com.xeno.mupa.ui.player.MupaAudioDeviceProfileHelper
+import com.xeno.mupa.ui.player.applyDeviceSound
 import dagger.Lazy
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
@@ -25,6 +31,7 @@ import javax.inject.Singleton
 /** Isi Mupa yang tampil di layar mobil: mix, favorit, playlist, dan unduhan. */
 @Singleton
 class MupaCarCatalog @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val mixes: Lazy<DailyMixRepository>,
     private val favorites: Lazy<FavoritesRepository>,
     private val playlists: Lazy<UserPlaylistStore>,
@@ -32,6 +39,8 @@ class MupaCarCatalog @Inject constructor(
     private val localLibrary: Lazy<LocalLibraryRepository>,
     private val preferences: Lazy<PreferencesRepository>,
     private val online: Lazy<MultiProviderCatalogAggregator>,
+    private val equalizer: Lazy<FiveBandEqualizerProcessor>,
+    private val effects: Lazy<MupaAudioFxChainProcessor>,
 ) : MupaMediaCatalog {
 
     /** Hasil terakhir dipakai lagi saat lagu dari daftar itu dipilih, supaya urutannya sama. */
@@ -51,6 +60,11 @@ class MupaCarCatalog @Inject constructor(
 
     override fun prepareOfflineSongs() {
         downloads.get()
+    }
+
+    override fun applySavedSound() {
+        val device = MupaAudioDeviceProfileHelper.detectActiveDevice(context)
+        applyDeviceSound(context, device.profileKey, equalizer.get(), effects.get())
     }
 
     override suspend fun contents(folderId: String): Contents? {

@@ -118,6 +118,23 @@ internal fun MupaPlayerViewModel.refreshSavedAudioProfilesListImpl(activeKey: St
     }
 }
 
+/** Dipakai layar aplikasi dan pemutar yang berjalan tanpa layar, supaya suaranya sama. */
+internal fun applyDeviceSound(
+    context: Context,
+    profileKey: String,
+    equalizer: FiveBandEqualizerProcessor,
+    effects: MupaAudioFxChainProcessor,
+): Pair<MupaAudioDeviceProfileHelper.LoadedDeviceAudioProfile, MupaAudioFxConfig> {
+    val sound = MupaAudioDeviceProfileHelper.loadProfile(context, profileKey)
+    val fx = MupaAudioFxStore.load(context, profileKey)
+    equalizer.setBandGains(sound.gainsDb)
+    equalizer.setSubBassPunchDb(sound.subBassDb)
+    equalizer.setVolumeBoostPercent(sound.volumeBoostPercent)
+    effects.updateConfig(fx)
+    MupaCrossfadeConfig.setUserPlaybackParameters(sound.playbackSpeed, sound.playbackPitch)
+    return sound to fx
+}
+
 internal fun MupaPlayerViewModel.loadAndApplyDeviceAudioProfileImpl(device: MupaAudioDeviceProfileHelper.ResolvedAudioDevice) {
     if (!device.isGenericTransientName) {
         MupaAudioDeviceProfileHelper.migrateLegacyBluetoothIfNeeded(appContext, device)
@@ -125,14 +142,8 @@ internal fun MupaPlayerViewModel.loadAndApplyDeviceAudioProfileImpl(device: Mupa
     activeDeviceProfileKey = device.profileKey
     activeDeviceProfileKind = device.kind
     quietly {
-        val loaded = MupaAudioDeviceProfileHelper.loadProfile(appContext, device.profileKey)
-        val loadedFx = com.xeno.mupa.data.audio.MupaAudioFxStore.load(appContext, device.profileKey)
+        val (loaded, loadedFx) = applyDeviceSound(appContext, device.profileKey, equalizerProcessor, audioFxChainProcessor)
         val savedList = savedAudioProfileOptions(appContext)
-        equalizerProcessor.setBandGains(loaded.gainsDb)
-        equalizerProcessor.setSubBassPunchDb(loaded.subBassDb)
-        equalizerProcessor.setVolumeBoostPercent(loaded.volumeBoostPercent)
-        audioFxChainProcessor.updateConfig(loadedFx)
-        MupaCrossfadeConfig.setUserPlaybackParameters(loaded.playbackSpeed, loaded.playbackPitch)
         com.xeno.mupa.playback.MupaAudioEnergyBridge.markPlaybackSegmentBoundary()
         _uiState.update {
             it.copy(

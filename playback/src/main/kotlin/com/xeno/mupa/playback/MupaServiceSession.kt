@@ -60,6 +60,16 @@ internal fun MupaPlaybackService.publishFavoriteIfCurrent(mediaId: String, isFav
     }
 }
 
+/** Tanpa layar aplikasi, layanan sendiri yang mengingat lagu dan detik terakhir. */
+internal fun MupaPlaybackService.savePlaceWithoutScreen() {
+    if (MupaMediaSessionBridge.onPlayPauseCommand != null) return
+    val p = mediaLibrarySession?.player ?: player ?: return
+    val queue = (0 until p.mediaItemCount).map { p.getMediaItemAt(it).toTrack() }
+    val index = p.currentMediaItemIndex
+    val positionMs = p.currentPosition
+    serviceScope.launch(placeDispatcher) { queueStore.get().savePlace(queue, index, positionMs) }
+}
+
 /** Tanpa layar aplikasi, menyalakan acak mengocok lagu yang belum diputar. */
 internal fun MupaPlaybackService.toggleShuffleFromSession() {
     val p = mediaLibrarySession?.player ?: player
