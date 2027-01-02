@@ -44,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import com.xeno.mupa.core.designsystem.component.MupaFoldingPage
+import com.xeno.mupa.core.designsystem.component.MupaTextField
 import com.xeno.mupa.core.designsystem.theme.LocalMupaStrings
 import com.xeno.mupa.core.model.MupaEngineStatus
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
@@ -86,7 +87,6 @@ import com.xeno.mupa.core.model.MupaThemePreset
 import com.xeno.mupa.core.model.SearchRegion
 import com.xeno.mupa.core.model.TopSheetStyle
 import com.xeno.mupa.core.model.UserPreferences
-import java.util.Locale
 
 
 /**
@@ -180,10 +180,6 @@ fun SettingsScreen(
     onOpenAttribution: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val audioCacheMbText = remember(audioCacheBytes) {
-        val mb = audioCacheBytes.toDouble() / (1024.0 * 1024.0)
-        String.format(Locale.US, "%.1f MB terpakai", mb)
-    }
     var boltTapCount by remember { mutableIntStateOf(0) }
     var lastBoltTapMs by remember { mutableStateOf(0L) }
     var showSecretCodeDialog by remember { mutableStateOf(false) }
@@ -209,7 +205,7 @@ fun SettingsScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = {
                 Text(
-                    text = mupaTr("Integrasi ListenBrainz", "ListenBrainz Integration", "ListenBrainz 集成"),
+                    text = "ListenBrainz",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 )
             },
@@ -217,26 +213,27 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = if (isLbConnected) {
-                            "Terhubung sebagai @${preferences.listenBrainzUsername}. Scrobble otomatis & rak Weekly Exploration aktif di Beranda."
+                            mupaTr(
+                                "Terhubung sebagai @${preferences.listenBrainzUsername}. Rekomendasi tiap minggu tampil di Beranda.",
+                                "Connected as @${preferences.listenBrainzUsername}. Weekly picks show on Home.",
+                                "已连接 @${preferences.listenBrainzUsername}。每周推荐显示在首页。",
+                            )
                         } else {
-                            "Tempel User Token dari listenbrainz.org/settings untuk scrobble otomatis & rak Weekly Exploration di Beranda. Tanpa token, Mupa tetap memakai ListenBrainz Open Graph secara gratis."
+                            mupaTr(
+                                "Buka listenbrainz.org/settings, salin User Token, lalu tempel di sini.",
+                                "Open listenbrainz.org/settings, copy the User Token and paste it here.",
+                                "打开 listenbrainz.org/settings，复制 User Token 并粘贴到此处。",
+                            )
                         },
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OutlinedTextField(
-                        value = listenBrainzTokenInput,
-                        onValueChange = { listenBrainzTokenInput = it },
-                        singleLine = true,
-                        label = { Text("User Token ListenBrainz") },
-                        placeholder = { Text("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    MupaTextField(value = listenBrainzTokenInput, onValueChange = { listenBrainzTokenInput = it }, placeholder = "User Token")
                 }
             },
             confirmButton = {
                 MupaTextButton(
-                    text = mupaTr("Verifikasi & Simpan", "Verify & Save", "验证并保存"),
+                    text = mupaTr("Simpan", "Save", "保存"),
                     accent = true,
                     onClick = {
                         onConnectListenBrainzToken(listenBrainzTokenInput)
@@ -435,7 +432,7 @@ fun SettingsScreen(
                             "EQ · Reverb · Crossfade $crossfadeLabel"
                         }
                         SettingsCategory.HAPTIC -> if (preferences.hapticEnabled) {
-                            "${mupaText("Aktif", "On", "开启")} · ${preferences.hapticIntensity.label}"
+                            "${mupaText("Aktif", "On", "开启")} · ${hapticName(preferences.hapticIntensity)}"
                         } else {
                             mupaText("Nonaktif", "Off", "关闭")
                         }
@@ -571,11 +568,9 @@ fun SettingsScreen(
                     )
                 }
 
-                if (currentCategory == SettingsCategory.APPEARANCE) {
-                    settingsAppearanceItems(
+                when (currentCategory) {
+                    SettingsCategory.APPEARANCE -> appearanceItems(
                         preferences = preferences,
-                        themePrimary = themePrimary,
-                        themePrimaryTint = themePrimaryTint,
                         onGlassStyleChange = onGlassStyleChange,
                         onCrystalGlassTuningChange = onCrystalGlassTuningChange,
                         onThemePresetChange = onThemePresetChange,
@@ -589,43 +584,30 @@ fun SettingsScreen(
                         onPerformanceModeChange = onPerformanceModeChange,
                         onSplashScreenEnabledChange = onSplashScreenEnabledChange,
                     )
+                    SettingsCategory.PLAYBACK_TRANSITION -> playbackItems(
+                        preferences = preferences,
+                        onCrossfadeSecondsChange = onCrossfadeSecondsChange,
+                        onSuperCrossfadeEnabledChange = onSuperCrossfadeEnabledChange,
+                        onPlayerSwipeSensitivityChange = onPlayerSwipeSensitivityChange,
+                    )
+                    SettingsCategory.HAPTIC -> hapticItems(preferences, onHapticEnabledChange, onHapticIntensityChange)
+                    SettingsCategory.LIBRARY -> libraryItems(
+                        preferences = preferences,
+                        connectedFoldersCount = connectedFoldersCount,
+                        onOpenSearchRegionSheet = { showSearchRegionSheet = true },
+                        onOpenSpotifyConnect = { showSpotifyConnect = true },
+                        onOpenListenBrainzDialog = {
+                            listenBrainzTokenInput = preferences.listenBrainzToken
+                            showListenBrainzDialog = true
+                        },
+                        onStripArtistNameChange = onStripArtistNameChange,
+                        onListenBrainzScrobbleChange = onListenBrainzScrobbleChange,
+                        onImportLocalFolder = onImportLocalFolder,
+                        onRescanLocalFolders = onRescanLocalFolders,
+                    )
+                    SettingsCategory.ABOUT -> aboutItems(engine, onShowEngine = { engineActions.setHidden(false) }, onOpenAttribution = onOpenAttribution)
+                    else -> Unit
                 }
-
-                settingsPlaybackAndHapticItems(
-                    currentCategory = currentCategory,
-                    preferences = preferences,
-                    audioCacheMbText = audioCacheMbText,
-                    themePrimary = themePrimary,
-                    themePrimaryTint = themePrimaryTint,
-                    onOpenEqualizer = onOpenEqualizer,
-                    onCrossfadeSecondsChange = onCrossfadeSecondsChange,
-                    onSuperCrossfadeEnabledChange = onSuperCrossfadeEnabledChange,
-                    onHapticEnabledChange = onHapticEnabledChange,
-                    onHapticIntensityChange = onHapticIntensityChange,
-                    onPlayerSwipeSensitivityChange = onPlayerSwipeSensitivityChange,
-                    onClearAudioCache = onClearAudioCache,
-                )
-
-                settingsLibraryDataAboutItems(
-                    currentCategory = currentCategory,
-                    preferences = preferences,
-                    engine = engine,
-                    connectedFoldersCount = connectedFoldersCount,
-                    themePrimary = themePrimary,
-                    themePrimaryTint = themePrimaryTint,
-                    onOpenSearchRegionSheet = { showSearchRegionSheet = true },
-                    onOpenSpotifyConnect = { showSpotifyConnect = true },
-                    onOpenListenBrainzDialog = {
-                        listenBrainzTokenInput = preferences.listenBrainzToken
-                        showListenBrainzDialog = true
-                    },
-                    onStripArtistNameChange = onStripArtistNameChange,
-                    onListenBrainzScrobbleChange = onListenBrainzScrobbleChange,
-                    onShowEngine = { engineActions.setHidden(false) },
-                    onImportLocalFolder = onImportLocalFolder,
-                    onRescanLocalFolders = onRescanLocalFolders,
-                    onOpenAttribution = onOpenAttribution,
-                )
             }
             with(MupaFoldingPage) { Edges(list) }
             MupaFoldingPage.Header(MupaSpacing.ScreenHorizontal, navigation = { Spacer(Modifier.size(40.dp)) }) {

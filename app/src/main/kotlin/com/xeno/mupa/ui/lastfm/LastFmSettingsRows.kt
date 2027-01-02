@@ -2,12 +2,8 @@ package com.xeno.mupa.ui.lastfm
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -17,23 +13,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.xeno.mupa.core.designsystem.component.MupaSettingRow
 import com.xeno.mupa.core.designsystem.component.MupaTextButton
-import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.mupaText
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.data.lastfm.LastFmException
 import com.xeno.mupa.data.lastfm.LastFmScrobbler
-import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
-import com.xeno.mupa.ui.screens.SettingsActionRow
+import com.xeno.mupa.ui.screens.settings.LabChevron
+import com.xeno.mupa.ui.screens.settings.LabRow
+import com.xeno.mupa.ui.screens.settings.LabSwitchRow
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -48,7 +40,7 @@ internal interface LastFmAccess {
 
 /** Baris Last.fm di Pengaturan. Tidak tampil bila aplikasi dibangun tanpa kunci Last.fm. */
 @Composable
-internal fun LastFmSettingsRows(themePrimary: Color, themePrimaryTint: Color) {
+internal fun LastFmSettingsRows() {
     if (!LastFmScrobbler.isAvailable) return
     val context = LocalContext.current
     val scrobbler = remember(context) {
@@ -79,43 +71,25 @@ internal fun LastFmSettingsRows(themePrimary: Color, themePrimaryTint: Color) {
         onPauseOrDispose { }
     }
 
-    MupaHairlineDivider(startIndent = 16.dp)
-    SettingsActionRow(
-        icon = Icons.Rounded.GraphicEq,
-        title = "Last.fm",
-        subtitle = when {
+    LabRow(
+        "Last.fm",
+        when {
             state.isConnected -> mupaTr("Terhubung sebagai @${state.username}", "Connected as @${state.username}", "已连接 @${state.username}")
             state.isWaitingForApproval -> mupaTr("Menunggu izin di Last.fm", "Waiting for approval on Last.fm", "等待在 Last.fm 上授权")
-            else -> mupaTr("Catat lagu yang kamu dengar ke Last.fm", "Scrobble what you listen to on Last.fm", "将听歌记录同步到 Last.fm")
+            else -> mupaTr(id = "Catat lagu yang kamu dengar", en = "Log what you listen to", zh = "记录所听歌曲")
         },
         onClick = {
             problem = null
             isDialogOpen = true
         },
-        trailing = {
-            val tint = if (state.isConnected) Color(0xFF34D399) else themePrimary
-            Text(
-                text = if (state.isConnected) mupaTr("Aktif", "Active", "已启用") else mupaTr("Hubungkan", "Connect", "连接"),
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                color = tint,
-                modifier = Modifier
-                    .clip(MupaRadii.Pill)
-                    .background(if (state.isConnected) tint.copy(alpha = 0.14f) else themePrimaryTint)
-                    .padding(horizontal = 11.dp, vertical = 5.dp),
-            )
-        },
+        trailing = { LabChevron() },
     )
     if (state.isConnected) {
-        MupaHairlineDivider(startIndent = 16.dp)
-        MupaSettingRow(
-            title = mupaTr("Scrobble Otomatis ke Last.fm", "Auto-Scrobble to Last.fm", "自动同步到 Last.fm"),
-            subtitle = mupaTr(
-                "Lagu yang didengar tanpa internet dikirim belakangan",
-                "Songs played offline are sent later",
-                "离线播放的歌曲会稍后发送",
-            ),
-            checked = state.scrobbleEnabled,
-            onCheckedChange = scrobbler::setScrobbleEnabled,
+        LabSwitchRow(
+            mupaTr(id = "Kirim ke Last.fm", en = "Send to Last.fm", zh = "发送到 Last.fm"),
+            mupaTr("Lagu yang didengar tanpa internet dikirim belakangan", "Songs played offline are sent later", "离线播放的歌曲会稍后发送"),
+            state.scrobbleEnabled,
+            scrobbler::setScrobbleEnabled,
         )
     }
 

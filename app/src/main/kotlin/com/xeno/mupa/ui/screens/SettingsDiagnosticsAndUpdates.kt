@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -26,6 +25,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -35,6 +35,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
+import com.xeno.mupa.core.designsystem.component.MupaSegments
+import com.xeno.mupa.data.update.MupaGitHubUpdater
+import com.xeno.mupa.data.update.MupaUpdateChannel
+import com.xeno.mupa.data.update.MupaUpdateCheckResult
+import com.xeno.mupa.ui.screens.settings.LabCard
+import com.xeno.mupa.ui.screens.settings.LabRow
+import com.xeno.mupa.ui.update.rememberMupaApkUpdateState
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,253 +63,90 @@ import com.xeno.mupa.core.designsystem.theme.MupaRadii
 import com.xeno.mupa.core.designsystem.theme.MupaSpacing
 
 @Composable
-internal fun MupaGitHubUpdateBlock(
-    themePrimary: Color,
-    themePrimaryTint: Color,
-) {
+internal fun AppUpdateCard() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var selectedChannel by remember { mutableStateOf(com.xeno.mupa.data.update.MupaGitHubUpdater.getChannel(context)) }
+    var channel by remember { mutableStateOf(MupaGitHubUpdater.getChannel(context)) }
     var isChecking by remember { mutableStateOf(false) }
-    var checkResult by remember { mutableStateOf<com.xeno.mupa.data.update.MupaUpdateCheckResult?>(null) }
-    val update = com.xeno.mupa.ui.update.rememberMupaApkUpdateState()
+    var result by remember { mutableStateOf<MupaUpdateCheckResult?>(null) }
+    val update = rememberMupaApkUpdateState()
 
-    fun triggerCheck(channelOverride: com.xeno.mupa.data.update.MupaUpdateChannel = selectedChannel) {
+    fun check() {
         if (isChecking || update.isDownloading) return
         isChecking = true
         scope.launch {
-            checkResult = com.xeno.mupa.data.update.MupaGitHubUpdater.checkLatestRelease(
-                channel = channelOverride,
-                forceNetwork = true,
-            )
-            isChecking = false
+            try {
+                result = MupaGitHubUpdater.checkLatestRelease(channel = channel, forceNetwork = true)
+            } finally {
+                isChecking = false
+            }
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                modifier = Modifier.weight(1f).padding(end = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(themePrimaryTint),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (isChecking) {
-                        androidx.compose.material3.CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = themePrimary,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.CloudSync,
-                            contentDescription = mupaTr("Pembaruan GitHub", "GitHub Updates", "GitHub 更新"),
-                            tint = themePrimary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
+    LabCard {
+        LabRow(
+            mupaTr(id = "Versi baru", en = "New version", zh = "新版本"),
+            if (isChecking) {
+                mupaTr(id = "Memeriksa di GitHub…", en = "Checking on GitHub…", zh = "正在 GitHub 上检查…")
+            } else {
+                when (val it = result) {
+                    null -> mupaTr(id = "Diambil dari halaman rilis di GitHub", en = "Comes from the releases page on GitHub", zh = "来自 GitHub 发布页")
+                    is MupaUpdateCheckResult.UpToDate -> mupaTr(id = "Mupa ${it.currentVersion} sudah paling baru", en = "Mupa ${it.currentVersion} is the latest", zh = "Mupa ${it.currentVersion} 已是最新版本")
+                    is MupaUpdateCheckResult.UpdateAvailable -> mupaTr(id = "${it.release.tagName} sudah tersedia", en = "${it.release.tagName} is available", zh = "${it.release.tagName} 可用")
+                    is MupaUpdateCheckResult.Error -> mupaTr(id = "Belum berhasil: ${it.message}", en = "That did not work: ${it.message}", zh = "未成功：${it.message}")
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = mupaTr("Pembaruan GitHub", "GitHub Updates", "GitHub 更新"),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    val subtitle = when (val res = checkResult) {
-                        null -> mupaTr(
-                            "${com.xeno.mupa.data.update.MupaGitHubUpdater.REPO_OWNER}/${com.xeno.mupa.data.update.MupaGitHubUpdater.REPO_NAME} · Cek rilis APK langsung",
-                            "${com.xeno.mupa.data.update.MupaGitHubUpdater.REPO_OWNER}/${com.xeno.mupa.data.update.MupaGitHubUpdater.REPO_NAME} · Check APK releases directly",
-                            "${com.xeno.mupa.data.update.MupaGitHubUpdater.REPO_OWNER}/${com.xeno.mupa.data.update.MupaGitHubUpdater.REPO_NAME} · 直接检查 APK 更新",
-                        )
-                        is com.xeno.mupa.data.update.MupaUpdateCheckResult.UpToDate -> {
-                            val tagSuffix = res.latestTag?.let { " (GitHub: $it)" }.orEmpty()
-                            mupaTr(
-                                "Mupa v${res.currentVersion} sudah paling baru$tagSuffix",
-                                "Mupa v${res.currentVersion} is up to date$tagSuffix",
-                                "Mupa v${res.currentVersion} 已是最新版本$tagSuffix",
-                            )
-                        }
-                        is com.xeno.mupa.data.update.MupaUpdateCheckResult.UpdateAvailable ->
-                            mupaTr(
-                                "${res.release.tagName} tersedia · Siap diunduh",
-                                "${res.release.tagName} available · Ready to download",
-                                "${res.release.tagName} 可用 · 可立即下载",
-                            )
-                        is com.xeno.mupa.data.update.MupaUpdateCheckResult.Error ->
-                            mupaTr(
-                                "Gagal memeriksa: ${res.message}",
-                                "Check failed: ${res.message}",
-                                "检查失败：${res.message}",
-                            )
-                    }
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (checkResult is com.xeno.mupa.data.update.MupaUpdateCheckResult.UpdateAvailable) {
-                            themePrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 2,
-                    )
+            },
+            onClick = null,
+            trailing = { MupaTextButton(text = mupaTr("Cek", "Check", "检查"), accent = true, onClick = ::check) },
+        )
+        val channels = MupaUpdateChannel.entries
+        MupaSegments(
+            channels.map { if (it == MupaUpdateChannel.RELEASE) mupaTr("Stabil", "Stable", "稳定版") else "Beta" },
+            channels.indexOf(channel),
+            onSelect = {
+                if (!isChecking && !update.isDownloading) {
+                    channel = channels[it]
+                    MupaGitHubUpdater.setChannel(context, channel)
+                    check()
                 }
-            }
-            Box(
-                modifier = Modifier
-                    .clip(MupaRadii.Pill)
-                    .background(themePrimaryTint)
-                    .clickable(enabled = !isChecking && !update.isDownloading) { triggerCheck() }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = if (isChecking) mupaTr("Mengecek...", "Checking...", "检查中...") else mupaTr("Cek", "Check", "检查"),
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = themePrimary,
-                )
-            }
-        }
-
-        // Pemilih kanal rilis: Stabil (update.json CDN) vs Beta (Prerelease GitHub)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            com.xeno.mupa.data.update.MupaUpdateChannel.entries.forEach { channel ->
-                val isSelected = channel == selectedChannel
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(MupaRadii.Pill)
-                        .background(
-                            if (isSelected) themePrimaryTint
-                            else mupaAppleTonalFill(),
-                        )
-                        .clickable(enabled = !isChecking && !update.isDownloading) {
-                            selectedChannel = channel
-                            com.xeno.mupa.data.update.MupaGitHubUpdater.setChannel(context, channel)
-                            triggerCheck(channel)
-                        }
-                        .padding(vertical = 7.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
+            },
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+        )
+        (result as? MupaUpdateCheckResult.UpdateAvailable)?.release?.let { release ->
+            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(release.title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.onSurface)
+                if (release.body.isNotBlank()) {
                     Text(
-                        text = when (channel) {
-                            com.xeno.mupa.data.update.MupaUpdateChannel.RELEASE -> mupaTr("Stabil", "Stable", "稳定版")
-                            com.xeno.mupa.data.update.MupaUpdateChannel.BETA -> "Beta"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                        ),
-                        color = if (isSelected) themePrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
-
-        val available = checkResult as? com.xeno.mupa.data.update.MupaUpdateCheckResult.UpdateAvailable
-        if (available != null) {
-            val rel = available.release
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(MupaRadii.Card)
-                    .background(mupaAppleTonalFill(strong = true))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = rel.title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                if (rel.body.isNotBlank()) {
-                    Text(
-                        text = rel.body.lines().take(5).joinToString("\n"),
-                        style = MaterialTheme.typography.bodySmall,
+                        release.body.lines().take(5).joinToString("\n"),
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 5,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (update.isDownloading) {
-                    androidx.compose.material3.LinearProgressIndicator(
+                    LinearProgressIndicator(
                         progress = { update.progress.coerceIn(0f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.dp)
-                            .clip(MupaRadii.Pill),
-                        color = themePrimary,
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(MupaRadii.Pill),
+                        color = MaterialTheme.colorScheme.primary,
                         trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
                     )
                 }
-                update.statusText?.let { msg ->
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (rel.apkDownloadUrl != null) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(MupaRadii.Pill)
-                                .background(themePrimary)
-                                .clickable(enabled = !update.isDownloading) {
-                                    update.downloadOrInstall(rel)
-                                }
-                                .padding(vertical = 9.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = when {
-                                    update.isDownloading -> mupaTr("Mengunduh...", "Downloading...", "下载中...")
-                                    update.isReadyToInstall -> mupaTr("Pasang APK", "Install APK", "安装 APK")
-                                    else -> mupaTr("Unduh & Pasang", "Download & Install", "下载并安装")
-                                },
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.Black,
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(MupaRadii.Pill)
-                            .background(mupaAppleTonalFill(strong = true))
-                            .clickable {
-                                com.xeno.mupa.data.update.MupaGitHubUpdater.openReleasesPage(context, rel.htmlUrl)
-                            }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "GitHub",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
+                update.statusText?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (release.apkDownloadUrl != null) {
+                        MupaPrimaryButton(
+                            text = when {
+                                update.isDownloading -> mupaTr("Mengunduh…", "Downloading…", "下载中…")
+                                update.isReadyToInstall -> mupaTr("Pasang", "Install", "安装")
+                                else -> mupaTr("Unduh & Pasang", "Download & Install", "下载并安装")
+                            },
+                            onClick = { update.downloadOrInstall(release) },
+                            modifier = Modifier.weight(1f),
+                            enabled = !update.isDownloading,
                         )
                     }
+                    MupaSecondaryButton(text = "GitHub", onClick = { MupaGitHubUpdater.openReleasesPage(context, release.htmlUrl) })
                 }
             }
         }

@@ -20,9 +20,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
@@ -50,6 +54,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.xeno.mupa.core.designsystem.component.MupaSegments
+import com.xeno.mupa.core.designsystem.component.MupaSwitch
 import com.xeno.mupa.core.designsystem.component.mupaAllowsLiquidMotion
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
 import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
@@ -79,11 +85,11 @@ internal fun LabCard(modifier: Modifier = Modifier, content: @Composable ColumnS
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(mupaAppleTonalFill()), content = content)
 }
 
-/** Judul, satu baris keterangan, dan sesuatu di kanan. [onClick] kosong berarti hanya isi kanannya yang bisa diketuk. */
+/** Judul, keterangan, dan sesuatu di kanan. [onClick] kosong berarti hanya isi kanannya yang bisa diketuk. */
 @Composable
 internal fun LabRow(
     title: String,
-    detail: String,
+    detail: String?,
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null,
@@ -99,11 +105,56 @@ internal fun LabRow(
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.onSurface)
-            Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!detail.isNullOrBlank()) Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         trailing?.invoke()
     }
 }
+
+/** [LabRow] dengan sakelar. Seluruh barisnya satu sakelar, jadi pembaca layar tidak berhenti dua kali. */
+@Composable
+internal fun LabSwitchRow(title: String, detail: String?, isOn: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    val haptics = LocalMupaHaptics.current
+    LabRow(
+        title,
+        detail,
+        onClick = null,
+        modifier = modifier.toggleable(isOn, role = Role.Switch) {
+            haptics.click()
+            onChange(it)
+        },
+        trailing = { MupaSwitch(isOn) },
+    )
+}
+
+/** Judul, keterangan pilihan yang sedang dipakai, lalu pilihannya. */
+@Composable
+internal fun LabChoice(
+    title: String,
+    detail: String?,
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.onSurface)
+        if (!detail.isNullOrBlank()) Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        MupaSegments(options, selectedIndex, onSelect, Modifier.padding(top = 10.dp))
+    }
+}
+
+/** Judul bagian di atas kartunya, sama di semua halaman Pengaturan. */
+@Composable
+internal fun LabSection(title: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LabHeading(title)
+        content()
+    }
+}
+
+@Composable
+internal fun LabChevron() = Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
 internal fun LabHeading(text: String, modifier: Modifier = Modifier, action: String? = null, onAction: () -> Unit = {}) {

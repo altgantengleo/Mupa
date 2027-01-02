@@ -1,5 +1,6 @@
 package com.xeno.mupa.performance
 
+import com.xeno.mupa.core.designsystem.theme.mupaText
 import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.streaming.aggregator.ProviderRegistry
 import com.xeno.mupa.streaming.api.AudioQualityPreference
@@ -66,7 +67,7 @@ object MupaNetworkDiagnosticsRunner {
     }
 
     suspend fun resetAndDiagnose(): String = withContext(Dispatchers.IO) {
-        val client = okHttpClient ?: return@withContext "Mesin jaringan belum siap"
+        val client = okHttpClient ?: return@withContext mupaText("Belum siap, coba sebentar lagi", "Not ready yet, try again in a moment", "尚未就绪，请稍后再试")
 
         // 1. Segarkan total seluruh state jaringan (soket, URL stream, circuit breaker)
         quietly { client.connectionPool.evictAll() }
@@ -79,11 +80,11 @@ object MupaNetworkDiagnosticsRunner {
         val dnsOk = runCatching { MupaIpv4PreferredDns.lookup("www.youtube.com").isNotEmpty() }.getOrDefault(false)
         val dnsMs = ((System.nanoTime() - tDns) / 1_000_000L).coerceAtLeast(1L)
         if (!dnsOk) {
-            return@withContext "DNS gagal (${dnsMs} ms) — periksa koneksi internet"
+            return@withContext mupaText("Tidak ada internet, atau DNS-nya tidak menjawab", "No internet, or the DNS is not answering", "无网络，或 DNS 无响应")
         }
 
         // 3. Ukur resolusi InnerTube + kecepatan nyata 512 KB Range chunk HTTP/1.1
-        val itProvider = innerTubeProvider ?: return@withContext "Jaringan disegarkan · DNS ${dnsMs} ms"
+        val itProvider = innerTubeProvider ?: return@withContext mupaText("Sudah disambung ulang", "Reconnected", "已重新连接")
         val tRes = System.nanoTime()
         val stream = itProvider.resolveAudio(
             StreamLookupRequest(
@@ -96,7 +97,11 @@ object MupaNetworkDiagnosticsRunner {
         ).getOrNull()
         val resMs = ((System.nanoTime() - tRes) / 1_000_000L).coerceAtLeast(1L)
         if (stream == null) {
-            return@withContext "DNS ${dnsMs} ms · InnerTube gagal (${resMs} ms) — coba ulangi"
+            return@withContext mupaText(
+                "Internet ada, tapi YouTube belum memberi lagunya. Coba lagi sebentar lagi. (DNS $dnsMs ms, pencarian $resMs ms)",
+                "You are online, but YouTube did not give the song. Try again in a moment. (DNS $dnsMs ms, lookup $resMs ms)",
+                "网络正常，但 YouTube 未返回歌曲，请稍后再试。（DNS $dnsMs ms，查找 $resMs ms）",
+            )
         }
 
         val chunkClient = client.newBuilder()
@@ -120,12 +125,18 @@ object MupaNetworkDiagnosticsRunner {
         val chunkSec = ((System.nanoTime() - tChunk) / 1_000_000_000.0).coerceAtLeast(0.01)
 
         if (downloadedBytes <= 0L) {
-            return@withContext "DNS ${dnsMs} ms · Resolve ${resMs} ms · CDN error ($downloadedBytes)"
+            return@withContext mupaText(
+                "Lagunya ketemu, tapi unduhannya gagal. (DNS $dnsMs ms, pencarian $resMs ms, kode ${-downloadedBytes})",
+                "The song was found, but the download failed. (DNS $dnsMs ms, lookup $resMs ms, code ${-downloadedBytes})",
+                "找到歌曲，但下载失败。（DNS $dnsMs ms，查找 $resMs ms，代码 ${-downloadedBytes}）",
+            )
         }
         val mbps = (downloadedBytes.toDouble() / (1024.0 * 1024.0)) / chunkSec
-        val speedText = String.format(Locale.US, "%.1f MB/s", mbps)
-        val regionCode = com.xeno.mupa.core.model.MupaSearchRegionConfig.activeRegion.code
         val transport = com.xeno.mupa.playback.MupaMediaSessionBridge.streamingTransportLabel
-        "[$regionCode · $transport] DNS ${dnsMs}ms · API ${resMs}ms · CDN $speedText"
+        mupaText(
+            "Lagu ketemu dalam $resMs ms, diunduh ${String.format(Locale.GERMANY, "%.1f", mbps)} MB per detik (DNS $dnsMs ms, $transport)",
+            "Song found in $resMs ms, downloaded at ${String.format(Locale.US, "%.1f", mbps)} MB a second (DNS $dnsMs ms, $transport)",
+            "$resMs ms 找到歌曲，下载速度每秒 ${String.format(Locale.US, "%.1f", mbps)} MB（DNS $dnsMs ms，$transport）",
+        )
     }
 }

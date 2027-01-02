@@ -7,15 +7,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,12 +21,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
@@ -64,9 +60,11 @@ import com.xeno.mupa.data.stats.DataUsageRange
 import com.xeno.mupa.data.stats.DataUsageViewSnapshot
 import com.xeno.mupa.data.stats.MupaDataUsageTracker
 import com.xeno.mupa.performance.FlagshipHyperEngine
+import com.xeno.mupa.performance.MupaNetworkDiagnosticsRunner
 import com.xeno.mupa.playback.MupaAudioCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -86,52 +84,44 @@ internal fun LazyListScope.dataItems(
     extraLyrics: @Composable () -> Unit,
 ) {
     item(key = "data_usage") {
-        Section(mupaTr(id = "Pemakaian data", en = "Data usage", zh = "流量使用")) { UsageCard() }
+        LabSection(mupaTr(id = "Pemakaian data", en = "Data usage", zh = "流量使用")) { UsageCard() }
     }
     item(key = "data_saver") {
-        Section(mupaTr(id = "Hemat Kuota", en = "Data Saver", zh = "省流模式")) { SaverCard(engine, onDataSaverChange) }
+        LabSection(mupaTr(id = "Hemat Kuota", en = "Data Saver", zh = "省流模式")) { SaverCard(engine, onDataSaverChange) }
     }
     item(key = "data_offline") {
-        Section(mupaTr(id = "Tanpa internet", en = "Without internet", zh = "离线时")) { OfflineCard(engine) }
+        LabSection(mupaTr(id = "Tanpa internet", en = "Without internet", zh = "离线时")) { OfflineCard(engine) }
+    }
+    item(key = "data_network") {
+        LabSection(mupaTr(id = "Sambungan", en = "Connection", zh = "网络连接")) { LabCard { NetworkTestRow() } }
     }
     item(key = "data_backup") {
-        Section(mupaTr(id = "Cadangan", en = "Backup", zh = "备份")) {
+        LabSection(mupaTr(id = "Cadangan", en = "Backup", zh = "备份")) {
             LabCard {
                 LabRow(
                     mupaTr(id = "Buat cadangan", en = "Make a backup", zh = "创建备份"),
                     mupaTr(id = "Favorit, playlist, dan pengaturan jadi satu berkas", en = "Favorites, playlists and settings in one file", zh = "收藏、歌单和设置合成一个文件"),
                     onExportBackup,
-                    trailing = { Chevron() },
+                    trailing = { LabChevron() },
                 )
                 LabRow(
                     mupaTr(id = "Pulihkan cadangan", en = "Restore a backup", zh = "恢复备份"),
                     mupaTr(id = "Pilih berkas cadangan dari HP", en = "Pick a backup file from this phone", zh = "从手机中选择备份文件"),
                     onImportBackup,
-                    trailing = { Chevron() },
+                    trailing = { LabChevron() },
                 )
             }
         }
     }
     item(key = "data_space") {
-        Section(mupaTr(id = "Ruang di HP", en = "Space on this phone", zh = "手机空间")) {
+        LabSection(mupaTr(id = "Ruang di HP", en = "Space on this phone", zh = "手机空间")) {
             SpaceCard(engine, message, coverRepair, onClearSongs, onClearPictures, onRepairCovers)
         }
     }
     item(key = "data_lyrics") {
-        Section(mupaTr(id = "Sumber lirik tambahan", en = "Extra lyric sources", zh = "更多歌词来源")) { LabPanel { extraLyrics() } }
+        LabSection(mupaTr(id = "Sumber lirik tambahan", en = "Extra lyric sources", zh = "更多歌词来源")) { LabPanel { extraLyrics() } }
     }
 }
-
-@Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        LabHeading(title)
-        content()
-    }
-}
-
-@Composable
-private fun Chevron() = Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
 
 // --- Pemakaian data ---
 
@@ -423,6 +413,34 @@ private fun OfflineCard(engine: MupaEngineStatus) {
 // --- Ruang di HP ---
 
 @Composable
+private fun NetworkTestRow() {
+    val scope = rememberCoroutineScope()
+    var result by remember { mutableStateOf<String?>(null) }
+    var isRunning by remember { mutableStateOf(false) }
+    fun test() {
+        if (isRunning) return
+        isRunning = true
+        scope.launch {
+            try {
+                result = MupaNetworkDiagnosticsRunner.resetAndDiagnose()
+            } finally {
+                isRunning = false
+            }
+        }
+    }
+    LabRow(
+        mupaTr(id = "Uji jaringan", en = "Test the network", zh = "测试网络"),
+        if (isRunning) {
+            mupaTr(id = "Menyambung ulang dan mengukur…", en = "Reconnecting and measuring…", zh = "正在重新连接并测速…")
+        } else {
+            result ?: mupaTr(id = "Sambungkan ulang dan ukur kecepatannya, sekitar 0,5 MB", en = "Reconnect and measure the speed, about 0.5 MB", zh = "重新连接并测速，约 0.5 MB")
+        },
+        onClick = ::test,
+        trailing = { MupaTextButton(text = mupaTr("Uji", "Test", "测试"), accent = true, onClick = ::test) },
+    )
+}
+
+@Composable
 private fun SpaceCard(
     engine: MupaEngineStatus,
     message: String?,
@@ -469,7 +487,7 @@ private fun SpaceCard(
                 mupaTr(id = "Di playlist, Favorit, dan riwayat putar", en = "In playlists, Favorites and play history", zh = "歌单、收藏与播放历史中")
             },
             onClick = { if (!isRepairing) onRepairCovers() },
-            trailing = { Chevron() },
+            trailing = { LabChevron() },
         )
     }
 }

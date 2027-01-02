@@ -12,7 +12,6 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
@@ -101,7 +100,7 @@ class DataPageTest {
         }
     }
 
-    private fun switchOf(title: String) = rule.onNode(isToggleable() and hasAnySibling(hasText(title)), useUnmergedTree = true)
+    private fun switchOf(title: String) = rule.onNode(isToggleable() and hasText(title))
 
     @Test
     fun `status Hemat Kuota menyebut penyebabnya`() {

@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.xeno.mupa.R
+import com.xeno.mupa.core.designsystem.theme.mupaText
 import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.playback.MupaPlaybackService
 
@@ -113,11 +114,11 @@ object MupaLiveIslandLyricsManager {
 
     fun postTestPreview(context: Context): String {
         if (!hasNotificationPermission(context)) {
-            return "Izin notifikasi belum aktif — ketuk Izinkan dulu"
+            return mupaText("Izin notifikasi belum ada", "Notifications are not allowed yet", "尚未允许通知")
         }
         val appCtx = context.applicationContext
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            ?: return "NotificationManager tidak tersedia"
+            ?: return mupaText("Belum berhasil", "That did not work", "未成功")
         ensureChannel(nm)
 
         val notif = buildLiveLyricNotification(
@@ -141,12 +142,12 @@ object MupaLiveIslandLyricsManager {
             lastLyricText = "test"
             Log.d(TAG, "postTestPreview: posted promotable=$promotable canPromote=${canPostPromoted(appCtx)}")
             if (Build.VERSION.SDK_INT >= 36 && !canPostPromoted(appCtx)) {
-                "Notifikasi terkirim, aktifkan izin Live Update agar masuk Super Island"
+                mupaText("Terkirim. Izinkan Live Update supaya masuk ke bilah status.", "Sent. Allow Live Updates to see it in the status bar.", "已发送。允许实时更新后会显示在状态栏。")
             } else {
-                "Terkirim! Cek kapsul status bar / Super Island sekarang"
+                mupaText("Terkirim. Lihat bilah status sekarang.", "Sent. Look at the status bar now.", "已发送，请查看状态栏。")
             }
         }.getOrElse { err ->
-            "Gagal mengirim notifikasi: ${err.message}"
+            mupaText("Belum berhasil: ${err.message}", "That did not work: ${err.message}", "未成功：${err.message}")
         }
     }
 

@@ -120,7 +120,6 @@ import com.xeno.mupa.core.designsystem.component.MupaLogoGlyph
 import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
 import com.xeno.mupa.core.designsystem.component.MupaSecondaryButton
 import com.xeno.mupa.core.designsystem.component.MupaSectionHeader
-import com.xeno.mupa.core.designsystem.component.MupaSegmentedTabs
 import com.xeno.mupa.core.designsystem.component.MupaSkeletonBox
 import com.xeno.mupa.core.designsystem.component.MupaSourceSwitch
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow

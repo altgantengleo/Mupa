@@ -13,9 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -103,7 +100,7 @@ internal fun AudioLabHubContent(
                 title = mupaTr(id = "Equalizer", en = "Equalizer", zh = "均衡器"),
                 detail = if (eqActive) eqPresetLabel else mupaTr(id = "Datar, suara asli lagu", en = "Flat, the original sound", zh = "平直，原声"),
                 isOn = eqActive,
-            ) { Chevron() }
+            ) { LabChevron() }
         }
 
         LabHeading(
@@ -150,7 +147,7 @@ internal fun AudioLabHubContent(
                 detail = transitionDetail(crossfadeLabel, superCrossfadeEnabled) +
                     if (speedChanged) tempoText(playbackSpeed) else "",
                 isOn = crossfadeLabel != "Mati" || superCrossfadeEnabled,
-            ) { Chevron() }
+            ) { LabChevron() }
         }
     }
 }
@@ -208,16 +205,6 @@ private fun effectRows(c: MupaAudioFxConfig): List<EffectRow> {
             },
             c.seatPan.enabled,
         ) { c.copy(seatPan = c.seatPan.copy(enabled = it)) },
-    )
-}
-
-@Composable
-private fun Chevron() {
-    Icon(
-        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.size(22.dp),
     )
 }
 

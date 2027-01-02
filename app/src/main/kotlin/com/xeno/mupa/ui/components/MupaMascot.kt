@@ -1,6 +1,7 @@
 package com.xeno.mupa.ui.components
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,22 +42,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.xeno.mupa.R
+import com.xeno.mupa.core.designsystem.component.MupaSwitch
+import com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics
 import com.xeno.mupa.core.designsystem.haptic.rememberMupaHaptics
 import com.xeno.mupa.core.designsystem.theme.LocalMupaAppearance
 import com.xeno.mupa.core.designsystem.theme.LocalMupaHapticEnabled
 import com.xeno.mupa.core.designsystem.theme.LocalMupaLookSpec
 import com.xeno.mupa.core.designsystem.theme.LocalMupaMascotEnabled
 import com.xeno.mupa.core.designsystem.theme.LocalMupaThermalSaver
+import com.xeno.mupa.core.designsystem.theme.MupaMotion
+import com.xeno.mupa.core.designsystem.theme.mupaTr
 import kotlinx.coroutines.launch
 
 enum class MiyuPose(@DrawableRes val drawableRes: Int, val label: String) {
@@ -285,124 +291,61 @@ fun MiyuBannerCard(
     }
 }
 
-/** Kartu banner maskot Miyu di Pengaturan Tampilan — bottom-anchored ala Mochy + 4-Pose Switcher rapi. */
+/** Sakelar maskot. Selama menyala, mengetuk Miyu mengganti posenya. */
 @Composable
-fun MiyuShowcaseBanner(
-    mascotEnabled: Boolean,
-    onToggleMascot: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val lookSpec = LocalMupaLookSpec.current
-    val shape = RoundedCornerShape(lookSpec.cardCornerDp)
-    var previewPoseIdx by remember { mutableIntStateOf(0) }
-    val allPoses = remember { MiyuPose.entries }
-    val activePose = allPoses[previewPoseIdx % allPoses.size]
-
+fun MiyuShowcaseBanner(isOn: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    val look = LocalMupaLookSpec.current
+    val haptics = LocalMupaHaptics.current
+    val shape = RoundedCornerShape(look.cardCornerDp)
+    var pose by remember { mutableIntStateOf(0) }
     Row(
-        modifier = modifier
+        modifier
             .fillMaxWidth()
-            .height(if (mascotEnabled) 114.dp else 68.dp)
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        MaterialTheme.colorScheme.surfaceContainerHigh,
-                        MaterialTheme.colorScheme.surfaceContainer,
-                    ),
-                ),
-            )
-            .border(
-                width = if (lookSpec.outlineWidth > 0.dp) lookSpec.outlineWidth else 1.dp,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.36f),
-                shape = shape,
-            )
-            .clickable { onToggleMascot() }
-            .padding(start = 14.dp, end = 14.dp),
+            .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.surfaceContainer)))
+            .border(look.outlineWidth.coerceAtLeast(1.dp), MaterialTheme.colorScheme.primary.copy(alpha = 0.36f), shape)
+            .toggleable(isOn, role = Role.Switch) {
+                haptics.click()
+                onChange(it)
+            }
+            .animateContentSize(MupaMotion.spatialDefaultSpring())
+            .height(if (isOn) 114.dp else 68.dp)
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (mascotEnabled) {
+        if (isOn) {
             Image(
-                painter = painterResource(id = activePose.drawableRes),
-                contentDescription = activePose.label,
-                contentScale = ContentScale.Fit,
-                alignment = Alignment.BottomCenter,
+                painterResource(MiyuPose.entries[pose].drawableRes),
+                contentDescription = MiyuPose.entries[pose].label,
                 modifier = Modifier
                     .align(Alignment.Bottom)
                     .padding(top = 8.dp)
                     .fillMaxHeight()
-                    .width(88.dp),
+                    .width(88.dp)
+                    .clickable(interactionSource = null, indication = null, onClickLabel = mupaTr(id = "Ganti pose", en = "Change pose", zh = "切换造型")) {
+                        haptics.tick()
+                        pose = (pose + 1) % MiyuPose.entries.size
+                    },
+                alignment = Alignment.BottomCenter,
             )
         }
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
+        Column(Modifier.weight(1f)) {
             Text(
-                text = com.xeno.mupa.core.designsystem.theme.mupaTr("Maskot Miyu :3", "Miyu Mascot :3", "Miyu 吉祥物 :3"),
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                mupaTr(id = "Maskot Miyu :3", en = "Miyu Mascot :3", zh = "Miyu 吉祥物 :3"),
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = if (mascotEnabled) {
-                    com.xeno.mupa.core.designsystem.theme.mupaTr("Pose aktif: ${activePose.label}", "Active pose: ${activePose.label}", "当前造型：${activePose.label}")
+                if (isOn) {
+                    mupaTr(id = "Menemani di halaman yang masih kosong. Ketuk Miyu!", en = "Keeps you company on empty pages. Tap Miyu!", zh = "在空白页面陪伴你。点点 Miyu！")
                 } else {
-                    com.xeno.mupa.core.designsystem.theme.mupaTr("Nonaktif · Ketuk untuk menampilkan Miyu", "Off · Tap to show Miyu", "已关闭 · 点击显示 Miyu")
+                    mupaTr(id = "Sedang disembunyikan", en = "Hidden for now", zh = "已隐藏")
                 },
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (mascotEnabled) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    allPoses.forEachIndexed { idx, _ ->
-                        val selected = idx == previewPoseIdx
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (selected) {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f)
-                                    },
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                    shape = RoundedCornerShape(8.dp),
-                                )
-                                .clickable { previewPoseIdx = idx }
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                        ) {
-                            Text(
-                                text = "${idx + 1}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(lookSpec.chipCornerDp))
-                .background(
-                    if (mascotEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
-                )
-                .padding(horizontal = 10.dp, vertical = 5.dp),
-        ) {
-            Text(
-                text = if (mascotEnabled) "ON" else "OFF",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = if (mascotEnabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        MupaSwitch(isOn)
     }
 }
