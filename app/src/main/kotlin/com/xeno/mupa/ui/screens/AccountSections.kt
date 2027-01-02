@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Settings
@@ -47,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,10 +72,12 @@ import com.xeno.mupa.core.designsystem.component.MupaRankedTrackRow
 import com.xeno.mupa.core.designsystem.component.MupaVerticalHairline
 import com.xeno.mupa.core.designsystem.component.MupaWeeklyBarChart
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
+import com.xeno.mupa.core.designsystem.component.mupaFullBleed
 import com.xeno.mupa.core.designsystem.component.mupaPress3D
 import com.xeno.mupa.core.designsystem.component.mupaTactilePress
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
+import com.xeno.mupa.core.designsystem.theme.MupaSpacing
 import com.xeno.mupa.core.designsystem.theme.TABULAR_NUMS_FEATURE
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.Artist
@@ -606,6 +612,7 @@ internal fun LazyListScope.accountTopTracks(
     }
 }
 
+/** Foto besar bertanda hati: pilihan ini ikut menentukan isi Beranda. */
 internal fun LazyListScope.accountFavoriteArtists(
     favoriteArtists: List<Artist>,
     onEditFavoriteArtists: () -> Unit,
@@ -614,57 +621,44 @@ internal fun LazyListScope.accountFavoriteArtists(
     item(key = "acc_artists") {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             MupaAppleSectionHeader(
-                title = mupaTr(id = "Artis Disukai", en = "Favorite Artists", zh = "喜爱的歌手"),
-                subtitle = mupaTr(
-                    id = "Pilihan utama (maks. 8) · Memengaruhi racikan Beranda & radio",
-                    en = "Top picks (max 8) · Shapes Home mix & radio",
-                    zh = "精选最多 8 位 · 影响首页推荐与电台",
-                ),
-                actionText = mupaTr(id = "Atur", en = "Edit", zh = "管理"),
+                title = mupaTr("Artis Disukai", "Favorite Artists", "喜爱的歌手"),
+                subtitle = if (favoriteArtists.isEmpty()) {
+                    mupaTr("Pilih sampai 8 untuk racikan Beranda", "Pick up to 8 to shape Home", "最多选 8 位，影响首页推荐")
+                } else {
+                    mupaTr("Ikut menentukan racikan Beranda", "They shape what Home plays", "会影响首页推荐")
+                },
+                actionText = mupaTr("Atur", "Edit", "管理"),
                 onClick = onEditFavoriteArtists,
             )
-            if (favoriteArtists.isEmpty()) {
-                Text(
-                    text = mupaTr(
-                        id = "Belum ada artis disukai terpilih.",
-                        en = "No favorite artists selected yet.",
-                        zh = "尚未选择喜爱的歌手。",
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(
-                        items = favoriteArtists,
-                        key = { "acc_fav_art_${it.id}" },
-                    ) { artist ->
+            if (favoriteArtists.isNotEmpty()) {
+                LazyRow(Modifier.mupaFullBleed(), contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    items(favoriteArtists, key = { "acc_fav_art_${it.id}" }) { artist ->
                         Column(
-                            modifier = Modifier
-                                .width(78.dp)
-                                .clip(MupaRadii.ArtworkSmall)
-                                .clickable { onOpenArtist(artist) }
-                                .padding(vertical = 4.dp),
+                            Modifier.width(96.dp).clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button) { onOpenArtist(artist) }.padding(bottom = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            MupaArtworkBox(
-                                artworkUrl = artist.artworkUrl,
-                                contentDescription = artist.name,
-                                size = 68.dp,
-                                shape = CircleShape,
-                                iconSize = 24.dp,
-                            )
+                            Box {
+                                MupaArtworkBox(artworkUrl = artist.artworkUrl, contentDescription = null, size = 96.dp, shape = CircleShape, iconSize = 32.dp)
+                                Icon(
+                                    Icons.Rounded.Favorite,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.background)
+                                        .padding(6.dp),
+                                )
+                            }
                             Text(
                                 text = artist.name,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
@@ -674,70 +668,45 @@ internal fun LazyListScope.accountFavoriteArtists(
     }
 }
 
+/** Deretan kecil, supaya langsung terbedakan dari [accountFavoriteArtists]. */
 internal fun LazyListScope.accountFollowedArtists(
     followedArtists: List<Artist>,
     onOpenArtist: (Artist) -> Unit,
+    onOpenAll: () -> Unit,
 ) {
     item(key = "acc_followed_artists") {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             MupaAppleSectionHeader(
-                title = mupaTr(id = "Artis Diikuti", en = "Followed Artists", zh = "关注的歌手"),
+                title = mupaTr("Artis Diikuti", "Followed Artists", "关注的歌手"),
                 subtitle = if (followedArtists.isEmpty()) {
-                    mupaTr(
-                        id = "Ketuk Ikuti di halaman Artis · Tanpa batas jumlah",
-                        en = "Tap Follow on any artist page · Unlimited",
-                        zh = "在歌手页点击关注 · 无数量限制",
-                    )
+                    mupaTr("Ketuk Ikuti di halaman artis", "Tap Follow on an artist's page", "在歌手页点击关注")
                 } else {
-                    mupaTr(
-                        id = "${followedArtists.size} artis diikuti · Tanpa batas jumlah",
-                        en = "${followedArtists.size} artists followed · Unlimited",
-                        zh = "已关注 ${followedArtists.size} 位歌手 · 无数量限制",
-                    )
+                    mupaTr("${followedArtists.size} artis", if (followedArtists.size == 1) "1 artist" else "${followedArtists.size} artists", "${followedArtists.size} 位歌手")
                 },
+                showChevron = followedArtists.isNotEmpty(),
+                onClick = onOpenAll.takeIf { followedArtists.isNotEmpty() },
             )
-            if (followedArtists.isEmpty()) {
-                Text(
-                    text = mupaTr(
-                        id = "Belum ada artis yang kamu ikuti. Buka halaman artis di Pencarian lalu ketuk Ikuti.",
-                        en = "You're not following any artists yet. Open an artist in Search and tap Follow.",
-                        zh = "尚未关注任何歌手。在搜索中打开歌手页并点击关注。",
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(
-                        items = followedArtists,
-                        key = { "acc_fol_art_${it.id}" },
-                    ) { artist ->
-                        Column(
-                            modifier = Modifier
-                                .width(78.dp)
-                                .clip(MupaRadii.ArtworkSmall)
-                                .clickable { onOpenArtist(artist) }
-                                .padding(vertical = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+            if (followedArtists.isNotEmpty()) {
+                LazyRow(Modifier.mupaFullBleed(), contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(followedArtists, key = { "acc_fol_art_${it.id}" }) { artist ->
+                        Row(
+                            Modifier
+                                .height(48.dp)
+                                .clip(CircleShape)
+                                .background(mupaAppleTonalFill())
+                                .clickable(role = Role.Button) { onOpenArtist(artist) }
+                                .padding(start = 6.dp, end = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            MupaArtworkBox(
-                                artworkUrl = artist.artworkUrl,
-                                contentDescription = artist.name,
-                                size = 68.dp,
-                                shape = CircleShape,
-                                iconSize = 24.dp,
-                            )
+                            MupaArtworkBox(artworkUrl = artist.artworkUrl, contentDescription = null, size = 36.dp, shape = CircleShape, iconSize = 16.dp)
                             Text(
                                 text = artist.name,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.widthIn(max = 180.dp),
                             )
                         }
                     }

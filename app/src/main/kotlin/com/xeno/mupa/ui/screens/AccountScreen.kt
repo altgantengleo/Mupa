@@ -305,6 +305,7 @@ fun AccountScreen(
         accountFollowedArtists(
             followedArtists = followedArtists,
             onOpenArtist = onOpenArtist,
+            onOpenAll = { activeStatSheet = AccountStatSheetType.FOLLOWED_ARTISTS },
         )
 
         // 8. Pintasan Cepat (Equalizer, Pengaturan, Atribusi) + Footer Versi
