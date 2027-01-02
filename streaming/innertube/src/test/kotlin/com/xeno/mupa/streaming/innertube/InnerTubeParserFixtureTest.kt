@@ -115,6 +115,33 @@ class InnerTubeParserFixtureTest {
         assertEquals(214_000L, tracks[0].durationMs)
     }
 
+    private fun listRow(videoId: String, title: String, vararg details: String): String {
+        val runs = details.joinToString(""", {"text":" • "}, """) { """{"text":"$it"}""" }
+        return """{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"$videoId"},"flexColumns":[
+            {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"$title"}]}}},
+            {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[$runs]}}}]}}"""
+    }
+
+    /** Bentuk barisnya disalin dari jawaban YouTube Music dalam bahasa Inggris, Jepang, Korea, Mandarin, dan Hindi. */
+    @Test
+    fun podcastEpisodes_areNotSongs_inAnyLanguage() {
+        val rows = listOf(
+            listRow("_lg1MZt6Q-I", "The Bond Market Is Flipping Out", "Episode", "Sep 15, 2026", "The Daily"),
+            listRow("zV-K9gK5dnQ", "川島明（MC：徳井義実）", "エピソード", "6 日前", "ポッドフリックス"),
+            listRow("U0dhYpNKBvc", "인간 시대의 끝이 도래했다", "에피소드", "2025. 6. 8.", "침착맨의 둥지"),
+            listRow("w5StLB5NhYM", "先不用急著變好", "分集", "6天前", "Chu"),
+            listRow("HLMy1ZTCrhM", "4-Hour Astrology Podcast", "एपिसोड", "2 दिन पहले", "TRS"),
+            listRow("kuLkAqOmJ3M", "daily feedback", "Song", "Arthur Lancaster"),
+            listRow("G6GnF_J2z50", "Unit 1", "Track", "Michael Meyer"),
+            listRow("dQw4w9WgXcQ", "First", "Episode", "First - Single", "3:34"),
+        )
+        val tracks = InnerTubeParser.parseSearchTracks("""{"contents":[${rows.joinToString(",")}]}""").getOrThrow()
+        assertEquals(
+            listOf("daily feedback" to "Arthur Lancaster", "Unit 1" to "Michael Meyer", "First" to "Episode"),
+            tracks.map { it.title to it.artistName },
+        )
+    }
+
     @Test
     fun handlesMalformedJsonWithParseErrorInsteadOfCrash() {
         val result = InnerTubeParser.parseSearchTracks("{broken-json")

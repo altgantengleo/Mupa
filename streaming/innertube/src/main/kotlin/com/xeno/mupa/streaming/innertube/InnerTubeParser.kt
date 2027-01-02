@@ -336,6 +336,7 @@ object InnerTubeParser {
         val bylineRuns = (renderer["longBylineText"] ?: renderer["shortBylineText"])
             ?.let { extractRunsList(it) }.orEmpty()
             .filter { it != " • " && it != "•" && it.isNotBlank() }
+        if (isPodcastEpisode(bylineRuns)) return null
 
         val artist = bylineRuns.firstOrNull {
             !isDurationToken(it) && !isNonArtistLabelToken(it)
@@ -365,11 +366,17 @@ object InnerTubeParser {
         )
     }
 
+    private val EPISODE_LABELS = setOf("episode", "エピソード", "에피소드", "分集", "एपिसोड")
+
+    /** "Episode • 5 hari lalu • Nama Siniar". Baris lagu oleh artis bernama "Episode" punya durasi, siniar tidak. */
+    private fun isPodcastEpisode(runs: List<String>): Boolean =
+        runs.firstOrNull()?.trim()?.lowercase() in EPISODE_LABELS && runs.none(::isDurationToken)
+
     internal fun isNonArtistLabelToken(token: String): Boolean {
         val t = token.trim()
         if (t.isEmpty()) return true
         if (t.equals("Song", true) || t.equals("Lagu", true) || t.equals("Video", true) ||
-            t.equals("Music Video", true) || t.equals("Audio", true) ||
+            t.equals("Music Video", true) || t.equals("Audio", true) || t.equals("Track", true) ||
             t == "曲" || t == "動画" || t == "ミュージック ビデオ" ||
             t == "노래" || t == "동영상" || t == "뮤직비디오" ||
             t == "歌曲" || t == "视频" || t == "影片" || t == "音乐视频" ||
@@ -521,6 +528,7 @@ object InnerTubeParser {
             ?: return null
         val subtitleRuns = renderer["subtitle"]?.let { extractRunsList(it) }.orEmpty()
             .filter { it != " • " && it != "•" && it.isNotBlank() }
+        if (isPodcastEpisode(subtitleRuns)) return null
         val artist = subtitleRuns.firstOrNull {
             !isDurationToken(it) && !isNonArtistLabelToken(it)
         } ?: "Artis Tidak Diketahui"
@@ -550,6 +558,7 @@ object InnerTubeParser {
             ?: return null
         val subtitleRuns = flexColumns.getOrNull(1)?.let { extractRunsList(it) }.orEmpty()
             .filter { it != " • " && it != "•" && it.isNotBlank() }
+        if (isPodcastEpisode(subtitleRuns)) return null
 
         val artist = subtitleRuns.firstOrNull {
             !isDurationToken(it) && !isNonArtistLabelToken(it)
@@ -580,6 +589,7 @@ object InnerTubeParser {
             ?: return null
         val subtitleRuns = renderer["subtitle"]?.let { extractRunsList(it) }.orEmpty()
             .filter { it != " • " && it != "•" && it.isNotBlank() }
+        if (isPodcastEpisode(subtitleRuns)) return null
         val artist = subtitleRuns.firstOrNull {
             !isDurationToken(it) && !isNonArtistLabelToken(it)
         } ?: "Artis Tidak Diketahui"
