@@ -22,7 +22,7 @@ class MupaAdaptiveLoadControl : DefaultLoadControl() {
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean =
         evaluateContinueLoading(
             bufferedDurationUs = parameters.bufferedDurationUs,
-            allocatedBytes = getAllocator(parameters.playerId).totalBytesAllocated,
+            allocatedBytes = allocator.totalBytesAllocated,
         )
 
     internal fun evaluateContinueLoading(

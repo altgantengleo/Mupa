@@ -71,8 +71,6 @@ internal class MupaIslandMediaNotificationProvider(
         return base
     }
 
-    override fun getNotificationChannelInfo(): MediaNotification.Provider.NotificationChannelInfo = delegate.notificationChannelInfo
-
     override fun handleCustomCommand(
         session: MediaSession,
         action: String,
