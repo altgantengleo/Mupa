@@ -401,7 +401,7 @@ private fun isKeyShift(text: String, from: Int): Boolean {
     return i > from && text.startsWith("key", i)
 }
 
-private fun isLatin(c: Char): Boolean = c.code < 0x250
+internal fun isLatin(c: Char): Boolean = c.code < 0x250
 private fun isLatin(word: String): Boolean = word.isEmpty() || isLatin(word[0])
 
 /** "golden hour 初光" ditulis dalam dua aksara: kembalikan kedua bagiannya. */

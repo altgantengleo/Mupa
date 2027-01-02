@@ -127,6 +127,8 @@ class SameSongTest {
         assertSame(song("yungkai blue", "", 214, "local"), song("blue", "yung kai", 214))
         assertSame(song("AUD-20240101-WA0003", "", 30, "local"), song("AUD-20240101-WA0003", "<unknown>", 30, "local"))
         assertOther(song("blue", "<unknown>", 214, "local"), song("blue", "yung kai", 214))
+        assertOther(song("Track 01", "<unknown>", 214, "local"), song("Track 01", "<unknown>", 217, "local"))
+        assertOther(song("Track 01", "<unknown>", 214, "local"), song("Track 01", "<unknown>", 0, "local"))
         assertOther(song("yung kai - blue (slowed)", "<unknown>", 214, "local"), song("blue", "yung kai", 214))
     }
 
@@ -148,5 +150,35 @@ class SameSongTest {
         assertEquals(listOf(list[0], list[1]), SongIndex(list).findAll(song("Skate", "Silk Sonic", 203, "yt")))
         assertNull(SongIndex.EMPTY.find(first))
         assertNull("rekaman 30 detik lebih panjang", SongIndex(list).find(song("Skate", "Silk Sonic", 233, "yt"), strict = true))
+    }
+
+    @Test
+    fun `kelompok tidak menyatukan dua versi lewat katalog lain`() {
+        val plain = song("Those Eyes", "New West", 220)
+        val duet = song("Those Eyes (feat. Zeph)", "New West", 221)
+        val elsewhere = song("Those Eyes", "New West", 220, "it")
+        val songs = listOf(plain, duet, elsewhere)
+        for (first in songs) for (second in songs - first) {
+            val order = listOf(first, second) + (songs - first - second)
+            val groups = order.groupSongs()
+            assertEquals("urutan ${order.map { it.id }}", setOf(setOf(plain, elsewhere), setOf(duet)), groups.map { it.toSet() }.toSet())
+            assertEquals("yang datang duluan tetap di depan", first, groups.first().first())
+        }
+        val video = song("Those Eyes", "New West", 260, "yt")
+        assertEquals(1, listOf(plain, video).groupSongs().size)
+        assertEquals("klip yang lebih panjang tidak digabung ke data tersimpan", 2, listOf(plain, video).groupSongs(strict = true).size)
+    }
+
+    @Test
+    fun `menambah lagu setelah indeks dipakai tetap ditemukan`() {
+        val index = SongIndex()
+        val first = song("Skate", "Silk Sonic", 203)
+        assertTrue(index.addIfNew(first))
+        assertFalse(index.addIfNew(song("Skate", "Silk Sonic - Topic", 204, "yt")))
+        val second = song("Fly As Me", "Silk Sonic", 219)
+        assertTrue(index.addIfNew(second))
+        assertEquals(second, index.find(song("Fly as Me", "Bruno Mars, Silk Sonic", 219, "it")))
+        assertEquals(2, index.size)
+        assertOther(song("Allegro", "London Symphony Orchestra", 180), song("Allegro", "London Symphony Orchestra", 230))
     }
 }

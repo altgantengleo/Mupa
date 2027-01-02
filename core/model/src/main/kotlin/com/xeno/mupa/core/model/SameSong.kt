@@ -18,22 +18,28 @@ object SameSong {
     private const val SAME_RECORDING_MS = 6_000L
 
     /** Tulisannya sedikit berbeda, jadi panjangnya yang harus membuktikan. Pasangan ber-ISRC sama: paling banyak 2 detik. */
-    private const val SAME_LENGTH_MS = 2_500L
+    internal const val SAME_LENGTH_MS = 2_500L
+
+    /** Dua file tanpa nama artis, misalnya "Track 01" dari dua album: hanya file yang sama persis yang boleh cocok. */
+    private const val SAME_FILE_MS = 500L
 
     private const val DIFFERENT = -1L
 
-    /** Satu artis bisa punya beberapa "Intro" yang benar-benar berbeda. */
+    /** Satu artis bisa punya beberapa "Intro" atau "Allegro" yang benar-benar berbeda. */
     private val COMMON_TITLES = setOf(
         "intro", "outro", "interlude", "skit", "prelude", "untitled", "overture", "finale", "opening", "ending", "prologue", "epilogue",
+        "freestyle", "theme", "maintheme", "maintitle", "endcredits", "allegro", "allegretto", "adagio", "andante", "largo", "lento",
+        "moderato", "presto", "vivace", "menuetto", "minuet", "scherzo", "rondo", "aria", "waltz", "nocturne", "etude",
     )
 
     /** Lagu yang sama di mata pendengar: tidak perlu tampil dua kali di satu daftar. */
-    fun matches(a: Track, b: Track): Boolean =
-        a.id == b.id || score(a, SongIdentity.of(a), b, SongIdentity.of(b), strict = false) != null
+    fun matches(a: Track, b: Track): Boolean = isSame(a, b, strict = false)
 
     /** Yakin rekamannya sama. Untuk menggabungkan data tersimpan dan memilih file yang diputar. */
-    fun isSameRecording(a: Track, b: Track): Boolean =
-        a.id == b.id || score(a, SongIdentity.of(a), b, SongIdentity.of(b), strict = true) != null
+    fun isSameRecording(a: Track, b: Track): Boolean = isSame(a, b, strict = true)
+
+    internal fun isSame(a: Track, b: Track, strict: Boolean): Boolean =
+        a.id == b.id || score(a, SongIdentity.of(a), b, SongIdentity.of(b), strict) != null
 
     /** Seberapa yakin keduanya lagu yang sama (makin besar makin yakin), atau null bila berbeda. */
     internal fun score(a: Track, readingsA: List<SongIdentity>, b: Track, readingsB: List<SongIdentity>, strict: Boolean): Long? {
@@ -50,6 +56,7 @@ object SameSong {
 
     private fun allowedGap(x: SongIdentity, y: SongIdentity, sameCatalog: Boolean): Long {
         if (x.versions != y.versions) return DIFFERENT
+        if (x.artists.isEmpty() && y.artists.isEmpty()) return if (x.allWords == y.allWords) SAME_FILE_MS else DIFFERENT
         if (x.artists.isEmpty() || y.artists.isEmpty()) return if (sameWithoutArtist(x, y)) SAME_RECORDING_MS else DIFFERENT
         if (x.artistLine != y.artistLine && x.artists.none { it in y.artists }) return DIFFERENT
 
@@ -79,9 +86,8 @@ object SameSong {
         }
     }
 
-    /** File di HP tanpa tag artis: judulnya sama, atau berisi "artis judul" tanpa tanda hubung. */
+    /** File di HP tanpa tag artis, judulnya berisi "artis judul" tanpa tanda hubung. */
     private fun sameWithoutArtist(x: SongIdentity, y: SongIdentity): Boolean {
-        if (x.artists.isEmpty() && y.artists.isEmpty()) return x.allWords == y.allWords && x.allWords.length >= 6
         val (bare, known) = if (x.artists.isEmpty()) x to y else y to x
         return known.titles.any { bare.allWords == known.mainArtist + it || bare.allWords == it + known.mainArtist }
     }
@@ -90,23 +96,33 @@ object SameSong {
     private fun catalogOf(track: Track): String = if (track.id.indexOf('_') == 2) track.id.substring(0, 2) else track.sourceType.name
 }
 
-/** Cari lagu yang sama di daftar besar tanpa membandingkan satu per satu. Setelah dibagikan, jangan ditambah lagi. */
+/**
+ * Cari lagu yang sama di daftar besar tanpa membandingkan satu per satu. Setelah dibagikan, jangan ditambah lagi.
+ *
+ * Judulnya baru diuraikan saat pertama kali diperlukan; menanyakan ID yang persis sama tidak pernah memerlukannya.
+ * Untuk daftar panjang, panggil [prepare] di thread latar supaya pertanyaan pertama dari layar tidak menunggu.
+ */
 class SongIndex(tracks: Collection<Track> = emptyList()) {
     private class Song(val track: Track, val readings: List<SongIdentity>)
 
-    private val byId = HashMap<String, Track>(tracks.size * 2)
-    private val byKey = HashMap<String, MutableList<Song>>(tracks.size * 4)
+    private val byId = LinkedHashMap<String, Track>(tracks.size * 2)
+    private val byKey = lazy {
+        HashMap<String, MutableList<Song>>(byId.size * 4).also { songs -> byId.values.forEach { songs.file(it) } }
+    }
     val size: Int get() = byId.size
 
     init {
-        tracks.forEach(::add)
+        tracks.forEach { byId.putIfAbsent(it.id, it) }
     }
 
+    fun prepare(): SongIndex = apply { byKey.value }
+
     fun add(track: Track) {
-        if (byId.putIfAbsent(track.id, track) != null) return
-        val song = Song(track, SongIdentity.of(track))
-        song.readings.flatMapTo(HashSet()) { it.keys() }.forEach { byKey.getOrPut(it) { ArrayList(1) }.add(song) }
+        if (byId.putIfAbsent(track.id, track) == null && byKey.isInitialized()) byKey.value.file(track)
     }
+
+    /** False bila lagunya sudah ada, juga dengan ID lain. */
+    fun addIfNew(track: Track): Boolean = (track !in this).also { if (it) add(track) }
 
     /** Entri dengan ID yang sama, atau lagu yang paling cocok. Arti [strict] lihat [SameSong.isSameRecording]. */
     fun find(track: Track, strict: Boolean = false): Track? {
@@ -122,19 +138,30 @@ class SongIndex(tracks: Collection<Track> = emptyList()) {
         return best
     }
 
-    fun findAll(track: Track): List<Track> {
-        val found = LinkedHashMap<String, Track>(2)
-        byId[track.id]?.let { found[it.id] = it }
-        forEachMatch(track, strict = false) { song, _ -> found[song.id] = song }
-        return found.values.toList()
+    /** Semua lagu yang sama, yang paling cocok di depan. */
+    fun findAll(track: Track, strict: Boolean = false): List<Track> =
+        scores(track, strict).entries.sortedByDescending { it.value }.map { byId.getValue(it.key) }
+
+    /** ID setiap lagu yang sama beserta seberapa cocoknya. */
+    internal fun scores(track: Track, strict: Boolean): Map<String, Long> {
+        val scores = HashMap<String, Long>(4)
+        forEachMatch(track, strict) { song, score -> scores.merge(song.id, score, ::maxOf) }
+        if (track.id in byId) scores[track.id] = Long.MAX_VALUE
+        return scores
     }
 
     operator fun contains(track: Track): Boolean = find(track) != null
 
+    private fun HashMap<String, MutableList<Song>>.file(track: Track) {
+        val song = Song(track, SongIdentity.of(track))
+        song.readings.flatMapTo(HashSet()) { it.keys() }.forEach { getOrPut(it) { ArrayList(1) }.add(song) }
+    }
+
     private inline fun forEachMatch(track: Track, strict: Boolean, action: (Track, Long) -> Unit) {
         if (byId.isEmpty()) return
+        val songs = byKey.value
         val readings = SongIdentity.of(track)
-        for (reading in readings) for (key in reading.keys()) for (song in byKey[key].orEmpty()) {
+        for (reading in readings) for (key in reading.keys()) for (song in songs[key].orEmpty()) {
             SameSong.score(song.track, song.readings, track, readings, strict)?.let { action(song.track, it) }
         }
     }
@@ -144,9 +171,35 @@ class SongIndex(tracks: Collection<Track> = emptyList()) {
     }
 }
 
-/** Buang lagu yang sama; yang pertama di daftar dipertahankan. */
-fun List<Track>.distinctSongs(): List<Track> {
-    if (size < 2) return this
-    val seen = SongIndex()
-    return filter { track -> (track !in seen).also { if (it) seen.add(track) } }
+/**
+ * Kelompokkan lagu yang sama. Hasilnya tidak bergantung pada katalog mana yang datang lebih dulu: pasangan yang paling
+ * cocok disatukan lebih dulu, dan semua isi satu kelompok harus saling cocok. Kalau satu katalog memuat "Those Eyes" dan
+ * "Those Eyes (feat. Zeph)", katalog lain yang tidak menulis tamunya tidak menyatukan keduanya.
+ */
+fun List<Track>.groupSongs(strict: Boolean = false): List<List<Track>> {
+    class Pair(val a: Int, val b: Int, val score: Long)
+
+    val songs = distinctBy { it.id }
+    val positions = songs.withIndex().associate { it.value.id to it.index }
+    val index = SongIndex(songs)
+    val pairs = songs.flatMapIndexed { i, song ->
+        index.scores(song, strict).mapNotNull { (id, score) -> positions.getValue(id).takeIf { it > i }?.let { Pair(i, it, score) } }
+    }
+    val groupOf = Array(songs.size) { sortedSetOf(it) }
+    for (pair in pairs.sortedWith(compareByDescending<Pair> { it.score }.thenBy { it.a }.thenBy { it.b })) {
+        val a = groupOf[pair.a]
+        val b = groupOf[pair.b]
+        if (a === b || a.any { x -> b.any { y -> !SameSong.isSame(songs[x], songs[y], strict) } }) continue
+        a += b
+        b.forEach { groupOf[it] = a }
+    }
+    return groupOf.withIndex().filter { (i, group) -> group.first() == i }.map { (_, group) -> group.map { songs[it] } }
 }
+
+/** Buang lagu yang sama; yang pertama di daftar dipertahankan. */
+fun Sequence<Track>.distinctSongs(): Sequence<Track> = sequence {
+    val seen = SongIndex()
+    for (track in this@distinctSongs) if (seen.addIfNew(track)) yield(track)
+}
+
+fun List<Track>.distinctSongs(): List<Track> = if (size < 2) this else asSequence().distinctSongs().toList()
