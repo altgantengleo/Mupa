@@ -697,7 +697,6 @@ class MupaCrossfadeEngine(
             )
             .setAudioAttributes(musicAudioAttributes, /* handleAudioFocus = */ false)
             .setHandleAudioBecomingNoisy(true)
-            .experimentalSetDynamicSchedulingEnabled(true)
             .setWakeMode(C.WAKE_MODE_NONE)
             .build()
             .also { created ->

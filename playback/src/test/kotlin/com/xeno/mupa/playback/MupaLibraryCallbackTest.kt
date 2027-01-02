@@ -4,7 +4,9 @@ import android.net.Uri
 import android.os.Looper
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaLibraryInfo
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import com.google.common.util.concurrent.ListenableFuture
 import com.xeno.mupa.core.model.Track
@@ -16,11 +18,13 @@ import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.ExecutionException
@@ -50,7 +54,7 @@ class MupaLibraryCallbackTest {
     private lateinit var player: ExoPlayer
     private lateinit var session: MediaSession
     private val controller = MediaSession.ControllerInfo.createTestOnlyControllerInfo(
-        "com.example.car", 1, 1, MediaLibraryInfo.VERSION_INT, 4, false, android.os.Bundle.EMPTY,
+        "com.example.car", 1, 1, MediaLibraryInfo.VERSION_INT, 4, false, android.os.Bundle.EMPTY, true,
     )
 
     @Before
@@ -75,6 +79,28 @@ class MupaLibraryCallbackTest {
 
     private fun voice(query: String) = MediaItem.Builder()
         .setRequestMetadata(MediaItem.RequestMetadata.Builder().setSearchQuery(query).build()).build()
+
+    /** Sambungan sungguhan, seperti layar Mupa ke pemutarnya: Media3 1.11 pernah menolak semua tombol. */
+    @Test
+    fun theAppCanControlItsOwnPlayer() {
+        player.setMediaItems(songs.map { it.toQueueItem() }, 1, 0L)
+        val own = MediaSession.Builder(RuntimeEnvironment.getApplication(), player).setId("sendiri").setCallback(callback).build()
+        val pending = MediaController.Builder(RuntimeEnvironment.getApplication(), own.token).buildAsync()
+        repeat(50) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (!pending.isDone) Thread.sleep(20)
+        }
+        val app = pending.await()
+        val needed = listOf(
+            Player.COMMAND_PLAY_PAUSE, Player.COMMAND_PREPARE, Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_PREVIOUS,
+            Player.COMMAND_SEEK_TO_DEFAULT_POSITION, Player.COMMAND_CHANGE_MEDIA_ITEMS, Player.COMMAND_SET_REPEAT_MODE, Player.COMMAND_SET_VOLUME,
+        )
+        assertEquals(emptyList<Int>(), needed.filterNot(app::isCommandAvailable))
+        assertTrue(app.isSessionCommandAvailable(MupaPlaybackService.COMMAND_TOGGLE_FAVORITE))
+        assertTrue(app.isSessionCommandAvailable(MupaPlaybackService.COMMAND_TOGGLE_SHUFFLE))
+        app.release()
+        own.release()
+    }
 
     @Test
     fun pickingASongPlaysItsWholeListFromThatSong() {

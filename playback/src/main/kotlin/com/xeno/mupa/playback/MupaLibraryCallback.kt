@@ -35,6 +35,16 @@ internal open class MupaLibraryCallback(
             session.isAutomotiveController(controller) ||
             session.isAutoCompanionController(controller)
 
+    /** Jangan dimulai dari `super.onConnect()`: sejak Media3 1.11 isinya kosong, jadi semua tombol ditolak. */
+    override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+        val full = MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+        val commands = full.build().availableSessionCommands.buildUpon()
+            .add(MupaPlaybackService.COMMAND_TOGGLE_FAVORITE)
+            .add(MupaPlaybackService.COMMAND_TOGGLE_SHUFFLE)
+            .build()
+        return full.setAvailableSessionCommands(commands).build()
+    }
+
     override fun onGetLibraryRoot(
         session: MediaLibrarySession,
         browser: MediaSession.ControllerInfo,
