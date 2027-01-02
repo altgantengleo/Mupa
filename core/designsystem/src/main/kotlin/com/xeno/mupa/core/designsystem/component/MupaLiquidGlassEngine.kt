@@ -815,7 +815,7 @@ fun Modifier.mupaCrystalFrostedGlass(
     }
     val useAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val shaderHolder = remember(useAgsl) {
-        if (useAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (useAgsl) {
             MupaCrystalGlassShaderApi33.createShaderHolder()
         } else {
             null
@@ -904,10 +904,7 @@ fun Modifier.mupaCrystalFrostedGlass(
                 effectCache.lastVeilCent = veilCent
                 effectCache.lastGlareCent = glareCent
                 effectCache.lastIsOled = isOled
-                effectCache.cached = if (useAgsl &&
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    shaderHolder != null
-                ) {
+                effectCache.cached = if (useAgsl && shaderHolder != null) {
                     MupaCrystalGlassShaderApi33.buildChainedEffect(
                         shaderHolder = shaderHolder,
                         blurRadiusPx = compBlurPx,

@@ -1929,6 +1929,5 @@ class MupaPlayerViewModel @Inject constructor(
         controllerFuture?.let { MediaController.releaseFuture(it) }
         mediaController = null
         controllerFuture = null
-        super.onCleared()
     }
 }

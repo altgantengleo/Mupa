@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.launch
@@ -203,7 +204,7 @@ internal fun SearchArtistDetailView(
         !isThermalSaver
 
     var showAllTracks by remember(artist.id) { mutableStateOf(false) }
-    var releaseFilter by remember(artist.id) { mutableStateOf(0) } // 0=Semua, 1=Album, 2=Single/EP
+    var releaseFilter by remember(artist.id) { mutableIntStateOf(0) } // 0=Semua, 1=Album, 2=Single/EP
     val aboutState = remember(artist.id) { ArtistAboutState() }
     val listState = rememberLazyListState()
     val artistScope = rememberCoroutineScope()

@@ -184,7 +184,6 @@ object MupaWidgetUpdater {
     }
 
     fun requestPinWidget(context: Context, size: WidgetSize): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         val mgr = AppWidgetManager.getInstance(context)
         if (!mgr.isRequestPinAppWidgetSupported) return false
         val providerClass = when (size) {

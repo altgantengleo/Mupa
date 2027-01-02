@@ -14,6 +14,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.rememberCoroutineScope
@@ -79,14 +81,14 @@ internal fun MupaSongRecognitionSheet(
     val scope = rememberCoroutineScope()
     val sheetState = rememberMupaSheetState()
     // 0 = Dengarkan Musik (Akustik RAW 4-Window + High-Pass), 1 = Nyanyi / Suara (Speech + LRCLIB Lyric Resolver)
-    var activeMode by remember { mutableStateOf(0) }
-    var attemptNonce by remember { mutableStateOf(0) }
+    var activeMode by remember { mutableIntStateOf(0) }
+    var attemptNonce by remember { mutableIntStateOf(0) }
     var phase by remember { mutableStateOf<SongRecognitionPhase>(SongRecognitionPhase.Idle) }
     var voicePartialText by remember { mutableStateOf("") }
     var voiceAlternatives by remember { mutableStateOf<List<String>>(emptyList()) }
     var voiceResolvedMatch by remember { mutableStateOf<RecognizedSongMatch?>(null) }
     var voiceResolvingLyrics by remember { mutableStateOf(false) }
-    var voiceLangIndex by remember { mutableStateOf(0) } // 0=Auto, 1=ID, 2=EN, 3=JP/KR
+    var voiceLangIndex by remember { mutableIntStateOf(0) } // 0=Auto, 1=ID, 2=EN, 3=JP/KR
     var voiceStatus by remember {
         mutableStateOf<() -> String>(
             {
@@ -98,7 +100,7 @@ internal fun MupaSongRecognitionSheet(
             },
         )
     }
-    var voiceRms by remember { mutableStateOf(0.15f) }
+    var voiceRms by remember { mutableFloatStateOf(0.15f) }
     var voiceError by remember { mutableStateOf<(() -> String)?>(null) }
 
     val voiceLangOptions = remember {
@@ -118,32 +120,17 @@ internal fun MupaSongRecognitionSheet(
     // Minta fokus audio sementara agar musik Mupa otomatis terjeda dan tidak ikut terekam mikrofon
     DisposableEffect(Unit) {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
-        val focusReq = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-            android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
-                .setAudioAttributes(
-                    android.media.AudioAttributes.Builder()
-                        .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
-                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build(),
-                )
-                .build()
-        } else {
-            null
-        }
-        quietly {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && focusReq != null) {
-                am?.requestAudioFocus(focusReq)
-            } else {
-                @Suppress("DEPRECATION")
-                am?.requestAudioFocus(null, android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-            }
-        }
+        val focusReq = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+            .setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
+            .build()
+        quietly { am?.requestAudioFocus(focusReq) }
         onDispose {
-            quietly {
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && focusReq != null) {
-                    am?.abandonAudioFocusRequest(focusReq)
-                }
-            }
+            quietly { am?.abandonAudioFocusRequest(focusReq) }
         }
     }
 

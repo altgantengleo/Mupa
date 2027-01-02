@@ -244,9 +244,7 @@ object MupaSongRecognizer {
     @SuppressLint("MissingPermission")
     private fun openBestAudioRecorder(): Triple<AudioRecord, Int, Int>? {
         val sources = buildList {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                add(MediaRecorder.AudioSource.UNPROCESSED)
-            }
+            add(MediaRecorder.AudioSource.UNPROCESSED)
             add(MediaRecorder.AudioSource.VOICE_RECOGNITION)
             add(MediaRecorder.AudioSource.MIC)
         }

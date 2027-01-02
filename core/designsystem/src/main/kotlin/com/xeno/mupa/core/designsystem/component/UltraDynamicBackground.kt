@@ -176,7 +176,7 @@ fun UltraDynamicBackground(
     val grainTile = staticGrainTile
     val downscaledLayer = if (useDownscaledAgsl) rememberGraphicsLayer() else null
     val agslHolder = remember(useDownscaledAgsl) {
-        if (useDownscaledAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (useDownscaledAgsl) {
             MupaAmbientShaderApi33.createShaderHolder()
         } else {
             null
@@ -210,7 +210,6 @@ fun UltraDynamicBackground(
                     // v4.9.0 / v7.3.8 Overdraw Diet: AGSL Living Ambient Shader pada 1/4 resolusi (1/16 fill rate GPU!)
                     // Kini aktif juga untuk headerOnly = true (1 draw pass alih-alih 3x drawRect radialGradient tumpang-tindih!)
                     if (useDownscaledAgsl &&
-                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                         drawContext.canvas.nativeCanvas.isHardwareAccelerated &&
                         downscaledLayer != null &&
                         agslHolder != null &&

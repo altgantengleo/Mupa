@@ -371,7 +371,6 @@ class MupaSpotifyConnectViewModel @Inject constructor(
     }
 
     override fun onCleared() {
-        super.onCleared()
         connectPollerJob?.cancel()
         importJob?.cancel()
         session.clear()

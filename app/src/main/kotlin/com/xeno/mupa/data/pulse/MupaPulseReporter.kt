@@ -310,16 +310,14 @@ object MupaPulseReporter {
             return
         }
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Pesan Mupa",
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                description = "Pemberitahuan & pesan singkat dari Mupa"
-            }
-            manager.createNotificationChannel(channel)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Pesan Mupa",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "Pemberitahuan & pesan singkat dari Mupa"
         }
+        manager.createNotificationChannel(channel)
         val tapIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }

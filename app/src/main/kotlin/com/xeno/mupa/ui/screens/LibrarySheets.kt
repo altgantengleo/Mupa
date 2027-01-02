@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.runtime.mutableIntStateOf
 import com.xeno.mupa.core.designsystem.component.MupaSearchField
 import com.xeno.mupa.core.designsystem.component.MupaSegments
 import com.xeno.mupa.core.designsystem.component.MupaTextField
@@ -414,7 +415,7 @@ internal fun LibraryMultiDownloadSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberMupaSheetState()
-    var activeTab by remember { mutableStateOf(0) } // 0 = Artis, 1 = Favorit, 2 = Playlist
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = Artis, 1 = Favorit, 2 = Playlist
     var selectedTrackIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     LaunchedEffect(uiState.batchSelectedArtist?.id, uiState.batchArtistTracks, uiState.songsOnDevice) {
@@ -961,7 +962,7 @@ internal fun OfflinePlaylistBuilderSheet(
     val sheetState = rememberMupaSheetState()
     var playlistName by remember(initialName) { mutableStateOf(initialName) }
     var searchQuery by remember { mutableStateOf("") }
-    var sourceFilter by remember { mutableStateOf(0) } // 0 = Semua, 1 = Unduhan, 2 = Folder Lokal
+    var sourceFilter by remember { mutableIntStateOf(0) } // 0 = Semua, 1 = Unduhan, 2 = Folder Lokal
     var selectedIds by remember { mutableStateOf(emptySet<String>()) }
 
     val downloadedIdSet = remember(downloadedTracks) { downloadedTracks.mapTo(HashSet()) { it.id } }

@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -394,8 +395,8 @@ fun Modifier.mupaPress3D(
     pressedScale: Float = 0.972f,
 ): Modifier = composed {
     var size by remember { mutableStateOf(IntSize.Zero) }
-    var targetTiltX by remember { mutableStateOf(0f) }
-    var targetTiltY by remember { mutableStateOf(0f) }
+    var targetTiltX by remember { mutableFloatStateOf(0f) }
+    var targetTiltY by remember { mutableFloatStateOf(0f) }
     var pressed by remember { mutableStateOf(false) }
 
     val tiltX by animateFloatAsState(
