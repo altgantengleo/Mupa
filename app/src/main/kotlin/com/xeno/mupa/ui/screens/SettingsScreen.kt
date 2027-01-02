@@ -43,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableLongStateOf
 import com.xeno.mupa.core.designsystem.component.MupaFoldingPage
 import com.xeno.mupa.core.designsystem.component.MupaTextField
 import com.xeno.mupa.core.designsystem.theme.LocalMupaStrings
@@ -52,7 +53,9 @@ import com.xeno.mupa.navigation.MupaPages
 import com.xeno.mupa.ui.screens.settings.EngineActions
 import com.xeno.mupa.ui.screens.settings.dataItems
 import com.xeno.mupa.ui.screens.settings.engineItems
+import com.xeno.mupa.ui.screens.settings.isEqActive
 import com.xeno.mupa.ui.screens.settings.levelName
+import com.xeno.mupa.ui.screens.settings.soundSummary
 import com.xeno.mupa.ui.undo.NotePill
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -181,7 +184,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     var boltTapCount by remember { mutableIntStateOf(0) }
-    var lastBoltTapMs by remember { mutableStateOf(0L) }
+    var lastBoltTapMs by remember { mutableLongStateOf(0L) }
     var showSecretCodeDialog by remember { mutableStateOf(false) }
     var secretCodeInput by remember { mutableStateOf("") }
     var secretCodeError by remember { mutableStateOf<String?>(null) }
@@ -383,6 +386,8 @@ fun SettingsScreen(
         GlassStyle.CRYSTAL -> "Frosted"
         GlassStyle.LIQUID_PLUS -> "Liquid Glass"
     }
+    val eqActive = isEqActive(eqGainsDb, eqSubBassDb)
+    val soundLabel = soundSummary(eqPresetLabel.takeIf { eqActive }, audioFxConfig.activeEffectCount)
     val crossfadeLabel = if (preferences.crossfadeSeconds <= 0) {
         mupaTr("mati", "off", "关闭")
     } else {
@@ -426,11 +431,7 @@ fun SettingsScreen(
                     // Hub Pengaturan Soft Glass Apple-Clean: daftar baris terkelompok rapi tanpa kotak/border kaku
                     fun summaryFor(cat: SettingsCategory): String = when (cat) {
                         SettingsCategory.APPEARANCE -> "${preferences.themePreset.displayName} · $glassLabel"
-                        SettingsCategory.AUDIO_LAB -> if (audioFxConfig.hasAnyEffectEnabled) {
-                            "EQ · ${audioFxConfig.activeEffectCount} FX · Crossfade $crossfadeLabel"
-                        } else {
-                            "EQ · Reverb · Crossfade $crossfadeLabel"
-                        }
+                        SettingsCategory.AUDIO_LAB -> "$soundLabel · Crossfade $crossfadeLabel"
                         SettingsCategory.HAPTIC -> if (preferences.hapticEnabled) {
                             "${mupaText("Aktif", "On", "开启")} · ${hapticName(preferences.hapticIntensity)}"
                         } else {

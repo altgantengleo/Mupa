@@ -9,10 +9,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.height
 import com.xeno.mupa.core.designsystem.theme.MupaTheme
 import com.xeno.mupa.playback.eq.EqPreset
 import com.xeno.mupa.playback.fx.MupaAudioFxConfig
@@ -25,6 +27,7 @@ import com.xeno.mupa.ui.screens.settings.selectedScene
 import com.xeno.mupa.ui.screens.settings.stagePicture
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -70,6 +73,15 @@ class AudioLabScenesTest {
             rule.onNodeWithTag("audio_lab_scene_${scene.id}").assertIsSelected()
             rule.onNodeWithTag("audio_lab_scene_${MupaFxScenePreset.OFF.id}").assertIsNotSelected()
         }
+    }
+
+    @Test
+    fun `tulisan panggung berada di bawah, tidak tertimpa gambar`() {
+        rule.setContent { MupaTheme { LabScenes(MupaFxScenePreset.STUDIO_WARM.applyTo(none), {}) } }
+        val stage = rule.onNodeWithTag("audio_lab_stage").getBoundsInRoot()
+        val name = rule.onNodeWithText("Ruang studio kecil, suara lebih tebal", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue(name.top > stage.top + stage.height * 0.7f)
+        assertTrue(name.bottom <= stage.bottom)
     }
 
     @Test

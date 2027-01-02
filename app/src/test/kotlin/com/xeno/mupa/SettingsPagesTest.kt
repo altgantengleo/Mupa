@@ -80,6 +80,13 @@ class SettingsPagesTest {
     }
 
     @Test
+    fun `menu hanya menyebut efek yang benar-benar aktif`() {
+        show()
+        rule.onNodeWithText("Suara asli · Crossfade", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Reverb", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun `menu kembali ke posisi gulir terakhir`() {
         show()
         rule.onNode(hasScrollAction()).performTouchInput { swipeUp(durationMillis = 400) }

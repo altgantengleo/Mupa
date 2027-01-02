@@ -156,7 +156,8 @@ private fun SceneStage(picture: MupaFxScenePreset, title: String, detail: String
             contentAlignment = Alignment.BottomStart,
             label = "sceneCaption",
         ) { (name, about) ->
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp)) {
+            // Wadah animasi memaksa isinya setinggi panggung, jadi teksnya didorong ke bawah dari sini.
+            Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.Bottom) {
                 Text(
                     name,
                     style = MaterialTheme.typography.titleLarge.copy(fontSize = 23.sp, lineHeight = 28.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.02).em),

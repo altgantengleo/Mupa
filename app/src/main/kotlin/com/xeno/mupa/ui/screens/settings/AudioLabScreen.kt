@@ -74,7 +74,7 @@ internal fun AudioLabHubContent(
 ) {
     val s = LocalMupaStrings.current
     val haptics = LocalMupaHaptics.current
-    val eqActive = eqSubBassDb > 0.25f || eqGainsDb.any { abs(it) > 0.25f }
+    val eqActive = isEqActive(eqGainsDb, eqSubBassDb)
     val fxActive = audioFxConfig.hasAnyEffectEnabled
 
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -7,6 +7,7 @@ import com.xeno.mupa.playback.fx.MupaFxScenePreset
 import com.xeno.mupa.playback.fx.MupaReverbPreset
 import com.xeno.mupa.playback.fx.MupaSpatialMode
 import com.xeno.mupa.ui.player.SavedAudioProfileOption
+import kotlin.math.abs
 
 /** Nama suasana, ruang, preset, dan perangkat dalam bahasa yang dipilih; dipakai semua halaman suara. */
 
@@ -51,13 +52,17 @@ internal fun audioDeviceName(label: String): String =
 
 /** Isi profil perangkat lain, supaya jelas apa yang akan disalin. */
 @Composable
-internal fun profileSummary(profile: SavedAudioProfileOption): String {
-    val n = profile.effects
-    val eq = eqPresetName(profile.eq)
-    return when {
-        profile.eq == EqPreset.FLAT && n == 0 -> mupaTr(id = "Suara asli", en = "Original sound", zh = "原声")
-        n == 0 -> "EQ $eq"
-        profile.eq == EqPreset.FLAT -> mupaTr(id = "$n efek", en = if (n == 1) "1 effect" else "$n effects", zh = "$n 个音效")
-        else -> mupaTr(id = "EQ $eq, $n efek", en = if (n == 1) "EQ $eq, 1 effect" else "EQ $eq, $n effects", zh = "EQ $eq，$n 个音效")
-    }
+internal fun profileSummary(profile: SavedAudioProfileOption): String =
+    soundSummary(eqPresetName(profile.eq).takeIf { profile.eq != EqPreset.FLAT }, profile.effects)
+
+/** Yang sedang mengubah suara lagu. [eq] kosong berarti equalizer datar. */
+@Composable
+internal fun soundSummary(eq: String?, effects: Int): String = when {
+    eq == null && effects == 0 -> mupaTr(id = "Suara asli", en = "Original sound", zh = "原声")
+    effects == 0 -> "EQ $eq"
+    eq == null -> mupaTr(id = "$effects efek", en = if (effects == 1) "1 effect" else "$effects effects", zh = "$effects 个音效")
+    else -> mupaTr(id = "EQ $eq, $effects efek", en = if (effects == 1) "EQ $eq, 1 effect" else "EQ $eq, $effects effects", zh = "EQ $eq，$effects 个音效")
 }
+
+/** Geseran di bawah seperempat desibel tidak terdengar, jadi masih dianggap datar. */
+internal fun isEqActive(gainsDb: List<Float>, subBassDb: Float): Boolean = subBassDb > 0.25f || gainsDb.any { abs(it) > 0.25f }
