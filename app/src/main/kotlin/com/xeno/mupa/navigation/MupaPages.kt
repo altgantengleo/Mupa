@@ -48,7 +48,7 @@ internal fun <T> MupaPages(
     val isPlayerOpen = LocalIsPlayerOpen.current
     PredictiveBackHandler(enabled = page != parent && !isPlayerOpen()) { events ->
         try {
-            events.collect { pull = it.progress }
+            events.collect { pull = it.progress * HELD_BACK }
             onBack()
         } finally {
             pull = null

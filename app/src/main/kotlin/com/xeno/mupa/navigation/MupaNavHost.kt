@@ -21,7 +21,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.local.LocalImportRules
@@ -130,7 +129,7 @@ fun MupaNavHost(
     }
 
     MupaNavGraph(navController, modifier) {
-        composable(MupaTopLevelDestination.HOME.route) {
+        screen(MupaTopLevelDestination.HOME.route) {
             val uiState by appViewModel.uiState.collectAsStateWithLifecycle()
             val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
             val vm: HomeViewModel = hiltViewModel()
@@ -217,7 +216,7 @@ fun MupaNavHost(
                 )
             }
         }
-        composable(MupaTopLevelDestination.SEARCH.route) {
+        screen(MupaTopLevelDestination.SEARCH.route) {
             val uiState by appViewModel.uiState.collectAsStateWithLifecycle()
             val playingTrackId by rememberPlayingTrackId(playerViewModel)
             val vm: SearchViewModel = hiltViewModel()
@@ -273,7 +272,7 @@ fun MupaNavHost(
                 scrollToTopSignal = scrollToTop[MupaTopLevelDestination.SEARCH],
             )
         }
-        composable(MupaTopLevelDestination.LIBRARY.route) {
+        screen(MupaTopLevelDestination.LIBRARY.route) {
             val uiState by appViewModel.uiState.collectAsStateWithLifecycle()
             val playingTrackId by rememberPlayingTrackId(playerViewModel)
             val vm: LibraryViewModel = hiltViewModel()
@@ -349,7 +348,7 @@ fun MupaNavHost(
                 scrollToTopSignal = scrollToTop[MupaTopLevelDestination.LIBRARY],
             )
         }
-        composable(MupaTopLevelDestination.ACCOUNT.route) {
+        screen(MupaTopLevelDestination.ACCOUNT.route) {
             val uiState by appViewModel.uiState.collectAsStateWithLifecycle()
             AccountScreen(
                 preferences = uiState.preferences,
@@ -377,121 +376,115 @@ fun MupaNavHost(
                 scrollToTopSignal = scrollToTop[MupaTopLevelDestination.ACCOUNT],
             )
         }
-        composable(MupaRoutes.SETTINGS) {
-            PulledPage {
-                val uiState by appViewModel.uiState.collectAsStateWithLifecycle()
-                val engine by FlagshipHyperEngine.status.collectAsStateWithLifecycle()
-                val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
-                val context = LocalContext.current
-                SettingsScreen(
-                    preferences = uiState.preferences,
-                    engine = engine,
-                    engineActions = appViewModel.engineActions,
-                    connectedFoldersCount = uiState.connectedFoldersCount,
-                    audioCacheBytes = uiState.audioCacheBytes,
-                    statusMessage = uiState.settingsStatusMessage,
-                    onBack = { navController.popBackStack() },
-                    onGlassStyleChange = appViewModel::setGlassStyle,
-                    onCrystalGlassTuningChange = appViewModel::setCrystalGlassTuning,
-                    onThemePresetChange = appViewModel::setThemePreset,
-                    onMascotEnabledChange = appViewModel::setMascotEnabled,
-                    onAppIconStyleChange = { style ->
-                        appViewModel.setAppIconStyle(style)
-                        com.xeno.mupa.ui.theme.MupaAppIconSwitcher.applyIcon(context.applicationContext, style)
-                    },
-                    onFullPlayerStyleChange = appViewModel::setFullPlayerStyle,
-                    onTopSheetStyleChange = appViewModel::setTopSheetStyle,
-                    onSearchRegionChange = appViewModel::setSearchRegion,
-                    onAppLanguageChange = { language ->
-                        appViewModel.setAppLanguage(language)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            quietly {
-                                context.applicationContext.getSystemService(android.app.LocaleManager::class.java)
-                                    ?.applicationLocales = android.os.LocaleList.forLanguageTags(language.bcp47Tag)
-                            }
+        screen(MupaRoutes.SETTINGS) {
+            val uiState by appViewModel.uiState.collectAsStateWithLifecycle()
+            val engine by FlagshipHyperEngine.status.collectAsStateWithLifecycle()
+            val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
+            val context = LocalContext.current
+            SettingsScreen(
+                preferences = uiState.preferences,
+                engine = engine,
+                engineActions = appViewModel.engineActions,
+                connectedFoldersCount = uiState.connectedFoldersCount,
+                audioCacheBytes = uiState.audioCacheBytes,
+                statusMessage = uiState.settingsStatusMessage,
+                onBack = { navController.popBackStack() },
+                onGlassStyleChange = appViewModel::setGlassStyle,
+                onCrystalGlassTuningChange = appViewModel::setCrystalGlassTuning,
+                onThemePresetChange = appViewModel::setThemePreset,
+                onMascotEnabledChange = appViewModel::setMascotEnabled,
+                onAppIconStyleChange = { style ->
+                    appViewModel.setAppIconStyle(style)
+                    com.xeno.mupa.ui.theme.MupaAppIconSwitcher.applyIcon(context.applicationContext, style)
+                },
+                onFullPlayerStyleChange = appViewModel::setFullPlayerStyle,
+                onTopSheetStyleChange = appViewModel::setTopSheetStyle,
+                onSearchRegionChange = appViewModel::setSearchRegion,
+                onAppLanguageChange = { language ->
+                    appViewModel.setAppLanguage(language)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        quietly {
+                            context.applicationContext.getSystemService(android.app.LocaleManager::class.java)
+                                ?.applicationLocales = android.os.LocaleList.forLanguageTags(language.bcp47Tag)
                         }
-                    },
-                    onOledModeChange = appViewModel::setOledMode,
-                    onUltraDynamicChange = appViewModel::setAuroraEnabled,
-                    onPerformanceModeChange = appViewModel::setPerformanceMode,
-                    onStripArtistNameChange = appViewModel::setStripArtistName,
-                    onOpenEqualizer = { navController.navigate(MupaRoutes.EQUALIZER) },
-                    eqPresetLabel = eqPresetName(playerState.eqPreset),
-                    eqGainsDb = playerState.eqGainsDb,
-                    eqSubBassDb = playerState.eqSubBassDb,
-                    audioFxConfig = playerState.audioFxConfig,
-                    activeOutputRouteName = playerState.activeAudioProfileLabel,
-                    activeAudioProfileKey = playerState.activeAudioProfileKey,
-                    activeAudioProfileKind = playerState.activeAudioProfileKind,
-                    isActiveAudioProfileSaved = playerState.isActiveAudioProfileSaved,
-                    savedAudioProfiles = playerState.savedAudioProfiles,
-                    playbackSpeed = playerState.playbackSpeed,
-                    onUpdateAudioFxConfig = playerViewModel::updateAudioFxConfig,
-                    onApplyFxScenePreset = playerViewModel::applyFxScenePreset,
-                    onResetAudioFx = playerViewModel::resetAudioFx,
-                    onCopyAudioProfileFrom = playerViewModel::copyAudioProfileFrom,
-                    onResetAndDeleteActiveAudioProfile = playerViewModel::resetAndDeleteActiveAudioProfile,
-                    onCrossfadeSecondsChange = appViewModel::setCrossfadeSeconds,
-                    onSuperCrossfadeEnabledChange = appViewModel::setSuperCrossfadeEnabled,
-                    onHapticEnabledChange = appViewModel::setHapticEnabled,
-                    onHapticIntensityChange = appViewModel::setHapticIntensity,
-                    onConnectListenBrainzToken = appViewModel::connectListenBrainzToken,
-                    onDisconnectListenBrainz = appViewModel::disconnectListenBrainz,
-                    onListenBrainzScrobbleChange = appViewModel::setListenBrainzScrobbleEnabled,
-                    onPlayerSwipeSensitivityChange = appViewModel::setPlayerSwipeSensitivity,
-                    onSplashScreenEnabledChange = appViewModel::setSplashScreenEnabled,
-                    onDataSaverEnabledChange = appViewModel::setDataSaverEnabled,
-                    onClearAudioCache = appViewModel::clearAudioCache,
-                    onImportLocalFolder = launchFolderImport,
-                    onRescanLocalFolders = appViewModel::rescanLocalFolders,
-                    onExportBackup = { exportBackupLauncher.launch("mupa-backup.json") },
-                    onImportBackup = { importBackupLauncher.launch(arrayOf("*/*")) },
-                    onClearImageAndLyricsCache = appViewModel::clearImageAndLyricsCache,
-                    artworkRepairProgress = uiState.artworkRepairProgress,
-                    onRepairMissingArtworks = appViewModel::repairMissingArtworks,
-                    onOpenAttribution = { navController.navigate(MupaRoutes.ATTRIBUTION) },
-                )
-            }
+                    }
+                },
+                onOledModeChange = appViewModel::setOledMode,
+                onUltraDynamicChange = appViewModel::setAuroraEnabled,
+                onPerformanceModeChange = appViewModel::setPerformanceMode,
+                onStripArtistNameChange = appViewModel::setStripArtistName,
+                onOpenEqualizer = { navController.navigate(MupaRoutes.EQUALIZER) },
+                eqPresetLabel = eqPresetName(playerState.eqPreset),
+                eqGainsDb = playerState.eqGainsDb,
+                eqSubBassDb = playerState.eqSubBassDb,
+                audioFxConfig = playerState.audioFxConfig,
+                activeOutputRouteName = playerState.activeAudioProfileLabel,
+                activeAudioProfileKey = playerState.activeAudioProfileKey,
+                activeAudioProfileKind = playerState.activeAudioProfileKind,
+                isActiveAudioProfileSaved = playerState.isActiveAudioProfileSaved,
+                savedAudioProfiles = playerState.savedAudioProfiles,
+                playbackSpeed = playerState.playbackSpeed,
+                onUpdateAudioFxConfig = playerViewModel::updateAudioFxConfig,
+                onApplyFxScenePreset = playerViewModel::applyFxScenePreset,
+                onResetAudioFx = playerViewModel::resetAudioFx,
+                onCopyAudioProfileFrom = playerViewModel::copyAudioProfileFrom,
+                onResetAndDeleteActiveAudioProfile = playerViewModel::resetAndDeleteActiveAudioProfile,
+                onCrossfadeSecondsChange = appViewModel::setCrossfadeSeconds,
+                onSuperCrossfadeEnabledChange = appViewModel::setSuperCrossfadeEnabled,
+                onHapticEnabledChange = appViewModel::setHapticEnabled,
+                onHapticIntensityChange = appViewModel::setHapticIntensity,
+                onConnectListenBrainzToken = appViewModel::connectListenBrainzToken,
+                onDisconnectListenBrainz = appViewModel::disconnectListenBrainz,
+                onListenBrainzScrobbleChange = appViewModel::setListenBrainzScrobbleEnabled,
+                onPlayerSwipeSensitivityChange = appViewModel::setPlayerSwipeSensitivity,
+                onSplashScreenEnabledChange = appViewModel::setSplashScreenEnabled,
+                onDataSaverEnabledChange = appViewModel::setDataSaverEnabled,
+                onClearAudioCache = appViewModel::clearAudioCache,
+                onImportLocalFolder = launchFolderImport,
+                onRescanLocalFolders = appViewModel::rescanLocalFolders,
+                onExportBackup = { exportBackupLauncher.launch("mupa-backup.json") },
+                onImportBackup = { importBackupLauncher.launch(arrayOf("*/*")) },
+                onClearImageAndLyricsCache = appViewModel::clearImageAndLyricsCache,
+                artworkRepairProgress = uiState.artworkRepairProgress,
+                onRepairMissingArtworks = appViewModel::repairMissingArtworks,
+                onOpenAttribution = { navController.navigate(MupaRoutes.ATTRIBUTION) },
+            )
         }
-        composable(MupaRoutes.ATTRIBUTION) {
-            PulledPage {
-                AttributionScreen(
-                    onBack = { navController.popBackStack() },
-                )
-            }
+        screen(MupaRoutes.ATTRIBUTION) {
+            AttributionScreen(
+                onBack = { navController.popBackStack() },
+            )
         }
-        composable(MupaRoutes.EQUALIZER) {
-            PulledPage {
-                val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
-                MupaEqualizerOverlay(
-                    activePreset = playerState.eqPreset,
-                    bandGainsDb = playerState.eqGainsDb,
-                    onSelectPreset = playerViewModel::selectEqPreset,
-                    onBandGainChange = playerViewModel::updateEqBand,
-                    onReset = playerViewModel::resetEq,
-                    onClose = { navController.popBackStack() },
-                    subBassPunchDb = playerState.eqSubBassDb,
-                    onSubBassPunchChange = playerViewModel::setSubBassPunchDb,
-                    activeAudioProfileLabel = playerState.activeAudioProfileLabel,
-                    volumeBoostPercent = playerState.volumeBoostPercent,
-                    onVolumeBoostChange = playerViewModel::setVolumeBoostPercent,
-                    playbackSpeed = playerState.playbackSpeed,
-                    onPlaybackSpeedChange = playerViewModel::setPlaybackSpeed,
-                    playbackPitch = playerState.playbackPitch,
-                    onPlaybackPitchChange = playerViewModel::setPlaybackPitch,
-                    onApplySpeedAndPitch = playerViewModel::applySpeedAndPitch,
-                    isPerSongTuningEnabled = playerState.isPerSongTuningEnabled,
-                    onTogglePerSongTuning = playerViewModel::togglePerSongTuning,
-                    autoEqQuery = playerState.autoEqQuery,
-                    autoEqResults = playerState.autoEqResults,
-                    isSearchingAutoEq = playerState.isSearchingAutoEq,
-                    activeAutoEqName = playerState.activeAutoEqName,
-                    onAutoEqQueryChange = playerViewModel::onAutoEqQueryChange,
-                    onApplyAutoEqEntry = playerViewModel::applyAutoEqEntry,
-                    activeOutputRouteName = playerState.activeOutputRouteName,
-                    activeOutputCodecLabel = playerState.activeOutputCodecLabel,
-                )
-            }
+        screen(MupaRoutes.EQUALIZER) {
+            val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
+            MupaEqualizerOverlay(
+                activePreset = playerState.eqPreset,
+                bandGainsDb = playerState.eqGainsDb,
+                onSelectPreset = playerViewModel::selectEqPreset,
+                onBandGainChange = playerViewModel::updateEqBand,
+                onReset = playerViewModel::resetEq,
+                onClose = { navController.popBackStack() },
+                subBassPunchDb = playerState.eqSubBassDb,
+                onSubBassPunchChange = playerViewModel::setSubBassPunchDb,
+                activeAudioProfileLabel = playerState.activeAudioProfileLabel,
+                volumeBoostPercent = playerState.volumeBoostPercent,
+                onVolumeBoostChange = playerViewModel::setVolumeBoostPercent,
+                playbackSpeed = playerState.playbackSpeed,
+                onPlaybackSpeedChange = playerViewModel::setPlaybackSpeed,
+                playbackPitch = playerState.playbackPitch,
+                onPlaybackPitchChange = playerViewModel::setPlaybackPitch,
+                onApplySpeedAndPitch = playerViewModel::applySpeedAndPitch,
+                isPerSongTuningEnabled = playerState.isPerSongTuningEnabled,
+                onTogglePerSongTuning = playerViewModel::togglePerSongTuning,
+                autoEqQuery = playerState.autoEqQuery,
+                autoEqResults = playerState.autoEqResults,
+                isSearchingAutoEq = playerState.isSearchingAutoEq,
+                activeAutoEqName = playerState.activeAutoEqName,
+                onAutoEqQueryChange = playerViewModel::onAutoEqQueryChange,
+                onApplyAutoEqEntry = playerViewModel::applyAutoEqEntry,
+                activeOutputRouteName = playerState.activeOutputRouteName,
+                activeOutputCodecLabel = playerState.activeOutputCodecLabel,
+            )
         }
     }
 
