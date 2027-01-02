@@ -5,8 +5,9 @@ import com.xeno.mupa.core.model.MupaTasteClassifier
 import com.xeno.mupa.core.model.SmartQueueFilter
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.aggregator.providers.DeezerCatalogProvider
+import java.text.Normalizer
 
-internal val ALT_QUERY_HINTS = listOf(
+private val ALT_QUERY_HINTS = listOf(
     "phonk", "montagem", "krushfunk", "hardtekk", "hardstyle", "automotivo",
     "funk", "slowed", "sped", "speed", "remix", "dj",
     "reverb", "nightcore", "bass", "live", "cover", "acoustic",
@@ -15,9 +16,9 @@ internal val ALT_QUERY_HINTS = listOf(
 )
 internal val UNOFFICIAL_BOOTLEG_KEYWORDS = listOf(
     "karaoke", "tribute", "type beat", "ringtone", "8d audio",
-    "originally performed by", "made famous by", "in the style of",
-    "lullaby", "lullaby rendition", "piano tribute", "cover version",
-    "spinning cat", "parody", "music box", "8-bit", "8bit",
+    "performed by", "originally ", "original by", "rendition", "emulation", "made famous by", "in the style of",
+    "lullaby", "lullaby rendition", "piano tribute", "cover version", "cover band",
+    "spinning cat", "parody", "music box", "8-bit", "8bit", "16-bit",
     "kalimba", "piano version", "guitar version", "lofi version",
     "chipmunk", "tiktok version", "sped up", "slowed down",
     "カラオケ", "原曲歌手", "オルゴール", "노래방",
@@ -139,6 +140,28 @@ internal data class TextMatchMetrics(
     val isExactMatch: Boolean,
 )
 
+/** "(feat. Calvin Harris)": bukan bagian judul, tetapi tamunya boleh dicari. */
+private val guestsRegex = Regex("""\s*[(\[]\s*(?:feat|ft|featuring)\b\.?([^)\]]*)[)\]]""")
+
+/** "(Remastered 2009)" dan "- 2011 Remaster": rekaman yang sama, jadi tidak dianggap versi lain. */
+private val remasterRegex = Regex("""\s*[(\[][^)\]]*\bremaster(?:ed)?\b[^)\]]*[)\]]|\s+-\s[^-]*\bremaster(?:ed)?\b[^-]*$""")
+private val accentRegex = Regex("""[\u0300-\u036f]""")
+
+/** [wordsOnly] tanpa aksen, karena orang mengetik "jay z" untuk JAŸ-Z dan "edith piaf" untuk Édith Piaf. */
+private fun plainWords(text: String): String {
+    if (text.all { it.code < 0x80 }) return wordsOnly(text)
+    val bare = Normalizer.normalize(text, Normalizer.Form.NFD).replace(accentRegex, "")
+    return wordsOnly(Normalizer.normalize(bare, Normalizer.Form.NFC))
+}
+
+private val alternateWords = (ALT_QUERY_HINTS + UNOFFICIAL_BOOTLEG_KEYWORDS).map(::plainWords).distinct()
+
+/** Yang diketik memang versi lain, atau lagu yang judulnya begitu: "lullaby the cure". "Alive" tidak berisi kata "live". */
+internal fun wantsAlternate(query: String): Boolean {
+    val words = " " + plainWords(query)
+    return alternateWords.any { if (it[0].code < 0x2E80) " $it" in words else it in words }
+}
+
 internal fun computeTextMatchMetrics(track: Track, normQuery: String): TextMatchMetrics {
     if (normQuery.isBlank()) return TextMatchMetrics(0, 0f, false)
     // Normalisasi singkatan angka pengulangan bahasa Indonesia (mis. "hati2" -> "hati hati")
@@ -146,22 +169,15 @@ internal fun computeTextMatchMetrics(track: Track, normQuery: String): TextMatch
         val w = m.groupValues[1]
         "$w $w"
     }
-    val cleanQuery = expandedQuery
-        .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
-        .replace(Regex("""\s+"""), " ")
-        .trim()
+    val cleanQuery = plainWords(expandedQuery)
     if (cleanQuery.isEmpty()) return TextMatchMetrics(0, 0f, false)
 
-    val rawTitle = track.title.lowercase()
-    val cleanTitle = rawTitle
-        .replace(Regex("""\s*[\(\[](feat\.?|ft\.?)[^\)\]]*[\)\]]"""), "")
-        .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
-        .replace(Regex("""\s+"""), " ")
-        .trim()
-    val cleanArtist = track.artistName.lowercase()
-        .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
-        .replace(Regex("""\s+"""), " ")
-        .trim()
+    val fullTitle = track.title.lowercase()
+    val guests = guestsRegex.findAll(fullTitle).joinToString(" ") { it.groupValues[1] }
+    val rawTitle = fullTitle.replace(guestsRegex, "").replace(remasterRegex, "").ifBlank { fullTitle }
+    val cleanTitle = plainWords(rawTitle)
+    val cleanArtist = plainWords(track.artistName)
+    val artistWords = plainWords("$cleanArtist $guests").split(' ').toSet()
     val titleArtist = "$cleanTitle $cleanArtist".trim()
     val artistTitle = "$cleanArtist $cleanTitle".trim()
     val compactQuery = cleanQuery.replace(" ", "")
@@ -172,17 +188,22 @@ internal fun computeTextMatchMetrics(track: Track, normQuery: String): TextMatch
 
     var score = 0
     var isExactMatch = false
+    var isWholeTitle = false
 
     // 1. Cocok persis gabungan Judul + Artis maupun variasi tanpa spasi ("blue yungkai" <-> "blue" + "yung kai", "supershy" <-> "super shy")
     when {
-        titleArtist == cleanQuery || artistTitle == cleanQuery ||
+        // "die with a smile bruno mars": judulnya lengkap, sisanya nama salah satu artis atau tamunya.
+        (cleanQuery.startsWith("$cleanTitle ") && cleanQuery.drop(cleanTitle.length + 1).split(' ').all { it in artistWords }) ||
+            (cleanQuery.endsWith(" $cleanTitle") && cleanQuery.dropLast(cleanTitle.length + 1).split(' ').all { it in artistWords }) ||
             (compactQuery.length >= 4 && (compactTitleArtist == compactQuery || compactArtistTitle == compactQuery)) -> {
             score += 420
             isExactMatch = true
+            isWholeTitle = true
         }
         cleanTitle == cleanQuery || (compactQuery.length >= 2 && compactTitle == compactQuery) -> {
             score += 340
             isExactMatch = true
+            isWholeTitle = cleanTitle == cleanQuery
         }
         cleanArtist == cleanQuery || (compactQuery.length >= 2 && compactArtist == compactQuery) -> {
             score += 180
@@ -220,13 +241,15 @@ internal fun computeTextMatchMetrics(track: Track, normQuery: String): TextMatch
     var tokenCoverage = if (isExactMatch) 1.0f else 0f
     if (queryTokens.isNotEmpty()) {
         val rawTitleTokens = cleanTitle.split(' ').filter { it.isNotEmpty() }
-        val rawArtistTokens = cleanArtist.split(' ').filter { it.isNotEmpty() }
+        val rawArtistTokens = artistWords.filter { it.isNotEmpty() }
         val titleTokens = (rawTitleTokens + mergeAcronyms(rawTitleTokens)).toSet()
         val artistTokens = (rawArtistTokens + mergeAcronyms(rawArtistTokens)).toSet()
         val combinedTokens = titleTokens + artistTokens
 
         fun matchesTokenSet(qTok: String, tokens: Set<String>, full: String, compactFull: String): Boolean {
-            if (qTok in tokens || full.contains(qTok)) return true
+            if (qTok in tokens) return true
+            // "di" bukan nama artis hanya karena ada di dalam "Andi"; aksara Jepang dan Mandarin tidak memakai spasi.
+            if ((qTok.length >= 4 || qTok.any { c -> c.code > 0x2E7F }) && full.contains(qTok)) return true
             if (qTok.length >= 2 && tokens.any { it.startsWith(qTok) }) return true
             if (qTok.length >= 4 && compactFull.contains(qTok)) return true
             if (qTok.length >= 4) {
@@ -244,15 +267,17 @@ internal fun computeTextMatchMetrics(track: Track, normQuery: String): TextMatch
         }
 
         // Bonus inisial/singkatan judul multi-kata (mis. "hhdj" -> "Hati-Hati di Jalan", "wmu" -> "Wake Me Up")
-        if (compactQuery.length in 3..6 && !cleanQuery.contains(' ')) {
+        if (!isExactMatch && compactQuery.length in 3..6 && !cleanQuery.contains(' ')) {
             val titleInitials = cleanTitle.split(' ').filter { it.isNotEmpty() }.map { it[0] }.joinToString("")
             if (titleInitials == compactQuery || titleInitials.startsWith(compactQuery)) {
                 score += 140
             }
         }
 
-        val exactTitleHits = queryTokens.count { matchesTokenSet(it, titleTokens, cleanTitle, compactTitle) }
-        val exactArtistHits = queryTokens.count { matchesTokenSet(it, artistTokens, cleanArtist, compactArtist) }
+        val (inTitle, notInTitle) = queryTokens.partition { matchesTokenSet(it, titleTokens, cleanTitle, compactTitle) }
+        val titleHits = inTitle.size
+        // Kata yang sudah ada di judul tidak membuktikan nama artisnya ikut diketik.
+        val artistHits = notInTitle.count { matchesTokenSet(it, artistTokens, cleanArtist, compactArtist) }
         val coveredTokens = queryTokens.count {
             matchesTokenSet(it, combinedTokens, titleArtist, compactTitleArtist)
         }
@@ -263,20 +288,18 @@ internal fun computeTextMatchMetrics(track: Track, normQuery: String): TextMatch
         if (coveredTokens == queryTokens.size) {
             score += 150
         }
-        if (exactTitleHits > 0 && exactArtistHits > 0) {
+        if (titleHits > 0 && artistHits > 0) {
             score += 95
             if (coveredTokens == queryTokens.size) score += 75
-        } else if (exactTitleHits == queryTokens.size) {
+        } else if (titleHits == queryTokens.size) {
             score += 75
-        } else if (exactArtistHits == queryTokens.size) {
+        } else if (artistHits == queryTokens.size) {
             score += 45
         }
     }
 
     // Bonus judul orisinal bersih (tanpa tanda kurung tambahan seperti "(with ...)" / "(demo)") bila cocok persis
-    if ((cleanTitle == cleanQuery || compactTitleArtist == compactQuery || compactArtistTitle == compactQuery) &&
-        !rawTitle.contains('(') && !rawTitle.contains('[')
-    ) {
+    if (isWholeTitle && '(' !in rawTitle && '[' !in rawTitle) {
         score += 24
     }
 
@@ -291,12 +314,12 @@ internal fun computeTextMatchMetrics(track: Track, normQuery: String): TextMatch
     // 4. Penalti versi alternatif/parodi/cover/re-upload bila pengguna TIDAK mengetik kata tersebut
     val isPhonkOrVariant = MupaTasteClassifier.isPhonkSceneQuery(cleanQuery) ||
         MupaTasteClassifier.isPhonkOrOfficialVariantTitle(track.title)
-    val queryWantsAlt = isPhonkOrVariant || ALT_QUERY_HINTS.any { cleanQuery.contains(it) }
+    val queryWantsAlt = isPhonkOrVariant || wantsAlternate(cleanQuery)
     if (!queryWantsAlt) {
         if (rawTitle.contains(" - ") && !cleanQuery.contains("-")) {
             score -= if (rawTitle.contains('(') || rawTitle.contains('[') || rawTitle.contains("version")) 95 else 60
         }
-        if (SmartQueueFilter.isAlternateVersionTitle(track.title)) {
+        if (SmartQueueFilter.isAlternateVersionTitle(rawTitle)) {
             val isYtmLyricOnly = com.xeno.mupa.streaming.api.VerifiedStreamIdStore.isYouTubeVideoId(track.id) &&
                 (rawTitle.contains("lyric") || rawTitle.contains("lirik")) &&
                 !rawTitle.contains("karaoke") && !rawTitle.contains("cover") && !rawTitle.contains("remix")

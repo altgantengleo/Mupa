@@ -484,7 +484,7 @@ class MultiProviderCatalogAggregator(
         if (tracks.isEmpty()) return emptyList()
         val normQuery = query.trim().lowercase()
         val isPhonkQuery = MupaTasteClassifier.isPhonkSceneQuery(normQuery)
-        val queryWantsAlt = isPhonkQuery || ALT_QUERY_HINTS.any { normQuery.contains(it) }
+        val queryWantsAlt = isPhonkQuery || wantsAlternate(normQuery)
 
         val filtered = when (filter) {
             SearchSmartFilter.ALL_VERSIONS -> tracks
@@ -539,12 +539,14 @@ class MultiProviderCatalogAggregator(
                 if (clean.size >= 4) {
                     clean
                 } else {
-                    tracks.filter { t ->
+                    val filler = tracks.filter { t ->
                         val lt = t.title.lowercase()
                         val la = t.artistName.lowercase()
                         val isPhonkTrack = isPhonkQuery || MupaTasteClassifier.isPhonkOrOfficialVariantTitle(t.title)
                         queryWantsAlt || isPhonkTrack || UNOFFICIAL_BOOTLEG_KEYWORDS.none { lt.contains(it) || la.contains(it) }
-                    }.ifEmpty { tracks }
+                    }
+                    // Versi lain hanya mengisi daftar yang terlalu pendek, tidak pernah di atas lagu aslinya.
+                    (clean + filler).distinct().ifEmpty { tracks }
                 }
             }
         }
