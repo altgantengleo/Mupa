@@ -1,16 +1,16 @@
 package com.xeno.mupa.ui.player
 
-import android.Manifest
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.content.SharedPreferences
-import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
-import androidx.core.content.ContextCompat
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.data.audio.MupaAudioFxStore
+import com.xeno.mupa.data.audio.canReadBluetoothDevices
 import com.xeno.mupa.playback.eq.EqPreset
 import com.xeno.mupa.playback.eq.FiveBandEqualizerProcessor
 import org.json.JSONObject
@@ -178,16 +178,9 @@ internal object MupaAudioDeviceProfileHelper {
         )
     }
 
-    private fun hasBtConnectPermission(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
-        return ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.BLUETOOTH_CONNECT,
-        ) == PackageManager.PERMISSION_GRANTED
-    }
-
+    @SuppressLint("MissingPermission") // Izinnya dicek di baris pertama.
     private fun queryActiveBluetoothMeta(context: Context, fallbackName: String?): Pair<String?, String?> {
-        if (!hasBtConnectPermission(context)) return fallbackName to null
+        if (!canReadBluetoothDevices(context)) return fallbackName to null
         return runCatching {
             val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
                 ?: return@runCatching fallbackName to null
@@ -215,7 +208,7 @@ internal object MupaAudioDeviceProfileHelper {
         if (bt != null) {
             val devName = runCatching { bt.productName?.toString()?.trim() }.getOrNull()
             val devAddr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                runCatching { bt.address?.trim() }.getOrNull()?.takeIf { isValidBluetoothMac(it) }
+                runCatching { bt.address.trim() }.getOrNull()?.takeIf { isValidBluetoothMac(it) }
             } else {
                 null
             }
@@ -321,7 +314,7 @@ internal object MupaAudioDeviceProfileHelper {
         displayLabel: String,
         kind: String,
     ) {
-        runCatching {
+        quietly {
             val registry = readRegistry(prefs)
             val profilesObj = registry.optJSONObject("profiles") ?: JSONObject().also { registry.put("profiles", it) }
             val existing = profilesObj.optJSONObject(profileKey) ?: JSONObject()
@@ -379,7 +372,7 @@ internal object MupaAudioDeviceProfileHelper {
         playbackPitch: Float,
         activeAutoEqName: String? = null,
     ) {
-        runCatching {
+        quietly {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val ed = prefs.edit()
                 .putString("eq_${profileKey}_preset", preset.name)
@@ -399,7 +392,7 @@ internal object MupaAudioDeviceProfileHelper {
     }
 
     fun markFxSavedMetadata(context: Context, profileKey: String, displayLabel: String, kind: String) {
-        runCatching {
+        quietly {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             registerProfile(prefs, profileKey, displayLabel, kind)
         }
@@ -455,7 +448,7 @@ internal object MupaAudioDeviceProfileHelper {
     }.getOrDefault(false)
 
     fun deleteProfile(context: Context, profileKey: String) {
-        runCatching {
+        quietly {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs.edit()
                 .remove("eq_${profileKey}_preset")

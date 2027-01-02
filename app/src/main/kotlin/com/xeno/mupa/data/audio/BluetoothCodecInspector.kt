@@ -1,16 +1,14 @@
 package com.xeno.mupa.data.audio
 
-import android.Manifest
 import android.bluetooth.BluetoothA2dp
 import android.bluetooth.BluetoothCodecConfig
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
-import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
-import androidx.core.content.ContextCompat
+import com.xeno.mupa.core.model.quietly
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
@@ -76,15 +74,9 @@ object BluetoothCodecInspector {
     }
 
     // Kelas codec sudah ada sejak Android 8 walau baru resmi di 13; bila tidak ada, runCatching memakai nama umum.
-    @android.annotation.SuppressLint("NewApi")
+    @android.annotation.SuppressLint("NewApi", "MissingPermission")
     private suspend fun queryActiveA2dpCodec(context: Context): Pair<String, String> {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.BLUETOOTH_CONNECT,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return "Bluetooth A2DP" to ""
-        }
+        if (!canReadBluetoothDevices(context)) return "Bluetooth A2DP" to ""
         val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
             ?: return "Bluetooth A2DP" to ""
         val adapter = bm.adapter ?: return "Bluetooth A2DP" to ""
@@ -98,7 +90,7 @@ object BluetoothCodecInspector {
                 val listener = object : BluetoothProfile.ServiceListener {
                     override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
                         if (cancelled.get() || !cont.isActive) {
-                            runCatching { adapter.closeProfileProxy(BluetoothProfile.A2DP, proxy) }
+                            quietly { adapter.closeProfileProxy(BluetoothProfile.A2DP, proxy) }
                             return
                         }
                         val result = runCatching {
@@ -129,7 +121,7 @@ object BluetoothCodecInspector {
                             }
                             codecName to sr
                         }.getOrDefault("Bluetooth A2DP" to "")
-                        runCatching { adapter.closeProfileProxy(BluetoothProfile.A2DP, proxy) }
+                        quietly { adapter.closeProfileProxy(BluetoothProfile.A2DP, proxy) }
                         if (cont.isActive) cont.resume(result)
                     }
 

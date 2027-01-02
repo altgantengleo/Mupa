@@ -1,12 +1,13 @@
 package com.xeno.mupa.ui.player
 
+import com.xeno.mupa.core.model.quietly
 import com.xeno.mupa.ui.screens.settings.LabSliderTrack
 import android.Manifest
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.Check
@@ -39,7 +41,6 @@ import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Usb
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -65,9 +66,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import com.xeno.mupa.core.designsystem.theme.mupaText
 import com.xeno.mupa.core.designsystem.theme.mupaTr
+import com.xeno.mupa.data.audio.canReadBluetoothDevices
 
 enum class MupaAudioOutputKind {
     SPEAKER,
@@ -115,16 +116,9 @@ fun outputKindIcon(kind: MupaAudioOutputKind): ImageVector = when (kind) {
     MupaAudioOutputKind.SPEAKER -> Icons.Rounded.Speaker
 }
 
-private fun hasBtConnectPermission(context: Context): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
-    return ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.BLUETOOTH_CONNECT,
-    ) == PackageManager.PERMISSION_GRANTED
-}
-
+@SuppressLint("MissingPermission") // Izinnya dicek di baris pertama.
 private fun queryConnectedBluetoothName(context: Context): String? {
-    if (!hasBtConnectPermission(context)) return null
+    if (!canReadBluetoothDevices(context)) return null
     return runCatching {
         val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return@runCatching null
         val a2dp = bm.getConnectedDevices(BluetoothProfile.A2DP)
@@ -133,7 +127,7 @@ private fun queryConnectedBluetoothName(context: Context): String? {
 }
 
 private fun inspectAudioOutputs(context: Context): MupaAudioOutputSnapshot {
-    val hasBtPerm = hasBtConnectPermission(context)
+    val hasBtPerm = canReadBluetoothDevices(context)
     val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     val rawOutputs = runCatching {
         am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
@@ -230,9 +224,9 @@ fun rememberMupaAudioOutputState(): Pair<MupaAudioOutputSnapshot, () -> Unit> {
                 snapshot = inspectAudioOutputs(context)
             }
         }
-        runCatching { am?.registerAudioDeviceCallback(callback, null) }
+        quietly { am?.registerAudioDeviceCallback(callback, null) }
         onDispose {
-            runCatching { am?.unregisterAudioDeviceCallback(callback) }
+            quietly { am?.unregisterAudioDeviceCallback(callback) }
         }
     }
 
@@ -267,7 +261,7 @@ fun openSystemAudioOutputSwitcher(context: Context): Boolean {
 }
 
 fun openBluetoothSettings(context: Context) {
-    runCatching {
+    quietly {
         context.startActivity(
             Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
@@ -469,7 +463,7 @@ fun MupaAudioOutputSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.VolumeUp,
+                    imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
                     contentDescription = mupaTr(id = "Volume Media", en = "Media Volume", zh = "媒体音量"),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
@@ -482,7 +476,7 @@ fun MupaAudioOutputSheet(
                     onChange = { next ->
                         volumeFraction = next.coerceIn(0f, 1f)
                         val targetIdx = (volumeFraction * maxVol).toInt().coerceIn(0, maxVol)
-                        runCatching { am?.setStreamVolume(AudioManager.STREAM_MUSIC, targetIdx, 0) }
+                        quietly { am?.setStreamVolume(AudioManager.STREAM_MUSIC, targetIdx, 0) }
                     },
                     modifier = Modifier.weight(1f),
                     color = Color.White,
@@ -524,7 +518,7 @@ fun MupaAudioOutputSheet(
                         .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))
                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
                         .clickable {
-                            runCatching {
+                            quietly {
                                 context.startActivity(
                                     Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                                 )
