@@ -1,6 +1,7 @@
 package com.xeno.mupa.ui.player
 
 import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.SongIndex
 import com.xeno.mupa.core.model.Track
 import kotlin.math.abs
 
@@ -34,29 +35,14 @@ object OfflineSmartQueueEngine {
     ): List<Track> {
         if (offlinePool.isEmpty() || limit <= 0) return emptyList()
 
-        val existingIds = HashSet<String>(existingQueue.size + 1).apply {
-            add(seed.id)
-            existingQueue.forEach { add(it.id) }
-        }
-        val existingFingerprints = HashSet<String>(existingQueue.size + 1).apply {
-            add(trackFingerprint(seed))
-            existingQueue.forEach { add(trackFingerprint(it)) }
-        }
-
         val seedPrimaryArtist = normalizeKey(primaryArtist(seed.artistName))
         val seedArtistTokens = artistTokens(seed.artistName)
         val seedAlbum = normalizeKey(seed.albumTitle.orEmpty())
         val seedBpm = trackBpms[seed.id]
         val seedVibe = classifyVibe(seed, seedBpm)
 
-        val seenCandidates = HashSet<String>()
-        val rawCandidates = ArrayList<Track>(offlinePool.size)
-        for (candidate in offlinePool) {
-            if (candidate.id in existingIds) continue
-            val fp = trackFingerprint(candidate)
-            if (fp in existingFingerprints || !seenCandidates.add(fp)) continue
-            rawCandidates.add(candidate)
-        }
+        val known = SongIndex(existingQueue + seed)
+        val rawCandidates = offlinePool.filter(known::addIfNew)
         if (rawCandidates.isEmpty()) return emptyList()
 
         // Penghalang vibe keras: saat lagu mellow/normal/pop diputar, JANGAN campurkan Phonk/Montagem/Hardstyle
@@ -162,10 +148,6 @@ object OfflineSmartQueueEngine {
             .toSet()
     }
 
-    private fun trackFingerprint(track: Track): String {
-        return "${normalizeKey(track.title)}|${normalizeKey(primaryArtist(track.artistName))}"
-    }
-
     private enum class OfflineVibe {
         PHONK_HARD,
         MELLOW_CHILL,
@@ -191,10 +173,9 @@ object OfflineSmartQueueEngine {
         return OfflineVibe.STANDARD
     }
 
+    private val notLetterRegex = Regex("[^\\p{L}\\p{N}]+")
+
     private fun normalizeKey(raw: String): String {
-        return raw.lowercase()
-            .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
+        return raw.lowercase().replace(notLetterRegex, " ").trim()
     }
 }

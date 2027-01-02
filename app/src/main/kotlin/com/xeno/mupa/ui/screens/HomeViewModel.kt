@@ -142,8 +142,10 @@ import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Playlist
+import com.xeno.mupa.core.model.SongIndex
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
+import com.xeno.mupa.core.model.distinctSongs
 import com.xeno.mupa.data.local.LocalLibraryRepository
 import com.xeno.mupa.data.offline.OfflineDownloadRepository
 import com.xeno.mupa.data.stats.ListeningStatsRepository
@@ -332,8 +334,7 @@ data class HomeUiState(
     val errorMessage: String? = null,
     val mixSeed: Int = 0,
     val refreshNonce: Int = 0,
-    val favoriteTrackIds: Set<String> = emptySet(),
-    val favoriteMatchKeys: Set<String> = emptySet(),
+    val favoriteSongs: SongIndex = SongIndex.EMPTY,
     val offlineTrackIds: Set<String> = emptySet(),
     val userPlaylists: List<com.xeno.mupa.data.playlists.MupaUserPlaylist> = emptyList(),
     val spotifyRecentlyPlayed: List<Track> = emptyList(),
@@ -350,17 +351,16 @@ data class HomeUiState(
  * begitu lagu berganti. Hanya lagu pengisi yang tidak boleh sama dengan [heroTracks].
  */
 internal fun quickAccessTracks(state: HomeUiState, heroTracks: List<Track>): List<Track> {
-    fun key(track: Track) = com.xeno.mupa.core.model.SmartQueueFilter.canonicalTrackKey(track, preserveOfficialVariants = true)
-    val recent = state.recentlyPlayedTracks.distinctBy(::key)
-    if (recent.size >= QUICK_ACCESS_COUNT) return recent.take(QUICK_ACCESS_COUNT)
-    val heroKeys = heroTracks.mapTo(HashSet(), ::key)
+    val shown = SongIndex()
+    val recent = state.recentlyPlayedTracks.asSequence().filter(shown::addIfNew).take(QUICK_ACCESS_COUNT).toList()
+    val inHero = SongIndex(heroTracks)
     val fillers = sequence {
         yieldAll(state.onRepeatTracks)
         state.mixHero?.let { yieldAll(it.tracks) }
         state.shelves.forEach { yieldAll(it.tracks) }
         yieldAll(state.allOfflinePlayableTracks)
-    }.filter { key(it) !in heroKeys }
-    return (recent.asSequence() + fillers).distinctBy(::key).take(QUICK_ACCESS_COUNT).toList()
+    }.filter { it !in inHero && shown.addIfNew(it) }
+    return recent + fillers.take(QUICK_ACCESS_COUNT - recent.size)
 }
 
 private const val QUICK_ACCESS_COUNT = 6
@@ -449,27 +449,12 @@ class HomeViewModel @Inject constructor(
         }
         viewModelScope.launch {
             combine(
-                favoritesRepository.favoriteIds,
-                favoritesRepository.favoriteMatchKeys,
+                favoritesRepository.favoriteSongs,
                 offlineDownloadRepository.offlineTrackIds,
                 userPlaylistStore.playlists,
-            ) { favs, favKeys, offIds, pls -> arrayOf<Any>(favs, favKeys, offIds, pls) }.collect { arr ->
-                @Suppress("UNCHECKED_CAST")
-                val favs = arr[0] as Set<String>
-                @Suppress("UNCHECKED_CAST")
-                val favKeys = arr[1] as Set<String>
-                @Suppress("UNCHECKED_CAST")
-                val offIds = arr[2] as Set<String>
-                @Suppress("UNCHECKED_CAST")
-                val pls = arr[3] as List<com.xeno.mupa.data.playlists.MupaUserPlaylist>
-                _uiState.update {
-                    it.copy(
-                        favoriteTrackIds = favs,
-                        favoriteMatchKeys = favKeys,
-                        offlineTrackIds = offIds,
-                        userPlaylists = pls,
-                    )
-                }
+                ::Triple,
+            ).collect { (favorites, offlineIds, playlists) ->
+                _uiState.update { it.copy(favoriteSongs = favorites, offlineTrackIds = offlineIds, userPlaylists = playlists) }
             }
         }
         viewModelScope.launch {
@@ -541,7 +526,7 @@ class HomeViewModel @Inject constructor(
                         .filter { it.playCount > 0 }
                         .sortedByDescending { it.playCount }
                         .take(12)
-                    val localRepeat = (localTopFromStats + localTop).distinctBy { it.id }.take(12)
+                    val localRepeat = (localTopFromStats + localTop).asSequence().distinctSongs().take(12).toList()
                     val cloudRepeat = stats.topTracks
                         .map { it.track }
                         .filter { it.sourceType == AudioSourceType.STREAMING }
@@ -672,7 +657,7 @@ class HomeViewModel @Inject constructor(
                 if (i < offlineTracks.size) add(offlineTracks[i])
                 if (i < localTracks.size) add(localTracks[i])
             }
-        }.distinctBy { it.id }.let { list ->
+        }.distinctSongs().let { list ->
             if (seed > 0 && list.size > 1) {
                 val shift = seed % list.size
                 list.drop(shift) + list.take(shift)
@@ -788,7 +773,7 @@ class HomeViewModel @Inject constructor(
                     ),
                 )
             }
-            val favOffline = combined.filter { it.isFavorite }
+            val favOffline = combined.filter { it in favoritesRepository.favoriteSongs.value }
             if (favOffline.isNotEmpty()) {
                 add(
                     Playlist(

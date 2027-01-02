@@ -101,11 +101,11 @@ interface LocalTrackDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(track: LocalTrackEntity)
 
-    @Query("UPDATE local_tracks SET isFavorite = NOT isFavorite WHERE uriString = :uriString")
-    suspend fun toggleFavorite(uriString: String)
+    @Query("SELECT * FROM local_tracks WHERE isFavorite = 1")
+    suspend fun getFavoriteTracks(): List<LocalTrackEntity>
 
-    @Query("UPDATE local_tracks SET isFavorite = :isFavorite WHERE uriString = :uriString")
-    suspend fun setFavorite(uriString: String, isFavorite: Boolean)
+    @Query("UPDATE local_tracks SET isFavorite = :isFavorite WHERE uriString IN (:uriStrings)")
+    suspend fun setFavorite(uriStrings: List<String>, isFavorite: Boolean)
 
     @Query("UPDATE local_tracks SET playCount = playCount + 1, lastPlayedEpochMs = :nowMs WHERE uriString = :uriString")
     suspend fun recordPlay(uriString: String, nowMs: Long)

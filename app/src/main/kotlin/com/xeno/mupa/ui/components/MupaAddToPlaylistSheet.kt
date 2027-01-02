@@ -41,6 +41,7 @@ import com.xeno.mupa.core.designsystem.component.MupaCollageCover
 import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
 import com.xeno.mupa.core.designsystem.component.MupaTextButton
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
+import com.xeno.mupa.core.model.SameSong
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.data.playlists.MupaUserPlaylist
 
@@ -139,7 +140,7 @@ fun MupaAddToPlaylistSheet(
                         items = playlists,
                         key = { it.id },
                     ) { pl ->
-                        val alreadyIn = pl.tracks.any { it.id == track.id }
+                        val alreadyIn = remember(pl.tracks, track) { pl.tracks.any { SameSong.matches(it, track) } }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

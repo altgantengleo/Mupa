@@ -3,7 +3,7 @@ package com.xeno.mupa.data.playlists
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.xeno.mupa.core.model.AudioSourceType
-import com.xeno.mupa.core.model.SmartQueueFilter
+import com.xeno.mupa.core.model.SongIndex
 import com.xeno.mupa.core.model.Track
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,8 +43,7 @@ class AutoOfflinePlaylistSupportTest {
     fun returnsEmptyWhenNoOfflineTracksExist() {
         val result = buildAutoOfflinePlaylists(
             offlineTracks = emptyList(),
-            favoriteTrackIds = setOf("t1"),
-            favoriteCanonicalKeys = setOf("title|artist"),
+            favorites = SongIndex(listOf(track(id = "t1", title = "title", artist = "artist"))),
         )
         assertTrue(result.isEmpty())
     }
@@ -57,14 +56,13 @@ class AutoOfflinePlaylistSupportTest {
         val duplicateCanonical = track(id = "yt_3", title = "Blue", artist = "yung kai")
         val regular = track(id = "yt_4", title = "Rain Echo", artist = "Mina")
 
-        val externalFavCanonical = SmartQueueFilter.canonicalTrackKey(
-            track(id = "dz_9999", title = "Blue", artist = "yung kai"),
-        )
+        // ID yang sama cukup, apa pun tulisan judulnya; ID lain cukup bila lagunya sama.
+        val savedWithTheSameId = track(id = "yt_2", title = "Judul lama")
+        val savedFromAnotherCatalog = track(id = "dz_9999", title = "Blue", artist = "yung kai")
 
         val playlists = buildAutoOfflinePlaylists(
             offlineTracks = listOf(flagged, exactFav, canonicalFav, duplicateCanonical, regular),
-            favoriteTrackIds = setOf("yt_2"),
-            favoriteCanonicalKeys = setOf(externalFavCanonical),
+            favorites = SongIndex(listOf(savedWithTheSameId, savedFromAnotherCatalog)),
             favoritesLabel = "Offline Favorites",
             recentLabel = "Recent Downloads",
         )
@@ -94,7 +92,7 @@ class AutoOfflinePlaylistSupportTest {
 
         val playlists = buildAutoOfflinePlaylists(
             offlineTracks = fiftyFive,
-            favoriteTrackIds = setOf("not_downloaded"),
+            favorites = SongIndex(listOf(track(id = "not_downloaded", title = "Elsewhere"))),
         )
 
         assertEquals(1, playlists.size)

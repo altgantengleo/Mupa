@@ -6,6 +6,7 @@ import coil3.SingletonImageLoader
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.SongIndex
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
@@ -168,7 +169,7 @@ class MupaArtworkSelfHealer @Inject constructor(
 
             // 2. Bangun indeks sampul hidup lintas-repository (0ms, utamakan URL HTTPS portabel)
             val liveById = HashMap<String, String>(256)
-            val liveByDupKey = HashMap<String, String>(512)
+            val songsWithArtwork = SongIndex()
             fun indexLiveTrack(tr: Track) {
                 val portable = offlineDownloadRepository.resolvePortableArtworkUrl(
                     trackId = tr.id,
@@ -182,12 +183,7 @@ class MupaArtworkSelfHealer @Inject constructor(
                 if (existingId == null || (isHttp && !existingId.startsWith("http", true))) {
                     liveById[tr.id] = live
                 }
-                for (key in OfflineDownloadRepository.buildDuplicateKeys(tr)) {
-                    val existingKey = liveByDupKey[key]
-                    if (existingKey == null || (isHttp && !existingKey.startsWith("http", true))) {
-                        liveByDupKey[key] = live
-                    }
-                }
+                songsWithArtwork.add(tr)
             }
 
             offlineTracks.forEach(::indexLiveTrack)
@@ -220,7 +216,7 @@ class MupaArtworkSelfHealer @Inject constructor(
                     title = tr.title,
                     artistName = tr.artistName,
                 ) ?: liveById[tr.id]
-                    ?: OfflineDownloadRepository.buildDuplicateKeys(tr).firstNotNullOfOrNull { liveByDupKey[it] }
+                    ?: songsWithArtwork.findAll(tr).map { liveById.getValue(it.id) }.maxByOrNull { it.startsWith("http", true) }
                     ?: offlineDownloadRepository.resolveBestLiveArtworkUrl(tr)
 
                 if (!tier1.isNullOrBlank() && !isArtworkMissingOrDead(tier1)) {
@@ -313,21 +309,17 @@ class MupaArtworkSelfHealer @Inject constructor(
             .joinToString(" ")
         if (query.isBlank()) return null
 
-        val targetKeys = OfflineDownloadRepository.buildDuplicateKeys(track)
         val results = withTimeoutOrNull(5_000L) {
             catalogAggregator.searchTracksMerged(query, limit = 8).getOrNull()
         }.orEmpty()
 
-        val exactKeyMatch = results.firstOrNull { cand ->
-            !isArtworkMissingOrDead(cand.artworkUrl) &&
-                OfflineDownloadRepository.buildDuplicateKeys(cand).any { it in targetKeys }
-        }
-        if (exactKeyMatch?.artworkUrl != null) return exactKeyMatch.artworkUrl
+        val withArtwork = results.filterNot { isArtworkMissingOrDead(it.artworkUrl) }
+        SongIndex(withArtwork).find(track)?.let { return it.artworkUrl }
 
+        // Versi lain dari lagu yang sama biasanya bersampul sama.
         val normTitle = track.title.trim().lowercase()
-        return results.firstOrNull { cand ->
-            !isArtworkMissingOrDead(cand.artworkUrl) &&
-                cand.title.trim().lowercase().let { it == normTitle || it.contains(normTitle) || normTitle.contains(it) }
+        return withArtwork.firstOrNull { cand ->
+            cand.title.trim().lowercase().let { it == normTitle || it.contains(normTitle) || normTitle.contains(it) }
         }?.artworkUrl
     }
 

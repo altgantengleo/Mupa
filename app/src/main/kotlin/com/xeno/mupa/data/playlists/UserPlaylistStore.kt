@@ -10,7 +10,10 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import com.xeno.mupa.core.model.AudioSourceType
+import com.xeno.mupa.core.model.SongIndex
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.distinctSongs
+import com.xeno.mupa.data.offline.OfflineDownloadRepository.Companion.isLocalFilePathMissing
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -120,7 +123,7 @@ class UserPlaylistStore @Inject constructor(
         return createPlaylistWithTracks(name = name, source = source, tracks = emptyList())
     }
 
-    /** v5.7.0: Buat playlist sekaligus dengan daftar lagu (1 tulis atomik, bebas duplikat ID). */
+    /** Buat playlist sekaligus dengan isinya; lagu yang sama hanya masuk sekali. */
     fun createPlaylistWithTracks(
         name: String,
         source: AudioSourceType,
@@ -128,13 +131,12 @@ class UserPlaylistStore @Inject constructor(
     ): MupaUserPlaylist? {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return null
-        val uniqueTracks = tracks.distinctBy { it.id }
         val created = MupaUserPlaylist(
             id = "pl_${UUID.randomUUID().toString().take(8)}",
             name = trimmed,
             sourceType = source,
             createdAtEpochMs = System.currentTimeMillis(),
-            tracks = uniqueTracks,
+            tracks = tracks.distinctSongs(),
         )
         synchronized(lock) {
             val updated = listOf(created) + _playlists.value
@@ -153,19 +155,19 @@ class UserPlaylistStore @Inject constructor(
     }
 
     fun addTrackToPlaylist(playlistId: String, track: Track) {
-        synchronized(lock) {
-            val updated = _playlists.value.map { pl ->
-                if (pl.id != playlistId) {
-                    pl
-                } else if (pl.tracks.any { it.id == track.id }) {
-                    pl
-                } else {
-                    pl.copy(tracks = pl.tracks + track)
-                }
-            }
-            _playlists.value = updated
-            persistLocked(updated)
+        addTracksToPlaylist(playlistId, listOf(track))
+    }
+
+    /** Lagu yang sudah ada di playlist itu dilewati, juga bila ID-nya dari katalog lain. Mengembalikan jumlah yang masuk. */
+    fun addTracksToPlaylist(playlistId: String, tracks: List<Track>): Int {
+        var added = 0
+        updateTracks(playlistId) { current ->
+            val known = SongIndex(current)
+            val fresh = tracks.filter(known::addIfNew)
+            added = fresh.size
+            current + fresh
         }
+        return added
     }
 
     fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
@@ -355,7 +357,8 @@ class UserPlaylistStore @Inject constructor(
     }
 
     /**
-     * Simpan atau perbarui playlist hasil impor (mis. dari Spotify) secara atomik tanpa duplikasi lagu.
+     * Simpan playlist hasil impor atau cadangan. Kalau namanya sudah ada, hanya lagu yang belum ada yang ditambahkan,
+     * dan sampul yang hilang diisi. Isi yang diimpor tidak disaring selain ID kembar; itu tugas pengimpornya.
      */
     fun upsertImportedPlaylist(
         name: String,
@@ -363,35 +366,18 @@ class UserPlaylistStore @Inject constructor(
         source: AudioSourceType = AudioSourceType.STREAMING,
     ): MupaUserPlaylist {
         val trimmed = name.trim().ifEmpty { "Playlist Impor" }
-        val uniqueIncoming = tracks.distinctBy { it.id }
+        val incoming = tracks.distinctBy { it.id }
         synchronized(lock) {
             val existing = _playlists.value.firstOrNull {
                 it.sourceType == source && it.name.equals(trimmed, ignoreCase = true)
             }
-            val result = if (existing != null) {
-                val mergedById = LinkedHashMap<String, Track>(existing.tracks.size + uniqueIncoming.size)
-                existing.tracks.forEach { mergedById[it.id] = it }
-                uniqueIncoming.forEach { inc ->
-                    val prev = mergedById[inc.id]
-                    if (prev == null) {
-                        mergedById[inc.id] = inc
-                    } else if (
-                        com.xeno.mupa.data.offline.OfflineDownloadRepository.isLocalFilePathMissing(prev.artworkUrl) &&
-                        !com.xeno.mupa.data.offline.OfflineDownloadRepository.isLocalFilePathMissing(inc.artworkUrl)
-                    ) {
-                        mergedById[inc.id] = prev.copy(artworkUrl = inc.artworkUrl)
-                    }
-                }
-                existing.copy(tracks = mergedById.values.toList())
-            } else {
-                MupaUserPlaylist(
-                    id = "pl_sp_${UUID.randomUUID().toString().take(8)}",
-                    name = trimmed,
-                    sourceType = source,
-                    createdAtEpochMs = System.currentTimeMillis(),
-                    tracks = uniqueIncoming,
-                )
-            }
+            val result = existing?.copy(tracks = mergeInto(existing.tracks, incoming)) ?: MupaUserPlaylist(
+                id = "pl_sp_${UUID.randomUUID().toString().take(8)}",
+                name = trimmed,
+                sourceType = source,
+                createdAtEpochMs = System.currentTimeMillis(),
+                tracks = incoming,
+            )
             val updated = if (existing != null) {
                 _playlists.value.map { if (it.id == existing.id) result else it }
             } else {
@@ -401,6 +387,19 @@ class UserPlaylistStore @Inject constructor(
             persistLocked(updated)
             return result
         }
+    }
+
+    private fun mergeInto(current: List<Track>, incoming: List<Track>): List<Track> {
+        val known = SongIndex(current)
+        val covers = HashMap<String, String?>()
+        val fresh = incoming.filter { track ->
+            val saved = known.find(track)
+            if (saved != null && !isLocalFilePathMissing(track.artworkUrl)) covers.putIfAbsent(saved.id, track.artworkUrl)
+            saved == null
+        }
+        return current.map { track ->
+            covers[track.id]?.takeIf { isLocalFilePathMissing(track.artworkUrl) }?.let { track.copy(artworkUrl = it) } ?: track
+        } + fresh
     }
 
     fun ensureLegacyPlaylistsImported(legacyNamesAndIds: List<Triple<String, String, AudioSourceType>>) {
@@ -449,7 +448,7 @@ class UserPlaylistStore @Inject constructor(
                 val newTracks = pl.tracks.map { tr ->
                     val replacement = resolvedById[tr.id]
                     if (replacement != null &&
-                        com.xeno.mupa.data.offline.OfflineDownloadRepository.isLocalFilePathMissing(tr.artworkUrl)
+                        isLocalFilePathMissing(tr.artworkUrl)
                     ) {
                         plChanged = true
                         healedCount++
@@ -476,7 +475,7 @@ class UserPlaylistStore @Inject constructor(
                 val newTracks = col.tracks.map { tr ->
                     val replacement = resolvedById[tr.id]
                     if (replacement != null &&
-                        com.xeno.mupa.data.offline.OfflineDownloadRepository.isLocalFilePathMissing(tr.artworkUrl)
+                        isLocalFilePathMissing(tr.artworkUrl)
                     ) {
                         colChanged = true
                         healedCount++
@@ -485,9 +484,9 @@ class UserPlaylistStore @Inject constructor(
                         tr
                     }
                 }
-                val newColCover = if (com.xeno.mupa.data.offline.OfflineDownloadRepository.isLocalFilePathMissing(col.artworkUrl)) {
+                val newColCover = if (isLocalFilePathMissing(col.artworkUrl)) {
                     newTracks.firstNotNullOfOrNull { tr ->
-                        tr.artworkUrl?.takeUnless { com.xeno.mupa.data.offline.OfflineDownloadRepository.isLocalFilePathMissing(it) }
+                        tr.artworkUrl?.takeUnless { isLocalFilePathMissing(it) }
                     } ?: col.artworkUrl
                 } else {
                     col.artworkUrl

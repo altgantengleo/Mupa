@@ -468,14 +468,14 @@ class MupaPlayerViewModel @Inject constructor(
             combine(
                 offlineDownloadRepository.offlineTrackIds,
                 offlineDownloadRepository.activeProgress,
-                offlineDownloadRepository.localImportTrackKeys,
+                offlineDownloadRepository.songsOnDevice,
                 _uiState.map { it.currentTrack }.distinctUntilChanged(),
-            ) { downloadedIds, progMap, localKeys, curTrack ->
+            ) { downloadedIds, progMap, onDevice, curTrack ->
                 val curId = curTrack?.id
                 val isDl = curId != null && curId in downloadedIds
                 val inLocal = curTrack != null &&
                     curTrack.sourceType == AudioSourceType.STREAMING &&
-                    OfflineDownloadRepository.buildDuplicateKeys(curTrack).any { it in localKeys }
+                    onDevice.hasFile(curTrack)
                 listOf(isDl, inLocal, curId?.let { progMap[it] })
             }.collect { tuple ->
                 val isDl = tuple[0] as Boolean

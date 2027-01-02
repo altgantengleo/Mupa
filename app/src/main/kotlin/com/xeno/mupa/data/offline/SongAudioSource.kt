@@ -32,7 +32,7 @@ class SongAudioSource @Inject constructor(
     /** Menjalankan [use] dengan alamat audionya, atau null bila lagunya tidak bisa didapat. Salinan sementara dibuang sesudahnya. */
     suspend fun <T> withAudio(track: Track, use: suspend (Uri) -> T): T? = withContext(Dispatchers.IO) {
         val onDevice = track.id.takeIf { it.startsWith("content://") || it.startsWith("file://") }
-            ?: offline.resolveOfflineMediaUri(track.id, track.title, track.artistName)
+            ?: offline.findOnDevice(track)
         if (onDevice != null) {
             return@withContext use(if ("://" in onDevice) Uri.parse(onDevice) else Uri.fromFile(File(onDevice)))
         }

@@ -3,21 +3,22 @@ package com.xeno.mupa.data.spotify
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.distinctSongs
 import com.xeno.mupa.data.favorites.FavoritesRepository
+import com.xeno.mupa.data.playlist.ImportedSongFinder
 import com.xeno.mupa.data.playlists.MupaUserPlaylist
 import com.xeno.mupa.data.playlists.UserPlaylistStore
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -39,13 +40,11 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URLEncoder
-import java.text.Normalizer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.math.abs
 
 data class SpotifyRemoteTrack(
     val title: String,
@@ -240,10 +239,11 @@ sealed interface SpotifyAccountLibrary {
 @Singleton
 class MupaSpotifyImporter @Inject constructor(
     private val okHttpClient: OkHttpClient,
-    private val aggregator: MultiProviderCatalogAggregator,
+    aggregator: MultiProviderCatalogAggregator,
     private val userPlaylistStore: UserPlaylistStore,
     private val favoritesRepository: FavoritesRepository,
 ) {
+    private val finder = ImportedSongFinder(aggregator)
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     /**
@@ -457,8 +457,8 @@ class MupaSpotifyImporter @Inject constructor(
         // v2.7 Fix: batasi concurrency ke 5 agar tidak membanjiri provider (56 request paralel memicu 429 & timeout!)
         val concurrency = 5
         val semaphore = Semaphore(concurrency)
-        val matchCache = ConcurrentHashMap<String, Track>()
-        val missedKeys = ConcurrentHashMap.newKeySet<String>()
+        // Lagu yang ada di beberapa playlist cukup dicari sekali.
+        val searches = HashMap<SpotifyRemoteTrack, Deferred<Track?>>()
         val savedPlaylists = mutableListOf<MupaUserPlaylist>()
         var addedToFavorites = 0
         var totalMatched = 0
@@ -466,20 +466,13 @@ class MupaSpotifyImporter @Inject constructor(
 
         for ((remotePl, remoteTracks) in playlistsWithTracks) {
             val matchedOrdered = coroutineScope {
-                remoteTracks.map { rt ->
+                remoteTracks.map { song ->
+                    val search = searches.getOrPut(song) {
+                        async { semaphore.withPermit { finder.find(song.title, song.artist, song.durationMs ?: 0L) } }
+                    }
                     async {
-                        semaphore.withPermit {
-                            val key = "${normalizeKey(rt.title)}|${normalizeKey(rt.artist)}"
-                            val found = when {
-                                missedKeys.contains(key) -> null
-                                matchCache.containsKey(key) -> matchCache[key]
-                                else -> findBestStreamingMatch(rt).also { res ->
-                                    if (res != null) matchCache[key] = res else missedKeys.add(key)
-                                }
-                            }
-                            val done = doneCounter.incrementAndGet()
-                            onProgress(done, totalSource.coerceAtLeast(1), "${rt.title} — ${rt.artist}")
-                            found
+                        search.await().also {
+                            onProgress(doneCounter.incrementAndGet(), totalSource.coerceAtLeast(1), "${song.title} — ${song.artist}")
                         }
                     }
                 }.awaitAll().filterNotNull()
@@ -492,7 +485,7 @@ class MupaSpotifyImporter @Inject constructor(
                     val targetName = if (remotePl.isLiked) "Spotify · Lagu Disukai" else remotePl.name
                     val saved = userPlaylistStore.upsertImportedPlaylist(
                         name = targetName,
-                        tracks = matchedOrdered,
+                        tracks = matchedOrdered.distinctSongs(),
                         source = AudioSourceType.STREAMING,
                     )
                     savedPlaylists += saved
@@ -514,95 +507,6 @@ class MupaSpotifyImporter @Inject constructor(
             totalSourceTracks = totalSource,
             warnings = warnings,
         )
-    }
-
-    private suspend fun findBestStreamingMatch(remote: SpotifyRemoteTrack): Track? {
-        val primaryArtist = remote.artist.split(Regex("""[,&]|\bfeat\.?\b|\bft\.?\b""", RegexOption.IGNORE_CASE))
-            .firstOrNull()?.trim().orEmpty()
-        val cleanTitle = cleanTitleForQuery(remote.title)
-        val query = "$cleanTitle $primaryArtist".trim()
-        if (query.isEmpty()) return null
-
-        val targetTitleNorm = normalizeKey(remote.title)
-        val targetArtistNorm = normalizeKey(primaryArtist)
-        val wantsRemixOrLive = containsVariantKeyword(remote.title)
-        val sourceDurMs = remote.durationMs?.takeIf { it > 15_000L }
-
-        // v2.7 Fix: batas waktu lebih lega (6 detik) + fallback judul saja jika query gabungan gagal cocok
-        var bestTrack: Track? = null
-        var bestScore = Double.NEGATIVE_INFINITY
-        withTimeoutOrNull(6_000L) {
-            aggregator.searchTracksProgressive(query = query, limit = 6)
-                .firstOrNull { batch ->
-                    if (batch.isEmpty()) return@firstOrNull false
-                    for (cand in batch) {
-                        val s = scoreCandidate(cand, targetTitleNorm, targetArtistNorm, wantsRemixOrLive, sourceDurMs)
-                        if (s > bestScore) {
-                            bestScore = s
-                            bestTrack = cand
-                        }
-                    }
-                    bestScore >= 7.0
-                }
-        }
-        if (bestTrack == null && cleanTitle.isNotBlank() && cleanTitle != query) {
-            withTimeoutOrNull(4_500L) {
-                aggregator.searchTracksProgressive(query = cleanTitle, limit = 5)
-                    .firstOrNull { batch ->
-                        if (batch.isEmpty()) return@firstOrNull false
-                        for (cand in batch) {
-                            val s = scoreCandidate(cand, targetTitleNorm, targetArtistNorm, wantsRemixOrLive, sourceDurMs)
-                            if (s > bestScore) {
-                                bestScore = s
-                                bestTrack = cand
-                            }
-                        }
-                        bestScore >= 5.5
-                    }
-            }
-        }
-        return bestTrack
-    }
-
-    private fun scoreCandidate(
-        cand: Track,
-        targetTitleNorm: String,
-        targetArtistNorm: String,
-        wantsRemixOrLive: Boolean,
-        sourceDurMs: Long?,
-    ): Double {
-        var score = 0.0
-        val candTitle = normalizeKey(cand.title)
-        val candArtist = normalizeKey(cand.artistName)
-
-        score += when {
-            candTitle == targetTitleNorm -> 5.0
-            candTitle.contains(targetTitleNorm) || targetTitleNorm.contains(candTitle) -> 3.6
-            else -> tokenOverlap(targetTitleNorm, candTitle) * 3.2
-        }
-
-        if (targetArtistNorm.isNotEmpty()) {
-            score += when {
-                candArtist == targetArtistNorm -> 4.0
-                candArtist.contains(targetArtistNorm) || targetArtistNorm.contains(candArtist) -> 3.0
-                else -> tokenOverlap(targetArtistNorm, candArtist) * 2.5
-            }
-        }
-
-        if (sourceDurMs != null && cand.durationMs > 15_000L) {
-            val diffSec = abs(cand.durationMs - sourceDurMs) / 1000.0
-            score += when {
-                diffSec <= 4.0 -> 2.4
-                diffSec <= 10.0 -> 1.4
-                diffSec <= 22.0 -> 0.4
-                else -> -1.5
-            }
-        }
-
-        if (!wantsRemixOrLive && containsVariantKeyword(cand.title)) {
-            score -= 2.6
-        }
-        return score
     }
 
     private inner class SpotifyWebApiLibrary(
@@ -970,30 +874,6 @@ class MupaSpotifyImporter @Inject constructor(
     private fun JsonObject.lng(key: String): Long? =
         (this[key] as? JsonPrimitive)?.longOrNull
 
-    private fun cleanTitleForQuery(title: String): String =
-        title.replace(Regex("""\s*\((?:feat\.?|ft\.?|with)\s+[^)]*\)""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s*-\s*Remastered\b.*$""", RegexOption.IGNORE_CASE), "")
-            .trim()
-
-    private fun normalizeKey(text: String): String {
-        val decomposed = Normalizer.normalize(text.lowercase(), Normalizer.Form.NFD)
-        return decomposed.replace(Regex("""\p{InCombiningDiacriticalMarks}+"""), "")
-            .replace(Regex("""[^a-z0-9\s]"""), " ")
-            .replace(Regex("""\s+"""), " ")
-            .trim()
-    }
-
-    private fun tokenOverlap(a: String, b: String): Double {
-        val ta = a.split(' ').filter { it.length >= 2 }.toSet()
-        val tb = b.split(' ').filter { it.length >= 2 }.toSet()
-        if (ta.isEmpty() || tb.isEmpty()) return 0.0
-        val common = ta.intersect(tb).size
-        return common.toDouble() / maxOf(ta.size, tb.size).toDouble()
-    }
-
-    private fun containsVariantKeyword(title: String): Boolean =
-        VARIANT_KEYWORD_REGEX.containsMatchIn(title)
-
     companion object {
         const val SPOTIFY_LOGIN_URL = "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F"
         const val SPOTIFY_PLAYER_ORIGIN = "https://open.spotify.com"
@@ -1019,6 +899,5 @@ class MupaSpotifyImporter @Inject constructor(
             """<script[^>]*id=["']__NEXT_DATA__["'][^>]*>(.*?)</script>""",
             setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
         )
-        private val VARIANT_KEYWORD_REGEX = Regex("""\b(slowed|sped\s*up|nightcore|karaoke|instrumental|8d|live\s+at|cover)\b""", RegexOption.IGNORE_CASE)
     }
 }

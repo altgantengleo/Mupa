@@ -546,7 +546,7 @@ internal fun LibraryMultiDownloadSheet(
     var activeTab by remember { mutableStateOf(0) } // 0 = Artis, 1 = Favorit, 2 = Playlist
     var selectedTrackIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    LaunchedEffect(uiState.batchSelectedArtist?.id, uiState.batchArtistTracks, uiState.onDeviceTrackKeys) {
+    LaunchedEffect(uiState.batchSelectedArtist?.id, uiState.batchArtistTracks, uiState.songsOnDevice) {
         // Otomatis centang 10 lagu terpopuler yang BELUM ada di perangkat (lewati yang sudah diimpor / diunduh!)
         if (uiState.batchSelectedArtist != null && uiState.batchArtistTracks.isNotEmpty()) {
             selectedTrackIds = uiState.batchArtistTracks

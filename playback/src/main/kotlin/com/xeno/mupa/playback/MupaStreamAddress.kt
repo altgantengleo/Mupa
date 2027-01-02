@@ -6,6 +6,7 @@ import androidx.media3.common.C
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.ContentMetadata
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
+import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.playback.MupaPlaybackService.Companion.STREAM_SCHEME
 import com.xeno.mupa.streaming.api.StreamLookupRequest
 import java.io.IOException
@@ -30,8 +31,10 @@ internal fun MupaPlaybackService.resolveDataSpec(dataSpec: DataSpec): DataSpec {
     }
 
     // v5.8.0 Smart Offline-First: prioritaskan berkas unduhan offline atau folder lokal (0 kuota, 0ms, bebas buffering!)
-    if (MupaHyperEngineConfig.preferOfflineWhenStreaming || trackId == outageFallback.onDeviceId) {
-        val offlineTarget = MupaMediaSessionBridge.resolveOfflineFilePath?.invoke(trackId, title, artist)
+    val isOutagePick = trackId == outageFallback.onDeviceId
+    if (MupaHyperEngineConfig.preferOfflineWhenStreaming || isOutagePick) {
+        val wanted = Track(id = trackId, title = title, artistName = artist, durationMs = durationMs)
+        val offlineTarget = MupaMediaSessionBridge.findOnDevice?.invoke(wanted, isOutagePick)
         if (!offlineTarget.isNullOrBlank()) {
             when {
                 offlineTarget.startsWith("content://") -> {

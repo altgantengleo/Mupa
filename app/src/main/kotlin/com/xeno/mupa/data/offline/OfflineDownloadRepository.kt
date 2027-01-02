@@ -4,6 +4,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaAppLanguageState
 import android.content.Context
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.MupaHyperEngineConfig
+import com.xeno.mupa.core.model.SongIndex
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.data.readOrKeepBroken
 import com.xeno.mupa.data.trySaveWhole
@@ -149,22 +150,8 @@ class OfflineDownloadRepository @Inject constructor(
     private val _trackFileSizes = MutableStateFlow<Map<String, Long>>(emptyMap())
     val trackFileSizes: StateFlow<Map<String, Long>> = _trackFileSizes.asStateFlow()
 
-    /** Kunci tanda tangan cerdas semua lagu yang SUDAH ada di perangkat (impor lokal + unduhan offline) agar anti-duplikat. */
-    private val _onDeviceTrackKeys = MutableStateFlow<Set<String>>(emptySet())
-    val onDeviceTrackKeys: StateFlow<Set<String>> = _onDeviceTrackKeys.asStateFlow()
-
-    /** Khusus kunci lagu impor lokal agar UI bisa membedakan "Impor Lokal" vs "Unduhan Offline (Hapus)". */
-    private val _localImportTrackKeys = MutableStateFlow<Set<String>>(emptySet())
-    val localImportTrackKeys: StateFlow<Set<String>> = _localImportTrackKeys.asStateFlow()
-
-    @Volatile
-    private var localTrackKeys: Set<String> = emptySet()
-
-    @Volatile
-    private var offlineTrackKeys: Set<String> = emptySet()
-
-    @Volatile
-    private var offlinePathByDuplicateKey: Map<String, String> = emptyMap()
+    private val _songsOnDevice = MutableStateFlow(SongsOnDevice())
+    val songsOnDevice: StateFlow<SongsOnDevice> = _songsOnDevice.asStateFlow()
 
     @Volatile
     private var remoteArtworkById: Map<String, String> = emptyMap()
@@ -172,22 +159,8 @@ class OfflineDownloadRepository @Inject constructor(
     @Volatile
     private var remoteArtworkByLocalCoverPath: Map<String, String> = emptyMap()
 
-    @Volatile
-    private var remoteArtworkByDuplicateKey: Map<String, String> = emptyMap()
-
-    @Volatile
-    private var liveArtworkByDuplicateKey: Map<String, String> = emptyMap()
-
-    @Volatile
-    private var localUriByDuplicateKey: Map<String, String> = emptyMap()
-
     private val _totalBytes = MutableStateFlow(0L)
     val totalBytes: StateFlow<Long> = _totalBytes.asStateFlow()
-
-    private fun refreshOnDeviceKeys() {
-        _localImportTrackKeys.value = localTrackKeys
-        _onDeviceTrackKeys.value = localTrackKeys + offlineTrackKeys
-    }
 
     private fun updateProgress(trackId: String, value: Float?) {
         if (value == null) {
@@ -269,25 +242,12 @@ class OfflineDownloadRepository @Inject constructor(
                     )
                 }
         }
-        MupaMediaSessionBridge.resolveOfflineFilePath = { id, title, artist ->
-            resolveOfflineMediaUri(id, title, artist)
-        }
+        MupaMediaSessionBridge.findOnDevice = ::findOnDevice
         restoreQueue()
         ioScope.launch {
             localLibraryRepository.localTracksFlow.collect { locals ->
-                val keys = HashSet<String>(locals.size * 2)
-                val uriMap = HashMap<String, String>(locals.size * 2)
-                locals.forEach { tr ->
-                    val dupKeys = buildDuplicateKeys(tr)
-                    keys.addAll(dupKeys)
-                    val usableUri = tr.id.takeIf { it.startsWith("content://") || it.startsWith("file://") || File(it).exists() }
-                    if (usableUri != null) {
-                        dupKeys.forEach { k -> uriMap.putIfAbsent(k, usableUri) }
-                    }
-                }
-                localTrackKeys = keys
-                localUriByDuplicateKey = uriMap
-                refreshOnDeviceKeys()
+                val files = SongIndex(locals).prepare()
+                _songsOnDevice.update { SongsOnDevice(it.downloads, files) }
             }
         }
     }
@@ -297,19 +257,8 @@ class OfflineDownloadRepository @Inject constructor(
         File(rec.audioFilePath).let { it.exists() && it.length() > 1024L }
     }
 
-    /** Deteksi cerdas apakah lagu yang sama (judul + artis cocok, lintas spasi/format "Artis - Judul") sudah diimpor atau diunduh. */
-    fun isAlreadyOnDevice(track: Track): Boolean {
-        if (isDownloaded(track.id)) return true
-        val keys = buildDuplicateKeys(track)
-        val existing = _onDeviceTrackKeys.value
-        return keys.any { it in existing }
-    }
-
-    fun isAlreadyInLocalImports(track: Track): Boolean {
-        val keys = buildDuplicateKeys(track)
-        val locals = localTrackKeys
-        return keys.any { it in locals }
-    }
+    /** Termasuk lagu yang sama dengan ID lain, dari unduhan maupun file milik pengguna. */
+    fun isAlreadyOnDevice(track: Track): Boolean = isDownloaded(track.id) || track in _songsOnDevice.value
 
     fun resolvePortableArtworkUrl(trackId: String, currentUrl: String?, title: String = "", artistName: String = ""): String? {
         val trimmed = currentUrl?.trim().orEmpty()
@@ -325,11 +274,9 @@ class OfflineDownloadRepository @Inject constructor(
             remoteArtworkByLocalCoverPath[normalizedPath]?.let { return it }
         }
         if (title.isNotBlank()) {
-            val keys = buildDuplicateKeys(Track(id = trackId, title = title, artistName = artistName))
-            val dupMap = remoteArtworkByDuplicateKey
-            for (k in keys) {
-                dupMap[k]?.let { return it }
-            }
+            _songsOnDevice.value.downloads.findAll(Track(id = trackId, title = title, artistName = artistName))
+                .firstNotNullOfOrNull { remoteArtworkById[it.id] }
+                ?.let { return it }
         }
         if (com.xeno.mupa.streaming.api.VerifiedStreamIdStore.isYouTubeVideoId(trackId)) {
             return "https://i.ytimg.com/vi/$trackId/hqdefault.jpg"
@@ -339,22 +286,13 @@ class OfflineDownloadRepository @Inject constructor(
         return trimmed.takeIf { it.isNotEmpty() && !isLocalFilePathMissing(it) }
     }
 
-    fun resolveBestLiveArtworkUrl(track: Track): String? {
-        val fromId = synchronized(lock) {
-            val rec = recordsById[track.id]
-            rec?.localCoverPath?.takeIf { File(it).exists() } ?: rec?.remoteArtworkUrl?.takeIf { it.startsWith("http", true) }
-        }
-        if (!fromId.isNullOrBlank()) return fromId
-        val keys = buildDuplicateKeys(track)
-        val liveMap = liveArtworkByDuplicateKey
-        for (k in keys) {
-            liveMap[k]?.let { return it }
-        }
-        val remoteMap = remoteArtworkByDuplicateKey
-        for (k in keys) {
-            remoteMap[k]?.let { return it }
-        }
-        return null
+    /** Sampul yang masih bisa dibuka dari unduhan lagu ini, atau dari unduhan lagu yang sama. */
+    fun resolveBestLiveArtworkUrl(track: Track): String? =
+        savedArtwork(track.id) ?: _songsOnDevice.value.downloads.findAll(track).firstNotNullOfOrNull { savedArtwork(it.id) }
+
+    private fun savedArtwork(trackId: String): String? = synchronized(lock) {
+        val rec = recordsById[trackId] ?: return null
+        rec.localCoverPath?.takeIf { File(it).exists() } ?: rec.remoteArtworkUrl?.takeIf { it.startsWith("http", true) }
     }
 
     fun getOfflineAudioPath(trackId: String): String? = synchronized(lock) {
@@ -364,33 +302,21 @@ class OfflineDownloadRepository @Inject constructor(
     }
 
     /**
-     * v5.8.0 Smart Offline-First Resolver:
-     * 1) Cocokkan exact trackId di Unduhan Offline.
-     * 2) Cocokkan lintas-ID (judul + artis presisi) di Unduhan Offline.
-     * 3) Cocokkan lintas-ID di Folder Lokal (MP3/FLAC) agar streaming langsung 0 kuota & 0 ms!
+     * Audio lagu ini yang sudah ada di HP: unduhannya sendiri, unduhan lagu yang sama, lalu file milik pengguna.
+     *
+     * Biasanya rekamannya harus sama. Dengan [anyLength], dan selalu ketika internetnya mati atau tersendat, versi yang
+     * panjangnya berbeda ikut dicari: video musiknya lebih baik daripada tidak berbunyi.
      */
-    fun resolveOfflineMediaUri(trackId: String, title: String, artistName: String): String? {
-        getOfflineAudioPath(trackId)?.let { return it }
-        if (title.isBlank()) return null
-        val probe = Track(id = trackId, title = title, artistName = artistName)
-        val keys = buildDuplicateKeys(probe)
-        if (keys.isEmpty()) return null
-        val offlineMap = offlinePathByDuplicateKey
-        for (k in keys) {
-            val path = offlineMap[k] ?: continue
-            val f = File(path)
-            if (f.exists() && f.length() > 1024L) return f.absolutePath
-        }
-        val localMap = localUriByDuplicateKey
-        for (k in keys) {
-            val uri = localMap[k] ?: continue
-            if (uri.startsWith("content://")) return uri
-            val filePath = if (uri.startsWith("file://")) uri.removePrefix("file://") else uri
-            val f = File(filePath)
-            if (f.exists() && f.length() > 1024L) return uri
-        }
-        return null
+    fun findOnDevice(track: Track, anyLength: Boolean = false): String? {
+        getOfflineAudioPath(track.id)?.let { return it }
+        val onDevice = _songsOnDevice.value
+        val strict = !anyLength && networkMonitor.snapshot.value.health == NetworkHealth.ONLINE
+        return onDevice.downloads.findAll(track, strict).firstNotNullOfOrNull { getOfflineAudioPath(it.id) }
+            ?: onDevice.files.findAll(track, strict).firstOrNull { isReadable(it.id) }?.id
     }
+
+    private fun isReadable(uri: String): Boolean =
+        uri.startsWith("content://") || File(uri.removePrefix("file://")).let { it.exists() && it.length() > 1024L }
 
     fun downloadTrack(track: Track): DownloadStartResult {
         if (track.sourceType == AudioSourceType.LOCAL) {
@@ -400,7 +326,7 @@ class OfflineDownloadRepository @Inject constructor(
             android.util.Log.i("MupaDownloadBench", "SKIP_ALREADY_DL \"${track.title}\"")
             return DownloadStartResult.ALREADY_DOWNLOADED
         }
-        if (isAlreadyInLocalImports(track)) {
+        if (_songsOnDevice.value.hasFile(track)) {
             android.util.Log.i("MupaDownloadBench", "SKIP_LOCAL_IMPORT \"${track.title}\"")
             return DownloadStartResult.ALREADY_IN_LOCAL_IMPORTS
         }
@@ -958,38 +884,20 @@ class OfflineDownloadRepository @Inject constructor(
         _offlineTrackIds.value = recordsById.keys.toSet()
         _trackFileSizes.value = ordered.associate { it.id to it.fileSizeBytes }
         _totalBytes.value = ordered.sumOf { it.fileSizeBytes }
-        offlineTrackKeys = _offlineTracks.value.flatMapTo(HashSet()) { buildDuplicateKeys(it) }
-        val pathMap = HashMap<String, String>(ordered.size * 2)
         val remById = HashMap<String, String>(ordered.size)
         val remByLocalCover = HashMap<String, String>(ordered.size)
-        val remByDupKey = HashMap<String, String>(ordered.size * 2)
-        val liveByDupKey = HashMap<String, String>(ordered.size * 2)
         ordered.forEach { rec ->
-            val probe = Track(id = rec.id, title = rec.title, artistName = rec.artistName)
-            val dupKeys = buildDuplicateKeys(probe)
             val remote = rec.remoteArtworkUrl?.trim()?.takeIf {
                 it.startsWith("http://", true) || it.startsWith("https://", true)
-            }
-            val liveLocal = rec.localCoverPath?.trim()?.takeIf { File(it).exists() }
-            if (remote != null) {
-                remById[rec.id] = remote
-                rec.localCoverPath?.trim()?.takeIf { it.isNotEmpty() }?.let { localPath ->
-                    remByLocalCover[localPath] = remote
-                }
-            }
-            val bestLive = liveLocal ?: remote
-            dupKeys.forEach { k ->
-                pathMap.putIfAbsent(k, rec.audioFilePath)
-                if (remote != null) remByDupKey.putIfAbsent(k, remote)
-                if (bestLive != null) liveByDupKey.putIfAbsent(k, bestLive)
-            }
+            } ?: return@forEach
+            remById[rec.id] = remote
+            rec.localCoverPath?.trim()?.takeIf { it.isNotEmpty() }?.let { remByLocalCover[it] = remote }
         }
-        offlinePathByDuplicateKey = pathMap
         remoteArtworkById = remById
         remoteArtworkByLocalCoverPath = remByLocalCover
-        remoteArtworkByDuplicateKey = remByDupKey
-        liveArtworkByDuplicateKey = liveByDupKey
-        refreshOnDeviceKeys()
+        val downloads = SongIndex(_offlineTracks.value)
+        _songsOnDevice.update { SongsOnDevice(downloads, it.files) }
+        ioScope.launch { downloads.prepare() }
     }
 
     private fun sha1Hex(input: String): String {
@@ -1023,109 +931,5 @@ class OfflineDownloadRepository @Inject constructor(
             val path = trimmed.removePrefix("file://")
             return !File(path).exists()
         }
-
-        private val unknownArtistTokens = setOf(
-            "",
-            "unknown",
-            "<unknown>",
-            "unknown artist",
-            "artis tidak diketahui",
-            "various",
-            "various artists",
-            "lokal",
-            "streaming",
-        )
-        private val extRegex = Regex("""\.(?:mp3|flac|m4a|wav|ogg|opus|aac|webm)$""", RegexOption.IGNORE_CASE)
-        private val benignTagRegex = Regex(
-            """\s*[\(\[\{]\s*(?:official(?:\s+(?:audio|video|mv|music\s+video|lyric\s+video|visualizer))?|lyrics?|lirik|audio|hq|hd|4k|320\s*kbps|flac|mp3|explicit)\s*[\)\]\}]""",
-            RegexOption.IGNORE_CASE,
-        )
-        private val artistSplitRegex = Regex("""(?i)\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|×|·|•)\s*""")
-        private val artistChannelSuffixRegex = Regex("""(?i)\s*(?:-\s*topic|vevo|official\s*(?:music|audio|channel)?)\s*$""")
-        private val parensContentRegex = Regex("""\s*[\(\[][^\)\]]*[\)\]]\s*""")
-        private val nonLatinScriptRegex = Regex("""[^\u0000-\u024F\s0-9]""")
-        private val dashSepRegex = Regex("""\s+[-–—|]\s+""")
-        private val nonAlphaNumRegex = Regex("""[^\p{L}\p{N}]""")
-
-        private val versionPreservingRegex = Regex(
-            """(?i)\b(?:slowed|sped\s*up|speed\s*up|nightcore|remix|reverb|live|acoustic|instrumental|inst|karaoke|stripped|demo|cover|orchestral|japanese|english|chinese|korean|ver\.?|version|edit|mix|extended|short|8d|bass\s*boost)\b""",
-        )
-
-        /**
-         * Menghasilkan kunci duplikat presisi lintas-provider (Spotify <-> YouTube Music <-> Deezer <-> Lokal):
-         * - Menormalisasi sufiks kanal YouTube ("Red Velvet - Topic", "Red Velvet (레드벨벳)", "Red Velvet 레드벨벳")
-         *   dan judul dwibahasa/subjudul non-versi (mis. "Day 1 (하루)") sehingga favorit Spotify
-         *   ("Day 1" · "Red Velvet") 100% sinkron dengan hasil pencarian!
-         * - Versi berbeda (mis. "PROS BANDIDO - ULTRA SLOWED" vs "PROS BANDIDO" asli) TIDAK saling memblokir!
-         */
-        fun buildDuplicateKeys(track: Track): Set<String> {
-            val out = HashSet<String>(12)
-            val rawTitleClean = stripBenignClutter(track.title)
-            val primaryArtistRaw = artistSplitRegex.split(track.artistName.trim()).firstOrNull().orEmpty().trim()
-            val strippedArtistChannel = artistChannelSuffixRegex.replace(primaryArtistRaw, "").trim()
-            val hasValidArtist = strippedArtistChannel.lowercase() !in unknownArtistTokens
-
-            val artistVariants = LinkedHashSet<String>(4)
-            if (hasValidArtist) {
-                val fullArtist = compactUnicode(strippedArtistChannel)
-                if (fullArtist.length >= 2) artistVariants.add(fullArtist)
-                val noParensArtist = compactUnicode(parensContentRegex.replace(strippedArtistChannel, " "))
-                if (noParensArtist.length >= 2) artistVariants.add(noParensArtist)
-                val latinOnlyArtist = compactUnicode(nonLatinScriptRegex.replace(strippedArtistChannel, " "))
-                if (latinOnlyArtist.length >= 2) artistVariants.add(latinOnlyArtist)
-            }
-
-            val cleanRawTitle = compactUnicode(rawTitleClean)
-            val titleVariants = LinkedHashSet<String>(6)
-            if (cleanRawTitle.length >= 2) titleVariants.add(cleanRawTitle)
-
-            // Jika judul mengandung kurung non-versi (mis. "Day 1 (하루)" / "Day 1 (Remastered)"), tambahkan versi bersihnya
-            if (parensContentRegex.containsMatchIn(rawTitleClean) && !versionPreservingRegex.containsMatchIn(rawTitleClean)) {
-                val noParensTitle = compactUnicode(parensContentRegex.replace(rawTitleClean, " "))
-                if (noParensTitle.length >= 2) titleVariants.add(noParensTitle)
-            }
-            // Jika judul dwibahasa tanpa penanda versi (mis. "Day 1 하루"), tambahkan varian Latin saja
-            if (!versionPreservingRegex.containsMatchIn(rawTitleClean)) {
-                val latinTitle = compactUnicode(nonLatinScriptRegex.replace(rawTitleClean, " "))
-                if (latinTitle.length >= 3) titleVariants.add(latinTitle)
-            }
-
-            if (artistVariants.isNotEmpty() && dashSepRegex.containsMatchIn(rawTitleClean)) {
-                val parts = dashSepRegex.split(rawTitleClean).map { it.trim() }.filter { it.isNotEmpty() }
-                if (parts.size >= 2) {
-                    val firstComp = compactUnicode(parts.first())
-                    val lastComp = compactUnicode(parts.last())
-                    if (firstComp in artistVariants) {
-                        val stripped = compactUnicode(parts.drop(1).joinToString(" "))
-                        if (stripped.length >= 2) titleVariants.add(stripped)
-                    } else if (lastComp in artistVariants) {
-                        val stripped = compactUnicode(parts.dropLast(1).joinToString(" "))
-                        if (stripped.length >= 2) titleVariants.add(stripped)
-                    }
-                }
-            }
-
-            if (artistVariants.isNotEmpty()) {
-                for (a in artistVariants) {
-                    for (t in titleVariants) {
-                        out.add("$t|$a")
-                        out.add("$t$a")
-                        out.add("$a$t")
-                    }
-                }
-            } else if (cleanRawTitle.length >= 6) {
-                out.add(cleanRawTitle)
-            }
-            return out
-        }
-
-        private fun stripBenignClutter(raw: String): String {
-            var s = extRegex.replace(raw.trim(), "")
-            s = benignTagRegex.replace(s, "")
-            return s.replace(Regex("""\s+"""), " ").trim()
-        }
-
-        private fun compactUnicode(raw: String): String =
-            nonAlphaNumRegex.replace(raw.lowercase(), "")
     }
 }

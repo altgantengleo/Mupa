@@ -59,7 +59,6 @@ import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.QueueSource
-import com.xeno.mupa.core.model.SmartQueueFilter
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
 import com.xeno.mupa.data.offline.OfflineArtistGrouping
@@ -101,7 +100,7 @@ fun LibraryScreen(
     onRemoveFolder: (String) -> Unit = {},
     onResetLocalLibrary: () -> Unit = {},
     onRemoveLocalTrack: (String) -> Unit,
-    onToggleFavoriteTrack: (String) -> Unit,
+    onToggleFavoriteTrack: (Track) -> Unit,
     onRemoveFavoritesBatch: (Set<String>) -> Unit = {},
     onAddTracksToPlaylist: (String, List<Track>) -> Unit = { _, _ -> },
     onCreatePlaylist: (String) -> Unit,
@@ -223,21 +222,16 @@ fun LibraryScreen(
     val autoOfflinePlaylists = remember(
         autoOfflineEnabled,
         uiState.offlineTracks,
-        uiState.streamingFavorites,
-        uiState.tracks,
+        uiState.favoriteSongs,
         autoFavOfflineLabel,
         autoRecentOfflineLabel,
     ) {
         if (!autoOfflineEnabled) {
             emptyList()
         } else {
-            val favSources = uiState.streamingFavorites + uiState.tracks.filter { it.isFavorite }
-            val favIds = favSources.mapTo(HashSet()) { it.id }
-            val favCanonKeys = favSources.mapTo(HashSet()) { SmartQueueFilter.canonicalTrackKey(it) }
             buildAutoOfflinePlaylists(
                 offlineTracks = uiState.offlineTracks,
-                favoriteTrackIds = favIds,
-                favoriteCanonicalKeys = favCanonKeys,
+                favorites = uiState.favoriteSongs,
                 favoritesLabel = autoFavOfflineLabel,
                 recentLabel = autoRecentOfflineLabel,
             )
@@ -320,9 +314,9 @@ fun LibraryScreen(
             title = disp.title,
             subtitle = disp.subtitle,
             artworkUrl = tr.artworkUrl,
-            isFavorite = tr.isFavorite,
+            isFavorite = tr in uiState.favoriteSongs,
             onDismiss = { contextTrack = null },
-            onToggleFavorite = { onToggleFavoriteTrack(tr.id) },
+            onToggleFavorite = { onToggleFavoriteTrack(tr) },
             onAddToPlaylist = { trackForPlaylistSheet = tr },
             isDownloaded = tr.id in uiState.offlineTrackIds,
             isAlreadyInLocal = tr.sourceType == AudioSourceType.STREAMING && uiState.isTrackInLocalImports(tr),

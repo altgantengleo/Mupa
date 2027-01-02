@@ -79,6 +79,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.QueueSource
+import com.xeno.mupa.core.model.SongIndex
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -138,6 +139,7 @@ import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
+import com.xeno.mupa.core.model.distinctSongs
 import com.xeno.mupa.data.favorites.FavoritesRepository
 import com.xeno.mupa.data.local.LocalImportProgress
 import com.xeno.mupa.data.local.LocalLibraryRepository
@@ -145,6 +147,7 @@ import com.xeno.mupa.data.local.db.LocalFolderEntity
 import com.xeno.mupa.data.local.db.UserPlaylistEntity
 import com.xeno.mupa.data.offline.ActiveDownloadItem
 import com.xeno.mupa.data.offline.OfflineDownloadRepository
+import com.xeno.mupa.data.offline.SongsOnDevice
 import com.xeno.mupa.data.playlists.MupaSavedCollection
 import com.xeno.mupa.data.playlists.MupaUserPlaylist
 import com.xeno.mupa.data.playlists.UserPlaylistStore
@@ -217,8 +220,7 @@ data class LibraryUiState(
     val recentlyPlayedTracks: List<Track> = emptyList(),
     val offlineTracks: List<Track> = emptyList(),
     val offlineTrackIds: Set<String> = emptySet(),
-    val onDeviceTrackKeys: Set<String> = emptySet(),
-    val localImportTrackKeys: Set<String> = emptySet(),
+    val songsOnDevice: SongsOnDevice = SongsOnDevice(),
     val downloadProgress: Map<String, Float> = emptyMap(),
     val activeDownloads: List<ActiveDownloadItem> = emptyList(),
     val failedDownloads: List<Track> = emptyList(),
@@ -233,6 +235,7 @@ data class LibraryUiState(
     val batchArtistTracks: List<Track> = emptyList(),
     val isBatchLoading: Boolean = false,
     val streamingFavorites: List<Track> = emptyList(),
+    val favoriteSongs: SongIndex = SongIndex.EMPTY,
     /** ID di daftar Favorit; null sebelum daftarnya terbaca. */
     val favoriteIds: Set<String>? = null,
     val streamingPlaylists: List<MupaUserPlaylist> = emptyList(),
@@ -269,6 +272,12 @@ data class LibraryUiState(
     /** Hati bisa menyala di lagu yang sama dengan ID lain; yang masuk daftar hanya satu. */
     private fun isInFavorites(track: Track): Boolean = favoriteIds?.contains(track.id) ?: track.isFavorite
 
+    /** Isi halaman Unduhan untuk kata [query] yang sudah berhuruf kecil, dengan saringan hati bila dinyalakan. */
+    fun downloadsMatching(query: String): List<Track> = offlineTracks.filter { track ->
+        (query.isEmpty() || query in track.title.lowercase() || query in track.artistName.lowercase()) &&
+            (!favoritesOnlyInList || track in favoriteSongs)
+    }
+
     fun tracksForOpenCategory(): List<Track> {
         val base = when (openCategory) {
             LibraryTileCategory.SONGS, LibraryTileCategory.ALBUMS, LibraryTileCategory.ARTISTS, null -> tracks
@@ -278,7 +287,7 @@ data class LibraryUiState(
             LibraryTileCategory.FAVORITES -> favoriteTracks
             LibraryTileCategory.PLAYLISTS -> tracks
         }.let { list ->
-            if (favoritesOnlyInList) list.filter { it.isFavorite } else list
+            if (favoritesOnlyInList) list.filter { it in favoriteSongs } else list
         }
 
         // Untuk "Baru Diputar" pada sort Terbaru, pertahankan urutan paling baru diputar persis
@@ -297,15 +306,9 @@ data class LibraryUiState(
         }
     }
 
-    fun isTrackAlreadyOnDevice(track: Track): Boolean {
-        if (track.id in offlineTrackIds) return true
-        return OfflineDownloadRepository.buildDuplicateKeys(track).any { it in onDeviceTrackKeys }
-    }
+    fun isTrackAlreadyOnDevice(track: Track): Boolean = track.id in offlineTrackIds || track in songsOnDevice
 
-    fun isTrackInLocalImports(track: Track): Boolean {
-        if (track.sourceType == AudioSourceType.LOCAL) return true
-        return OfflineDownloadRepository.buildDuplicateKeys(track).any { it in localImportTrackKeys }
-    }
+    fun isTrackInLocalImports(track: Track): Boolean = track.sourceType == AudioSourceType.LOCAL || songsOnDevice.hasFile(track)
 }
 
 @HiltViewModel
@@ -386,8 +389,8 @@ class LibraryViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            offlineDownloadRepository.localImportTrackKeys.collect { localKeys ->
-                _uiState.update { it.copy(localImportTrackKeys = localKeys) }
+            offlineDownloadRepository.songsOnDevice.collect { songs ->
+                _uiState.update { it.copy(songsOnDevice = songs) }
             }
         }
         viewModelScope.launch {
@@ -412,16 +415,13 @@ class LibraryViewModel @Inject constructor(
                 offlineDownloadRepository.activeDownloads,
                 offlineDownloadRepository.failedDownloads,
                 offlineDownloadRepository.trackFileSizes,
-                offlineDownloadRepository.onDeviceTrackKeys,
-            ) { active, failed, sizes, onDevKeys ->
-                QuadOff(active, failed, sizes, onDevKeys)
-            }.collect { (active, failed, sizes, onDevKeys) ->
+                ::Triple,
+            ).collect { (active, failed, sizes) ->
                 _uiState.update {
                     it.copy(
                         activeDownloads = active,
                         failedDownloads = failed,
                         offlineTrackSizes = sizes,
-                        onDeviceTrackKeys = onDevKeys,
                     )
                 }
             }
@@ -469,6 +469,7 @@ class LibraryViewModel @Inject constructor(
                     it.copy(
                         streamingFavorites = allFavs.filter { t -> t.sourceType == AudioSourceType.STREAMING },
                         favoriteIds = allFavs.mapTo(HashSet(allFavs.size)) { t -> t.id },
+                        favoriteSongs = favoritesRepository.favoriteSongs.value,
                     )
                 }
             }
@@ -485,27 +486,24 @@ class LibraryViewModel @Inject constructor(
             }.collect { (source, localTracks, folders, progress, allFavs) ->
                 // Bangun kedua snapshot (Lokal & Streaming) di Dispatchers.Default agar pindah Awan <-> Lokal 0 ms!
                 val prepared = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    val favIdSet = allFavs.mapTo(HashSet()) { it.id }
                     val localFavs = allFavs.filter { it.sourceType == AudioSourceType.LOCAL }
                     val streamingFavs = allFavs.filter { it.sourceType == AudioSourceType.STREAMING }
                     val mergedLocalMap = LinkedHashMap<String, Track>(localTracks.size + localFavs.size)
                     localTracks.forEach { t ->
-                        mergedLocalMap[t.id] = t.copy(
-                            isFavorite = t.isFavorite || t.id in favIdSet || favoritesRepository.isTrackFavorited(t),
-                        )
+                        mergedLocalMap[t.id] = t.copy(isFavorite = favoritesRepository.isTrackFavorited(t))
                     }
                     localFavs.forEach { fav ->
                         mergedLocalMap.putIfAbsent(fav.id, fav.copy(isFavorite = true))
                     }
                     val mergedLocalList = mergedLocalMap.values.toList()
                     val mergedStreamingList = if (lastLoadedStreaming) {
-                        buildStreamingTracksWithFavorites(cachedStreamingTracks, streamingFavs, favIdSet)
+                        buildStreamingTracksWithFavorites(cachedStreamingTracks, streamingFavs)
                     } else {
                         null
                     }
-                    Triple(mergedLocalList, mergedStreamingList, streamingFavs to favIdSet)
+                    Triple(mergedLocalList, mergedStreamingList, streamingFavs)
                 }
-                val (localMerged, streamingMerged, streamingMeta) = prepared
+                val (localMerged, streamingMerged, streamingFavs) = prepared
                 cachedLocalMergedTracks = localMerged
                 if (streamingMerged != null) {
                     cachedStreamingMergedTracks = streamingMerged
@@ -542,7 +540,7 @@ class LibraryViewModel @Inject constructor(
                             importProgress = progress,
                         )
                     }
-                    loadStreamingLibrary(streamingMeta.first, streamingMeta.second)
+                    loadStreamingLibrary(streamingFavs)
                 }
                 observePlaylistsFor(source)
             }
@@ -552,7 +550,6 @@ class LibraryViewModel @Inject constructor(
     private fun buildStreamingTracksWithFavorites(
         baseTracks: List<Track>,
         streamingFavs: List<Track>,
-        favIdSet: Set<String>,
     ): List<Track> {
         val merged = LinkedHashMap<String, Track>(baseTracks.size + streamingFavs.size)
         // Pastikan setiap lagu streaming favorit SELALU muncul di Pustaka & Favorit
@@ -560,7 +557,7 @@ class LibraryViewModel @Inject constructor(
             merged[fav.id] = fav.copy(isFavorite = true)
         }
         baseTracks.forEach { t ->
-            merged.putIfAbsent(t.id, t.copy(isFavorite = t.id in favIdSet || favoritesRepository.isTrackFavorited(t)))
+            merged.putIfAbsent(t.id, t.copy(isFavorite = favoritesRepository.isTrackFavorited(t)))
         }
         return merged.values.toList()
     }
@@ -568,11 +565,10 @@ class LibraryViewModel @Inject constructor(
     private fun applyStreamingTracksWithFavorites(
         baseTracks: List<Track>,
         streamingFavs: List<Track>,
-        favIdSet: Set<String>,
     ) {
         viewModelScope.launch {
             val list = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                buildStreamingTracksWithFavorites(baseTracks, streamingFavs, favIdSet)
+                buildStreamingTracksWithFavorites(baseTracks, streamingFavs)
             }
             cachedStreamingMergedTracks = list
             if (_uiState.value.activeSource == AudioSourceType.STREAMING) {
@@ -607,11 +603,10 @@ class LibraryViewModel @Inject constructor(
 
     private fun loadStreamingLibrary(
         initialFavs: List<Track> = favoritesRepository.favorites.value.filter { it.sourceType == AudioSourceType.STREAMING },
-        initialFavIds: Set<String> = favoritesRepository.favoriteIds.value,
     ) {
         viewModelScope.launch {
             if (initialFavs.isNotEmpty()) {
-                applyStreamingTracksWithFavorites(cachedStreamingTracks, initialFavs, initialFavIds)
+                applyStreamingTracksWithFavorites(cachedStreamingTracks, initialFavs)
             } else {
                 _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             }
@@ -620,8 +615,7 @@ class LibraryViewModel @Inject constructor(
                     cachedStreamingTracks = list
                     lastLoadedStreaming = true
                     val latestFavs = favoritesRepository.favorites.value.filter { it.sourceType == AudioSourceType.STREAMING }
-                    val latestIds = favoritesRepository.favoriteIds.value
-                    applyStreamingTracksWithFavorites(list, latestFavs, latestIds)
+                    applyStreamingTracksWithFavorites(list, latestFavs)
                 }
                 .onFailure { err ->
                     if (initialFavs.isEmpty()) {
@@ -768,9 +762,8 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch { localLibraryRepository.removeTrackFromLibrary(trackId) }
     }
 
-    fun toggleLocalFavorite(trackId: String) {
-        val track = _uiState.value.tracks.firstOrNull { it.id == trackId }
-        favoritesRepository.toggleFavoriteById(trackId, fallbackTrack = track)
+    fun toggleFavoriteTrack(track: Track) {
+        favoritesRepository.toggleFavorite(track)
     }
 
     fun removeFavoritesBatch(trackIds: Set<String>) {
@@ -778,7 +771,7 @@ class LibraryViewModel @Inject constructor(
     }
 
     fun addTracksToPlaylist(playlistId: String, tracks: List<Track>) {
-        tracks.forEach { tr -> userPlaylistStore.addTrackToPlaylist(playlistId, tr) }
+        userPlaylistStore.addTracksToPlaylist(playlistId, tracks)
     }
 
     fun createPlaylist(name: String) {
@@ -885,7 +878,7 @@ class LibraryViewModel @Inject constructor(
                         tracks = remoteRaw,
                         filter = com.xeno.mupa.streaming.aggregator.SearchSmartFilter.OFFICIAL_CLEAN,
                     )
-                    val combined = (filteredRemote + localMatches).distinctBy { it.id }
+                    val combined = (filteredRemote + localMatches).distinctSongs()
                     _uiState.update { it.copy(playlistAddResults = combined) }
                 }
             } catch (_: Throwable) {
@@ -928,11 +921,8 @@ class LibraryViewModel @Inject constructor(
                 },
             )
             res.onSuccess { imported ->
-                val created = userPlaylistStore.createPlaylist(imported.playlistTitle, AudioSourceType.STREAMING)
+                val created = userPlaylistStore.createPlaylistWithTracks(imported.playlistTitle, AudioSourceType.STREAMING, imported.matchedTracks)
                 if (created != null) {
-                    imported.matchedTracks.forEach { tr ->
-                        userPlaylistStore.addTrackToPlaylist(created.id, tr)
-                    }
                     _uiState.update {
                         it.copy(
                             isImportingPlaylistLink = false,

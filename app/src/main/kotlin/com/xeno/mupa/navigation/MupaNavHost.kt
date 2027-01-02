@@ -426,7 +426,7 @@ fun MupaNavHost(
                 onRemoveFolder = vm::removeFolder,
                 onResetLocalLibrary = vm::resetLocalLibrary,
                 onRemoveLocalTrack = vm::removeLocalTrack,
-                onToggleFavoriteTrack = vm::toggleLocalFavorite,
+                onToggleFavoriteTrack = vm::toggleFavoriteTrack,
                 onRemoveFavoritesBatch = vm::removeFavoritesBatch,
                 onAddTracksToPlaylist = vm::addTracksToPlaylist,
                 onCreatePlaylist = vm::createPlaylist,

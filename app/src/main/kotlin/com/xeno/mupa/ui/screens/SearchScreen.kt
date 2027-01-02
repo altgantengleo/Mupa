@@ -148,15 +148,12 @@ fun SearchScreen(
 
     contextTrack?.let { tr ->
         val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
-        val isFav = tr.isFavorite ||
-            tr.id in uiState.favoriteTrackIds ||
-            com.xeno.mupa.data.offline.OfflineDownloadRepository.buildDuplicateKeys(tr).any { it in uiState.favoriteMatchKeys }
         MupaTrackContextSheet(
             visible = true,
             title = disp.title,
             subtitle = disp.subtitle,
             artworkUrl = tr.artworkUrl,
-            isFavorite = isFav,
+            isFavorite = tr in uiState.favoriteSongs,
             onDismiss = { contextTrack = null },
             onToggleFavorite = { onToggleFavoriteTrack(tr) },
             onAddToPlaylist = { trackForPlaylistSheet = tr },

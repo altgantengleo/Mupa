@@ -1,7 +1,6 @@
 package com.xeno.mupa.data.auth
 
 import com.xeno.mupa.core.model.AudioSourceType
-import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.data.favorites.FavoritesRepository
 import com.xeno.mupa.data.playlists.UserPlaylistStore
 import com.xeno.mupa.streaming.innertube.InnerTubeAuthConfig
@@ -45,13 +44,7 @@ class MupaYouTubeSyncRepository @Inject constructor(
         }
 
         val likedSongs = innerTubeProvider.fetchAuthenticatedLikedSongs(limit = 80).getOrDefault(emptyList())
-        var likedAdded = 0
-        for (track in likedSongs) {
-            if (!favoritesRepository.isFavorite(track.id)) {
-                favoritesRepository.toggleFavorite(track)
-                likedAdded++
-            }
-        }
+        val likedAdded = favoritesRepository.addFavoritesBatch(likedSongs)
 
         val remotePlaylists = innerTubeProvider.fetchAuthenticatedPlaylists(limit = 20).getOrDefault(emptyList())
             .filter { pl ->
@@ -72,17 +65,8 @@ class MupaYouTubeSyncRepository @Inject constructor(
             val targetPl = existing ?: userPlaylistStore.createPlaylist(remote.title.trim(), AudioSourceType.STREAMING)
                 ?: continue
 
-            val beforeCount = targetPl.tracks.size
-            val existingIds = targetPl.tracks.mapTo(HashSet()) { it.id }
-            var addedForPl = 0
-            for (t in tracks) {
-                if (t.id !in existingIds) {
-                    userPlaylistStore.addTrackToPlaylist(targetPl.id, t)
-                    existingIds.add(t.id)
-                    addedForPl++
-                }
-            }
-            if (addedForPl > 0 || beforeCount > 0) {
+            val addedForPl = userPlaylistStore.addTracksToPlaylist(targetPl.id, tracks)
+            if (addedForPl > 0 || targetPl.tracks.isNotEmpty()) {
                 playlistsSynced++
                 playlistTracksAdded += addedForPl
             }

@@ -394,12 +394,13 @@ class LocalLibraryRepository @Inject constructor(
         }
     }
 
-    suspend fun toggleFavorite(uriString: String) = withContext(Dispatchers.IO) {
-        trackDao.toggleFavorite(uriString)
+    /** Termasuk file yang sedang tidak terbaca, misalnya karena kartu SD dilepas. */
+    suspend fun getFavoriteTracks(): List<Track> = withContext(Dispatchers.IO) {
+        trackDao.getFavoriteTracks().map { it.toDomainTrack() }
     }
 
-    suspend fun setFavorite(uriString: String, isFavorite: Boolean) = withContext(Dispatchers.IO) {
-        trackDao.setFavorite(uriString, isFavorite)
+    suspend fun setFavorite(uriStrings: Collection<String>, isFavorite: Boolean) = withContext(Dispatchers.IO) {
+        uriStrings.chunked(MAX_QUERY_ITEMS).forEach { trackDao.setFavorite(it, isFavorite) }
     }
 
     suspend fun recordPlay(uriString: String) = withContext(Dispatchers.IO) {
@@ -536,6 +537,9 @@ class LocalLibraryRepository @Inject constructor(
     }
 
     companion object {
+        /** SQLite di Android lama menolak lebih dari 999 nilai dalam satu perintah. */
+        private const val MAX_QUERY_ITEMS = 500
+
         private val FOLDER_COVER_NAMES = setOf(
             "cover.jpg", "cover.jpeg", "cover.png",
             "folder.jpg", "folder.jpeg", "folder.png",

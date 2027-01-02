@@ -104,9 +104,9 @@ object MupaMediaSessionBridge {
     @Volatile
     var latestAudioStats: StreamAudioStats = StreamAudioStats()
 
-    /** Resolver jalur/URI berkas audio offline (v5.8.0: exact ID + lintas-ID Unduhan & Folder Lokal). */
+    /** Audio lagu yang sudah ada di HP (path, file://, atau content://). `anyLength`: versi yang panjangnya berbeda juga boleh. */
     @Volatile
-    var resolveOfflineFilePath: ((trackId: String, title: String, artistName: String) -> String?)? = null
+    var findOnDevice: ((track: Track, anyLength: Boolean) -> String?)? = null
 
     /** Callback saat ExoPlayer menemui HTTP 403/410 agar InnerTube memverifikasi ulang profil klien. */
     @Volatile

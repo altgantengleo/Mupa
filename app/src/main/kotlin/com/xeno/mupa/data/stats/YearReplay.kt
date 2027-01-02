@@ -1,6 +1,7 @@
 package com.xeno.mupa.data.stats
 
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.distinctSongs
 import com.xeno.mupa.core.model.MusicScene
 import com.xeno.mupa.core.model.MupaTasteClassifier
 import java.time.LocalDate
@@ -109,7 +110,7 @@ fun ListeningStatsSnapshot.forYear(year: Int): ListeningStatsSnapshot {
         totalMinutes = minutesIn(year),
         topArtists = artists.take(5),
         topTracks = tracks.take(5),
-        recentlyPlayed = yearDays.asReversed().asSequence().flatMap { it.tracks }.map { it.track }.distinctBy { it.id }.take(20).toList(),
+        recentlyPlayed = yearDays.asReversed().asSequence().flatMap { it.tracks }.map { it.track }.distinctSongs().take(20).toList(),
         uniqueTrackCount = tracks.size,
         uniqueArtistCount = artists.size,
         weekdayMinutes = weekdaySeconds.map(::roundedMinutes),

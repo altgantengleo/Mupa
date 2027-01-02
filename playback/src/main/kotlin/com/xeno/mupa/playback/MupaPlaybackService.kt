@@ -249,9 +249,12 @@ class MupaPlaybackService : MediaLibraryService() {
     private fun isOnDevice(item: MediaItem, qualityTag: String): Boolean {
         val scheme = item.localConfiguration?.uri?.scheme?.lowercase()
         if (scheme == "content" || scheme == "file") return true
-        val title = item.mediaMetadata.title?.toString().orEmpty()
-        val artist = item.mediaMetadata.artist?.toString().orEmpty()
-        return !MupaMediaSessionBridge.resolveOfflineFilePath?.invoke(item.mediaId, title, artist).isNullOrBlank() ||
+        val track = Track(
+            id = item.mediaId,
+            title = item.mediaMetadata.title?.toString().orEmpty(),
+            artistName = item.mediaMetadata.artist?.toString().orEmpty(),
+        )
+        return !MupaMediaSessionBridge.findOnDevice?.invoke(track, true).isNullOrBlank() ||
             audioCache.findWholeCachedKey(item.mediaId, preferredQualityTag = qualityTag) != null
     }
 

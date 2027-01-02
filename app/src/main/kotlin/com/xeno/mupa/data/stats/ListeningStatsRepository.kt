@@ -10,6 +10,7 @@ import com.xeno.mupa.data.brain.MupaTimeSlot
 import com.xeno.mupa.data.genre.GenreStore
 import com.xeno.mupa.data.genre.localizedLabel
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.distinctSongs
 import com.xeno.mupa.data.readOrKeepBroken
 import com.xeno.mupa.data.writeWhole
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -666,13 +667,7 @@ class ListeningStatsRepository @Inject constructor(
         val obsessionSingleDayPlays = obsessionEntry?.size ?: 0
 
         // Baru Diputar (unik, terbaru di depan)
-        val recentTracks = LinkedHashMap<String, Track>()
-        for (rec in records.asReversed()) {
-            if (!recentTracks.containsKey(rec.trackId)) {
-                recentTracks[rec.trackId] = rec.toTrack(playCount = 1)
-                if (recentTracks.size >= 20) break
-            }
-        }
+        val recentTracks = records.asReversed().asSequence().map { it.toTrack(playCount = 1) }.distinctSongs().take(20).toList()
 
         val bucketNames = arrayOf("Pagi", "Siang", "Sore", "Malam")
         val dominantIdx = timeBucketCounts.indices.maxByOrNull { timeBucketCounts[it] } ?: 3
@@ -822,7 +817,7 @@ class ListeningStatsRepository @Inject constructor(
             streakDays = streak,
             topArtists = topArtists,
             topTracks = topTracks,
-            recentlyPlayed = recentTracks.values.toList(),
+            recentlyPlayed = recentTracks,
             dominantTimeOfDay = dominantTime,
             firstEventEpochMs = archive.firstEventMs.takeIf { it > 0L } ?: records.firstOrNull()?.startedAtMs ?: 0L,
             uniqueTrackCount = uniqueTracks,

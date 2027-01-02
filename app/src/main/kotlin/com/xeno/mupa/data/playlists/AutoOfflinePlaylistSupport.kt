@@ -2,7 +2,7 @@ package com.xeno.mupa.data.playlists
 
 import android.content.Context
 import com.xeno.mupa.core.model.AudioSourceType
-import com.xeno.mupa.core.model.SmartQueueFilter
+import com.xeno.mupa.core.model.SongIndex
 import com.xeno.mupa.core.model.Track
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,24 +54,19 @@ object AutoOfflinePlaylistPrefs {
 
 /**
  * Membangun playlist otomatis virtual (tanpa menulis JSON tambahan ke disk):
- * 1. `Favorit Offline`: seluruh lagu unduhan yang juga termasuk Favorit (cocok exact ID maupun lintas-ID kanonik).
+ * 1. `Favorit Offline`: seluruh lagu unduhan yang juga termasuk Favorit (juga bila favoritnya dari katalog lain).
  * 2. `Unduhan Terbaru`: hingga 40 lagu unduhan terbaru yang siap diputar tanpa internet.
  */
 fun buildAutoOfflinePlaylists(
     offlineTracks: List<Track>,
-    favoriteTrackIds: Set<String>,
-    favoriteCanonicalKeys: Set<String> = emptySet(),
+    favorites: SongIndex,
     favoritesLabel: String = "Favorit Offline",
     recentLabel: String = "Unduhan Terbaru",
 ): List<MupaUserPlaylist> {
     if (offlineTracks.isEmpty()) return emptyList()
     val uniqueOffline = offlineTracks.distinctBy { it.id }
 
-    val favoriteDownloads = uniqueOffline.filter { track ->
-        track.isFavorite ||
-            track.id in favoriteTrackIds ||
-            (favoriteCanonicalKeys.isNotEmpty() && SmartQueueFilter.canonicalTrackKey(track) in favoriteCanonicalKeys)
-    }
+    val favoriteDownloads = uniqueOffline.filter { it.isFavorite || it in favorites }
 
     return buildList {
         if (favoriteDownloads.isNotEmpty()) {

@@ -58,7 +58,6 @@ import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.Playlist
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
-import com.xeno.mupa.data.offline.OfflineDownloadRepository
 import com.xeno.mupa.data.stats.DayMemory
 import com.xeno.mupa.ui.mix.BehindDailyMix
 import com.xeno.mupa.ui.mix.DailyMixActions
@@ -168,15 +167,12 @@ fun HomeScreen(
     // v5.3.0: Menu aksi lagu saat menahan (long-press) sampul lagu di Beranda (Favorit, Putar Berikutnya, Antrean, Playlist, Unduh)
     contextTrack?.let { tr ->
         val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
-        val isFav = tr.isFavorite ||
-            tr.id in uiState.favoriteTrackIds ||
-            OfflineDownloadRepository.buildDuplicateKeys(tr).any { it in uiState.favoriteMatchKeys }
         com.xeno.mupa.core.designsystem.component.MupaTrackContextSheet(
             visible = true,
             title = disp.title,
             subtitle = disp.subtitle,
             artworkUrl = tr.artworkUrl,
-            isFavorite = isFav,
+            isFavorite = tr in uiState.favoriteSongs,
             onDismiss = { contextTrack = null },
             onToggleFavorite = { onToggleFavoriteTrack(tr) },
             onAddToPlaylist = { trackForPlaylistSheet = tr },
@@ -366,8 +362,7 @@ fun HomeScreen(
         uiState.userPlaylists,
         uiState.offlineTrackIds,
         uiState.allOfflinePlayableTracks,
-        uiState.favoriteTrackIds,
-        uiState.favoriteMatchKeys,
+        uiState.favoriteSongs,
         autoOfflineEnabled,
         autoFavOfflineLabel,
         autoRecentOfflineLabel,
@@ -376,17 +371,9 @@ fun HomeScreen(
             pl.sourceType == AudioSourceType.LOCAL || pl.tracks.any { it.id in uiState.offlineTrackIds }
         }
         val auto = if (autoOfflineEnabled) {
-            val downloadedOnly = uiState.allOfflinePlayableTracks.filter { it.id in uiState.offlineTrackIds }
-            val favMatchSet = buildSet {
-                addAll(uiState.favoriteMatchKeys)
-                downloadedOnly.filter { it.isFavorite || it.id in uiState.favoriteTrackIds }.forEach {
-                    add(com.xeno.mupa.core.model.SmartQueueFilter.canonicalTrackKey(it))
-                }
-            }
             com.xeno.mupa.data.playlists.buildAutoOfflinePlaylists(
-                offlineTracks = downloadedOnly,
-                favoriteTrackIds = uiState.favoriteTrackIds,
-                favoriteCanonicalKeys = favMatchSet,
+                offlineTracks = uiState.allOfflinePlayableTracks.filter { it.id in uiState.offlineTrackIds },
+                favorites = uiState.favoriteSongs,
                 favoritesLabel = autoFavOfflineLabel,
                 recentLabel = autoRecentOfflineLabel,
             )

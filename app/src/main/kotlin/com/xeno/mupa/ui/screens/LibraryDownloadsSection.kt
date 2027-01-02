@@ -123,14 +123,7 @@ internal fun LazyListScope.libraryDownloadsItems(
     }
     val missingLyricsCount = lyricEligibleOfflineTracks.count { it.id !in uiState.offlineLyricsTrackIds }
     val filteredOffline = run {
-        val q = effectiveOfflineQ
-        val matched = uiState.offlineTracks.filter { tr ->
-            val matchesQ = q.isEmpty() ||
-                tr.title.lowercase().contains(q) ||
-                tr.artistName.lowercase().contains(q)
-            val matchesFav = !uiState.favoritesOnlyInList || tr.isFavorite
-            matchesQ && matchesFav
-        }
+        val matched = uiState.downloadsMatching(effectiveOfflineQ)
         when (uiState.sort) {
             LibrarySort.RECENT -> matched.sortedByDescending { it.dateAddedEpochMs }
             LibrarySort.TITLE_ASC -> matched.sortedBy {

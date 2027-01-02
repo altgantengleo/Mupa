@@ -1,6 +1,7 @@
 package com.xeno.mupa.data.playlist
 
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.distinctSongs
 import com.xeno.mupa.streaming.aggregator.MultiProviderCatalogAggregator
 import com.xeno.mupa.streaming.api.awaitResponse
 import com.xeno.mupa.streaming.api.runSuspendCatching
@@ -16,12 +17,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
-import java.text.Normalizer
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.math.abs
-import kotlin.math.exp
 
 data class ImportedPlaylistResult(
     val sourcePlatform: String,
@@ -45,9 +43,10 @@ data class PublicPlaylistSeed(
 @Singleton
 class PublicPlaylistLinkImporter @Inject constructor(
     private val okHttpClient: OkHttpClient,
-    private val catalogAggregator: MultiProviderCatalogAggregator,
+    catalogAggregator: MultiProviderCatalogAggregator,
     private val innerTubeProvider: InnerTubeProvider,
 ) {
+    private val finder = ImportedSongFinder(catalogAggregator)
     private val webClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
             .followRedirects(true)
@@ -87,7 +86,7 @@ class PublicPlaylistLinkImporter @Inject constructor(
                 limited.mapIndexed { idx, seed ->
                     async {
                         sem.withPermit {
-                            val track = matchSeed(seed)
+                            val track = finder.find(seed.title, seed.artist, seed.durationMs)
                             val done = doneCounter.incrementAndGet()
                             onProgress(done, total, "Mencocokkan $done / $total lagu...")
                             idx to track
@@ -97,7 +96,7 @@ class PublicPlaylistLinkImporter @Inject constructor(
             }
                 .sortedBy { it.first }
                 .mapNotNull { it.second }
-                .distinctBy { it.id }
+                .distinctSongs()
 
             if (matched.isEmpty()) {
                 error("Playlist terbaca ($total lagu), namun belum ada lagu yang cocok di katalog streaming.")
@@ -136,7 +135,7 @@ class PublicPlaylistLinkImporter @Inject constructor(
                 sourcePlatform = "YouTube Music",
                 playlistTitle = pageTitle.ifBlank { "Playlist YouTube" },
                 totalFound = directTracks.size,
-                matchedTracks = directTracks.distinctBy { it.id },
+                matchedTracks = directTracks.distinctSongs(),
             )
         }
         return null
@@ -396,79 +395,6 @@ class PublicPlaylistLinkImporter @Inject constructor(
         }
         return Triple("SoundCloud", title, seeds)
     }
-
-    private suspend fun matchSeed(seed: PublicPlaylistSeed): Track? {
-        val query = buildString {
-            append(cleanQueryText(seed.title))
-            if (seed.artist.isNotBlank()) {
-                append(' ')
-                append(cleanQueryText(seed.artist.substringBefore(",")))
-            }
-        }.trim()
-        if (query.isBlank()) return null
-        val candidates = catalogAggregator.searchTracksMerged(query, limit = 10).getOrNull().orEmpty()
-        if (candidates.isEmpty()) return null
-        return candidates.maxByOrNull { scoreCandidate(seed, it) }
-            ?.takeIf { scoreCandidate(seed, it) >= 0.30 }
-    }
-
-    internal fun scoreCandidate(seed: PublicPlaylistSeed, cand: Track): Double {
-        val sTitle = normalizeTokens(stripNoise(seed.title))
-        val cTitle = normalizeTokens(stripNoise(cand.title))
-        val titleF1 = tokenF1(sTitle, cTitle)
-
-        val sArtist = normalizeTokens(seed.artist.replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), ""))
-        val cArtist = normalizeTokens(cand.artistName)
-        val artistF1 = if (sArtist.isEmpty()) 0.5 else tokenF1(sArtist, cArtist)
-
-        val durScore = if (seed.durationMs > 0L && cand.durationMs > 0L) {
-            val diffSec = abs(seed.durationMs - cand.durationMs) / 1000.0
-            when {
-                diffSec <= 2.5 -> 1.0
-                diffSec >= 28.0 -> 0.0
-                else -> exp(-((diffSec - 2.5) * (diffSec - 2.5)) / 140.0)
-            }
-        } else {
-            0.75
-        }
-
-        val versionWords = listOf("remix", "live", "slowed", "sped up", "acoustic", "karaoke", "instrumental", "nightcore")
-        val seedLower = seed.title.lowercase()
-        val candLower = cand.title.lowercase()
-        var versionPenalty = 0.0
-        for (w in versionWords) {
-            if ((w in candLower) != (w in seedLower)) {
-                versionPenalty += 0.22
-                break
-            }
-        }
-        return (titleF1 * 0.54 + artistF1 * 0.32 + durScore * 0.14) - versionPenalty
-    }
-
-    private fun stripNoise(s: String): String = s
-        .replace(Regex("""[\(\[](official\s*(music\s*)?video|official\s*audio|lyric\s*video|lyrics|remastered.*|hd|4k)[\)\]]""", RegexOption.IGNORE_CASE), " ")
-        .replace(Regex("""\b(feat\.?|ft\.?)\b.*""", RegexOption.IGNORE_CASE), " ")
-        .trim()
-
-    private fun normalizeTokens(s: String): Set<String> {
-        val folded = Normalizer.normalize(s, Normalizer.Form.NFKD)
-            .replace(Regex("""\p{InCombiningDiacriticalMarks}+"""), "")
-            .lowercase()
-            .replace(Regex("""[^a-z0-9\u3040-\u30ff\u4e00-\u9faf\uac00-\ud7af]+"""), " ")
-            .trim()
-        return if (folded.isBlank()) emptySet() else folded.split(' ').filter { it.isNotBlank() }.toSet()
-    }
-
-    private fun tokenF1(a: Set<String>, b: Set<String>): Double {
-        if (a.isEmpty() || b.isEmpty()) return 0.0
-        val inter = a.count { it in b }.toDouble()
-        if (inter <= 0.0) return 0.0
-        val p = inter / b.size
-        val r = inter / a.size
-        return (2.0 * p * r) / (p + r)
-    }
-
-    private fun cleanQueryText(s: String): String = stripNoise(s).take(70)
 
     private fun String.unescapeHtml(): String = this
         .replace("&amp;", "&")

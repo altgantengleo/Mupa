@@ -5,6 +5,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaAppLanguageState
 import com.xeno.mupa.core.designsystem.theme.mupaText
 import com.xeno.mupa.core.domain.PreferencesRepository
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.distinctSongs
 import com.xeno.mupa.data.favorites.FavoritesRepository
 import com.xeno.mupa.data.local.LocalLibraryRepository
 import com.xeno.mupa.data.mix.DailyMix
@@ -132,11 +133,7 @@ class MupaCarCatalog @Inject constructor(
         /** Judul yang persis sama di HP didahulukan; sisanya mengikuti urutan katalog. */
         fun orderSearch(query: String, onDevice: List<Track>, online: List<Track>): List<Track> {
             val (exact, partial) = onDevice.partition { it.title.equals(query, ignoreCase = true) }
-            val seen = HashSet<String>()
-            return (exact + online + partial).filter { track ->
-                val keys = OfflineDownloadRepository.buildDuplicateKeys(track) + track.id
-                if (keys.any { it in seen }) false else seen.addAll(keys)
-            }
+            return (exact + online + partial).distinctSongs()
         }
     }
 }

@@ -154,10 +154,13 @@ import com.xeno.mupa.core.model.AudioSourceType
 import com.xeno.mupa.core.model.MupaSearchRegionConfig
 import com.xeno.mupa.core.model.QueueSource
 import com.xeno.mupa.core.model.SearchRegion
+import com.xeno.mupa.core.model.SongIndex
 import com.xeno.mupa.core.model.Track
+import com.xeno.mupa.core.model.distinctSongs
 import com.xeno.mupa.core.model.TrackDisplayRules
 import com.xeno.mupa.data.favorites.FavoritesRepository
 import com.xeno.mupa.data.offline.OfflineDownloadRepository
+import com.xeno.mupa.data.offline.SongsOnDevice
 import com.xeno.mupa.data.playlists.MupaUserPlaylist
 import com.xeno.mupa.data.playlists.UserPlaylistStore
 import com.xeno.mupa.data.stats.ListeningStatsRepository
@@ -221,11 +224,10 @@ data class SearchUiState(
     val recentTracks: List<Track> = emptyList(),
     val trendingTracks: List<Track> = emptyList(),
     val trendingArtists: List<Artist> = emptyList(),
-    val favoriteTrackIds: Set<String> = emptySet(),
-    val favoriteMatchKeys: Set<String> = emptySet(),
+    val favoriteSongs: SongIndex = SongIndex.EMPTY,
     val savedCollectionIds: Set<String> = emptySet(),
     val offlineTrackIds: Set<String> = emptySet(),
-    val localImportTrackKeys: Set<String> = emptySet(),
+    val songsOnDevice: SongsOnDevice = SongsOnDevice(),
     val downloadProgress: Map<String, Float> = emptyMap(),
     val userPlaylists: List<MupaUserPlaylist> = emptyList(),
     val isLoading: Boolean = false,
@@ -236,10 +238,7 @@ data class SearchUiState(
     val hasSearched: Boolean = false,
     val errorMessage: String? = null,
 ) {
-    fun isTrackInLocalImports(track: Track): Boolean {
-        if (track.sourceType == AudioSourceType.LOCAL) return true
-        return OfflineDownloadRepository.buildDuplicateKeys(track).any { it in localImportTrackKeys }
-    }
+    fun isTrackInLocalImports(track: Track): Boolean = track.sourceType == AudioSourceType.LOCAL || songsOnDevice.hasFile(track)
 
     fun filteredForDisplay(): SearchUiState {
         if (!spotifyOnlyFilter) return this
@@ -303,13 +302,8 @@ class SearchViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            favoritesRepository.favoriteIds.collect { ids ->
-                _uiState.update { it.copy(favoriteTrackIds = ids) }
-            }
-        }
-        viewModelScope.launch {
-            favoritesRepository.favoriteMatchKeys.collect { keys ->
-                _uiState.update { it.copy(favoriteMatchKeys = keys) }
+            favoritesRepository.favoriteSongs.collect { songs ->
+                _uiState.update { it.copy(favoriteSongs = songs) }
             }
         }
         viewModelScope.launch {
@@ -318,8 +312,8 @@ class SearchViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            offlineDownloadRepository.localImportTrackKeys.collect { keys ->
-                _uiState.update { it.copy(localImportTrackKeys = keys) }
+            offlineDownloadRepository.songsOnDevice.collect { songs ->
+                _uiState.update { it.copy(songsOnDevice = songs) }
             }
         }
         viewModelScope.launch {
@@ -719,7 +713,7 @@ class SearchViewModel @Inject constructor(
 
     /** v2.6 Spotify-style Search Track History: simpan lagu yang diketuk setelah mencari! */
     fun recordRecentTrack(track: Track) {
-        val updated = (listOf(track) + _uiState.value.recentTracks.filterNot { it.id == track.id }).take(12)
+        val updated = (listOf(track) + _uiState.value.recentTracks).distinctSongs().take(12)
         _uiState.update { it.copy(recentTracks = updated) }
         persistRecentTracks(updated)
     }
