@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -27,7 +28,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,7 +47,10 @@ import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
 import com.xeno.mupa.core.designsystem.component.MupaCollageCover
 import com.xeno.mupa.core.designsystem.component.MupaPrimaryButton
 import com.xeno.mupa.core.designsystem.component.MupaTextButton
+import com.xeno.mupa.core.designsystem.component.MupaTextField
+import com.xeno.mupa.core.designsystem.component.mupaFullBleed
 import com.xeno.mupa.core.designsystem.component.rememberMupaSheetState
+import com.xeno.mupa.core.designsystem.theme.MupaSpacing
 import com.xeno.mupa.core.designsystem.theme.mupaText
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.MusicScene
@@ -60,6 +63,7 @@ import com.xeno.mupa.data.playlists.SMART_NOT_DOWNLOADED_ID
 import com.xeno.mupa.data.playlists.SmartField
 import com.xeno.mupa.data.playlists.SmartPlaylist
 import com.xeno.mupa.data.playlists.SmartRule
+import com.xeno.mupa.ui.collection.fliesToPage
 import kotlinx.coroutines.delay
 
 /** Null untuk playlist buatan pengguna, yang sudah punya nama sendiri. */
@@ -129,12 +133,17 @@ internal fun LazyListScope.librarySmartPlaylistItems(
     }
     if (playlists.isNotEmpty()) {
         item(key = "lib_smart_row") {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+            LazyRow(
+                modifier = Modifier.padding(bottom = 8.dp).mupaFullBleed(),
+                contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 items(playlists, key = { it.id }) { playlist ->
                     Column(
                         modifier = Modifier
                             .width(136.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                            // Sudut bawahnya kecil supaya tidak memotong huruf pertama keterangannya.
+                            .clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 4.dp))
                             .clickable(role = Role.Button) { onOpen(playlist.id) }
                             .padding(bottom = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -143,7 +152,7 @@ internal fun LazyListScope.librarySmartPlaylistItems(
                             artworkUrls = playlist.tracks.take(8).map { it.artworkUrl },
                             size = 136.dp,
                             shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.padding(bottom = 4.dp),
+                            modifier = Modifier.padding(bottom = 4.dp).fliesToPage(playlist.id, 16.dp),
                         )
                         Text(
                             text = playlist.name,
@@ -221,12 +230,11 @@ internal fun SmartPlaylistEditor(
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        OutlinedTextField(
+        MupaTextField(
             value = name,
-            onValueChange = { name = it.take(MAX_NAME) },
-            placeholder = { Text(suggested.ifBlank { mupaTr("Nama playlist", "Playlist name", "歌单名称") }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            onValueChange = { name = it },
+            placeholder = suggested.ifBlank { mupaTr("Nama playlist", "Playlist name", "歌单名称") },
+            maxLength = MAX_NAME,
         )
         rules.forEachIndexed { index, rule ->
             SmartRuleCard(
@@ -312,17 +320,17 @@ private fun SmartRuleCard(rule: SmartRule, taken: Set<SmartField>, onChange: (Sm
             }
         }
         if (rule.field == SmartField.ARTIST) {
-            OutlinedTextField(
+            MupaTextField(
                 value = rule.text,
-                onValueChange = { onChange(rule.copy(text = it.take(MAX_NAME))) },
-                placeholder = { Text(mupaTr("Nama artis", "Artist name", "歌手名称")) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                onValueChange = { onChange(rule.copy(text = it)) },
+                placeholder = mupaTr("Nama artis", "Artist name", "歌手名称"),
+                modifier = Modifier.padding(horizontal = 14.dp),
+                maxLength = MAX_NAME,
             )
         } else {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp),
             ) {
                 items(rule.field.options()) { option ->
                     MupaAppleTonalPill(label = option.label(), selected = option == rule, onClick = { onChange(option) })

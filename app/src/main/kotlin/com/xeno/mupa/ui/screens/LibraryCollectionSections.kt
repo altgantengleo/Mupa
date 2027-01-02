@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,20 +44,26 @@ import com.xeno.mupa.core.designsystem.component.MupaCoverCard
 import com.xeno.mupa.core.designsystem.component.MupaSectionHeader
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
+import com.xeno.mupa.core.designsystem.component.mupaFullBleed
 import com.xeno.mupa.core.designsystem.component.mupaHorizontalShelfItemMotion
 import com.xeno.mupa.core.designsystem.theme.MupaMotion
 import com.xeno.mupa.core.designsystem.theme.MupaPalette
+import com.xeno.mupa.core.designsystem.theme.MupaSpacing
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.Track
 import com.xeno.mupa.core.model.TrackDisplayRules
 import com.xeno.mupa.data.playlists.MupaSavedCollection
 import com.xeno.mupa.data.playlists.MupaUserPlaylist
+import com.xeno.mupa.ui.collection.fliesToPage
 
 /**
  * Item gabungan untuk Grid 2-Kolom `Baru Ditambahkan` pada halaman root Pustaka (Pure Apple Music Library).
  */
 internal sealed interface LibraryRecentGridEntry {
     val key: String
+
+    /** Halaman yang dibuka kartu ini; kosong untuk lagu tunggal, yang langsung diputar. */
+    val pageId: String? get() = null
     val sortTimestamp: Long
     val isPinned: Boolean
 
@@ -63,6 +71,7 @@ internal sealed interface LibraryRecentGridEntry {
         val playlist: MupaUserPlaylist,
     ) : LibraryRecentGridEntry {
         override val key: String get() = "rec_pl_${playlist.id}"
+        override val pageId: String get() = playlist.id
         override val sortTimestamp: Long get() = playlist.createdAtEpochMs
         override val isPinned: Boolean get() = playlist.isPinned
     }
@@ -71,6 +80,7 @@ internal sealed interface LibraryRecentGridEntry {
         val collection: MupaSavedCollection,
     ) : LibraryRecentGridEntry {
         override val key: String get() = "rec_col_${collection.id}"
+        override val pageId: String get() = collection.id
         override val sortTimestamp: Long get() = collection.savedAtEpochMs
         override val isPinned: Boolean get() = collection.isPinned
     }
@@ -83,6 +93,7 @@ internal sealed interface LibraryRecentGridEntry {
         override val sortTimestamp: Long,
     ) : LibraryRecentGridEntry {
         override val key: String get() = "rec_alb_${albumTitle.lowercase()}_${artistName.lowercase()}"
+        override val pageId: String get() = songAlbumId(albumTitle, artistName)
         override val isPinned: Boolean get() = false
     }
 
@@ -120,10 +131,10 @@ internal fun LazyListScope.libraryAllHybridItems(
     recentPlayedTracks: List<Track>,
     recentAddedTracks: List<Track>,
     recentlyAddedEntries: List<LibraryRecentGridEntry>,
+    sortHead: @Composable (title: String, onOpen: (() -> Unit)?) -> Unit,
     onSelectFilterChip: (LibraryFilterChip) -> Unit,
     onOpenCategory: (LibraryTileCategory) -> Unit,
-    onOpenPlaylist: (String) -> Unit,
-    onOpenSavedCollection: (MupaSavedCollection) -> Unit,
+    onOpenPage: (String) -> Unit,
     onAddTracksToPlaylistClick: (String) -> Unit,
     onCreatePlaylistClick: () -> Unit,
     onPlayTrack: (List<Track>, Int) -> Unit,
@@ -238,15 +249,7 @@ internal fun LazyListScope.libraryAllHybridItems(
     val totalPlaylistsCount = orderedPlaylists.size + orderedSavedPlaylists.size
 
     item(key = "lib_all_playlists_header") {
-        MupaSectionHeader(
-            title = mupaTr(id = "Playlist Kamu", en = "Your Playlists", zh = "你的歌单"),
-            showChevron = true,
-            modifier = Modifier
-                .padding(top = 4.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable { onSelectFilterChip(LibraryFilterChip.PLAYLISTS) }
-                .padding(vertical = 2.dp),
-        )
+        sortHead(mupaTr(id = "Playlist Kamu", en = "Your Playlists", zh = "你的歌单")) { onSelectFilterChip(LibraryFilterChip.PLAYLISTS) }
     }
 
     if (totalPlaylistsCount == 0) {
@@ -313,7 +316,8 @@ internal fun LazyListScope.libraryAllHybridItems(
             val plRowState = rememberLazyListState()
             LazyRow(
                 state = plRowState,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.mupaFullBleed(),
+                contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(
@@ -340,7 +344,7 @@ internal fun LazyListScope.libraryAllHybridItems(
                             .mupaHorizontalShelfItemMotion(plRowState, itemKey)
                             .width(156.dp)
                             .clip(MupaAppleCleanTokens.ShelfArtworkShape)
-                            .clickable { onOpenPlaylist(pl.id) },
+                            .clickable { onOpenPage(pl.id) },
                         verticalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         if (!pl.customCoverPath.isNullOrBlank()) {
@@ -349,12 +353,14 @@ internal fun LazyListScope.libraryAllHybridItems(
                                 contentDescription = pl.name,
                                 size = 156.dp,
                                 shape = MupaAppleCleanTokens.ShelfArtworkShape,
+                                modifier = Modifier.fliesToPage(pl.id, 14.dp),
                             )
                         } else {
                             MupaCollageCover(
                                 artworkUrls = pl.tracks.map { it.artworkUrl },
                                 size = 156.dp,
                                 shape = MupaAppleCleanTokens.ShelfArtworkShape,
+                                modifier = Modifier.fliesToPage(pl.id, 14.dp),
                             )
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -386,9 +392,8 @@ internal fun LazyListScope.libraryAllHybridItems(
                         },
                         artworkUrl = col.artworkUrl,
                         size = 156.dp,
-                        onClick = { onOpenSavedCollection(col) },
-                        modifier = Modifier
-                            .clip(MupaAppleCleanTokens.ShelfArtworkShape),
+                        onClick = { onOpenPage(col.id) },
+                        coverModifier = Modifier.fliesToPage(col.id, 14.dp),
                     )
                 }
             }
@@ -404,7 +409,7 @@ internal fun LazyListScope.libraryAllHybridItems(
             LibraryPlaylistRowItem(
                 playlist = pl,
                 showDivider = idx < previewUserPlaylists.lastIndex || previewSavedPlaylists.isNotEmpty(),
-                onOpen = { onOpenPlaylist(pl.id) },
+                onOpen = { onOpenPage(pl.id) },
                 onAddSongs = { onAddTracksToPlaylistClick(pl.id) },
             )
         }
@@ -416,7 +421,7 @@ internal fun LazyListScope.libraryAllHybridItems(
             LibrarySavedPlaylistRowItem(
                 collection = col,
                 showDivider = idx < previewSavedPlaylists.lastIndex,
-                onOpen = { onOpenSavedCollection(col) },
+                onOpen = { onOpenPage(col.id) },
             )
         }
         val shownPlCount = previewUserPlaylists.size + previewSavedPlaylists.size
@@ -453,7 +458,8 @@ internal fun LazyListScope.libraryAllHybridItems(
             val colRowState = rememberLazyListState()
             LazyRow(
                 state = colRowState,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.mupaFullBleed(),
+                contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(
@@ -469,7 +475,8 @@ internal fun LazyListScope.libraryAllHybridItems(
                         modifier = Modifier
                             .animateItem(placementSpec = MupaMotion.spatialDefaultSpring())
                             .mupaHorizontalShelfItemMotion(colRowState, itemKey),
-                        onClick = { onOpenSavedCollection(col) },
+                        onClick = { onOpenPage(col.id) },
+                        coverModifier = Modifier.fliesToPage(col.id, 14.dp),
                     )
                 }
                 items(
@@ -477,6 +484,7 @@ internal fun LazyListScope.libraryAllHybridItems(
                     key = { (albumTitle, artistName, _) -> "lib_all_alb_${albumTitle.lowercase()}_${artistName.lowercase()}" },
                 ) { (albumTitle, artistName, grpTracks) ->
                     val itemKey = "lib_all_alb_${albumTitle.lowercase()}_${artistName.lowercase()}"
+                    val pageId = songAlbumId(albumTitle, artistName)
                     MupaCoverCard(
                         title = albumTitle,
                         subtitle = artistName,
@@ -485,7 +493,8 @@ internal fun LazyListScope.libraryAllHybridItems(
                         modifier = Modifier
                             .animateItem(placementSpec = MupaMotion.spatialDefaultSpring())
                             .mupaHorizontalShelfItemMotion(colRowState, itemKey),
-                        onClick = { onPlayTrack(grpTracks, 0) },
+                        onClick = { onOpenPage(pageId) },
+                        coverModifier = Modifier.fliesToPage(pageId, 14.dp),
                     )
                 }
             }
@@ -509,7 +518,8 @@ internal fun LazyListScope.libraryAllHybridItems(
             val rpRowState = rememberLazyListState()
             LazyRow(
                 state = rpRowState,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.mupaFullBleed(),
+                contentPadding = PaddingValues(horizontal = MupaSpacing.ScreenHorizontal),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 itemsIndexed(
@@ -563,9 +573,10 @@ internal fun LazyListScope.libraryAllHybridItems(
                             entry = entry,
                             onClick = {
                                 when (entry) {
-                                    is LibraryRecentGridEntry.UserPlaylistEntry -> onOpenPlaylist(entry.playlist.id)
-                                    is LibraryRecentGridEntry.SavedCollectionEntry -> onOpenSavedCollection(entry.collection)
-                                    is LibraryRecentGridEntry.AlbumEntry -> onPlayTrack(entry.tracks, 0)
+                                    is LibraryRecentGridEntry.UserPlaylistEntry,
+                                    is LibraryRecentGridEntry.SavedCollectionEntry,
+                                    is LibraryRecentGridEntry.AlbumEntry,
+                                    -> entry.pageId?.let(onOpenPage)
                                     is LibraryRecentGridEntry.TrackEntry -> {
                                         val idx = entry.indexInRecentPool.coerceIn(0, recentAddedTracks.lastIndex.coerceAtLeast(0))
                                         if (recentAddedTracks.isNotEmpty()) {

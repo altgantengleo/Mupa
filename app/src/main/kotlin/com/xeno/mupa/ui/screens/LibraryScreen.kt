@@ -1,8 +1,6 @@
 package com.xeno.mupa.ui.screens
 
-import com.xeno.mupa.core.model.quietly
-import com.xeno.mupa.data.playlists.isAutoOfflinePlaylistId
-import com.xeno.mupa.data.playlists.isSmartPlaylistId
+import androidx.compose.foundation.rememberScrollState
 import com.xeno.mupa.data.playlists.SmartRule
 import com.xeno.mupa.data.playlists.SmartPlaylist
 import com.xeno.mupa.core.designsystem.theme.LocalMupaLanguage
@@ -12,12 +10,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,14 +36,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xeno.mupa.core.designsystem.component.MupaEmptyState
 import com.xeno.mupa.core.designsystem.component.MupaErrorState
-import com.xeno.mupa.core.designsystem.component.MupaFilterSheet
 import com.xeno.mupa.core.designsystem.component.MupaTrackContextSheet
 import com.xeno.mupa.core.designsystem.component.MupaTrackRowSkeleton
 import com.xeno.mupa.core.designsystem.component.mupaSmoothScrollToTop
@@ -67,6 +57,8 @@ import com.xeno.mupa.data.offline.OfflineArtistOriginFilter
 import com.xeno.mupa.data.playlists.AutoOfflinePlaylistPrefs
 import com.xeno.mupa.data.playlists.MupaSavedCollection
 import com.xeno.mupa.data.playlists.buildAutoOfflinePlaylists
+import com.xeno.mupa.navigation.LocalIsPlayerOpen
+import com.xeno.mupa.ui.collection.rememberCollectionPageState
 import com.xeno.mupa.ui.components.MupaAddToPlaylistSheet
 import com.xeno.mupa.ui.spotify.MupaSpotifyConnectDialog
 import com.xeno.mupa.ui.spotify.MupaSpotifyUiPrefs
@@ -168,11 +160,12 @@ fun LibraryScreen(
         LibraryFilterChip.entries.associateWith { LazyListState() }
     }
     var lastHandledScrollToTopSignal by rememberSaveable { mutableIntStateOf(scrollToTopSignal) }
-    var savedChipScrollPx by rememberSaveable { mutableIntStateOf(0) }
-    var showFilterSheet by remember { mutableStateOf(false) }
-    var showNewPlaylistDialog by remember { mutableStateOf(false) }
+    val chipScroll = rememberScrollState()
+    var showSortSheet by remember { mutableStateOf(false) }
+    var showNewPlaylistSheet by remember { mutableStateOf(false) }
+    var showSpotifyImport by remember { mutableStateOf(false) }
     var showLinkImportDialog by remember { mutableStateOf(false) }
-    var linkImportInput by remember { mutableStateOf("") }
+    var linkImportInput by rememberSaveable { mutableStateOf("") }
     var showClearDownloadsDialog by remember { mutableStateOf(false) }
     var showMultiDownloadSheet by remember { mutableStateOf(false) }
     var showOfflinePlaylistBuilder by remember { mutableStateOf(false) }
@@ -181,7 +174,7 @@ fun LibraryScreen(
     var openFolderDetail by remember { mutableStateOf<Pair<String, List<Track>>?>(null) }
     var downloadsSubTab by remember { mutableIntStateOf(0) }
     var offlineArtistOrigin by remember { mutableStateOf(OfflineArtistOriginFilter.ALL) }
-    var openSavedCollection by remember { mutableStateOf<MupaSavedCollection?>(null) }
+    val page = rememberCollectionPageState()
     var playlistPendingCoverId by remember { mutableStateOf<String?>(null) }
     val playlistCoverPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -192,7 +185,6 @@ fun LibraryScreen(
             onSetPlaylistCover(targetId, uri)
         }
     }
-    var newPlaylistName by remember { mutableStateOf("") }
     var offlineSearchQuery by remember { mutableStateOf("") }
     var isInlineSearchOpen by remember { mutableStateOf(false) }
     var inlineSearchQuery by remember { mutableStateOf("") }
@@ -200,7 +192,6 @@ fun LibraryScreen(
     val isGridView = uiState.isGridView
     var contextTrack by remember { mutableStateOf<Track?>(null) }
     var trackForPlaylistSheet by remember { mutableStateOf<Track?>(null) }
-    var openPlaylistId by remember { mutableStateOf<String?>(null) }
     var showAddTracksPickerForPlaylistId by remember { mutableStateOf<String?>(null) }
 
     val showFoldersChip = uiState.activeSource == AudioSourceType.LOCAL ||
@@ -216,7 +207,9 @@ fun LibraryScreen(
     val libPrefsCtx = LocalContext.current
     LaunchedEffect(libPrefsCtx) {
         AutoOfflinePlaylistPrefs.ensureLoaded(libPrefsCtx)
+        MupaSpotifyUiPrefs.ensureLoaded(libPrefsCtx)
     }
+    val offersSpotifyImport by MupaSpotifyUiPrefs.showHeaderButton.collectAsStateWithLifecycle()
     val autoOfflineEnabled by AutoOfflinePlaylistPrefs.enabledFlow.collectAsStateWithLifecycle()
     val autoFavOfflineLabel = mupaTr(id = "Favorit Offline", en = "Offline Favorites", zh = "离线收藏")
     val autoRecentOfflineLabel = mupaTr(id = "Unduhan Terbaru", en = "Recent Downloads", zh = "最近下载")
@@ -252,9 +245,6 @@ fun LibraryScreen(
         }
     }
     val openablePlaylists = smartPlaylists + allKnownPlaylists
-    val openPlaylist = remember(openablePlaylists, openPlaylistId) {
-        openPlaylistId?.let { id -> openablePlaylists.firstOrNull { it.id == id } }
-    }
     var showSmartEditor by remember { mutableStateOf(false) }
     var smartBeingEdited by remember { mutableStateOf<SmartPlaylist?>(null) }
     if (showSmartEditor) {
@@ -309,7 +299,7 @@ fun LibraryScreen(
 
     contextTrack?.let { tr ->
         val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
-        val activePl = openPlaylist?.takeUnless { isSmartPlaylistId(it.id) || isAutoOfflinePlaylistId(it.id) }
+        val activePl = if (page.isOpen) allKnownPlaylists.firstOrNull { it.id == page.shownId && it.isOwn() } else null
         MupaTrackContextSheet(
             visible = true,
             title = disp.title,
@@ -364,14 +354,12 @@ fun LibraryScreen(
         )
     }
 
+    val isPlayerOpen = LocalIsPlayerOpen.current
     BackHandler(
-        enabled = openPlaylist != null ||
-            uiState.openCategory != null ||
-            isInlineSearchOpen ||
-            effectiveActiveFilter != LibraryFilterChip.ALL,
+        enabled = !isPlayerOpen() &&
+            (uiState.openCategory != null || isInlineSearchOpen || effectiveActiveFilter != LibraryFilterChip.ALL),
     ) {
         when {
-            openPlaylist != null -> openPlaylistId = null
             uiState.openCategory != null -> onCloseCategory()
             isInlineSearchOpen -> {
                 isInlineSearchOpen = false
@@ -384,7 +372,7 @@ fun LibraryScreen(
     LaunchedEffect(scrollToTopSignal) {
         if (scrollToTopSignal > lastHandledScrollToTopSignal) {
             lastHandledScrollToTopSignal = scrollToTopSignal
-            if (openPlaylistId != null) openPlaylistId = null
+            page.close(canFly = true)
             if (uiState.openCategory != null) onCloseCategory()
             if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
                 listState.mupaSmoothScrollToTop()
@@ -407,7 +395,7 @@ fun LibraryScreen(
                 onImportPlaylistFromLink(linkImportInput) { createdId ->
                     linkImportInput = ""
                     showLinkImportDialog = false
-                    openPlaylistId = createdId
+                    page.open(createdId)
                 }
             },
             onDismiss = {
@@ -419,24 +407,23 @@ fun LibraryScreen(
         )
     }
 
-    if (showNewPlaylistDialog) {
-        LibraryNewPlaylistDialog(
-            activeSource = uiState.activeSource,
-            newPlaylistName = newPlaylistName,
-            onNameChange = { newPlaylistName = it },
-            onOpenLinkImport = {
-                showNewPlaylistDialog = false
+    if (showNewPlaylistSheet) {
+        NewPlaylistSheet(
+            showsSpotify = offersSpotifyImport,
+            onCreate = onCreatePlaylist,
+            onCreateSmart = {
+                smartBeingEdited = null
+                showSmartEditor = true
+            },
+            onImportSpotify = { showSpotifyImport = true },
+            onImportLink = {
                 onClearPlaylistImportFeedback()
                 showLinkImportDialog = true
             },
-            onCreate = {
-                onCreatePlaylist(newPlaylistName)
-                newPlaylistName = ""
-                showNewPlaylistDialog = false
-            },
-            onDismiss = { showNewPlaylistDialog = false },
+            onDismiss = { showNewPlaylistSheet = false },
         )
     }
+    if (showSpotifyImport) MupaSpotifyConnectDialog(onDismiss = { showSpotifyImport = false })
 
     if (showClearDownloadsDialog) {
         LibraryClearDownloadsDialog(
@@ -544,84 +531,68 @@ fun LibraryScreen(
         )
     }
 
-    MupaFilterSheet(
-        visible = showFilterSheet,
-        title = mupaTr(id = "Urutkan & Filter", en = "Sort & Filter", zh = "排序与筛选"),
-        options = LibrarySort.entries.map { it.localizedLabel() },
-        selectedIndex = uiState.sort.ordinal,
-        onSelect = { idx -> onSelectSort(LibrarySort.entries[idx]) },
-        onDismiss = { showFilterSheet = false },
-        extraToggleLabel = mupaTr(id = "Hanya Favorit", en = "Favorites Only", zh = "仅看收藏"),
-        extraToggleChecked = uiState.favoritesOnlyInList,
-        onExtraToggleChange = onSetFavoritesOnly,
-    )
+    val favoritesOnlyApplies = when (uiState.openCategory) {
+        null -> effectiveActiveFilter !in setOf(LibraryFilterChip.PLAYLISTS, LibraryFilterChip.DOWNLOADS, LibraryFilterChip.FOLDERS)
+        else -> uiState.openCategory != LibraryTileCategory.FAVORITES
+    }
+    if (showSortSheet) {
+        LibrarySortSheet(
+            sort = uiState.sort,
+            isGrid = isGridView.takeIf { uiState.openCategory == null && effectiveActiveFilter !in setOf(LibraryFilterChip.SONGS, LibraryFilterChip.DOWNLOADS) },
+            favoritesOnly = uiState.favoritesOnlyInList.takeIf { favoritesOnlyApplies },
+            onSort = onSelectSort,
+            onToggleGrid = onToggleGridView,
+            onFavoritesOnly = onSetFavoritesOnly,
+            onDismiss = { showSortSheet = false },
+        )
+    }
+    val sortHead: @Composable (String, (() -> Unit)?) -> Unit = { title, onOpen ->
+        LibrarySortHead(title, isFiltered = favoritesOnlyApplies && uiState.favoritesOnlyInList, onSort = { showSortSheet = true }, onOpen = onOpen)
+    }
 
-    AnimatedContent(
-        targetState = Pair(uiState.openCategory, openPlaylist?.id),
-        transitionSpec = {
-            val openingDetail = targetState.first != null || targetState.second != null
-            MupaMotion.hierarchicalContentTransform(forward = openingDetail)
-        },
-        label = "library_category_transition",
-        modifier = modifier.fillMaxSize(),
-    ) { (openCategory, activePlaylistId) ->
-        val activePlaylist = activePlaylistId?.let { id -> openablePlaylists.firstOrNull { it.id == id } }
-
-        openSavedCollection?.let { saved ->
-            val liveSaved = uiState.savedCollections.firstOrNull { it.id == saved.id } ?: saved
-            LibrarySavedCollectionSheet(
-                saved = liveSaved,
+    LibraryBehindPage(
+        page = page,
+        modifier = modifier,
+        front = {
+            LibraryCollectionHost(
+                page = page,
+                playlists = openablePlaylists,
+                uiState = uiState,
                 stripArtistName = stripArtistName,
-                currentPlayingTrackId = currentPlayingTrackId,
-                onTogglePin = { onTogglePinCollection(liveSaved.id) },
-                onRemove = { onRemoveSavedCollection(liveSaved.id) },
-                onPlayTrack = onPlayTrack,
-                onDownloadTracks = onDownloadTracks,
-                onClone = { onCloneSavedCollection(liveSaved) },
+                playingTrackId = currentPlayingTrackId,
+                contentPadding = contentPadding,
+                onPlay = onPlayTrack,
+                onShuffle = onPlayShuffled,
+                onDownload = onDownloadTracks,
                 onTrackMore = { contextTrack = it },
                 onPlayNext = onPlayNext,
                 onAddToQueue = onAddToQueue,
-                onDismiss = { openSavedCollection = null },
-            )
-        }
-
-        if (activePlaylist != null) {
-            LibraryPlaylistDetailView(
-                playlist = activePlaylist,
-                offlineTrackIds = uiState.offlineTrackIds,
-                smartSummary = if (isSmartPlaylistId(activePlaylist.id)) smartSummary(activePlaylist.id, uiState.customSmartPlaylists) else null,
-                downloads = uiState.activeDownloads.associate { it.track.id to it.status },
-                onEditSmart = uiState.customSmartPlaylists.firstOrNull { it.id == activePlaylist.id }?.let { custom ->
-                    {
-                        smartBeingEdited = custom
-                        showSmartEditor = true
-                    }
+                onAddSongs = { showAddTracksPickerForPlaylistId = it },
+                onEditRules = {
+                    smartBeingEdited = it
+                    showSmartEditor = true
                 },
-                stripArtistName = stripArtistName,
-                currentPlayingTrackId = currentPlayingTrackId,
-                contentPadding = contentPadding,
-                onBack = { openPlaylistId = null },
-                onAddSongs = { showAddTracksPickerForPlaylistId = activePlaylist.id },
-                onDownloadAll = { onDownloadTracks(activePlaylist.tracks) },
-                onTogglePin = { onTogglePinPlaylist(activePlaylist.id) },
-                onRenamePlaylist = { newName -> onRenamePlaylist(activePlaylist.id, newName) },
-                onPickCustomCover = {
-                    playlistPendingCoverId = activePlaylist.id
+                onMoveTrack = onMoveTrackInPlaylist,
+                onTogglePinPlaylist = onTogglePinPlaylist,
+                onRename = onRenamePlaylist,
+                onPickCover = {
+                    playlistPendingCoverId = it
                     playlistCoverPicker.launch(arrayOf("image/*"))
                 },
-                onMoveTrack = { fromIdx, toIdx -> onMoveTrackInPlaylist(activePlaylist.id, fromIdx, toIdx) },
-                onDeletePlaylist = {
-                    onDeletePlaylist(activePlaylist.id)
-                    openPlaylistId = null
-                },
-                onPlayTrack = onPlayTrack,
-                onPlayShuffled = onPlayShuffled,
-                onTrackMore = { contextTrack = it },
-                onPlayNext = onPlayNext,
-                onAddToQueue = onAddToQueue,
-                modifier = Modifier.fillMaxSize(),
+                onDeletePlaylist = onDeletePlaylist,
+                onTogglePinSaved = onTogglePinCollection,
+                onCopySaved = onCloneSavedCollection,
+                onRemoveSaved = onRemoveSavedCollection,
             )
-        } else if (openCategory != null) {
+        },
+    ) {
+    AnimatedContent(
+        targetState = uiState.openCategory,
+        transitionSpec = { MupaMotion.hierarchicalContentTransform(forward = targetState != null) },
+        label = "library_category_transition",
+        modifier = Modifier.fillMaxSize(),
+    ) { openCategory ->
+        if (openCategory != null) {
             LibraryCategoryDetailList(
                 category = openCategory,
                 uiState = uiState,
@@ -629,7 +600,7 @@ fun LibraryScreen(
                 currentPlayingTrackId = currentPlayingTrackId,
                 contentPadding = contentPadding,
                 onBack = onCloseCategory,
-                onOpenFilter = { showFilterSheet = true },
+                onOpenFilter = { showSortSheet = true },
                 onPlayTrack = onPlayTrack,
                 onPlayShuffled = onPlayShuffled,
                 onTrackMore = { contextTrack = it },
@@ -699,75 +670,34 @@ fun LibraryScreen(
                     .ifEmpty { uiState.recentlyPlayedTracks }
             }
 
-            val libCtx = LocalContext.current
-            LaunchedEffect(libCtx) {
-                MupaSpotifyUiPrefs.ensureLoaded(libCtx)
-            }
-            val showSpotifyHeaderBtn by MupaSpotifyUiPrefs.showHeaderButton.collectAsStateWithLifecycle()
-            var showSpotifyImport by remember { mutableStateOf(false) }
-            if (showSpotifyImport) {
-                MupaSpotifyConnectDialog(onDismiss = { showSpotifyImport = false })
-            }
-
-            val searchFocusRequester = remember { FocusRequester() }
-            LaunchedEffect(isInlineSearchOpen) {
-                if (isInlineSearchOpen) {
-                    quietly { searchFocusRequester.requestFocus() }
-                }
-            }
-
             val onCreatePlaylistTrigger: () -> Unit = {
                 if (uiState.activeSource == AudioSourceType.LOCAL) {
                     offlineBuilderInitialName = ""
                     showOfflinePlaylistBuilder = true
                 } else {
-                    showNewPlaylistDialog = true
+                    showNewPlaylistSheet = true
                 }
             }
-            val onToggleInlineSearch: () -> Unit = {
-                if (isInlineSearchOpen) {
-                    isInlineSearchOpen = false
-                    inlineSearchQuery = ""
-                } else {
-                    isInlineSearchOpen = true
-                }
-            }
-            val onCloseInlineSearch: () -> Unit = {
-                isInlineSearchOpen = false
-                inlineSearchQuery = ""
-            }
-
-            val lastPillBoundsRef = remember { floatArrayOf(-1f, 0f) }
-
-            val renderLibraryHeader: @Composable (LibraryFilterChip, Boolean) -> Unit = { currentChip, showChips ->
-                LibraryHeaderSection(
+            val layoutDir = androidx.compose.ui.platform.LocalLayoutDirection.current
+            val endPad = contentPadding.calculateEndPadding(layoutDir)
+            val header: @Composable (hasContent: Boolean) -> Unit = { hasContent ->
+                LibraryHeader(
                     uiState = uiState,
-                    isInlineSearchOpen = isInlineSearchOpen,
-                    inlineSearchQuery = inlineSearchQuery,
-                    searchFocusRequester = searchFocusRequester,
-                    showSpotifyHeaderBtn = showSpotifyHeaderBtn,
-                    showLibraryContent = showChips,
-                    visibleChips = visibleChips,
-                    effectiveActiveFilter = currentChip,
-                    isGridView = isGridView,
-                    initialChipScrollPx = savedChipScrollPx,
-                    onChipScrollOffsetChange = { savedChipScrollPx = it },
-                    initialPillX = lastPillBoundsRef[0],
-                    initialPillWidth = lastPillBoundsRef[1],
-                    isActiveTab = currentChip == effectiveActiveFilter,
-                    onPillBoundsSettled = { x, w ->
-                        lastPillBoundsRef[0] = x
-                        lastPillBoundsRef[1] = w
+                    hasContent = hasContent,
+                    chips = visibleChips,
+                    selectedChip = effectiveActiveFilter,
+                    chipScroll = chipScroll,
+                    isSearching = isInlineSearchOpen,
+                    query = inlineSearchQuery,
+                    endEdge = endPad,
+                    onSearchingChange = { isOpen ->
+                        isInlineSearchOpen = isOpen
+                        if (!isOpen) inlineSearchQuery = ""
                     },
-                    onToggleInlineSearch = onToggleInlineSearch,
-                    onInlineSearchQueryChange = { inlineSearchQuery = it },
-                    onCloseInlineSearch = onCloseInlineSearch,
-                    onOpenSpotifyImport = { showSpotifyImport = true },
-                    onOpenFilterSheet = { showFilterSheet = true },
-                    onToggleGridView = onToggleGridView,
-                    onCreatePlaylistClick = onCreatePlaylistTrigger,
+                    onQueryChange = { inlineSearchQuery = it },
+                    onAdd = onCreatePlaylistTrigger,
                     onSwitchSource = onSwitchSource,
-                    onSelectFilterChip = onSelectFilterChip,
+                    onSelectChip = onSelectFilterChip,
                 )
             }
 
@@ -778,7 +708,7 @@ fun LibraryScreen(
                     contentPadding = contentPadding,
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    item(key = "lib_header") { renderLibraryHeader(effectiveActiveFilter, false) }
+                    item(key = "lib_header") { header(false) }
                     if (uiState.activeSource == AudioSourceType.LOCAL && (uiState.importProgress.isRunning || !uiState.importProgress.message.isNullOrBlank())) {
                         item(key = "lib_import_status") {
                             LibraryImportStatusCard(importProgress = uiState.importProgress)
@@ -817,10 +747,8 @@ fun LibraryScreen(
                     }
                 }
             } else {
-                val layoutDir = androidx.compose.ui.platform.LocalLayoutDirection.current
                 val topPad = contentPadding.calculateTopPadding()
                 val startPad = contentPadding.calculateStartPadding(layoutDir)
-                val endPad = contentPadding.calculateEndPadding(layoutDir)
                 val bottomPad = contentPadding.calculateBottomPadding()
                 var prevFilterOrdinal by remember { mutableIntStateOf(effectiveActiveFilter.ordinal) }
                 val tabGlidePx = remember { Animatable(0f) }
@@ -843,13 +771,14 @@ fun LibraryScreen(
                             .fillMaxWidth()
                             .padding(start = startPad, end = endPad, top = topPad, bottom = 10.dp),
                     ) {
-                        renderLibraryHeader(effectiveActiveFilter, true)
+                        header(true)
                     }
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
                             .clipToBounds()
+                            .meltsAtTop(tabListStates.getValue(effectiveActiveFilter))
                             .graphicsLayer { translationX = tabGlidePx.value },
                     ) {
                     val tabFilter = effectiveActiveFilter
@@ -1142,10 +1071,10 @@ fun LibraryScreen(
                                 recentPlayedTracks = recentPlayedPool,
                                 recentAddedTracks = recentTracksPool,
                                 recentlyAddedEntries = recentlyAddedEntries,
+                                sortHead = sortHead,
                                 onSelectFilterChip = onSelectFilterChip,
                                 onOpenCategory = onOpenCategory,
-                                onOpenPlaylist = { openPlaylistId = it },
-                                onOpenSavedCollection = { openSavedCollection = it },
+                                onOpenPage = page::open,
                                 onAddTracksToPlaylistClick = { showAddTracksPickerForPlaylistId = it },
                                 onCreatePlaylistClick = onCreatePlaylistTrigger,
                                 onPlayTrack = onPlayTrack,
@@ -1183,8 +1112,9 @@ fun LibraryScreen(
                                 onSetOfflineBuilderInitialName = { offlineBuilderInitialName = it },
                                 onOfflineSearchQueryChange = { offlineSearchQuery = it },
                                 onDownloadsSubTabChange = { downloadsSubTab = it },
+                                onSort = { showSortSheet = true },
                                 onOpenOfflineArtist = { openOfflineArtist = it },
-                                onOpenPlaylist = { openPlaylistId = it },
+                                onOpenPlaylist = page::open,
                                 onContextTrack = { contextTrack = it },
                             )
                         }
@@ -1205,7 +1135,7 @@ fun LibraryScreen(
                         if (tabFilter == LibraryFilterChip.PLAYLISTS && inlineQ.isEmpty()) {
                             librarySmartPlaylistItems(
                                 playlists = smartPlaylists,
-                                onOpen = { openPlaylistId = it },
+                                onOpen = page::open,
                                 onCreate = {
                                     smartBeingEdited = null
                                     showSmartEditor = true
@@ -1221,8 +1151,8 @@ fun LibraryScreen(
                             allTabHasNoMatches = allTabHasNoMatches,
                             filteredPlaylists = filteredPlaylists,
                             filteredSavedPublicPlaylists = filteredSavedPublicPlaylists,
-                            onOpenPlaylist = { openPlaylistId = it },
-                            onOpenSavedCollection = { openSavedCollection = it },
+                            sortHead = sortHead,
+                            onOpenPage = page::open,
                             onAddTracksToPlaylistClick = { showAddTracksPickerForPlaylistId = it },
                             onClearInlineSearch = { inlineSearchQuery = "" },
                             onCreatePlaylistClick = onCreatePlaylistTrigger,
@@ -1237,6 +1167,8 @@ fun LibraryScreen(
                                 offlineArtistOrigin = offlineArtistOrigin,
                                 offlineOriginArtistBuckets = offlineOriginArtistBuckets,
                                 artistGroups = artistGroups,
+                                isFiltered = uiState.favoritesOnlyInList,
+                                sortHead = sortHead,
                                 onSelectOfflineArtistOrigin = { offlineArtistOrigin = it },
                                 onClearInlineSearch = { inlineSearchQuery = "" },
                                 onOpenOfflineArtist = { openOfflineArtist = it },
@@ -1256,7 +1188,8 @@ fun LibraryScreen(
                             filteredSavedAlbums = filteredSavedAlbums,
                             albumGroups = albumGroups,
                             filteredTracks = filteredTracks,
-                            onOpenSavedCollection = { openSavedCollection = it },
+                            sortHead = sortHead,
+                            onOpenPage = page::open,
                             onClearInlineSearch = { inlineSearchQuery = "" },
                             onPlayTrack = onPlayTrack,
                             onPlayShuffled = onPlayShuffled,
@@ -1274,5 +1207,6 @@ fun LibraryScreen(
                 }
             }
         }
+    }
     }
 }

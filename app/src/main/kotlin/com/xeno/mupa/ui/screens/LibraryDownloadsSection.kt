@@ -62,6 +62,7 @@ import com.xeno.mupa.core.designsystem.component.MupaCollageCover
 import com.xeno.mupa.core.designsystem.component.MupaEmptyState
 import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
 import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
+import com.xeno.mupa.core.designsystem.component.MupaSearchField
 import com.xeno.mupa.core.designsystem.component.MupaTextButton
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
 import com.xeno.mupa.core.designsystem.component.mupaAppleTonalFill
@@ -80,6 +81,7 @@ import com.xeno.mupa.data.offline.OfflineArtistBucket
 import com.xeno.mupa.data.playlists.AutoOfflinePlaylistPrefs
 import com.xeno.mupa.data.playlists.MupaUserPlaylist
 import com.xeno.mupa.data.playlists.isAutoOfflinePlaylistId
+import com.xeno.mupa.ui.collection.fliesToPage
 import com.xeno.mupa.ui.components.MiyuPose
 import com.xeno.mupa.ui.components.MupaPoppingMascot
 
@@ -110,6 +112,7 @@ internal fun LazyListScope.libraryDownloadsItems(
     onSetOfflineBuilderInitialName: (String) -> Unit,
     onOfflineSearchQueryChange: (String) -> Unit,
     onDownloadsSubTabChange: (Int) -> Unit,
+    onSort: () -> Unit,
     onOpenOfflineArtist: (Pair<Artist, List<Track>>) -> Unit,
     onOpenPlaylist: (String) -> Unit,
     onContextTrack: (Track) -> Unit,
@@ -559,7 +562,7 @@ internal fun LazyListScope.libraryDownloadsItems(
         // Kotak Cari Instan borderless di dalam Unduhan Offline (disembunyikan saat pencarian header inline aktif)
         if (uiState.offlineTracks.size >= 4 && !isInlineSearchOpen) {
             item(key = "lib_downloads_search") {
-                LibraryAppleTonalSearchCapsule(
+                MupaSearchField(
                     query = offlineSearchQuery,
                     onQueryChange = onOfflineSearchQueryChange,
                     placeholder = mupaTr(
@@ -599,9 +602,10 @@ internal fun LazyListScope.libraryDownloadsItems(
                         zh = "歌单 (${downloadPlaylists.size})",
                     ),
                 )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LazyRow(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .weight(1f)
                         .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                         .drawWithContent {
                             drawContent()
@@ -629,6 +633,8 @@ internal fun LazyListScope.libraryDownloadsItems(
                     item(key = "dl_subtab_trailing_pad") {
                         Spacer(modifier = Modifier.width(16.dp))
                     }
+                }
+                LibrarySortButton(isFiltered = false, onClick = onSort)
                 }
             }
         }
@@ -777,12 +783,14 @@ internal fun LazyListScope.libraryDownloadsItems(
                                     contentDescription = pl.name,
                                     size = 52.dp,
                                     shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fliesToPage(pl.id, 10.dp),
                                 )
                             } else {
                                 MupaCollageCover(
                                     artworkUrls = pl.tracks.map { it.artworkUrl },
                                     size = 52.dp,
                                     shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fliesToPage(pl.id, 10.dp),
                                 )
                             }
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {

@@ -230,6 +230,7 @@ fun MupaCoverCard(
     modifier: Modifier = Modifier,
     size: Dp = MupaAppleCleanTokens.ShelfArtworkSize,
     onLongClick: (() -> Unit)? = null,
+    coverModifier: Modifier = Modifier,
 ) {
     val cardInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val haptics = com.xeno.mupa.core.designsystem.haptic.LocalMupaHaptics.current
@@ -256,6 +257,7 @@ fun MupaCoverCard(
             size = size,
             shape = MupaAppleCleanTokens.ShelfArtworkShape,
             iconSize = 36.dp,
+            modifier = coverModifier,
         )
         Column(
             modifier = Modifier.fillMaxWidth(),

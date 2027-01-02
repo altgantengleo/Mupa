@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -209,8 +210,8 @@ internal fun LazyListScope.libraryPinnedAndPlaylistsItems(
     allTabHasNoMatches: Boolean,
     filteredPlaylists: List<MupaUserPlaylist>,
     filteredSavedPublicPlaylists: List<MupaSavedCollection>,
-    onOpenPlaylist: (String) -> Unit,
-    onOpenSavedCollection: (MupaSavedCollection) -> Unit,
+    sortHead: @Composable (title: String, onOpen: (() -> Unit)?) -> Unit,
+    onOpenPage: (String) -> Unit,
     onAddTracksToPlaylistClick: (String) -> Unit,
     onClearInlineSearch: () -> Unit,
     onCreatePlaylistClick: () -> Unit,
@@ -273,6 +274,9 @@ internal fun LazyListScope.libraryPinnedAndPlaylistsItems(
                 )
             }
         }
+        if (showOnPlaylistsSubPage) {
+            item(key = "lib_pl_head") { sortHead(mupaTr(id = "Playlist Kamu", en = "Your Playlists", zh = "你的歌单"), null) }
+        }
         val orderedPlaylists = filteredPlaylists.sortedByDescending { it.isPinned }
         val orderedSavedPlaylists = filteredSavedPublicPlaylists.sortedByDescending { it.isPinned }
 
@@ -294,11 +298,7 @@ internal fun LazyListScope.libraryPinnedAndPlaylistsItems(
                         LibraryRecentGridTile(
                             entry = entry,
                             onClick = {
-                                when (entry) {
-                                    is LibraryRecentGridEntry.UserPlaylistEntry -> onOpenPlaylist(entry.playlist.id)
-                                    is LibraryRecentGridEntry.SavedCollectionEntry -> onOpenSavedCollection(entry.collection)
-                                    else -> Unit
-                                }
+                                entry.pageId?.let(onOpenPage)
                             },
                             modifier = Modifier.weight(1f),
                         )
@@ -316,7 +316,7 @@ internal fun LazyListScope.libraryPinnedAndPlaylistsItems(
                     LibraryPlaylistRowItem(
                         playlist = pl,
                         showDivider = idx < orderedPlaylists.lastIndex || orderedSavedPlaylists.isNotEmpty(),
-                        onOpen = { onOpenPlaylist(pl.id) },
+                        onOpen = { onOpenPage(pl.id) },
                         onAddSongs = { onAddTracksToPlaylistClick(pl.id) },
                     )
                 }
@@ -330,7 +330,7 @@ internal fun LazyListScope.libraryPinnedAndPlaylistsItems(
                     LibrarySavedPlaylistRowItem(
                         collection = col,
                         showDivider = idx < orderedSavedPlaylists.lastIndex,
-                        onOpen = { onOpenSavedCollection(col) },
+                        onOpen = { onOpenPage(col.id) },
                     )
                 }
             }

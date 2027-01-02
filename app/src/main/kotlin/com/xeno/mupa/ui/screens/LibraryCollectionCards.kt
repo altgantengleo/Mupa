@@ -40,6 +40,7 @@ import com.xeno.mupa.core.designsystem.theme.MupaPalette
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.data.playlists.MupaSavedCollection
 import com.xeno.mupa.data.playlists.MupaUserPlaylist
+import com.xeno.mupa.ui.collection.fliesToPage
 
 /**
  * Kartu Favorit cepat borderless tonal editorial untuk halaman `Semua` Pustaka.
@@ -171,12 +172,14 @@ internal fun LibraryPlaylistRowItem(
                     contentDescription = playlist.name,
                     size = 56.dp,
                     shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fliesToPage(playlist.id, 10.dp),
                 )
             } else {
                 MupaCollageCover(
                     artworkUrls = playlist.tracks.map { it.artworkUrl },
                     size = 56.dp,
                     shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fliesToPage(playlist.id, 10.dp),
                 )
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -250,6 +253,7 @@ internal fun LibrarySavedPlaylistRowItem(
                 contentDescription = collection.title,
                 size = 56.dp,
                 shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fliesToPage(collection.id, 10.dp),
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -334,7 +338,8 @@ internal fun LibraryRecentGridTile(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(1f),
+                .aspectRatio(1f)
+                .then(entry.pageId?.let { Modifier.fliesToPage(it, 14.dp) } ?: Modifier),
         ) {
             val coverSize = maxWidth
             when (entry) {

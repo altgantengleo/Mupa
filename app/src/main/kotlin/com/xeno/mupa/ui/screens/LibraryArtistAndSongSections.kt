@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +60,7 @@ import com.xeno.mupa.core.model.TrackDisplayRules
 import com.xeno.mupa.data.offline.OfflineArtistBucket
 import com.xeno.mupa.data.offline.OfflineArtistOriginFilter
 import com.xeno.mupa.data.playlists.MupaSavedCollection
+import com.xeno.mupa.ui.collection.fliesToPage
 
 internal fun LazyListScope.libraryArtistsSectionItems(
     activeSource: AudioSourceType,
@@ -68,11 +70,18 @@ internal fun LazyListScope.libraryArtistsSectionItems(
     offlineArtistOrigin: OfflineArtistOriginFilter,
     offlineOriginArtistBuckets: List<OfflineArtistBucket>,
     artistGroups: List<Triple<Artist, Int, List<Track>>>,
+    isFiltered: Boolean,
+    sortHead: @Composable (title: String, onOpen: (() -> Unit)?) -> Unit,
     onSelectOfflineArtistOrigin: (OfflineArtistOriginFilter) -> Unit,
     onClearInlineSearch: () -> Unit,
     onOpenOfflineArtist: (Pair<Artist, List<Track>>) -> Unit,
     onOpenArtist: (Artist) -> Unit,
 ) {
+    val count = if (activeSource == AudioSourceType.LOCAL) offlineOriginArtistBuckets.size else artistGroups.size
+    // Saringan yang mengosongkan daftar harus tetap bisa dimatikan dari sini.
+    if (count > 0 || isFiltered) {
+        item(key = "lib_artists_head") { sortHead(mupaTr("$count artis", if (count == 1) "1 artist" else "$count artists", "$count 位艺人"), null) }
+    }
     if (activeSource == AudioSourceType.LOCAL) {
         item(key = "lib_offline_artist_origin_filter") {
             LazyRow(
@@ -350,7 +359,8 @@ internal fun LazyListScope.libraryAlbumsAndSongsItems(
     filteredSavedAlbums: List<MupaSavedCollection>,
     albumGroups: List<Triple<String, String, List<Track>>>,
     filteredTracks: List<Track>,
-    onOpenSavedCollection: (MupaSavedCollection) -> Unit,
+    sortHead: @Composable (title: String, onOpen: (() -> Unit)?) -> Unit,
+    onOpenPage: (String) -> Unit,
     onClearInlineSearch: () -> Unit,
     onPlayTrack: (List<Track>, Int) -> Unit,
     onPlayShuffled: ((List<Track>, QueueSource) -> Unit)? = null,
@@ -382,7 +392,7 @@ internal fun LazyListScope.libraryAlbumsAndSongsItems(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable { onOpenSavedCollection(col) }
+                        .clickable { onOpenPage(col.id) }
                         .padding(horizontal = 4.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -392,6 +402,7 @@ internal fun LazyListScope.libraryAlbumsAndSongsItems(
                         contentDescription = col.title,
                         size = 54.dp,
                         shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fliesToPage(col.id, 10.dp),
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
@@ -437,6 +448,10 @@ internal fun LazyListScope.libraryAlbumsAndSongsItems(
 
     if (tabFilter == LibraryFilterChip.ALBUMS) {
         val orderedSaved = filteredSavedAlbums.sortedByDescending { it.isPinned }
+        val count = filteredSavedAlbums.size + albumGroups.size
+        if (count > 0 || uiState.favoritesOnlyInList) {
+            item(key = "lib_albums_head") { sortHead(mupaTr("$count album", if (count == 1) "1 album" else "$count albums", "$count 张专辑"), null) }
+        }
         if (orderedSaved.isNotEmpty()) {
             itemsIndexed(
                 items = orderedSaved,
@@ -447,7 +462,7 @@ internal fun LazyListScope.libraryAlbumsAndSongsItems(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { onOpenSavedCollection(col) }
+                            .clickable { onOpenPage(col.id) }
                             .padding(horizontal = 4.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -457,6 +472,7 @@ internal fun LazyListScope.libraryAlbumsAndSongsItems(
                             contentDescription = col.title,
                             size = 56.dp,
                             shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fliesToPage(col.id, 10.dp),
                         )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
@@ -527,11 +543,12 @@ internal fun LazyListScope.libraryAlbumsAndSongsItems(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     row.forEach { (albumTitle, artistName, grpTracks) ->
+                        val pageId = songAlbumId(albumTitle, artistName)
                         Column(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(14.dp))
-                                .clickable { onPlayTrack(grpTracks, 0) },
+                                .clickable { onOpenPage(pageId) },
                             verticalArrangement = Arrangement.spacedBy(7.dp),
                         ) {
                             BoxWithConstraints(
@@ -544,6 +561,7 @@ internal fun LazyListScope.libraryAlbumsAndSongsItems(
                                     contentDescription = albumTitle,
                                     size = maxWidth,
                                     shape = MupaAppleCleanTokens.ShelfArtworkShape,
+                                    modifier = Modifier.fliesToPage(pageId, 14.dp),
                                 )
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -576,12 +594,13 @@ internal fun LazyListScope.libraryAlbumsAndSongsItems(
                 items = albumGroups,
                 key = { _, item -> "lib_alb_${item.first}_${item.second}" },
             ) { idx, (albumTitle, artistName, grpTracks) ->
+                val pageId = songAlbumId(albumTitle, artistName)
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { onPlayTrack(grpTracks, 0) }
+                            .clickable { onOpenPage(pageId) }
                             .padding(vertical = 8.dp, horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -591,6 +610,7 @@ internal fun LazyListScope.libraryAlbumsAndSongsItems(
                             contentDescription = albumTitle,
                             size = 56.dp,
                             shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fliesToPage(pageId, 10.dp),
                         )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
@@ -635,6 +655,10 @@ internal fun LazyListScope.libraryAlbumsAndSongsItems(
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
+        }
+        if (tabFilter == LibraryFilterChip.SONGS && (filteredTracks.isNotEmpty() || uiState.favoritesOnlyInList)) {
+            val count = filteredTracks.size
+            item(key = "lib_songs_head") { sortHead(mupaTr("$count lagu", if (count == 1) "1 song" else "$count songs", "$count 首歌曲"), null) }
         }
         if (tabFilter == LibraryFilterChip.SONGS && filteredTracks.isNotEmpty()) {
             item(key = "lib_songs_play_actions") {

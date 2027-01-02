@@ -1,9 +1,8 @@
 package com.xeno.mupa.ui.screens
 
+import com.xeno.mupa.core.designsystem.component.MupaSearchField
 import com.xeno.mupa.core.designsystem.component.rememberMupaSheetState
-import com.xeno.mupa.ui.mix.travelState
-import com.xeno.mupa.ui.mix.travelLabel
-import com.xeno.mupa.data.offline.DownloadStatus
+import com.xeno.mupa.navigation.LocalIsPlayerOpen
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -14,10 +13,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,38 +28,26 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DownloadForOffline
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -73,28 +58,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.xeno.mupa.core.designsystem.component.MupaAppleActionButton
-import com.xeno.mupa.core.designsystem.component.MupaAppleCleanTokens
 import com.xeno.mupa.core.designsystem.component.MupaAppleLargeTitle
 import com.xeno.mupa.core.designsystem.component.MupaAppleTonalPill
 import com.xeno.mupa.core.designsystem.component.MupaAppleTonalSurface
 import com.xeno.mupa.core.designsystem.component.MupaArtworkBox
-import com.xeno.mupa.core.designsystem.component.MupaCollageCover
 import com.xeno.mupa.core.designsystem.component.MupaEmptyState
 import com.xeno.mupa.core.designsystem.component.MupaGlassIconButton
 import com.xeno.mupa.core.designsystem.component.MupaHairlineDivider
 import com.xeno.mupa.core.designsystem.component.MupaTextButton
 import com.xeno.mupa.core.designsystem.component.MupaTrackRow
 import com.xeno.mupa.core.designsystem.theme.MupaRadii
-import com.xeno.mupa.core.designsystem.theme.PlusJakartaSansFontFamily
 import com.xeno.mupa.core.designsystem.theme.mupaTr
 import com.xeno.mupa.core.model.Artist
 import com.xeno.mupa.core.model.AudioSourceType
@@ -104,8 +83,6 @@ import com.xeno.mupa.core.model.TrackDisplayRules
 import com.xeno.mupa.data.lyrics.LyricsRepository
 import com.xeno.mupa.data.offline.OfflineArtistBucket
 import com.xeno.mupa.data.offline.OfflineArtistGrouping
-import com.xeno.mupa.data.playlists.MupaUserPlaylist
-import com.xeno.mupa.data.playlists.isAutoOfflinePlaylistId
 
 @Composable
 private fun LibraryTileCategory.localizedLabel(): String = when (this) {
@@ -157,7 +134,8 @@ internal fun LibraryCategoryDetailList(
         tracks.filter { it.id in selectedIds }
     }
 
-    BackHandler(enabled = selectionMode) {
+    val isPlayerOpen = LocalIsPlayerOpen.current
+    BackHandler(enabled = selectionMode && !isPlayerOpen()) {
         selectionMode = false
         selectedIds = emptySet()
     }
@@ -474,7 +452,7 @@ internal fun LibraryCategoryDetailList(
         // Kotak Cari Instan borderless di dalam Favorit (muncul saat >= 5 lagu)
         if (isFavorites && allTracks.size >= 5) {
             item(key = "fav_search_bar") {
-                LibraryAppleTonalSearchCapsule(
+                MupaSearchField(
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
                     placeholder = mupaTr(id = "Cari di Favorit...", en = "Search Favorites...", zh = "搜索收藏..."),
@@ -614,544 +592,6 @@ internal fun LibraryCategoryDetailList(
                             onSwipePlayNext = { onPlayNext(track) },
                             onSwipeAddToQueue = { onAddToQueue(track) },
                         )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * Detail Playlist bergaya **Apple Music Detail**:
- * - Baris atas: tombol kembali kaca bulat (`MupaGlassIconButton`) + aksi opsi (`Pin`, `+`, menu `...`).
- * - Sampul besar terpusat (`232.dp`, `RoundedCornerShape(16.dp)`, shadow lembut, 0 border kasar).
- * - Judul `24.sp Bold` + metadata & status offline terpusat di bawah cover.
- * - 2 tombol kapsul lebar penuh sejajar (`Putar` & `Acak` memakai `MupaAppleActionButton`).
- * - Daftar lagu 100% borderless dengan `MupaTrackRow(..., showHairlineDivider = true)`.
- */
-@Composable
-internal fun LibraryPlaylistDetailView(
-    playlist: MupaUserPlaylist,
-    offlineTrackIds: Set<String> = emptySet(),
-    /** Terisi untuk Playlist Pintar: cara lagunya dipilih. */
-    smartSummary: String? = null,
-    downloads: Map<String, DownloadStatus> = emptyMap(),
-    onEditSmart: (() -> Unit)? = null,
-    stripArtistName: Boolean,
-    currentPlayingTrackId: String?,
-    contentPadding: PaddingValues,
-    onBack: () -> Unit,
-    onAddSongs: () -> Unit,
-    onDownloadAll: () -> Unit,
-    onTogglePin: () -> Unit = {},
-    onRenamePlaylist: (String) -> Unit = {},
-    onPlayNext: (Track) -> Unit = {},
-    onAddToQueue: (Track) -> Unit = {},
-    onPickCustomCover: () -> Unit = {},
-    onMoveTrack: (Int, Int) -> Unit = { _, _ -> },
-    onDeletePlaylist: () -> Unit,
-    onPlayTrack: (List<Track>, Int) -> Unit,
-    onPlayShuffled: ((List<Track>, QueueSource) -> Unit)?,
-    onTrackMore: (Track) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var showRenameDialog by remember { mutableStateOf(false) }
-    var showOptionsMenu by remember { mutableStateOf(false) }
-    var renameText by remember(playlist.name) { mutableStateOf(playlist.name) }
-    val isSmart = smartSummary != null
-    val isAutoPlaylist = isSmart || isAutoOfflinePlaylistId(playlist.id)
-    var isReorderMode by remember { mutableStateOf(false) }
-
-    val readyOfflineCount = remember(playlist.tracks, offlineTrackIds) {
-        playlist.tracks.count { it.sourceType == AudioSourceType.LOCAL || it.id in offlineTrackIds }
-    }
-    val allOfflineReady = playlist.tracks.isNotEmpty() && readyOfflineCount == playlist.tracks.size
-    val missingOfflineCount = remember(playlist.tracks, offlineTrackIds) {
-        playlist.tracks.count { it.sourceType == AudioSourceType.STREAMING && it.id !in offlineTrackIds }
-    }
-
-    if (showRenameDialog) {
-        AlertDialog(
-            onDismissRequest = { showRenameDialog = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            title = { Text(mupaTr(id = "Ubah Nama Playlist", en = "Rename Playlist", zh = "重命名歌单")) },
-            text = {
-                OutlinedTextField(
-                    value = renameText,
-                    onValueChange = { renameText = it },
-                    singleLine = true,
-                    placeholder = { Text(mupaTr(id = "Nama playlist baru", en = "New playlist name", zh = "新歌单名称")) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                MupaTextButton(
-                    text = mupaTr(id = "Simpan", en = "Save", zh = "保存"),
-                    accent = true,
-                    onClick = {
-                        onRenamePlaylist(renameText)
-                        showRenameDialog = false
-                    },
-                )
-            },
-            dismissButton = {
-                MupaTextButton(
-                    text = mupaTr(id = "Batal", en = "Cancel", zh = "取消"),
-                    onClick = { showRenameDialog = false },
-                )
-            },
-        )
-    }
-
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        item(key = "pl_detail_top") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                MupaGlassIconButton(
-                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = mupaTr(id = "Kembali", en = "Back", zh = "返回"),
-                    onClick = onBack,
-                )
-
-                if (onEditSmart != null) {
-                    MupaGlassIconButton(
-                        icon = Icons.Rounded.Edit,
-                        contentDescription = mupaTr(id = "Ubah syarat", en = "Edit rules", zh = "编辑条件"),
-                        onClick = onEditSmart,
-                    )
-                }
-                if (!isAutoPlaylist) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        MupaGlassIconButton(
-                            icon = Icons.Rounded.PushPin,
-                            contentDescription = if (playlist.isPinned) {
-                                mupaTr(id = "Lepas pin", en = "Unpin", zh = "取消置顶")
-                            } else {
-                                mupaTr(id = "Sematkan", en = "Pin", zh = "置顶")
-                            },
-                            active = playlist.isPinned,
-                            onClick = onTogglePin,
-                        )
-                        MupaGlassIconButton(
-                            icon = Icons.Rounded.Add,
-                            contentDescription = mupaTr(id = "Tambah Lagu", en = "Add Songs", zh = "添加歌曲"),
-                            onClick = onAddSongs,
-                        )
-                        Box {
-                            MupaGlassIconButton(
-                                icon = Icons.Rounded.MoreHoriz,
-                                contentDescription = mupaTr(id = "Opsi playlist", en = "Playlist options", zh = "歌单选项"),
-                                onClick = { showOptionsMenu = true },
-                            )
-                            DropdownMenu(
-                                expanded = showOptionsMenu,
-                                onDismissRequest = { showOptionsMenu = false },
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            ) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            mupaTr(id = "Ubah Nama", en = "Rename", zh = "重命名"),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Edit,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    },
-                                    onClick = {
-                                        showOptionsMenu = false
-                                        showRenameDialog = true
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            mupaTr(id = "Ganti Sampul", en = "Change Cover", zh = "更换封面"),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Image,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    },
-                                    onClick = {
-                                        showOptionsMenu = false
-                                        onPickCustomCover()
-                                    },
-                                )
-                                if (missingOfflineCount > 0) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                mupaTr(
-                                                    id = "Unduh ($missingOfflineCount)",
-                                                    en = "Download ($missingOfflineCount)",
-                                                    zh = "下载 ($missingOfflineCount)",
-                                                ),
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.DownloadForOffline,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                            )
-                                        },
-                                        onClick = {
-                                            showOptionsMenu = false
-                                            onDownloadAll()
-                                        },
-                                    )
-                                }
-                                if (playlist.tracks.size >= 2) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                if (isReorderMode) {
-                                                    mupaTr(id = "Selesai Urut", en = "Done Reordering", zh = "完成排序")
-                                                } else {
-                                                    mupaTr(id = "Atur Urutan", en = "Reorder Songs", zh = "调整顺序")
-                                                },
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.SwapVert,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        },
-                                        onClick = {
-                                            showOptionsMenu = false
-                                            isReorderMode = !isReorderMode
-                                        },
-                                    )
-                                }
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            mupaTr(id = "Hapus Playlist", en = "Delete Playlist", zh = "删除歌单"),
-                                            color = MaterialTheme.colorScheme.error,
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                        )
-                                    },
-                                    onClick = {
-                                        showOptionsMenu = false
-                                        onDeletePlaylist()
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Apple Music Centered Detail Hero — Sampul besar 232dp + shadow lembut, 0 border kasar
-        item(key = "pl_detail_hero") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp, bottom = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .shadow(
-                            elevation = 18.dp,
-                            shape = MupaAppleCleanTokens.DetailArtworkShape,
-                            ambientColor = Color.Black.copy(alpha = 0.28f),
-                            spotColor = Color.Black.copy(alpha = 0.34f),
-                        )
-                        .clip(MupaAppleCleanTokens.DetailArtworkShape)
-                        .then(
-                            if (!isAutoPlaylist) Modifier.clickable(onClick = onPickCustomCover) else Modifier,
-                        ),
-                ) {
-                    if (!playlist.customCoverPath.isNullOrBlank()) {
-                        MupaArtworkBox(
-                            artworkUrl = playlist.customCoverPath,
-                            contentDescription = playlist.name,
-                            size = MupaAppleCleanTokens.DetailArtworkSize,
-                            shape = MupaAppleCleanTokens.DetailArtworkShape,
-                        )
-                    } else {
-                        MupaCollageCover(
-                            artworkUrls = playlist.tracks.map { it.artworkUrl },
-                            size = MupaAppleCleanTokens.DetailArtworkSize,
-                            shape = MupaAppleCleanTokens.DetailArtworkShape,
-                        )
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = playlist.name,
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontFamily = PlusJakartaSansFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 23.sp,
-                            lineHeight = 29.sp,
-                            letterSpacing = (-0.4).sp,
-                        ),
-                        color = MaterialTheme.colorScheme.onBackground,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = when {
-                            isSmart -> mupaTr(
-                                id = "${playlist.tracks.size} lagu · Playlist Pintar",
-                                en = "${playlist.tracks.size} songs · Smart Playlist",
-                                zh = "${playlist.tracks.size} 首 · 智能歌单",
-                            )
-                            isAutoPlaylist -> mupaTr(
-                                id = "${playlist.tracks.size} lagu · Playlist Otomatis Offline",
-                                en = "${playlist.tracks.size} songs · Auto Offline Playlist",
-                                zh = "${playlist.tracks.size} 首 · 自动离线歌单",
-                            )
-                            playlist.sourceType == AudioSourceType.LOCAL -> mupaTr(
-                                id = "${playlist.tracks.size} lagu · Playlist Offline",
-                                en = "${playlist.tracks.size} songs · Offline Playlist",
-                                zh = "${playlist.tracks.size} 首 · 离线歌单",
-                            )
-                            else -> mupaTr(
-                                id = "${playlist.tracks.size} lagu · Awan",
-                                en = "${playlist.tracks.size} songs · Cloud",
-                                zh = "${playlist.tracks.size} 首 · 云端",
-                            )
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                    if (!smartSummary.isNullOrEmpty()) {
-                        Text(
-                            text = smartSummary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                    if (playlist.tracks.isNotEmpty()) {
-                        Text(
-                            text = if (allOfflineReady) {
-                                mupaTr(id = "100% Siap Offline ✓", en = "100% Ready Offline ✓", zh = "100% 已离线 ✓")
-                            } else {
-                                mupaTr(
-                                    id = "$readyOfflineCount/${playlist.tracks.size} Siap Offline",
-                                    en = "$readyOfflineCount/${playlist.tracks.size} Ready Offline",
-                                    zh = "$readyOfflineCount/${playlist.tracks.size} 已离线",
-                                )
-                            },
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (allOfflineReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                }
-
-                // 2 tombol kapsul lebar penuh sejajar (Putar & Acak)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (playlist.tracks.isNotEmpty()) {
-                        MupaAppleActionButton(
-                            text = mupaTr(id = "Putar", en = "Play", zh = "播放"),
-                            icon = Icons.Rounded.PlayArrow,
-                            filledPrimary = true,
-                            onClick = { onPlayTrack(playlist.tracks, 0) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        MupaAppleActionButton(
-                            text = mupaTr(id = "Acak", en = "Shuffle", zh = "随机"),
-                            icon = Icons.Rounded.Shuffle,
-                            filledPrimary = false,
-                            onClick = {
-                                val src = QueueSource.PlaylistOrAlbum(playlist.id, playlist.name)
-                                if (onPlayShuffled != null) {
-                                    onPlayShuffled(playlist.tracks, src)
-                                } else {
-                                    onPlayTrack(playlist.tracks.shuffled(), 0)
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                    } else if (!isAutoPlaylist) {
-                        MupaAppleActionButton(
-                            text = mupaTr(id = "Tambah Lagu", en = "Add Songs", zh = "添加歌曲"),
-                            icon = Icons.Rounded.Add,
-                            filledPrimary = true,
-                            onClick = onAddSongs,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-
-                if (isSmart && playlist.tracks.isNotEmpty()) {
-                    val missing = remember(playlist.tracks, offlineTrackIds) {
-                        playlist.tracks.filter { it.sourceType == AudioSourceType.STREAMING && it.id !in offlineTrackIds }
-                    }
-                    MupaAppleTonalPill(
-                        label = travelLabel(travelState(missing, downloads), ready = readyOfflineCount, total = playlist.tracks.size),
-                        selected = false,
-                        leadingIcon = if (missing.isEmpty()) Icons.Rounded.Check else Icons.Rounded.DownloadForOffline,
-                        onClick = { if (missing.any { it.id !in downloads }) onDownloadAll() },
-                    )
-                }
-
-                if (!isAutoPlaylist && playlist.tracks.isNotEmpty() && (missingOfflineCount > 0 || isReorderMode)) {
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    ) {
-                        if (missingOfflineCount > 0) {
-                            item(key = "pl_pill_dl") {
-                                MupaAppleTonalPill(
-                                    label = mupaTr(
-                                        id = "Unduh ($missingOfflineCount)",
-                                        en = "Download ($missingOfflineCount)",
-                                        zh = "下载 ($missingOfflineCount)",
-                                    ),
-                                    selected = false,
-                                    leadingIcon = Icons.Rounded.DownloadForOffline,
-                                    onClick = onDownloadAll,
-                                )
-                            }
-                        }
-                        if (isReorderMode) {
-                            item(key = "pl_pill_done_reorder") {
-                                MupaAppleTonalPill(
-                                    label = mupaTr(id = "Selesai Urut", en = "Done Reordering", zh = "完成排序"),
-                                    selected = true,
-                                    leadingIcon = Icons.Rounded.Check,
-                                    onClick = { isReorderMode = false },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (playlist.tracks.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    MupaHairlineDivider()
-                }
-            }
-        }
-
-        if (playlist.tracks.isEmpty()) {
-            item(key = "pl_detail_empty") {
-                MupaEmptyState(
-                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                    title = mupaTr(id = "Playlist masih kosong", en = "Playlist is empty", zh = "歌单还是空的"),
-                    subtitle = if (isSmart) mupaTr(
-                        id = "Belum ada lagu yang cocok. Playlist ini terisi sendiri begitu ada yang memenuhi syaratnya.",
-                        en = "No songs match yet. This playlist fills itself as soon as some do.",
-                        zh = "暂无匹配歌曲，有符合条件的歌曲时会自动填充。",
-                    ) else mupaTr(
-                        id = "Ketuk Tambah Lagu di atas, atau ketuk menu ⋮ pada lagu mana saja di Cari/Pustaka lalu pilih Tambahkan ke Playlist.",
-                        en = "Tap Add Songs above, or tap ⋮ on any song in Search/Library and select Add to Playlist.",
-                        zh = "点击上方“添加歌曲”，或在搜索/曲库中点击任意歌曲的 ⋮ 选择添加到歌单。",
-                    ),
-                    actionLabel = if (!isAutoPlaylist) mupaTr(id = "Tambah Lagu", en = "Add Songs", zh = "添加歌曲") else null,
-                    onAction = if (!isAutoPlaylist) onAddSongs else null,
-                )
-            }
-        } else {
-            if (isReorderMode && playlist.tracks.size >= 2) {
-                item(key = "pl_reorder_hint") {
-                    Text(
-                        text = mupaTr(
-                            id = "Geser urutan lagu dengan panah naik / turun",
-                            en = "Reorder songs using the up / down arrows",
-                            zh = "使用上下箭头调整歌曲顺序",
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-            itemsIndexed(
-                items = playlist.tracks,
-                key = { idx, tr -> "pl_trk_${idx}_${tr.id}" },
-            ) { idx, tr ->
-                val disp = TrackDisplayRules.formatTrack(tr, stripArtistName)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    MupaTrackRow(
-                        title = disp.title,
-                        subtitle = disp.subtitle,
-                        durationText = disp.durationText,
-                        artworkUrl = tr.artworkUrl,
-                        isPlaying = tr.id == currentPlayingTrackId,
-                        showHairlineDivider = idx < playlist.tracks.lastIndex,
-                        onClick = { onPlayTrack(playlist.tracks, idx) },
-                        onMoreClick = if (isReorderMode) null else ({ onTrackMore(tr) }),
-                        onSwipePlayNext = if (isReorderMode) null else ({ onPlayNext(tr) }),
-                        onSwipeAddToQueue = if (isReorderMode) null else ({ onAddToQueue(tr) }),
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (isReorderMode) {
-                        IconButton(
-                            onClick = { if (idx > 0) onMoveTrack(idx, idx - 1) },
-                            enabled = idx > 0,
-                            modifier = Modifier.size(34.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ArrowUpward,
-                                contentDescription = mupaTr(id = "Naikkan", en = "Move up", zh = "上移"),
-                                tint = if (idx > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = { if (idx < playlist.tracks.lastIndex) onMoveTrack(idx, idx + 1) },
-                            enabled = idx < playlist.tracks.lastIndex,
-                            modifier = Modifier.size(34.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ArrowDownward,
-                                contentDescription = mupaTr(id = "Turunkan", en = "Move down", zh = "下移"),
-                                tint = if (idx < playlist.tracks.lastIndex) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
                     }
                 }
             }

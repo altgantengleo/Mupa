@@ -723,15 +723,10 @@ fun <T> MupaLiquidSlidingPillBar(
     modifier: Modifier = Modifier,
     leadingIconOf: ((T) -> ImageVector?)? = null,
     scrollState: ScrollState = rememberScrollState(),
-    trailingFadeDp: Dp = 0.dp,
     startSpacerDp: Dp = 0.dp,
     endSpacerDp: Dp = 0.dp,
     horizontalSpacing: Dp = 8.dp,
-    initialPillX: Float = -1f,
-    initialPillWidth: Float = 0f,
-    isActive: Boolean = true,
     revealSelection: Boolean = false,
-    onPillBoundsSettled: ((Float, Float) -> Unit)? = null,
 ) {
     val appearance = LocalMupaAppearance.current
     val isThermalSaver = LocalMupaThermalSaver.current
@@ -741,14 +736,13 @@ fun <T> MupaLiquidSlidingPillBar(
     val unselectedFg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
     val selectedFg = MupaPalette.LogoCharcoal
     val boundsMap = remember { mutableStateMapOf<T, Pair<Float, Float>>() }
-    val startEdge = remember { Animatable(initialPillX) }
-    val endEdge = remember { Animatable(initialPillX + initialPillWidth) }
+    val startEdge = remember { Animatable(-1f) }
+    val endEdge = remember { Animatable(-1f) }
     val targetBounds = boundsMap[selectedItem]
     // Pilihan di luar daftar, misalnya EQ yang diatur sendiri: tidak ada kapsul yang tertinggal.
     val hasSelection = selectedItem in items
 
-    LaunchedEffect(selectedItem, targetBounds, isActive) {
-        if (!isActive) return@LaunchedEffect
+    LaunchedEffect(selectedItem, targetBounds) {
         val (tx, tw) = targetBounds ?: return@LaunchedEffect
         if (tw <= 0f) return@LaunchedEffect
         if (startEdge.value < 0f || endEdge.value <= startEdge.value || !allowLiquidPhysics) {
@@ -761,7 +755,6 @@ fun <T> MupaLiquidSlidingPillBar(
                 launch { endEdge.animateTo(tx + tw, animationSpec = MupaMotion.liquidEdgeSpring(leading = movingForward)) }
             }
         }
-        onPillBoundsSettled?.invoke(tx, tw)
     }
 
     // Pilihan di luar layar digulir masuk: langsung saat dibuka, meluncur saat pilihannya berganti.
